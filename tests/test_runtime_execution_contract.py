@@ -640,11 +640,10 @@ DELEGATED_LAUNCH_ROUTE_CLAUSES = (
 DELEGATED_CATALOGUE_CLAUSES = (
     (
         "historical seven-model catalogue and current targets",
-        "The historical 2026-09-05 catalogue listed `gpt-6-astra` (the catalogue default), "
+        "The historical 2026-09-05 catalogue listed `gpt-6-astra` (its catalogue default), "
         "`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and "
-        "`gpt-5.3-codex-spark`; it proves no current availability. The current catalogue default "
-        "is `gpt-6.3-astra`; calibrated model IDs are `gpt-6.1-terra`, `gpt-6.2-sol`, and "
-        "`gpt-6.3-astra`. Resolve both coordinates against each dispatch's "
+        "`gpt-5.3-codex-spark`. It proves no current availability. The active targets are "
+        "`gpt-6.1-terra`, `gpt-6.2-sol`, and `gpt-6.3-astra` (the catalogue default). Resolve both coordinates against each dispatch's "
         "complete live `model/list`. An absent model or effort is a named refusal, never a fallback.",
     ),
     (
@@ -3995,7 +3994,11 @@ def task_class_policy_defects(text: str) -> list[str]:
             "`advisory`",
             "delegated coordination child",
         ),
-        "planning": ("`high/promoted`", "`final`"),
+        "planning": (
+            "`high/promoted`",
+            "`final`",
+            "architecture/security/lifecycle redesign",
+        ),
         "implementation": ("card route", "`advisory`", "verification closes"),
         "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
         "research and drafting": (
@@ -4527,8 +4530,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             claude_cache = write_cache(
-                root / ".claude/cache/model-catalog/fixture.json",
-                current_calibration=True,
+                root / ".claude/cache/model-catalog/fixture.json"
             )
             codex_cache = root / "codex-catalogue.json"
             codex_cache.write_text(
@@ -4634,6 +4636,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_protected_work_starts_promoted_and_preserves_stronger_rungs(self) -> None:
         reference = self.reference()
         self.assertEqual(task_class_policy_defects(reference), [])
@@ -4647,7 +4650,12 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
             "gates",
         ):
             with self.subTest(task_class=task_class):
-                self.assertIn("`standard/promoted`", cells[task_class])
+                self.assertIn(
+                    "`high/promoted`"
+                    if task_class == "planning"
+                    else "`standard/promoted`",
+                    cells[task_class],
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_coordination_and_evidence_cannot_become_protected_verdict_owners(
@@ -7343,7 +7351,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         standard = next(row for row in rows if row[0] == "`standard`")
         self.assertEqual(
             standard[header.index("Claude family ($/MTok in/out)")],
-            "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → "
+            "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → "
             "Fable 5.2 at `low` (`claude-fable-5-2`; `promoted`)",
         )
 
@@ -7874,16 +7882,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
         self.assertIn(
-            "At `high`, that buys `Fable 5.2 high` over `Fable 5.2 medium`",
+            "At `high`, Fable 5.2 advances from `medium` to `high` and Astra from `high` to `xhigh`.",
             reference,
         )
-        # IMPL-2 (…-0421) / OP-02: the Codex `high` row gained the ordered promoted
-        # rung Claude's has always had, so the sentence that made Sol the top is now
-        # the sentence that names what it promotes to.
         self.assertIn(
-            "A Sol call already at the strongest accepted effort promotes to Astra at "
-            "its calibrated high effort, the `high` row's own next calibrated rung.",
-            reference,
+            "A promoted Sol card advances to Astra at `high` on failure.", reference
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)

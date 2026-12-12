@@ -232,7 +232,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 capture; after the verbatim commit, take the refreshed `retained-clean` capture and immediately
 remove that clean merged writer checkout. Preserve the capture. A dirty or unmerged checkout stays
 available for recovery and is never removed by blanket cleanup. Where a post-round residue sweep is
-needed, use `tools/codex_wave.py close --prune --upstream <actual-upstream-ref>`: it removes only a
+needed, use `python3 <resolved-toolkit>/tools/codex_wave.py close --prune --upstream <actual-upstream-ref>`: it removes only a
 clean worktree whose commit is an ancestor of, or patch-equivalent to, the guarded upstream; dirty,
 unique, and parked worktrees remain. The upstream must be the branch this repository merges into;
 when that ref cannot be established, leave pruning blocked.

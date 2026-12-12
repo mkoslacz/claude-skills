@@ -304,16 +304,13 @@ This continues `references/runtime-execution.md` → `### Delegated Codex CLI ca
 advisory table, Step 2, `## Delegated routing authority` and `## Delegated execution` named here
 are that file's.
 
-The operator's current Codex pairs are Terra 6.1 `low` for economy and cardless coordination,
-research and drafting, probe, mechanical evidence, and signer; Sol 6.2 `low`/`medium` for
-standard/default and standard/promoted; and Astra 6.3 `high`/`xhigh` for high/default and
-high/promoted. A failed high/promoted launch may retry once at Astra `max` under the exact failed
-predecessor and card-scope proof. It keeps high/promoted metadata and carries its retry record.
+Use `gpt-6.1-terra:low` for economy, coordination, research and drafting, probe,
+mechanical evidence and signer. Standard uses `gpt-6.2-sol:low` and `gpt-6.2-sol:medium`
+in profile order. High uses `gpt-6.3-astra:high` and `gpt-6.3-astra:xhigh`. The retry
+`gpt-6.3-astra:max` needs a failed high/promoted predecessor and exact card-scope proof.
+It keeps high/promoted metadata and carries its retry record.
 These pairs grant no executor opt-in; the cycle's executor act under `## Delegated routing
-authority` does. Delegated Luna writer launches retain the `fast` service tier by default on exec
-and app-server routes; `--codex-service-tier standard` or `--service-tier standard` opts out to
-standard. That service-tier choice is independent of the model/effort pair; Terra, Sol and Astra
-do not inherit `fast` from their calibrated effort.
+authority` does. Service-tier overrides remain independent of reasoning effort.
 
 Already committed launches and signer records continue to resolve through their recorded
 calibration. The scoped Claude report drafter remains Sonnet 5.5 `medium` for reliable transcription;

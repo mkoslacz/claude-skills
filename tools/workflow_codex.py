@@ -411,7 +411,6 @@ def prepare_executor(
         "base": base,
         "agent": agent.plan.name,
         "cards": list(agent.plan.cards),
-        "routing_retry": dict(retry) if retry is not None else None,
         "prefix": str(prefix),
         "record": str(record),
         "worktree": str(worktree),
@@ -427,6 +426,14 @@ def prepare_executor(
         "argv": argv,
         "catalogue": str(catalogue_path),
         "calibration": calibration,
+        **(
+            {
+                "routing_retry": dict(retry),
+                "retry_start": [agent.plan.assigned_tier, agent.plan.start_profile],
+            }
+            if retry is not None
+            else {}
+        ),
         "network_access": bool(context.get("network_access")),
         "writable_roots": list(roots),
         # The wrapper starts on this interpreter, never on whatever PATH finds.
@@ -1881,34 +1888,27 @@ def run(spec_path: Path) -> int:
                 spec["model"],
                 spec["effort"],
             )
-            retry = spec.get("routing_retry")
-            if retry is None:
-                expected = pre.resolve_codex_pair(
-                    spec["calibration"]["tier"],
-                    spec["calibration"]["profile"],
-                    catalogue,
-                )
-            else:
-                from tools.delegated_routing import RoutingRefusal, codex_retry
+            # The table's newest accepted pair must still be available at dispatch.
+            tier, profile = spec["calibration"]["tier"], spec["calibration"]["profile"]
+            if "routing_retry" in spec:
+                from tools.delegated_routing import codex_retry
 
-                try:
-                    retry_tier, retry_profile, model, effort = codex_retry(
-                        tier=spec["calibration"]["tier"],
-                        profile=spec["calibration"]["profile"],
-                        cards=spec["cards"],
-                        retry=retry,
-                        catalogue=catalogue,
-                    )
-                except RoutingRefusal as error:
-                    raise ValueError(str(error)) from error
-                if (retry_tier, retry_profile) != (
-                    spec["calibration"]["tier"],
-                    spec["calibration"]["profile"],
-                ):
+                # Recheck from the assigned start, not the promoted launch.
+                start_tier, start_profile = spec["retry_start"]
+                step = codex_retry(
+                    tier=start_tier,
+                    profile=start_profile,
+                    cards=spec["cards"],
+                    retry=spec["routing_retry"],
+                    catalogue=catalogue,
+                )
+                if step[:2] != (tier, profile):
                     raise ValueError(
-                        "ROUTING_RETRY_INVALID: retry changed its assigned tier/profile"
+                        "ROUTING_RETRY_INVALID: changed launch tier or profile"
                     )
-                expected = (model, effort)
+                expected = step[2:]
+            else:
+                expected = pre.resolve_codex_pair(tier, profile, catalogue)
             if expected != (spec["model"], spec["effort"]):
                 raise ValueError(
                     "DELEGATED_PAIR_DISAGREES: prepare again from the live catalogue"

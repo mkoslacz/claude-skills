@@ -910,33 +910,33 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
         ):
             self.assertEqual(
-                ("claude-opus-5-5", "high"),
+                ("claude-fable-5-2", "medium"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-5", "high"),
+                ("claude-fable-5-2", "low"),
                 subject._resolved_pair(metadata, promoted),
             )
         write_cache(
             self.records / ".claude/cache/model-catalog/newest.json",
-            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-fable-5-3": ["low", "medium", "high", "xhigh", "max"]},
         )
         with patch.dict(
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
         ):
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-fable-5-3", "medium"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-fable-5-3", "low"),
                 subject._resolved_pair(metadata, promoted),
             )
         changed = self.records / "runtime.md"
         changed.write_text(
             subject.RUNTIME_EXECUTION_CONTRACT.read_text()
-            .replace("Opus 5.5", "Opus 5.6")
-            .replace("claude-opus-5-5", "claude-opus-5-6")
+            .replace("Fable 5.2", "Fable 5.3")
+            .replace("claude-fable-5-2", "claude-fable-5-3")
         )
         with (
             patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed),
@@ -945,11 +945,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ),
         ):
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-fable-5-3", "medium"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-fable-5-3", "low"),
                 subject._resolved_pair(metadata, promoted),
             )
 
@@ -957,7 +957,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.claude_fixture()
         write_cache(
             self.records / "newest.json",
-            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-fable-5-3": ["low", "medium", "high", "xhigh", "max"]},
         )
         cache = self.records / "newest.json"
         stale = write_cache(self.records / "stale.json", now=0)
@@ -1009,8 +1009,8 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         metadata = json.loads(self.context.read_text())
         envelope = metadata["protected_dispatch"]["envelope"]
         evidence = metadata["model_evidence"]
-        self.assertEqual("claude-opus-5-6", calls[0]["arguments"]["model"])
-        self.assertEqual("claude-opus-5-6", envelope["model"])
+        self.assertEqual("claude-fable-5-3", calls[0]["arguments"]["model"])
+        self.assertEqual("claude-fable-5-3", envelope["model"])
         self.assertEqual(evidence, envelope["model_evidence"])
         self.assertEqual(evidence, calls[0]["model_evidence"])
         self.assertEqual(
@@ -1045,15 +1045,15 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.claude_fixture()
         write_cache(
             self.records / ".claude/cache/model-catalog/newest.json",
-            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-fable-5-3": ["low", "medium", "high", "xhigh", "max"]},
         )
         resolved = subject._resolved_pair
 
         def advisory_arm(metadata, machine):
-            # Records evidence enumerating claude-opus-5-6, then returns the
+            # Records evidence enumerating claude-fable-5-3, then returns the
             # advisory arm as-is: the launch must not start that older owner.
             resolved(metadata, machine)
-            return "claude-opus-5-5", "high"
+            return "claude-fable-5-2", "high"
 
         self.real_step = round_close.run_step
         with (
@@ -1093,7 +1093,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.real_step = round_close.run_step
         with (
             patch.object(
-                subject, "_resolved_pair", return_value=("claude-opus-5-5", "high")
+                subject, "_resolved_pair", return_value=("claude-fable-5-2", "high")
             ),
             patch.object(round_close, "run_step", side_effect=self.fixture_gate),
         ):
@@ -1107,8 +1107,8 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         metadata = json.loads(self.context.read_text())
         Path(metadata["catalogue"]).write_text(json.dumps(model_catalogue_fixture()))
         for profile, expected in (
-            ("default", ("gpt-6.1-sol", "ultra")),
-            ("promoted", ("gpt-6.1-sol", "ultra")),
+            ("default", ("gpt-6.3-astra", "high")),
+            ("promoted", ("gpt-6.3-astra", "high")),
         ):
             with self.subTest(profile=profile):
                 machine = SimpleNamespace(
@@ -1133,7 +1133,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         }
         catalogue = model_catalogue_fixture()
         self.assertEqual(
-            ("gpt-6-astra", "ultra"),
+            ("gpt-6.3-astra", "xhigh"),
             protected_codex.protected_pair(metadata, catalogue, None, None),
         )
 
@@ -1142,12 +1142,42 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
     ):
         from tools import launch_preconditions, protected_codex
 
+        from tests.test_launch_preconditions import model_catalogue_fixture
+
+        old_contract = self.records / "old-runtime.md"
+        old_contract.write_bytes(
+            subprocess.check_output(
+                [
+                    "git",
+                    "show",
+                    "667c1719a47422045763759d7e077bec48920889:references/runtime-execution.md",
+                ],
+                cwd=Path(subject.__file__).parent,
+            )
+        )
+        catalogue = model_catalogue_fixture()
+        catalogue["data"] = [
+            row
+            for row in catalogue["data"]
+            if row["model"] in ("gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna")
+        ]
+        Path(json.loads(self.context.read_text())["catalogue"]).write_text(
+            json.dumps(catalogue)
+        )
+        pages = self.records / "older-pages.json"
+        pages.write_text(json.dumps([catalogue]))
+
         def old_floor(runtime, tier, profile, contract=None):
             return tier, profile
 
         # The simulated pre-15.4.0 launch also meets the old floor in the broker's
         # producer check, which derives its floor from `launch_preconditions` itself.
         with (
+            patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", old_contract),
+            patch.object(
+                launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", old_contract
+            ),
+            patch.dict(os.environ, {"CODEX_FIXTURE_PAGES": str(pages)}),
             patch.object(subject, "resolve_judgment_route", old_floor),
             patch.object(protected_codex, "resolve_judgment_route", old_floor),
             patch.object(launch_preconditions, "resolve_judgment_route", old_floor),
@@ -1169,7 +1199,13 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         from tests.test_launch_preconditions import model_catalogue_fixture
 
         metadata = json.loads(self.context.read_text())
-        Path(metadata["catalogue"]).write_text(json.dumps(model_catalogue_fixture()))
+        offered = model_catalogue_fixture()
+        offered["data"] = [
+            row
+            for row in offered["data"]
+            if row["model"] in ("gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna")
+        ]
+        Path(metadata["catalogue"]).write_text(json.dumps(offered))
 
         def machine(profile):
             return SimpleNamespace(
@@ -1255,7 +1291,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         # set; the refusal then names the pair and what was offered.
         offered = model_catalogue_fixture()
         offered["data"] = [
-            row for row in offered["data"] if row["model"] != "gpt-6-astra"
+            row for row in offered["data"] if row["model"] == "gpt-6.1-sol"
         ]
         catalogue.write_text(json.dumps(offered))
         self.assertEqual(
@@ -1293,7 +1329,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual(
             "terminal owner: native owner does not meet the protected reasoning "
             "floor: launched gpt-6-luna/max, native gpt-6-luna/max, allowed "
-            "gpt-6.1-sol/ultra, gpt-6-astra/ultra",
+            "gpt-6.3-astra/high, gpt-6.3-astra/xhigh, gpt-6.2-sol/ultra, gpt-6.3-astra/ultra",
             str(refusal.exception),
         )
 

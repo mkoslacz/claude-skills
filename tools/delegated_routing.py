@@ -876,30 +876,40 @@ def codex_retry(
         )
     if previous.cards:
         _validate_retry_cards(previous, cards)
-    if (tier, profile) == ("high", "promoted"):
-        if transport == "native":
-            offered = catalogue.get("models", {}).get(start[0])
-        else:
-            result = catalogue.get("result", catalogue)
-            rows = result.get("data", []) if isinstance(result, Mapping) else []
-            matching = [
-                row for row in rows if isinstance(row, Mapping) and row.get("model") == start[0]
-            ]
-            offered = (
-                [
-                    item.get("reasoningEffort")
-                    for item in matching[0].get("supportedReasoningEfforts", [])
-                    if isinstance(item, Mapping)
-                ]
-                if len(matching) == 1
-                else None
-            )
-        if not isinstance(offered, list) or "max" not in offered:
+    if (tier, profile) == ("high", "promoted") and start[1] == "xhigh":
+        statuses = previous.card_statuses
+        if statuses is None and transport == "cli":
+            from tools import codex_native, workflow_codex
+
+            try:
+                row = codex_native.rows(previous.path)[0]
+                source = Path(row["path"]) if "threadId" in row else previous.path
+                statuses, _ = workflow_codex._executor_report_lines(
+                    codex_native.final_message(source) or "", previous.cards
+                )
+            except (KeyError, TypeError, ValueError):
+                statuses = None
+        if (
+            not statuses
+            or not cards
+            or (not previous.cards and set(cards) != set(statuses))
+            or any(statuses.get(card) != "FAILED" for card in cards)
+        ):
             raise RoutingRefusal(
-                "ROUTING_RETRY_INVALID: retry-only pair "
-                f"{start[0]}/max is not offered by this catalogue"
+                "ROUTING_RETRY_INVALID: failed predecessor cards required"
             )
-        return tier, profile, start[0], "max"
+        try:
+            model, effort = resolve_codex_pair(
+                tier,
+                profile,
+                catalogue,
+                transport=transport,
+                contract=contract,
+                _retry_top=True,
+            )
+        except ValueError as error:
+            raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
+        return tier, profile, model, effort
     ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
     for rung in ladder[ladder.index((tier, profile)) + 1 :]:
         following = pair(*rung)

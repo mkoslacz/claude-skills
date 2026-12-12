@@ -39,7 +39,7 @@ root = pathlib.Path(__file__).resolve().parent
 rollout = root / "rollout.jsonl"
 trace = root / "fresh-messages.jsonl"
 page_path = os.environ.get("CODEX_FIXTURE_PAGES")
-pages = json.loads(pathlib.Path(page_path).read_text()) if page_path else [{"data": [{"model":model,"supportedReasoningEfforts":[{"reasoningEffort":effort} for effort in (["low","medium","high","xhigh","max"] if model.endswith("luna") else ["low","medium","high","xhigh","max","ultra"])]} for model in ["gpt-6.1-sol","gpt-6-luna","gpt-6-astra"]],"nextCursor":None}]
+pages = json.loads(pathlib.Path(page_path).read_text()) if page_path else [{"data": [{"model":model,"supportedReasoningEfforts":[{"reasoningEffort":effort} for effort in (["low","medium","high","xhigh","max"] if model.endswith("luna") else ["low","medium","high","xhigh","max","ultra"])]} for model in ["gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6.1-sol","gpt-6-luna","gpt-6-astra"]],"nextCursor":None}]
 thread = {"id":"thread-fixture", "path":str(rollout), "status":{"type":"idle"}}
 def send(value):
     print(json.dumps(value), flush=True)

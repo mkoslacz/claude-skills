@@ -5150,6 +5150,7 @@ def _probe_spec_tools(
     requirements_candidate = getattr(module, "spec_requirements", None)
     validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
     selector_candidate = getattr(module, "read_grouping_selection", None)
+    swift_test_path = getattr(module, "is_swift_test_path", None)
     node_test_path_candidate = getattr(module, "is_node_test_path", None)
     python_test_path_candidate = getattr(module, "is_python_test_path", None)
     baseline_inheritance_candidate = getattr(
@@ -5259,7 +5260,11 @@ def _probe_spec_tools(
         return result
 
     def node_test_path(relative: Path) -> bool:
-        result = node_test_path_candidate(relative)
+        result = (
+            swift_test_path(relative)
+            if relative.suffix == ".swift" and callable(swift_test_path)
+            else node_test_path_candidate(relative)
+        )
         if not isinstance(result, bool):
             raise ScratchWorkspaceSafetyError(
                 "installed toolkit Node test path predicate returned invalid evidence"

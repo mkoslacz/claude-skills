@@ -584,6 +584,9 @@ class DeliveryFlowFixture(unittest.TestCase):
                             ],
                         }
                         for model in (
+                            "gpt-6.3-astra",
+                            "gpt-6.2-sol",
+                            "gpt-6.1-terra",
                             "gpt-6-astra",
                             "gpt-6.1-sol",
                             "gpt-6-sol",
@@ -635,7 +638,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                     "evidence": "parent-call-and-child-rollout",
                     "parent_record": str(cls.parent_record),
                     "child_records": str(cls.native_children),
-                    "models": {"gpt-6-luna": ["max"]},
+                    "models": {"gpt-6.2-sol": ["low", "medium"]},
                 }
             ),
             encoding="utf-8",
@@ -773,7 +776,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                     "evidence": "parent-call-and-child-rollout",
                     "parent_record": str(self.parent_record),
                     "child_records": str(self.native_children),
-                    "models": {"gpt-6-luna": ["max"]},
+                    "models": {"gpt-6.2-sol": ["low", "medium"]},
                 }
             ),
             encoding="utf-8",
@@ -1492,6 +1495,8 @@ class DeliveryFlowFixture(unittest.TestCase):
         if not retain:
             args.extend(("--skip", "retain=fixture writer did not launch a Workflow"))
         args.extend(extra)
+        if not final:
+            args.extend(["--gate-command", "python3 -c 'print(\"fixture gate\")'"])
         if final:
             args.extend(
                 [
@@ -2038,7 +2043,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         delivered = guide or self.guide
         path = path or rooted(self.artifact_root, VERIFICATION_REPORT)
         head = git(self.root, "rev-parse", "HEAD")
-        model = "claude-opus-5-5"
+        model = "claude-fable-5-2"
         verifier_id = Path(path).stem
         self.assertIn(
             model, claude_models.models(claude_models.capture(self.claude_catalogue))
@@ -2348,7 +2353,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             for finding in dict.fromkeys(card.finding for card in self.package_cards)
         )
         head = git(self.root, "rev-parse", "HEAD")
-        model = "claude-opus-5-5"
+        model = "claude-fable-5-2"
         owner = f"fixture-outcome-{path}-{stamp}"
         envelope = {
             "resolved_model": model,
@@ -2630,7 +2635,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--records-root",
             str(self.records),
             "--model",
-            "opus",
+            "fable",
             "--effort",
             "high",
             "--run-nonce",
@@ -2683,7 +2688,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--required-readings",
             str(readings),
             "--model",
-            "opus",
+            "fable",
             "--effort",
             "high",
             "--run-nonce",

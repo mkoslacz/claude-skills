@@ -10,10 +10,7 @@ from typing import Any
 
 
 def cache(
-    *,
-    now: float | None = None,
-    extra: dict[str, list[str] | None] | None = None,
-    current_calibration: bool = False,
+    *, now: float | None = None, extra: dict[str, list[str] | None] | None = None
 ) -> dict[str, Any]:
     when = time.time() * 1000 if now is None else now
     efforts = ["low", "medium", "high", "xhigh", "max"]
@@ -24,10 +21,9 @@ def cache(
         "claude-sonnet-5-5": efforts,
         "claude-opus-5-5": efforts,
         "claude-fable-5-1": efforts,
+        "claude-fable-5-2": efforts,
         **(extra or {}),
     }
-    if current_calibration:
-        pairs["claude-fable-5-2"] = efforts
     return {
         "version": 2,
         "fetchedAt": when - 1000,
@@ -52,15 +48,10 @@ def cache(
 
 
 def evidence(
-    *,
-    now: float | None = None,
-    extra: dict[str, list[str] | None] | None = None,
-    current_calibration: bool = False,
+    *, now: float | None = None, extra: dict[str, list[str] | None] | None = None
 ) -> dict[str, Any]:
     when = time.time() * 1000 if now is None else now
-    payload = cache(
-        now=when, extra=extra, current_calibration=current_calibration
-    )
+    payload = cache(now=when, extra=extra)
     return {
         "schema": "claude-model-evidence-v1",
         "kind": "cache",
@@ -77,3 +68,28 @@ def write_cache(path: Path, **kwargs: Any) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(cache(**kwargs)))
     return path
+
+
+def retained_calibration(case):
+    """Use the pre-Pareto contract with its contemporary, smaller catalogue."""
+    import subprocess
+    import tempfile
+    from unittest.mock import patch
+    from tools import launch_preconditions
+
+    directory = case.enterContext(tempfile.TemporaryDirectory())
+    reference = Path(directory) / "runtime-execution.md"
+    reference.write_bytes(
+        subprocess.check_output(
+            [
+                "git",
+                "show",
+                "5d7fdacc15e930e12f115debb7fcc71e8957b64e:references/runtime-execution.md",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+        )
+    )
+    case.enterContext(
+        patch.object(launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", reference)
+    )
+    return reference.read_text()

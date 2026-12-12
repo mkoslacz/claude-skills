@@ -24,7 +24,7 @@ from tools import delegated_routing, evidence_retention, tier_honouring, workflo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXECUTED_BY = "Executed-by: codex gpt-6-luna max (delegated)"
+EXECUTED_BY = "Executed-by: codex gpt-6.2-sol low (delegated)"
 # Run c30-g423-w2's report shape: the brief's status block, then readings and
 # deviations whose lines its cards lead, plus one undeclared card's note.
 READINGS_AFTER_STATUSES = (
@@ -52,8 +52,8 @@ def _completed_spec(root: Path, final: str) -> dict[str, object]:
     prefix = root / "codex-A"
     data = (
         "CODEX-EXIT=0\n"
-        "CODEX-MODEL=gpt-6-luna\n"
-        "CODEX-EFFORT=max\n"
+        "CODEX-MODEL=gpt-6.2-sol\n"
+        "CODEX-EFFORT=low\n"
         "CODEX-SANDBOX=workspace-write\n"
         f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
         'CODEX-DELIVERY=["delivered.txt"]\n'
@@ -65,8 +65,8 @@ def _completed_spec(root: Path, final: str) -> dict[str, object]:
     return {
         "prefix": str(prefix),
         "cards": ["IMPL-8"],
-        "model": "gpt-6-luna",
-        "effort": "max",
+        "model": "gpt-6.2-sol",
+        "effort": "low",
         "worktree": str(root / "worktree"),
     }
 
@@ -307,8 +307,8 @@ class ExecutorOutcomeTests(unittest.TestCase):
                         "timestamp": "2026-10-15T10:00:00Z",
                         "payload": {
                             "turn_id": "turn-1",
-                            "model": "gpt-6-luna",
-                            "effort": "max",
+                            "model": "gpt-6.2-sol",
+                            "effort": "low",
                         },
                     }
                 )
@@ -335,8 +335,8 @@ class ExecutorOutcomeTests(unittest.TestCase):
                     "writable_roots": [str(worktree)],
                     "argv": workflow_codex.executor_argv(
                         "codex",
-                        "gpt-6-luna",
-                        "max",
+                        "gpt-6.2-sol",
+                        "low",
                         worktree,
                         Path(str(spec["prefix"])),
                         False,
@@ -774,7 +774,7 @@ def _close_fixture(
             delivery_commits[card] = _git(worktree, "rev-parse", "HEAD")
     fixed_commit = None
     if shared_fix_commit:
-        trailer = "Fixed-by: gpt-6-luna max (delegated fix stage)"
+        trailer = "Fixed-by: gpt-6.2-sol low (delegated fix stage)"
         _git(
             worktree,
             "commit",
@@ -798,7 +798,7 @@ def _close_fixture(
     record = run_dir / "records" / "agent.jsonl"
     record.parent.mkdir()
     argv = workflow_codex.executor_argv(
-        "codex", "gpt-6-luna", "max", worktree, prefix, False, [str(worktree)]
+        "codex", "gpt-6.2-sol", "low", worktree, prefix, False, [str(worktree)]
     )
     spec = {
         "schema": workflow_codex.SCHEMA,
@@ -810,8 +810,8 @@ def _close_fixture(
         "root": str(worktree),
         "base": base,
         "cards": list(cards),
-        "model": "gpt-6-luna",
-        "effort": "max",
+        "model": "gpt-6.2-sol",
+        "effort": "low",
         "network_access": False,
         "writable_roots": [str(worktree)],
         "interpreter": sys.executable,
@@ -822,8 +822,8 @@ def _close_fixture(
     spec_path.write_text(json.dumps(spec))
     data = (
         "CODEX-EXIT=0\n"
-        "CODEX-MODEL=gpt-6-luna\n"
-        "CODEX-EFFORT=max\n"
+        "CODEX-MODEL=gpt-6.2-sol\n"
+        "CODEX-EFFORT=low\n"
         "CODEX-SANDBOX=workspace-write\n"
         f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
         f"CODEX-DELIVERY={json.dumps(delivery_paths)}\n"
@@ -866,7 +866,7 @@ def _close_fixture(
         "stages": [{"role": "launcher", "model": "claude-haiku-5-5", "effort": "low"}],
     }
     if shared_fix_commit:
-        agent["stages"].append({"role": "fix", "model": "gpt-6-luna", "effort": "max"})
+        agent["stages"].append({"role": "fix", "model": "gpt-6.2-sol", "effort": "low"})
     return agent, table
 
 
@@ -982,8 +982,8 @@ class SeededReadingDefectTests(unittest.TestCase):
                 "guide": str(run_dir / "guide.md"),
                 "cards": ["IMPL-1"],
                 "interpreter": sys.executable,
-                "model": "gpt-6-luna",
-                "effort": "max",
+                "model": "gpt-6.2-sol",
+                "effort": "low",
                 "install_command": "none",
             }
             stages = workflow_codex.stages(
@@ -1045,8 +1045,8 @@ class StageBriefTests(unittest.TestCase):
                 "guide": str(run_dir / "guide.md"),
                 "cards": ["IMPL-1"],
                 "interpreter": sys.executable,
-                "model": "gpt-6-luna",
-                "effort": "max",
+                "model": "gpt-6.2-sol",
+                "effort": "low",
             }
             stages = workflow_codex.stages(
                 agent=agent,
@@ -1165,14 +1165,14 @@ class StageBriefTests(unittest.TestCase):
                 "guide": str(run_dir / "guide.md"),
                 "cards": ["IMPL-1"],
                 "interpreter": sys.executable,
-                "model": "gpt-6-luna",
-                "effort": "max",
+                "model": "gpt-6.2-sol",
+                "effort": "low",
                 "network_access": False,
                 "writable_roots": [worktree],
                 "argv": workflow_codex.executor_argv(
                     "codex",
-                    "gpt-6-luna",
-                    "max",
+                    "gpt-6.2-sol",
+                    "low",
                     Path(worktree),
                     prefix,
                     False,
@@ -1211,8 +1211,8 @@ class WaitRoundTests(unittest.TestCase):
             "prefix": "/tmp/agent",
             "stdin": "/tmp/executor.txt",
             "worktree": "/tmp/worktree",
-            "model": "gpt-6-luna",
-            "effort": "max",
+            "model": "gpt-6.2-sol",
+            "effort": "low",
             "interpreter": sys.executable,
             "brief_source": "/tmp/source.txt",
         }

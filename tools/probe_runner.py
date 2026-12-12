@@ -1022,7 +1022,10 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 predicted=tuple(str(name) for name in predicted),
                 card=str(item.get("card", "")),
                 green_control=str(item.get("green_control", "")),
-                canonical_predictions=False,
+                canonical_predictions=any(
+                    _runner_name(argv[0]) in {"swift", "xcrun"}
+                    for argv in command_argv(str(item["command"]))[1]
+                ),
                 scenario_identity=scenario_identity,
                 scenario_count=scenario_count,
             )
@@ -1224,77 +1227,32 @@ def node_test_files(root: Path) -> list[Path]:
     return _test_files(root, is_node_test_path)
 
 
-def swift_test_files(root: Path) -> list[Path]:
-    """Every Swift test source under `root`, pruning hidden and vendored trees."""
-    return _test_files(root, is_swift_test_path)
+def _inventory(
+    root: Path, predicate: Callable[[Path], bool], extract: Callable[[str], set[str]]
+) -> set[str]:
+    names: set[str] = set()
+    for path in _test_files(root, predicate):
+        try:
+            names.update(extract(path.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return names
 
 
 def python_test_inventory(root: Path) -> set[str]:
-    """Every `test_*` method in `tests/**/*.py` or a `test*.py` source."""
-    names: set[str] = set()
-    for path in _test_files(root, is_python_test_path):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        names.update(_python_test_names(text))
-    return names
+    return _inventory(root, is_python_test_path, _python_test_names)
 
 
 def node_test_inventory(root: Path) -> set[str]:
-    """Every `node:test` title declared under `root`, or an empty set.
-
-    Read from the sources, never from `node --test`: a repository whose Node
-    suite takes minutes must not pay that on every probe *admission*, and a
-    suite that cannot even start would otherwise refuse every probe rather than
-    report its own breakage.
-    """
-    names: set[str] = set()
-    for path in node_test_files(root):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        names.update(_node_test_names(text))
-    return names
+    return _inventory(root, is_node_test_path, _node_test_names)
 
 
 def swift_test_inventory(root: Path) -> set[str]:
-    """Every statically declared XCTest method in an inventoried Swift source."""
-    names: set[str] = set()
-    for path in swift_test_files(root):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        names.update(_swift_test_names(text))
-    return names
+    return _inventory(root, is_swift_test_path, _swift_test_names)
 
 
 def test_inventory(root: Path) -> set[str]:
-    """Every test identity `root` declares, in a supported language, or empty.
-
-    The predicted-name check covers the runners this inventory can hold;
-    PHPUnit predictions are judged by the PHPUnit run.
-
-    An empty inventory disables the predicted-name check rather than failing
-    every probe: a repository laying its tests out differently must still be
-    able to run one.
-
-    The union is deliberate rather than two separately guarded halves. A
-    language-scoped emptiness guard would read "no Node tests found" as
-    permission to admit any prose-shaped prediction, and the one caller that
-    cannot see Node sources — the pre-allocation preflight, whose virtual tree
-    carries only `tests/*.py` and the probe targets — would then stop refusing
-    typos instead of starting to admit real Node names. Widening what resolves
-    is additive; disabling a refusal is not.
-
-    Cost, measured on the committed tree: the Python half already walks in
-    118.6 ms and the Node half adds 132.1 ms for 40 files and 364 titles. That
-    doubles an existing per-probe cost rather than introducing a new class of
-    one, so it is paid rather than cached — a cache would have to stay correct
-    across the payload mutations a probe run makes to the very tree it reads.
-    """
+    """The prediction check is disabled only if all supported source inventories are empty."""
     return (
         python_test_inventory(root)
         | node_test_inventory(root)
@@ -1633,18 +1591,6 @@ def _probe_failures(probe: Probe, output: str) -> set[str]:
     return failing_tests(output)
 
 
-def _is_swift_command(command: str) -> bool:
-    refusal, segments = command_argv(command)
-    if refusal:
-        return False
-    return any(
-        _runner_name(argv[0]) == "swift"
-        or _runner_name(argv[0]) == "xcrun"
-        and any(argument in {"swift", "xcodebuild"} for argument in argv[1:])
-        for argv in segments
-    )
-
-
 def _phpunit_summary_count(output: str) -> int | None:
     counts = [
         *(int(count) for count in PHPUNIT_OK_SUMMARY.findall(output)),
@@ -1721,34 +1667,11 @@ def reported_test_count(output: str | Run) -> int | None:
 
 
 def uncollected_reason(output: str | Run) -> str:
-    """Empty when the run demonstrably executed the suite, the reason when not.
+    """Require positive evidence of collection before comparing failure sets.
 
-    A set difference is evidence only when both runs actually executed the
-    suite, so collection is proven and never assumed: the default here is
-    refusal, and the only way out of it is the positive evidence `unittest`
-    prints when it finishes — a `Ran N tests` line accounting for at least one
-    test the loader did not substitute.
-
-    Three outputs fail to carry that evidence. The first is the general case and
-    the other two are sub-cases of it, recognised only so the refusal can say
-    something more useful than "nothing here reports that a suite ran":
-
-    * no completion line at all — an interpreter that does not exist, a shell
-      syntax error, a command killed by a signal, a runner that is not
-      `unittest`, or no output whatsoever.
-    * `Ran 0 tests` — the module or pattern matched nothing at all.
-    * every test the run reported was the loader's stand-in for a module that
-      raised while being imported.
-
-    That last one is a *proportion*, not the presence of a string. `unittest
-    discover` over a tree with one unimportable module among many reports that
-    collapse and still runs every other test, and refusing that run would
-    discard a measurement that was taken (`IV-10`). Comparing against the count
-    the run itself reported needs no knowledge of how large the suite should be.
-
-    Node's TAP reporter and terminal XCTest case records are the other supported
-    grammars. Their completion evidence must be case-specific; summaries without
-    case records remain uncollected.
+    For unittest, refuse missing completion, zero cases or loader stand-ins for
+    every case. A partial import failure still measures the other cases (IV-10).
+    Node TAP and XCTest require case records, not just aggregate summaries.
     """
     output_text = output.output if isinstance(output, Run) else output
     node = _node_tap_reading(output_text)
@@ -1995,7 +1918,14 @@ def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
     for segment in segments:
         if _is_phpunit_argv(segment):
             continue
-        if _runner_name(segment[0]) not in ALLOWED_COMMAND_NAMES:
+        runner = _runner_name(segment[0])
+        if runner in {"swift", "xcrun"}:
+            args = segment[1:] if runner == "xcrun" else ("swift", *segment[1:])
+            if args[:2] != ("swift", "test") and not (
+                runner == "xcrun" and args[:1] == ("xcodebuild",) and "test" in args[1:]
+            ):
+                return "command-refused: expected swift test or xcrun test runner", ()
+        if runner not in ALLOWED_COMMAND_NAMES:
             return (
                 f"command-refused: {segment[0]!r} is not one of the test runners a "
                 f"probe may start ({', '.join(sorted(ALLOWED_COMMAND_NAMES))}); a "
@@ -3033,33 +2963,6 @@ def _measured(
         if probe.canonical_predictions
         else {method_name(name) for name in probe.predicted}
     )
-    if _is_swift_command(probe.command):
-        observed = set(reddened)
-        expected = predicted
-        if not probe.canonical_predictions:
-            observed = {method_name(name) for name in observed}
-        unrelated = sorted(observed - expected)
-        if unrelated:
-            return Result(
-                probe.probe_id,
-                "refused",
-                (
-                    "swift-unrelated-failure: terminal XCTest records include "
-                    f"unpredicted failures {', '.join(unrelated)}; "
-                    f"{probe.target_path} was restored byte-for-byte",
-                ),
-                reddened=reddened,
-                healed=healed,
-                ran=ran_count(run),
-                baseline=baseline_tuple,
-                baseline_ran=baseline_ran_str,
-                baseline_source=baseline_source,
-                restore_verified=True,
-                baseline_actions=baseline_actions,
-                mutation_actions=mutation_actions,
-                baseline_duration_seconds=baseline_duration_seconds,
-                mutation_duration_seconds=mutation_duration_seconds,
-            )
     reasons: tuple[str, ...] = ()
     # `IV-04`: an empty difference measured with the temporary root inside the
     # probe root is unobservability, not a reading. Only the empty case is
@@ -3101,6 +3004,9 @@ def _measured(
     else:
         verdict = "green-control" if not reddened else "mismatch"
         caveat = contained
+    if set(reddened) - predicted and _swift_test_reading(run.output).recognized:
+        verdict = "refused"
+        reasons = ("swift-unrelated-failure: unexpected XCTest failures",)
     return Result(
         probe_id=probe.probe_id,
         verdict=verdict,

@@ -47,7 +47,7 @@ LAUNCHER_RETURN = (
     "CODEX-FINAL-BEGIN\ncomplete\nCODEX-FINAL-END\n"
 )
 #: The attribution a commit carrying the fixture executor's bytes takes.
-EXECUTED_BY = "Executed-by: codex gpt-6-luna max (delegated)"
+EXECUTED_BY = "Executed-by: codex gpt-6.2-sol low (delegated)"
 
 
 def fake_codex(path: Path) -> Path:
@@ -119,14 +119,9 @@ class DelegatedRunFixture(fixtures.GitFixture):
 
     def setUp(self):
         super().setUp()
-        self.claude_catalogue = write_cache(
-            self.directory / "claude-catalogue.json", current_calibration=True
-        )
         durable = tempfile.TemporaryDirectory(
             prefix=".workflow-fixture-",
-            dir=evidence_retention.provision_writer_scratch(
-                Path(__file__).resolve().parents[1]
-            ),
+            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch"),
         )
         self.addCleanup(durable.cleanup)
         self.records_root = Path(durable.name)
@@ -203,10 +198,13 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             call["launcher"]["installed_cli"]["binary"], str(binary.resolve())
         )
-        self.assertEqual(round_evidence.writer_launch_pair(call), ("gpt-6-luna", "max"))
+        self.assertEqual(
+            round_evidence.writer_launch_pair(call), ("gpt-6.2-sol", "low")
+        )
 
+    # Retain the original regression ID. The current policy must satisfy an economy wave resolves terra low where standard uses sol low.
     def test_an_economy_wave_resolves_luna_at_high_where_standard_keeps_max(self):
-        # The `standard` wave of every sibling test resolves `("gpt-6-luna", "max")`.
+        # The `standard` wave of every sibling test resolves `("gpt-6.2-sol", "low")`.
         guide = self.root / fixtures.GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
         wave_one, rest = text.split("### IMPL-3:", 1)
@@ -226,12 +224,12 @@ class WorkflowCodexTests(DelegatedRunFixture):
         prepared = self.prepare(run_id="economy-wave")
         self.assertEqual(
             [(a["executor_model"], a["executor_effort"]) for a in prepared["agents"]],
-            [("gpt-6-luna", "high")] * 2,
+            [("gpt-6.1-terra", "low")] * 2,
         )
         declared = json.loads(Path(prepared["tier_resolution"]).read_text())["agents"]
         self.assertEqual(
             [(a["declared_model"], a["declared_effort"]) for a in declared],
-            [("gpt-6-luna", "high")] * 2,
+            [("gpt-6.1-terra", "low")] * 2,
         )
 
     def test_a_changed_codex_js_after_prepare_refuses_its_launcher_identity(self):
@@ -251,16 +249,16 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             [(s["role"], s["model"], s["effort"]) for s in stage],
             [
-                ("launcher", "claude-haiku-5-5", "high"),
+                ("launcher", "claude-haiku-5-5", "medium"),
                 ("integrator", "claude-sonnet-5-5", "high"),
                 ("fix", "claude-sonnet-5-5", "high"),
             ],
         )
-        self.assertEqual(stage[0]["label"], "impl:A:standard:codex-gpt-6-luna-max")
+        self.assertEqual(stage[0]["label"], "impl:A:standard:codex-gpt-6.2-sol-low")
         declared = json.loads(Path(prepared["tier_resolution"]).read_text())
         self.assertEqual(
             [(a["declared_model"], a["declared_effort"]) for a in declared["agents"]],
-            [("gpt-6-luna", "max")] * 2,
+            [("gpt-6.2-sol", "low")] * 2,
         )
         self.assertEqual(declared["agents"][0]["workflow_stages"], stage)
         self.assertFalse((self.directory / "executed-argv.json").exists())
@@ -510,7 +508,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         receipt = subject.completed(spec, result.stdout)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["sandbox"], receipt["exit"]),
-            ("gpt-6-luna", "max", "workspace-write", 0),
+            ("gpt-6.2-sol", "low", "workspace-write", 0),
         )
         self.assertEqual(
             json.loads(receipt["usage"])["usage"],
@@ -563,7 +561,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         receipt = subject.completed(spec, result.stdout)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["exit"]),
-            ("gpt-6-luna", "max", 0),
+            ("gpt-6.2-sol", "low", 0),
         )
         self.assertEqual(
             json.loads(receipt["usage"])["usage"],
@@ -639,7 +637,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         receipt = subject.completed(spec, rebound)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["wrapper_exit"]),
-            ("gpt-6-luna", "max", 0),
+            ("gpt-6.2-sol", "low", 0),
         )
         self.assertEqual(
             Path(spec["prefix"] + ".out.attempt1").read_bytes(), original_out
@@ -735,7 +733,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         receipt = subject.completed(spec, rebound)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["wrapper_exit"]),
-            ("gpt-6-luna", "max", 0),
+            ("gpt-6.2-sol", "low", 0),
         )
         final = rebound.split("CODEX-FINAL-BEGIN\n")[1].split("\nCODEX-FINAL-END")[0]
         original_final = original_out.decode().split("CODEX-FINAL-BEGIN\n")[1]
@@ -1060,7 +1058,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
-        self.assertEqual(subject.collect(spec_path)["model"], "gpt-6-luna")
+        self.assertEqual(subject.collect(spec_path)["model"], "gpt-6.2-sol")
         launch = {"agents": prepared["agents"][:1]}
         refused = subject.close_receipts(launch)
         self.assertIn("DELEGATED_REMEASUREMENT_REQUIRED", refused.refusals[0]["reason"])
@@ -1080,8 +1078,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
             "--amend",
             "-qm",
             "integrate IMPL-1 [IMPL-1]\n\n"
-            "Executed-by: codex gpt-6-luna max (delegated)\n"
-            "Executed-by: codex gpt-6-luna max (delegated)",
+            "Executed-by: codex gpt-6.2-sol low (delegated)\n"
+            "Executed-by: codex gpt-6.2-sol low (delegated)",
         )
         commit = fixtures.git(worktree, "rev-parse", "HEAD")
         table_path.write_text(table(commit))
@@ -1092,7 +1090,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             "commit",
             "--amend",
             "-qm",
-            "integrate IMPL-1 [IMPL-1]\n\nExecuted-by: codex gpt-6-luna max (delegated)",
+            "integrate IMPL-1 [IMPL-1]\n\nExecuted-by: codex gpt-6.2-sol low (delegated)",
         )
         commit = fixtures.git(worktree, "rev-parse", "HEAD")
         table_path.write_text(table(commit))
@@ -1104,7 +1102,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 receipt["executor_effort"],
                 receipt["wrapper_exit"],
             ),
-            ("claude-haiku-5-5", "gpt-6-luna", "max", 0),
+            ("claude-haiku-5-5", "gpt-6.2-sol", "low", 0),
         )
         self.assertEqual(receipt["remeasurement_table"], table(commit))
         # The Commit cell is display only (v6 CR-02): naming base there changes
@@ -1375,7 +1373,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.declare_cards(spec_path, spec, ["IMPL-1", "IMPL-2"])
-        trailer = "Executed-by: codex gpt-6-luna max (delegated)"
+        trailer = "Executed-by: codex gpt-6.2-sol low (delegated)"
         first = self.card_commit(spec, "IMPL-1", trailer)
         second = self.card_commit(spec, "IMPL-2", trailer)
         rows = []
@@ -1406,7 +1404,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         commit = self.card_commit(
-            spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
+            spec, "IMPL-1", "Executed-by: codex gpt-6.2-sol low (delegated)"
         )
         Path(spec["prefix"] + ".integration.md").write_text(
             self.integration_table("IMPL-01", commit)
@@ -1420,7 +1418,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         commit = self.card_commit(
-            spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
+            spec, "IMPL-1", "Executed-by: codex gpt-6.2-sol low (delegated)"
         )
         rows = [
             f"| IMPL-01 | test | test | 0 | PASS | {commit} | {commit} |",
@@ -1484,7 +1482,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 commit = self.card_commit(
                     spec,
                     card,
-                    "Executed-by: codex gpt-6-luna max (delegated)",
+                    "Executed-by: codex gpt-6.2-sol low (delegated)",
                 )
                 Path(spec["prefix"] + ".integration.md").write_text(
                     self.integration_table(card, commit)
@@ -1586,7 +1584,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 (stage["model"], stage["effort"])
                 for stage in second["agents"][0]["stages"]
             ],
-            [("claude-haiku-5-5", "high"), *([("claude-opus-5-5", "high")] * 2)],
+            [("claude-haiku-5-5", "medium"), *([("claude-fable-5-2", "medium")] * 2)],
         )
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
             self.prepare(run_id="foreign", invocation=CYCLE_B)
@@ -2220,8 +2218,10 @@ class WorkflowCodexTests(DelegatedRunFixture):
             (spec["calibration"]["tier"], spec["calibration"]["profile"]),
             ("standard", "promoted"),
         )
+
         self.assertEqual(spec["routing_retry"], retry)
-        spec_path, spec, result = self.execute_agent(prepared["agents"][0])
+        self.assertEqual(spec["retry_start"], ["standard", "default"])
+        _, spec, result = self.execute_agent(prepared["agents"][0])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((spec["model"], spec["effort"]), ("gpt-6.2-sol", "medium"))
 
@@ -2488,14 +2488,14 @@ class DelegatedStageTests(DelegatedRunFixture):
         high = self.prepare(run_id="high-card", wave=2)
         for name, prepared, pair in (
             ("standard", standard, ("claude-sonnet-5-5", "high")),
-            ("high", high, ("claude-opus-5-5", "high")),
+            ("high", high, ("claude-fable-5-2", "medium")),
         ):
             with self.subTest(card=name):
                 stages = self.stages_of(prepared)
                 self.assertEqual(
                     [(s["role"], s["model"], s["effort"]) for s in stages],
                     [
-                        ("launcher", "claude-haiku-5-5", "high"),
+                        ("launcher", "claude-haiku-5-5", "medium"),
                         ("integrator", *pair),
                         ("fix", *pair),
                     ],
@@ -2918,12 +2918,8 @@ class CorpusStagePromptTests(unittest.TestCase):
     def test_read_spec_accepts_legacy_luna_spec_without_service_tier_key(self):
         from tools import evidence_retention
 
-        run_dir = Path(
-            tempfile.mkdtemp(
-                dir=evidence_retention.provision_writer_scratch(
-                    Path(__file__).resolve().parents[1]
-                )
-            )
+        run_dir = evidence_retention.provision(
+            Path(__file__).resolve().parents[1], "scratch"
         )
         self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         prefix = run_dir / "codex-A"
@@ -3070,9 +3066,7 @@ class DiskDirectCollectTests(DelegatedRunFixture):
 
     def test_a_relayed_historical_return_still_binds_out_by_its_digest(self):
         with tempfile.TemporaryDirectory(
-            dir=evidence_retention.provision_writer_scratch(
-                Path(__file__).resolve().parents[1]
-            )
+            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
         ) as directory:
             agent, _ = integrity._close_fixture(
                 Path(directory), "IMPL-8: OK\nTerminal state: complete"
@@ -3903,9 +3897,7 @@ class CleanRemeasurementFixSkipTests(unittest.TestCase):
 
     def test_the_close_receipt_carries_the_executor_state_and_the_remeasurement(self):
         with tempfile.TemporaryDirectory(
-            dir=evidence_retention.provision_writer_scratch(
-                Path(__file__).resolve().parents[1]
-            )
+            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
         ) as directory:
             agent, _ = integrity._close_fixture(
                 Path(directory),

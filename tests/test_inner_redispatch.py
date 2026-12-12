@@ -1599,7 +1599,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": str(first / "records" / "agent1.jsonl"),
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
             "execution_budget": planned,
         }
         first.mkdir()
@@ -1695,7 +1695,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
         }
         for req, pattern in (
             (None, "needs exact execution_budget"),
@@ -2324,7 +2324,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
             "execution_budget": self.request(feedback=decoy),
         }
         outputs = tempfile.TemporaryDirectory()
@@ -2368,7 +2368,7 @@ class InnerRedispatchTests(RedispatchFixture):
                     "command": ["agent"],
                     "runtime": "claude-code",
                     "model_evidence": model_evidence(),
-                    "selectors": {"model": "claude-opus-5-5", "effort": "high"},
+                    "selectors": {"model": "claude-fable-5-2", "effort": "high"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
             ],
@@ -2412,7 +2412,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "worker.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
             "execution_budget": self.request("repair", 1),
         }
         self.admit(call["execution_budget"])
@@ -2458,7 +2458,7 @@ class InnerRedispatchTests(RedispatchFixture):
                     "command": ["agent"],
                     "runtime": "claude-code",
                     "model_evidence": model_evidence(),
-                    "selectors": {"model": "claude-opus-5-5", "effort": "high"},
+                    "selectors": {"model": "claude-fable-5-2", "effort": "high"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
             ],
@@ -2520,7 +2520,7 @@ class InnerRedispatchTests(RedispatchFixture):
                         "command": ["agent"],
                         "runtime": "claude-code",
                         "model_evidence": model_evidence(),
-                        "selectors": {"model": "claude-opus-5-5", "effort": "high"},
+                        "selectors": {"model": "claude-fable-5-2", "effort": "high"},
                         "proves": list(REQUIRED_COORDINATES),
                     }
                 ],
@@ -2602,7 +2602,7 @@ class HuntBriefLaunchTests(RedispatchFixture):
                     "command": ["agent"],
                     "runtime": "claude-code",
                     "model_evidence": model_evidence(),
-                    "selectors": {"model": "claude-opus-5-5", "effort": "high"},
+                    "selectors": {"model": "claude-fable-5-2", "effort": "high"},
                     "proves": list(REQUIRED_COORDINATES),
                 }
             ],

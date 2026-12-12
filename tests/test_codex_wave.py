@@ -721,8 +721,8 @@ class CodexWaveTests(unittest.TestCase):
             runtime="codex",
             cards=("IMPL-2", "IMPL-9"),
             description="IMPL-2, IMPL-9",
-            model="gpt-6-luna",
-            effort="high",
+            model="gpt-6.1-terra",
+            effort="low",
             issued_at=None,
             card_statuses={"IMPL-2": "FAILED", "IMPL-9": "OK"},
         )
@@ -744,7 +744,7 @@ class CodexWaveTests(unittest.TestCase):
         call = round_evidence.read_calls(prepared.calls)[0]
         self.assertEqual(["IMPL-2"], call["writer_dispatch"]["test_scope"]["cards"])
         self.assertEqual(retry, call["routing_retry"])
-        self.assertEqual(("gpt-6-luna", "max"), round_evidence.launch_pair(call))
+        self.assertEqual(("gpt-6.2-sol", "low"), round_evidence.launch_pair(call))
 
     def test_npm_launcher_keeps_installed_identity_separate_from_daemon(self) -> None:
         fixture = WaveFixture(self)
@@ -1355,7 +1355,7 @@ class CodexWaveTests(unittest.TestCase):
         self.assertEqual(len(agents), 2)
         self.assertEqual(
             {(row["model"], row["effort"]) for row in agents},
-            {("gpt-6.1-sol", "ultra"), ("gpt-6-luna", "high")},
+            {("gpt-6.3-astra", "high"), ("gpt-6.1-terra", "low")},
         )
         self.assertEqual(len({row["worktree"] for row in agents}), 2)
         self.assertEqual(len({row["context"] for row in agents}), 2)
@@ -2089,7 +2089,35 @@ class CodexWaveCloseTests(unittest.TestCase):
         ``docs/impl-guides/operator-findings-20260908-1112-round-21-package-impl-guide-20260908-1205-verify-report-20260908-1633.md#IV-01``.
         """
 
+        self._exercise_launch_and_close(promoted_retry=False)
+
+    def test_failed_high_promoted_retry_retains_max_through_tier_check(self):
+        self._exercise_launch_and_close(promoted_retry=True)
+
+    def _exercise_launch_and_close(self, *, promoted_retry: bool):
         fixture = WaveFixture(self)
+
+        retries = {}
+        if promoted_retry:
+            fixture.guide.write_text(
+                fixture.guide.read_text().replace(
+                    "reasoning: high", "reasoning: high — starting profile: promoted"
+                )
+            )
+            git(fixture.root, "add", ".")
+            git(fixture.root, "commit", "-qm", "promoted retry")
+            fixture.base = git(fixture.root, "rev-parse", "HEAD")
+            fixture.refresh_prompts()
+            previous = rollout(
+                fixture.directory / "failed.jsonl", "previous", "gpt-6.3-astra", "xhigh"
+            )
+            previous.write_text(
+                previous.read_text().replace(
+                    '"type": "task_complete"',
+                    '"type": "task_complete", "last_agent_message": "IMPL-1: FAILED\\nTerminal state: blocked"',
+                )
+            )
+            retries["Agent 1"] = {"record": str(previous), "reason": "IMPL-1 FAILED"}
 
         class Client:
             def __init__(
@@ -2145,12 +2173,18 @@ class CodexWaveCloseTests(unittest.TestCase):
                 socket_path=fixture.directory / "unused.sock",
                 timeout=5,
                 prompt_files=fixture.prompts[:2],
+                routing_retries=retries,
                 skip_declarations=["admission=close fixture has no prior round"],
             )
         self.assertEqual(
             sorted(path.name for path in fixture.records.glob("*-events.jsonl")),
             ["agent-1-events.jsonl", "agent-2-events.jsonl"],
         )
+
+        if promoted_retry:
+            call = round_evidence.read_calls(Path(launched["calls"]))[0]
+            self.assertEqual(call["routing_retry"], retries["Agent 1"])
+            self.assertEqual(round_evidence.launch_pair(call), ("gpt-6.3-astra", "max"))
 
         ownership = round_evidence.plan_ownership(
             fixture.guide.read_text(encoding="utf-8"), 1
@@ -2966,7 +3000,33 @@ ECONOMY_AT_SOL = "| Sol at its strongest accepted effort ($2/$10) |"
 
 
 def shipped_reference(relative: str) -> str:
-    return (subject.TOOLKIT_ROOT / relative).read_bytes().decode("utf-8")
+    path = (
+        launch_preconditions.RUNTIME_EXECUTION_CONTRACT
+        if relative == launch_preconditions.RUNTIME_CONTRACT_PATH
+        else subject.TOOLKIT_ROOT / relative
+    )
+    return path.read_text(encoding="utf-8")
+
+
+def legacy_collapse_contract(case: unittest.TestCase, directory: Path) -> None:
+    """Exercise historical Luna collapse against a real pre-Pareto GPT column."""
+    text = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
+    text = text.replace("| Terra at `low` (`gpt-6.1-terra`, 6.1) |", ECONOMY_AT_LUNA)
+    text = text.replace(
+        "| Sol at `low` (`gpt-6.2-sol`, 6.2; `default`) → Sol at `medium` (`promoted`) |",
+        "| Luna at its strongest accepted effort → Sol at its strongest accepted effort |",
+    )
+    text = text.replace(
+        "`gpt-6.1-terra`, `gpt-6.2-sol`, and", "`gpt-6-luna`, `gpt-6.1-sol`, and"
+    )
+    path = directory / "legacy-runtime.md"
+    path.write_text(text, encoding="utf-8")
+    case.enterContext(
+        patch.object(launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", path)
+    )
+    case.enterContext(
+        patch.object(subject, "read_runtime_contract", lambda root: path.read_text())
+    )
 
 
 def economy_at_sol() -> str:
@@ -3047,6 +3107,9 @@ def luna_without_high_catalogue() -> dict[str, Any]:
     """The fixture `model/list` whose Luna offers no `high`, so `economy` is `max`."""
 
     catalogue = model_catalogue_fixture()
+    catalogue["data"] = [
+        row for row in catalogue["data"] if row["model"] != "gpt-6.2-sol"
+    ]
     for row in catalogue["data"]:
         if row["model"] == "gpt-6-luna":
             row["supportedReasoningEfforts"] = [
@@ -3072,6 +3135,7 @@ class MixedTierWave:
     def __init__(self, case: unittest.TestCase, *, high_offered: bool = False) -> None:
         self.case = case
         self.fixture = WaveFixture(case)
+        legacy_collapse_contract(case, self.fixture.directory)
         guide = self.fixture.guide.read_text(encoding="utf-8")
         planned = "complexity: L — reasoning: high"
         if guide.count(planned) != 1:

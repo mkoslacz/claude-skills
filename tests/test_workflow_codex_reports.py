@@ -1231,7 +1231,7 @@ class DirectRunnerCloseTests(unittest.TestCase):
             },
             {
                 "launcher_model": "direct-runner",
-                "executor_model": "gpt-6-luna",
+                "executor_model": "gpt-6.2-sol",
                 "out_sha256": digest,
             },
         )

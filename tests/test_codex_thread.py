@@ -24,6 +24,7 @@ from tests.test_codex_wave import (
     WaveServer,
     blob,
     git,
+    legacy_collapse_contract,
     luna_without_high_catalogue,
     refused,
     shipped_reference,
@@ -473,11 +474,11 @@ class CodexThreadTests(unittest.TestCase):
             "--cd",
             str(self.directory),
             "--model",
-            "gpt-6.1-sol",
+            "gpt-6.3-astra",
             "--sandbox",
             "read-only",
             "--effort",
-            "ultra",
+            "high",
             "--prompt",
             (self.directory / "writer-brief.txt").read_text(),
             "--log",
@@ -517,11 +518,11 @@ class CodexThreadTests(unittest.TestCase):
             "--orchestrator-runtime",
             "codex",
             "--model",
-            "gpt-6-astra",
+            "gpt-6.3-astra",
             "--sandbox",
             "read-only",
             "--effort",
-            "ultra",
+            "high",
             "--prompt-file",
             str(self.directory / "verifier-prompt.txt"),
             "--payload-binding",
@@ -549,8 +550,8 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(binding["threadId"], "thread-fixture")
         self.assertEqual(binding["children"], [])
         launch = ADAPTERS["codex"].read_verifier(native)
-        self.assertEqual(launch["accepted_model"], "gpt-6-astra")
-        self.assertEqual(launch["accepted_effort"], "ultra")
+        self.assertEqual(launch["accepted_model"], "gpt-6.3-astra")
+        self.assertEqual(launch["accepted_effort"], "high")
         self.assertEqual(launch["no_history_run_id"], "thread-fixture")
         call = round_evidence.read_calls(self.directory / "verifier-calls.json")[0]
         self.assertEqual(call["argv"], command)
@@ -581,9 +582,9 @@ class CodexThreadTests(unittest.TestCase):
             str(self.directory / "codex"),
             str(client),
             "--model",
-            "gpt-6-astra",
+            "gpt-6.3-astra",
             "--effort",
-            "ultra",
+            "high",
         ]
         calls_path.write_text(
             json.dumps(
@@ -678,11 +679,11 @@ class CodexThreadTests(unittest.TestCase):
             "--orchestrator-runtime",
             "codex",
             "--model",
-            "gpt-6-astra",
+            "gpt-6.3-astra",
             "--sandbox",
             "read-only",
             "--effort",
-            "ultra",
+            "high",
             "--prompt-file",
             str(prompt),
             "--log",
@@ -706,8 +707,8 @@ class CodexThreadTests(unittest.TestCase):
         server.collect_catalogue.return_value = {
             "data": [
                 {
-                    "model": "gpt-6-astra",
-                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                    "model": "gpt-6.3-astra",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
                 }
             ],
             "nextCursor": None,
@@ -886,11 +887,11 @@ class CodexThreadTests(unittest.TestCase):
                 "--orchestrator-runtime",
                 "claude-code",
                 "--model",
-                "gpt-6.1-sol",
+                "gpt-6.3-astra",
                 "--sandbox",
                 "read-only",
                 "--effort",
-                "ultra",
+                "high",
                 "--prompt",
                 "must not launch",
                 "--log",
@@ -939,22 +940,22 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(
             json.loads(result.stdout.splitlines()[-1])["path"], str(server.rollout)
         )
-        self.assertEqual(server.messages[2]["params"]["model"], "gpt-6-luna")
+        self.assertEqual(server.messages[2]["params"]["model"], "gpt-6.1-terra")
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
-        self.assertEqual(server.messages[3]["params"]["effort"], "high")
+        self.assertEqual(server.messages[3]["params"]["effort"], "low")
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
         agent = declaration["agents"][0]
         self.assertEqual(
             agent["launcher"]["argv"],
             command
             + ["--socket", SOCKET_NAME]
-            + ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
+            + ["--model", "gpt-6.1-terra", "--effort", "low", "--sandbox", "read-only"],
         )
-        self.assertEqual(agent["declared_model"], "gpt-6-luna")
-        self.assertEqual(agent["declared_effort"], "high")
+        self.assertEqual(agent["declared_model"], "gpt-6.1-terra")
+        self.assertEqual(agent["declared_effort"], "low")
         self.assertEqual(
             agent["resolution_reason"],
-            "resolved: gpt-6-luna/high from economy/default",
+            "resolved: gpt-6.1-terra/low from economy/default",
         )
 
     def test_cli_probe_form_refuses_a_typed_model_that_disagrees(self):
@@ -988,7 +989,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(
             result.stderr.strip(),
             "delegated thread blocked: DELEGATED_PAIR_DISAGREES: probe pins "
-            "gpt-5.4-mini/high against resolved gpt-6-luna/high",
+            "gpt-5.4-mini/low against resolved gpt-6.1-terra/low",
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
@@ -1059,12 +1060,12 @@ class CodexThreadTests(unittest.TestCase):
         inventories = list(self.directory.glob("launch-calls-*.json"))
         self.assertEqual(len(inventories), 1)
         probe = json.loads(inventories[0].read_text())[0]
-        self.assertEqual(probe["model"], "gpt-6-luna")
+        self.assertEqual(probe["model"], "gpt-6.1-terra")
         self.assertEqual(probe["provenance"], "probe")
         self.assertEqual(set(probe) & {"agent"}, set())
         self.assertEqual(
             probe["launcher"]["argv"][-6:],
-            ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
+            ["--model", "gpt-6.1-terra", "--effort", "low", "--sandbox", "read-only"],
         )
 
     def test_list_threads_follows_pagination_and_reports_an_empty_list(self):
@@ -1142,10 +1143,10 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(len(inventories), 1)
         call = round_evidence.read_calls(inventories[0])[0]
         self.assertEqual(call["provenance"], subject.PROBE_TASK_CLASS)
-        self.assertEqual((call["model"], call["effort"]), ("gpt-6-luna", "high"))
+        self.assertEqual((call["model"], call["effort"]), ("gpt-6.1-terra", "low"))
         self.assertEqual(
             call["argv"][-6:],
-            ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
+            ["--model", "gpt-6.1-terra", "--effort", "low", "--sandbox", "read-only"],
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
@@ -1192,9 +1193,9 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(
             json.loads(result.stdout.splitlines()[-1])["path"], str(server.rollout)
         )
-        self.assertEqual(server.messages[2]["params"]["model"], "gpt-6-luna")
+        self.assertEqual(server.messages[2]["params"]["model"], "gpt-6.1-terra")
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
-        self.assertEqual(server.messages[3]["params"]["effort"], "high")
+        self.assertEqual(server.messages[3]["params"]["effort"], "low")
         inventories = sorted(self.directory.glob("launch-calls-*.json"))
         self.assertEqual(len(inventories), 1)
         call = round_evidence.read_calls(inventories[0])[0]
@@ -1203,7 +1204,7 @@ class CodexThreadTests(unittest.TestCase):
             call["argv"],
             command
             + ["--socket", SOCKET_NAME]
-            + ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
+            + ["--model", "gpt-6.1-terra", "--effort", "low", "--sandbox", "read-only"],
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
@@ -1217,11 +1218,11 @@ class CodexThreadTests(unittest.TestCase):
                 "--cd",
                 str(self.directory),
                 "--model",
-                "gpt-6.1-sol",
+                "gpt-6.3-astra",
                 "--sandbox",
                 "read-only",
                 "--effort",
-                "ultra",
+                "high",
                 "--prompt",
                 (self.directory / "writer-brief.txt").read_text(),
                 "--log",
@@ -1957,6 +1958,7 @@ class DirectWriterLaunchTests(unittest.TestCase):
 
     def setUp(self):
         self.fixture = WaveFixture(self)
+        legacy_collapse_contract(self, self.fixture.directory)
         guide = self.fixture.guide.read_text(encoding="utf-8")
         planned = "complexity: L — reasoning: high"
         self.assertEqual(guide.count(planned), 1)

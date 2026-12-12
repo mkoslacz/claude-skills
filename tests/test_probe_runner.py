@@ -5318,6 +5318,35 @@ class SwiftTestInventoryTests(unittest.TestCase):
                 {"testKeepsGuard", "testNamedTestFile"},
             )
 
+    def test_swift_json_predictions_distinguish_same_method_in_another_class(self):
+        for command in (
+            "swift test",
+            "xcrun swift test",
+            "xcrun xcodebuild test -scheme Demo",
+        ):
+            with self.subTest(command=command):
+                probe = {
+                    "probe_id": "swift",
+                    "command": command,
+                    "target_path": "Foo.swift",
+                    "payload_old": "yes",
+                    "payload_new": "no",
+                    "predicted_reddened_tests": ["Foo.Math.testAdd"],
+                }
+                spec = probe_runner.parse_spec_bytes(
+                    json.dumps({"probes": [probe]}).encode(), "spec"
+                )
+                self.assertFalse(spec.errors)
+                self.assertTrue(spec.probes[0].canonical_predictions)
+                self.assertEqual(
+                    {"Different.Other.testAdd"},
+                    probe_runner._probe_failures(
+                        spec.probes[0], "Test Case '-[Different.Other testAdd]' failed."
+                    ),
+                )
+        for command in ("swift run", "xcrun sh", "xcrun swift build"):
+            self.assertIn("command-refused", probe_runner.command_refusal(command))
+
     def test_terminal_xctest_lines_count_cases_and_keep_failure_identity(self) -> None:
         output = (
             "Compiling SampleTests.swift\n"

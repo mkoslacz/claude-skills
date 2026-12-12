@@ -540,6 +540,8 @@ class AgyCloseRoundTests(AgyWriterFixture):
             "commit=fixture omits commit",
             "--skip",
             "context=fixture omits context",
+            "--gate-command",
+            "python3 -m unittest discover",
         )
         self.assertEqual(False, code == 2, err)
         return dict(json.loads(out))

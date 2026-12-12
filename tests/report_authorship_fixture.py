@@ -1,30 +1,17 @@
 """Native report-author fixtures shared by publication and refusal controls."""
 
 import json
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tools import implementation_authorship as authorship
 
 
-def author(
-    directory: Path,
-    role: str,
-    *,
-    contract: str | None = None,
-    current_calibration: bool = True,
-) -> dict[str, Any]:
-    cache = write_cache(
-        directory / "author-catalogue.json",
-        current_calibration=current_calibration,
-    )
-    resolution = authorship.resolve_route(
-        role, "claude-code", catalogue=cache, contract=contract
-    )
+def author(directory: Path, role: str) -> dict[str, Any]:
+    cache = write_cache(directory / "author-catalogue.json")
+    resolution = authorship.resolve_route(role, "claude-code", catalogue=cache)
     native = directory / f"{role}-launch.jsonl"
     native.write_text(
         json.dumps(
@@ -38,41 +25,22 @@ def author(
         )
         + "\n"
     )
-    scope = (
-        patch.object(authorship.routes, "read_runtime_contract", return_value=contract)
-        if contract is not None
-        else nullcontext()
+    recorded = authorship.record_author(role, resolution, native)
+    receipt = recorded["launch_receipt"]
+    assert (receipt["accepted_model"], receipt["accepted_effort"]) == (
+        resolution["arguments"]["model"],
+        resolution["arguments"]["effort"],
     )
-    with scope:
-        return authorship.record_author(role, resolution, native)
+    return recorded
 
 
 def signed_authorship(
-    text: str,
-    directory: Path,
-    head: str = "a" * 40,
-    *,
-    contract: str | None = None,
-    current_calibration: bool = True,
+    text: str, directory: Path, head: str = "a" * 40
 ) -> dict[str, Any]:
     draft = authorship.embed(
-        text,
-        {
-            "schema": authorship.SCHEMA,
-            "drafter": author(
-                directory,
-                "drafter",
-                contract=contract,
-                current_calibration=current_calibration,
-            ),
-        },
+        text, {"schema": authorship.SCHEMA, "drafter": author(directory, "drafter")}
     )
-    signer = author(
-        directory,
-        "signer",
-        contract=contract,
-        current_calibration=current_calibration,
-    )
+    signer = author(directory, "signer")
     digest = authorship.content_digest(draft)
     signed = authorship.sign(
         draft,

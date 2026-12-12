@@ -57,6 +57,8 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
             "close-round",
             "1",
             first_run,
+            "--gate-command",
+            "python3 -m unittest discover",
             "--root",
             str(self.root),
             "--records-root",

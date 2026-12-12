@@ -1074,36 +1074,41 @@ def _launch_floor_pairs(
     if runtime == "antigravity":
         # The guide-base contract predates the `antigravity` row: today's floor.
         return current
-    history_commit = "667c1719a47422045763759d7e077bec48920889"
-    try:
-        history = subprocess.run(
-            [
-                "git",
-                "show",
-                f"{history_commit}:references/runtime-execution.md",
-            ],
-            cwd=Path(__file__).resolve().parents[1],
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-    except OSError as error:
-        raise ValueError(
-            f"terminal owner: cannot read retained floor contract at {history_commit}: {error}"
-        ) from error
-    if history.returncode != 0:
-        raise ValueError(
-            f"terminal owner: cannot read retained floor contract at {history_commit}"
-        )
-    try:
-        original = judgment_pairs_at_or_above(
-            runtime, minimum, history.stdout, catalogue=catalogue
-        )
-    except ValueError as error:
-        raise ValueError(
-            f"terminal owner: invalid retained floor contract at {history_commit}: {error}"
-        ) from error
-    return list(dict.fromkeys((*current, *original)))
+    history_commits = ["667c1719a47422045763759d7e077bec48920889"]
+    if runtime == "claude-code":
+        # The intervening Opus high floor also has retained owner records.
+        history_commits.append("5d7fdacc15e930e12f115debb7fcc71e8957b64e")
+    for history_commit in history_commits:
+        try:
+            history = subprocess.run(
+                [
+                    "git",
+                    "show",
+                    f"{history_commit}:references/runtime-execution.md",
+                ],
+                cwd=Path(__file__).resolve().parents[1],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        except OSError as error:
+            raise ValueError(
+                f"terminal owner: cannot read retained floor contract at {history_commit}: {error}"
+            ) from error
+        if history.returncode != 0:
+            raise ValueError(
+                f"terminal owner: cannot read retained floor contract at {history_commit}"
+            )
+        try:
+            original = judgment_pairs_at_or_above(
+                runtime, minimum, history.stdout, catalogue=catalogue
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"terminal owner: invalid retained floor contract at {history_commit}: {error}"
+            ) from error
+        current.extend(original)
+    return list(dict.fromkeys(current))
 
 
 def _launched_pair_allowed(

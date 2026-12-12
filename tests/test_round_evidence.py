@@ -511,7 +511,7 @@ class RoundEvidenceTests(unittest.TestCase):
         call = {
             "agent": "Agent 2",
             "runtime": "claude",
-            "model_evidence": model_evidence(current_calibration=True),
+            "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
             "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
         }
@@ -596,7 +596,7 @@ class RoundEvidenceTests(unittest.TestCase):
         call = {
             "agent": "Agent 2",
             "runtime": "claude",
-            "model_evidence": model_evidence(current_calibration=True),
+            "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
             "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
         }
@@ -683,9 +683,9 @@ class RoundEvidenceTests(unittest.TestCase):
         call = {
             "agent": "Agent 2",
             "runtime": "claude",
-            "model_evidence": model_evidence(current_calibration=True),
+            "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
         }
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError,
@@ -1094,7 +1094,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     "codex",
                     "exec",
                     "--model",
-                    "gpt-6.3-astra",
+                    "gpt-6-astra",
                     "-c",
                     "model_reasoning_effort=xhigh",
                 ],
@@ -1109,7 +1109,7 @@ class RoundEvidenceTests(unittest.TestCase):
         ):
             evidence.declare(path, 1, calls, output)
         preflight.assert_called_once_with(
-            "codex-cli 0.153.3", model_catalogue_fixture(), "gpt-6.3-astra", "xhigh"
+            "codex-cli 0.153.3", model_catalogue_fixture(), "gpt-6.3-astra", "high"
         )
         self.assertFalse(output.exists())
 
@@ -1132,7 +1132,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     "codex",
                     "exec",
                     "--model",
-                    "gpt-6.3-astra",
+                    "gpt-6-astra",
                     "-c",
                     "model_reasoning_effort=xhigh",
                     "--degradation-reason",
@@ -1151,7 +1151,7 @@ class RoundEvidenceTests(unittest.TestCase):
             register.write_text(
                 "| Decision | Guide | Cards | Roles | Model | Effort | Reason | Operator | Status |\n"
                 "|---|---|---|---|---|---|---|---|---|\n"
-                "| D-01 | guide.md | IMPL-1 | implementation | gpt-6.3-astra | xhigh | grant absent for sol | Mateusz | approved |\n"
+                "| D-01 | guide.md | IMPL-1 | implementation | gpt-6-astra | xhigh | grant absent for sol | Mateusz | approved |\n"
             )
             calls[0]["routing_override"] = "docs/cycle-state/decisions.md#D-01"
             result = evidence.declare(path, 1, calls, output)
@@ -1159,7 +1159,7 @@ class RoundEvidenceTests(unittest.TestCase):
         declared = result["agents"][0]
         self.assertEqual(
             (declared["declared_model"], declared["declared_effort"]),
-            ("gpt-6.3-astra", "xhigh"),
+            ("gpt-6-astra", "xhigh"),
         )
         self.assertEqual(declared["resolution_reason"], f"degraded: {reason}")
         declaration = tier.read_declaration(output)
@@ -1171,7 +1171,7 @@ class RoundEvidenceTests(unittest.TestCase):
                     "codex",
                     ("IMPL-1",),
                     None,
-                    "gpt-6.3-astra",
+                    "gpt-6-astra",
                     "xhigh",
                     (declaration.declared_at + timedelta(seconds=1)).isoformat(),
                 )
@@ -1195,7 +1195,7 @@ class RoundEvidenceTests(unittest.TestCase):
 
         def failed(model: str, effort: str) -> str:
             """The card's own launch record at *model*/*effort*, which failed."""
-            record = directory / f"failed-{model}.jsonl"
+            record = directory / f"failed-{model}-{effort}.jsonl"
             record.write_text(
                 "\n".join(
                     json.dumps(row)
@@ -1249,10 +1249,10 @@ class RoundEvidenceTests(unittest.TestCase):
                 return evidence.declare(path, 1, [launch], directory / f"{name}.json")
 
         retry = {
-            "record": failed("gpt-6.3-astra", "high"),
+            "record": failed("gpt-6.2-sol", "low"),
             "reason": "targeted test failed",
         }
-        launch = call("gpt-6.3-astra", "xhigh", retry, "retry")
+        launch = call("gpt-6.2-sol", "medium", retry, "retry")
         entry = declare(launch, "retry")["agents"][0]
         self.assertEqual(
             (
@@ -1263,12 +1263,12 @@ class RoundEvidenceTests(unittest.TestCase):
                 (entry["calibration"]["tier"], entry["calibration"]["profile"]),
             ),
             (
-                "gpt-6.3-astra",
-                "xhigh",
+                "gpt-6.2-sol",
+                "medium",
                 retry,
-                "retry: gpt-6.3-astra/xhigh from high/promoted after a failed "
-                "high/default launch",
-                ("high", "promoted"),
+                "retry: gpt-6.2-sol/medium from standard/promoted after a failed "
+                "standard/default launch",
+                ("standard", "promoted"),
             ),
         )
         # The tier check re-reads the recorded retry from the launch input.
@@ -1281,8 +1281,8 @@ class RoundEvidenceTests(unittest.TestCase):
                 "codex",
                 ("IMPL-1",),
                 None,
-                "gpt-6.3-astra",
-                "xhigh",
+                "gpt-6.2-sol",
+                "medium",
                 (declaration.declared_at + timedelta(seconds=1)).isoformat(),
             )
             return (
@@ -1296,8 +1296,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 .verdict
             )
 
-        sol = failed("gpt-6.3-astra", "xhigh")
-        terminal = failed("gpt-6.3-astra", "max")
+        sol = failed("gpt-6.2-sol", "medium")
         self.assertEqual(verdict(launch), tier.AGREE)
         self.assertEqual(
             verdict({**launch, "routing_retry": {**retry, "record": sol}}), tier.REFUSED
@@ -1305,30 +1304,30 @@ class RoundEvidenceTests(unittest.TestCase):
         for name, refused, refusal in (
             (
                 "skipped",
-                call("gpt-6.2-sol", "medium", retry, "skipped"),
-                "ROUTING_RUNG_MISMATCH: a failed high/default launch retries once "
-                "on gpt-6.3-astra/xhigh, not gpt-6.2-sol/medium",
+                call("gpt-6.3-astra", "high", retry, "skipped"),
+                "ROUTING_RUNG_MISMATCH: a failed standard/default launch retries once "
+                "on gpt-6.2-sol/medium, not gpt-6.3-astra/high",
             ),
             (
                 "second",
                 call(
                     "gpt-6.3-astra",
-                    "max",
-                    {"record": terminal, "reason": "again"},
+                    "high",
+                    {"record": sol, "reason": "again"},
                     "second",
                 ),
                 "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung",
             ),
             (
                 "unrecorded",
-                call("gpt-6.3-astra", "xhigh", {"reason": "no evidence"}, "unrecorded"),
+                call("gpt-6.2-sol", "medium", {"reason": "no evidence"}, "unrecorded"),
                 "ROUTING_RETRY_INVALID: failed record and reason required",
             ),
             (
                 "unretried",
-                call("gpt-6.3-astra", "xhigh", None, "unretried"),
-                "DELEGATED_PAIR_DISAGREES: executed gpt-6.3-astra/xhigh differs from "
-                "resolved gpt-6.3-astra/high for high/default",
+                call("gpt-6.2-sol", "medium", None, "unretried"),
+                "DELEGATED_PAIR_DISAGREES: executed gpt-6.2-sol/medium differs from "
+                "resolved gpt-6.2-sol/low for standard/default",
             ),
         ):
             with (
@@ -1340,6 +1339,81 @@ class RoundEvidenceTests(unittest.TestCase):
                 (str(raised.exception), (directory / f"{name}.json").exists()),
                 (routed(refusal, evidence.ROUTE_DECLARE), False),
             )
+
+    def test_a_retry_from_the_top_codex_rung_stays_failed(self) -> None:
+        from tests.test_launch_preconditions import (
+            retained_calibration,
+            retained_catalogue,
+        )
+
+        retained_calibration(self)
+        from tools.delegated_routing import RoutingRefusal, codex_retry
+
+        directory = Path(self.directory.name)
+        record = directory / "failed-astra.jsonl"
+        record.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-08T10:00:00Z",
+                        "payload": {"id": "thread-astra"},
+                    },
+                    {
+                        "type": "turn_context",
+                        "timestamp": "2026-10-08T10:00:01Z",
+                        "payload": {
+                            "turn_id": "t",
+                            "model": "gpt-6-astra",
+                            "effort": "ultra",
+                        },
+                    },
+                )
+            )
+        )
+        record.with_suffix(".meta.json").write_text(
+            json.dumps({"description": "IMPL-1"})
+        )
+        retry = {"record": str(record), "reason": "targeted test failed"}
+        with self.assertRaises(RoutingRefusal) as raised:
+            codex_retry(
+                tier="high",
+                profile="promoted",
+                cards=["IMPL-1"],
+                retry=retry,
+                catalogue=retained_catalogue(),
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "ROUTING_RETRY_INVALID: high/promoted is the top Codex rung; its failure "
+            "stays failed",
+        )
+        # Every lower rung retries on the next pair that differs from its own.
+        expected = {
+            ("economy", "default"): ("standard", "default", "gpt-6-luna", "max"),
+            ("standard", "default"): ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+            ("standard", "promoted"): ("high", "promoted", "gpt-6-astra", "ultra"),
+            ("high", "default"): ("high", "promoted", "gpt-6-astra", "ultra"),
+        }
+        for (tier_word, profile), following in expected.items():
+            start = resolve_codex_pair(tier_word, profile, retained_catalogue())
+            rows = json.loads(record.read_text().splitlines()[1])
+            rows["payload"].update(model=start[0], effort=start[1])
+            record.write_text(
+                record.read_text().splitlines()[0] + "\n" + json.dumps(rows)
+            )
+            with self.subTest(rung=f"{tier_word}/{profile}"):
+                self.assertEqual(
+                    codex_retry(
+                        tier=tier_word,
+                        profile=profile,
+                        cards=["IMPL-1"],
+                        retry=retry,
+                        catalogue=retained_catalogue(),
+                    ),
+                    following,
+                )
 
     def test_high_promoted_retry_uses_the_retry_only_max_pair(self) -> None:
         from tools.delegated_routing import RoutingRefusal, codex_retry
@@ -1372,6 +1446,29 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         retry = {"record": str(record), "reason": "targeted test failed"}
         catalogue = model_catalogue_fixture()
+        with self.assertRaisesRegex(
+            RoutingRefusal, "failed predecessor cards required"
+        ):
+            codex_retry(
+                tier="high",
+                profile="promoted",
+                cards=["IMPL-1"],
+                retry=retry,
+                catalogue=catalogue,
+            )
+        with record.open("a") as out:
+            out.write(
+                "\n"
+                + json.dumps(
+                    {
+                        "type": "event_msg",
+                        "payload": {
+                            "type": "task_complete",
+                            "last_agent_message": "IMPL-1: FAILED\nTerminal state: blocked",
+                        },
+                    }
+                )
+            )
         self.assertEqual(
             codex_retry(
                 tier="high",
@@ -1383,7 +1480,9 @@ class RoundEvidenceTests(unittest.TestCase):
             ("high", "promoted", "gpt-6.3-astra", "max"),
         )
         without_max = json.loads(json.dumps(catalogue))
-        astra = next(row for row in without_max["data"] if row["model"] == "gpt-6.3-astra")
+        astra = next(
+            row for row in without_max["data"] if row["model"] == "gpt-6.3-astra"
+        )
         astra["supportedReasoningEfforts"] = [
             item
             for item in astra["supportedReasoningEfforts"]
@@ -4576,7 +4675,7 @@ class RoundEvidenceTests(unittest.TestCase):
             json.loads(produce_record("codex", verifier, state))[
                 "verifier_resolved_model"
             ],
-            "gpt-6.2-sol",
+            "gpt-6.1-sol",
         )
 
     def test_admitted_state_refuses_a_changed_receipt_projection(self) -> None:
@@ -5472,7 +5571,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
                 "record": f"{agent.lower().replace(' ', '-')}.jsonl",
-                "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+                "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
             }
             for agent in ("Agent 1", "Agent 2")
         ]
@@ -5600,7 +5699,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
                 "record": "agent-1.jsonl",
-                "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+                "arguments": {"model": "claude-fable-5-2", "effort": "medium"},
             }
         ]
         with (
@@ -9364,23 +9463,22 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         self.assertEqual(sys.version, identity["pythons"][name]["version"])
         self.assertFalse(marker.exists())
 
-    def test_modern_python_identity_uses_read_only_root_with_missing_tmpdir(self) -> None:
+    def test_modern_python_identity_uses_read_only_root_with_missing_tmpdir(
+        self,
+    ) -> None:
         probe = self.outside / "python-probe"
         missing_tmpdir = self.outside / "missing-tmpdir"
         self.python.write_text(
             "#!/bin/sh\n"
-            f"printf '%s\\t%s\\t%s\\t%s\\n' \"$PWD\" \"$1\" \"$2\" \"$3\" > '{probe}'\n"
-            f"cat '{self.answer}'\n"
+            f'printf \'%s\\t%s\\t%s\\t%s\\n\' "$PWD" "$1" "$2" "$3" > \'{probe}\'\n'
+            f"/bin/cat '{self.answer}'\n"
         )
         self.python.chmod(0o755)
 
         identity = evidence._python_identity(
             self.root,
             "python3.99",
-            {
-                "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
-                "TMPDIR": str(missing_tmpdir),
-            },
+            {"PATH": str(self.bin), "TMPDIR": str(missing_tmpdir)},
         )
 
         self.assertEqual(FIXTURE_PYTHON_ANSWER["version"], identity["version"])
@@ -9390,29 +9488,31 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         )
         self.assertFalse(missing_tmpdir.exists())
 
-    def test_python_identity_falls_back_only_for_an_explicit_unsupported_p(self) -> None:
+    def test_python_identity_falls_back_only_for_an_explicit_unsupported_p(
+        self,
+    ) -> None:
         probe = self.outside / "python-probe"
         self.python.write_text(
             "#!/bin/sh\n"
-            f"if [ \"$2\" = '-P' ]; then printf '%s\\t%s\\t%s\\t%s\\n' \"$PWD\" \"$1\" \"$2\" \"$3\" >> '{probe}'; "
-            f"else printf '%s\\t%s\\t%s\\n' \"$PWD\" \"$1\" \"$2\" >> '{probe}'; fi\n"
+            f'if [ "$2" = \'-P\' ]; then printf \'%s\\t%s\\t%s\\t%s\\n\' "$PWD" "$1" "$2" "$3" >> \'{probe}\'; '
+            f'else printf \'%s\\t%s\\t%s\\n\' "$PWD" "$1" "$2" >> \'{probe}\'; fi\n'
             "if [ \"$2\" = '-P' ]; then echo 'Unknown option: -P' >&2; exit 2; fi\n"
-            f"cat '{self.answer}'\n"
+            f"/bin/cat '{self.answer}'\n"
         )
         self.python.chmod(0o755)
 
         with patch.object(evidence.tempfile, "tempdir", str(self.outside)):
             identity = evidence._python_identity(
-                self.root,
-                "python3.99",
-                {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"},
+                self.root, "python3.99", {"PATH": str(self.bin)}
             )
 
         rows = probe.read_text().splitlines()
         self.assertEqual(2, len(rows))
         self.assertEqual("/\t-B\t-P\t-c", rows[0])
         fallback_cwd, *fallback_args = rows[1].split("\t")
-        self.assertTrue(fallback_cwd.startswith(str(self.outside / "plumbrule-python-identity-")))
+        self.assertTrue(
+            fallback_cwd.startswith(str(self.outside / "plumbrule-python-identity-"))
+        )
         self.assertEqual(["-B", "-c"], fallback_args)
         self.assertEqual(FIXTURE_PYTHON_ANSWER["version"], identity["version"])
 
@@ -9420,7 +9520,7 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         probe = self.outside / "python-probe"
         self.python.write_text(
             "#!/bin/sh\n"
-            f"printf '%s\\t%s\\t%s\\n' \"$PWD\" \"$1\" \"$2\" >> '{probe}'\n"
+            f'printf \'%s\\t%s\\t%s\\t%s\\n\' "$PWD" "$1" "$2" "$3" >> \'{probe}\'\n'
             "echo 'Unknown option: -Z' >&2\nexit 2\n"
         )
         self.python.chmod(0o755)
@@ -9428,11 +9528,7 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError, "python 'python3.99' did not answer.*exited 2"
         ):
-            evidence._python_identity(
-                self.root,
-                "python3.99",
-                {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"},
-            )
+            evidence._python_identity(self.root, "python3.99", {"PATH": str(self.bin)})
 
         rows = probe.read_text().splitlines()
         self.assertEqual(1, len(rows))

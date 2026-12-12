@@ -393,7 +393,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             "--required-readings",
             str(fixture.readings),
             "--model",
-            "opus",
+            "fable",
             "--effort",
             effort,
             "--run-nonce",
@@ -478,7 +478,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual(1, code, stderr)
         self.assertEqual([], result["steps"])
         self.assertEqual("preflight", result["failed_step"])
-        self.assertIn("claude-opus-5-5/high", result["refusal"])
+        self.assertIn("claude-fable-5-2/high", result["refusal"])
         self.assertFalse(out.exists())
 
     def test_between_collection_commit_uses_integration_only_collect_route(
@@ -913,7 +913,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             captures=(fixture.directory / "capture-1.json",),
             collections=(fixture.earlier,),
             required_readings=fixture.readings,
-            model="opus",
+            model="fable",
             effort="high",
             run_nonce="physical-with-context",
             out=fixture.directory / "launch-verify-physical-context",

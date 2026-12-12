@@ -267,6 +267,8 @@ class DirectRunnerE2ETests(flow.DeliveryFlowFixture):
             "close-round",
             "1",
             run_id,
+            "--gate-command",
+            "python3 -m unittest discover",
             "--root",
             str(self.root),
             "--records-root",

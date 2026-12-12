@@ -1452,6 +1452,7 @@ class ExhaustAllDefectsContractTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class FiniteShapeContractTests(unittest.TestCase):
     def test_impl_guide_declares_finite_detector_shapes_when_acquiring_dod(
         self,
@@ -1489,6 +1490,7 @@ class FiniteShapeContractTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class WaveWorktreeCleanupContractTests(unittest.TestCase):
     def test_cleanup_location_order_and_prune_guard_stay_explicit(self) -> None:
         text = skill_text("start-impl")

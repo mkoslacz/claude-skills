@@ -643,7 +643,7 @@ class GitFixture(unittest.TestCase):
         self.records_root = self.directory / "runs"
 
     def routing_approval(
-        self, model: str = "claude-opus-5-5", effort: str = "high"
+        self, model: str = "claude-fable-5-2", effort: str = "high"
     ) -> str:
         register = self.root / "docs" / "cycle-state" / "decisions.md"
         register.parent.mkdir(parents=True, exist_ok=True)
@@ -803,7 +803,7 @@ class MixedTierWaveTests(GitFixture):
             "directive",
             "--json",
             "--operator-pair",
-            "claude-opus-5-5:high=every agent at Opus/high",
+            "claude-fable-5-2:high=every agent at Fable/high",
             "--routing-override",
             self.routing_approval(),
         )
@@ -814,7 +814,7 @@ class MixedTierWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            economy(self, prepared, "claude-opus-5-5", "high"),
+            economy(self, prepared, "claude-fable-5-2", "high"),
         )
 
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
@@ -1041,12 +1041,12 @@ class EconomyCardWaveTests(GitFixture):
         prepared = json.loads(out)
         self.assertEqual(0, prepared["tier_resolution_exit"])
         self.assertEqual(
-            [(self.HAIKU, "high", self.HAIKU)] * 2,
+            [(self.HAIKU, "medium", self.HAIKU)] * 2,
             [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         calls = json.loads(Path(prepared["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            [{"model": self.HAIKU, "effort": "high"}] * 2,
+            [{"model": self.HAIKU, "effort": "medium"}] * 2,
             [
                 {key: call["arguments"][key] for key in ("model", "effort")}
                 for call in calls
@@ -1055,7 +1055,7 @@ class EconomyCardWaveTests(GitFixture):
         script = Path(prepared["launch_script"]).read_text(encoding="utf-8")
         entries = json.loads(script.split("const AGENTS = ", 1)[1].split(";\n\n", 1)[0])
         self.assertEqual(
-            [{"model": self.HAIKU, "effort": "high"}] * 2,
+            [{"model": self.HAIKU, "effort": "medium"}] * 2,
             [
                 {key: entry[key] for key in entry if key in ("model", "effort")}
                 for entry in entries
@@ -1065,13 +1065,13 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [(self.HAIKU, "high")] * 2,
+            [(self.HAIKU, "medium")] * 2,
             [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
         )
         # The launch record states the explicit Haiku pair.
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, self.HAIKU, "high"),
+            self.honoured(prepared, self.HAIKU, "medium"),
         )
         # An effort the runtime did apply to it is a mismatch, never agreement.
         self.assertEqual(
@@ -1119,11 +1119,11 @@ class EconomyCardWaveTests(GitFixture):
     def test_an_operator_directive_launches_the_wave_at_its_named_pair(
         self,
     ) -> None:
-        reason = "the operator's every-agent Opus/high directive"
+        reason = "the operator's every-agent Fable/high directive"
         code, out, err = self.prepare_economy(
             "operator-pair",
             "--operator-pair",
-            f"claude-opus-5-5:high={reason}",
+            f"claude-fable-5-2:high={reason}",
             "--routing-override",
             self.routing_approval(),
         )
@@ -1133,7 +1133,7 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-opus-5-5", "high", f"operator pair: {reason}")] * 2,
+            [("claude-fable-5-2", "high", f"operator pair: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -1145,24 +1145,24 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-opus-5-5", "high"),
+            self.honoured(prepared, "claude-fable-5-2", "high"),
         )
         for flags, expected, route in (
             (
-                ("--operator-pair", "claude-opus-5-5:low=cheaper"),
-                "claude-opus-5-5:low is no combination the advisory Claude column "
+                ("--operator-pair", "claude-fable-5-2:max=cheaper"),
+                "claude-fable-5-2:max is no combination the advisory Claude column "
                 "lists",
                 subject._driver(*UNBOUND_PREPARE, LISTED_PAIR_ROUTE),
             ),
             (
-                ("--operator-pair", "claude-opus-5-5:max"),
-                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-opus-5-5:max'",
+                ("--operator-pair", "claude-fable-5-2:max"),
+                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-fable-5-2:max'",
                 subject._driver(*UNBOUND_PREPARE, OPERATOR_PAIR_ROUTE),
             ),
             (
                 (
                     "--operator-pair",
-                    f"claude-opus-5-5:high={reason}",
+                    f"claude-fable-5-2:high={reason}",
                     "--alternative",
                     "economy=cheaper",
                 ),
@@ -1203,11 +1203,11 @@ class EconomyCardWaveTests(GitFixture):
             str(refusal.exception),
         )
         self.assertEqual(
-            (self.HAIKU, "high"),
+            (self.HAIKU, "medium"),
             round_evidence.writer_launch_pair(
                 {
                     "runtime": "claude-code",
-                    "arguments": {"model": self.HAIKU, "effort": "high"},
+                    "arguments": {"model": self.HAIKU, "effort": "medium"},
                 }
             ),
         )
@@ -1251,23 +1251,22 @@ class EconomyCardWaveTests(GitFixture):
 class FamilyMinimumPairTests(GitFixture):
     """OP-01: a listed Claude model is its family minimum for an operator pair.
 
-    `claude-sonnet-5-6`, `claude-opus-5-6` and `claude-opus-6` are not yet
+    `claude-sonnet-5-6`, `claude-fable-5-3` and `claude-fable-6` are not yet
     released (B-05): each is placed with no edit to any file, fixture or table.
     """
 
     def test_a_newer_release_sits_on_its_listed_minimums_rungs(self) -> None:
-        listed = subject._pair_rungs(ROOT, "claude-opus-5-5", "high")
+        listed = subject._pair_rungs(ROOT, "claude-fable-5-2", "high")
         self.assertEqual(
             listed,
             [
-                (tier_honouring.TIER_WORDS.index("high"), 0),
-                (tier_honouring.TIER_WORDS.index("standard"), 1),
+                (tier_honouring.TIER_WORDS.index("high"), 1),
             ],
         )
-        for model in ("claude-opus-5-6", "claude-opus-6"):
+        for model in ("claude-fable-5-3", "claude-fable-6"):
             with self.subTest(model=model):
                 self.assertEqual(subject._pair_rungs(ROOT, model, "high"), listed)
-        self.assertEqual(subject._pair_rungs(ROOT, "claude-opus-5", "high"), [])
+        self.assertEqual(subject._pair_rungs(ROOT, "claude-fable-5", "high"), [])
 
     def test_the_operator_pair_admits_a_newer_release_and_refuses_the_rest(
         self,
@@ -1730,8 +1729,8 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "wave driver: "
                 + tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
-                    "override 'low' is below requested effort 'high' for "
-                    "claude-opus-5-5",
+                    "override 'low' is below requested effort 'medium' for "
+                    "claude-fable-5-2",
                     EFFORT_BELOW_ROUTE,
                 )
                 + "\n",
@@ -1747,7 +1746,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            (False, [("claude-opus-5-5", "high")]),
+            (False, [("claude-fable-5-2", "medium")]),
             (
                 "session_effort_override" in launch,
                 [
@@ -1904,15 +1903,15 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-opus-5-5", "high"),
+            ("claude-fable-5-2", "medium"),
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-opus-5-5", "high"),
+            ("claude-fable-5-2", "low"),
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-haiku-5-5", "high"),
+            ("claude-haiku-5-5", "medium"),
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
         self.assertEqual(
@@ -2110,9 +2109,9 @@ class RoutingRetryPreparationTests(GitFixture):
                     "parent_record": str(parent),
                     "child_records": str(children),
                     "models": {
-                        "gpt-6-luna": ["max"],
-                        "gpt-6.1-sol": ["ultra"],
-                        "gpt-6-astra": ["ultra"],
+                        "gpt-6.1-terra": ["low"],
+                        "gpt-6.2-sol": ["low", "medium"],
+                        "gpt-6.3-astra": ["high", "xhigh", "max"],
                     },
                 }
             ),
@@ -2158,7 +2157,7 @@ class RoutingRetryPreparationTests(GitFixture):
                     {
                         "type": "turn_context",
                         "timestamp": "2026-10-20T10:01:01Z",
-                        "payload": {"model": "gpt-6-luna", "effort": "max"},
+                        "payload": {"model": "gpt-6.2-sol", "effort": "low"},
                     },
                     {
                         "type": "event_msg",
@@ -2206,8 +2205,8 @@ class RoutingRetryPreparationTests(GitFixture):
         )
         self.assertEqual(0, code, err)
         retry = json.loads(out)
-        self.assertEqual("gpt-6.1-sol", retry["agents"][0]["model"])
-        self.assertEqual("ultra", retry["agents"][0]["effort"])
+        self.assertEqual("gpt-6.2-sol", retry["agents"][0]["model"])
+        self.assertEqual("medium", retry["agents"][0]["effort"])
 
         launch["agents"][0]["cards"] = ["IMPL-2"]
         prior_input.write_text(json.dumps(launch), encoding="utf-8")

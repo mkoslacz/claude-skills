@@ -81,50 +81,19 @@ def _receipt_spellings(cards: Sequence[str]) -> dict[str, str]:
         if prior is not None:
             raise round_close.RoundCloseError(
                 "report-kit: guide headings normalize to the same card identity: "
-                f"{prior} and {card}"
+                f"{prior} and {card}; {next_step(KIT_COMMAND)}"
             )
         spellings[normalized] = card
     return spellings
 
 
-def signer_decisions(
-    *, draft: Path, signer_run_id: str, output: Path
-) -> dict[str, Any]:
-    """Write the exact decision object consumed by the report signer."""
-    if (
-        not signer_run_id
-        or signer_run_id != signer_run_id.strip()
-        or any(ord(character) < 32 for character in signer_run_id)
-    ):
-        raise round_close.RoundCloseError(
-            "report-kit: --signer-run-id must be a nonblank single-line ID"
-        )
-    try:
-        text = draft.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as error:
-        raise round_close.RoundCloseError(
-            f"report-kit: draft is not readable UTF-8: {draft}: {error}"
-        ) from error
-    try:
-        outcomes = implementation_authorship.card_outcomes(text)
-    except implementation_authorship.AuthorshipError as error:
-        raise round_close.RoundCloseError(
-            f"report-kit: draft has malformed card outcomes: {error}"
-        ) from error
-    decisions: dict[str, Any] = {
-        "signer_run_id": signer_run_id,
-        "report_sha256": implementation_authorship.content_digest(text),
-        "card_outcomes": outcomes,
-    }
-    try:
-        output.write_text(
-            json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-    except OSError as error:
-        raise round_close.RoundCloseError(
-            f"report-kit: cannot write signer decisions: {output}: {error}"
-        ) from error
-    return decisions
+def _guide_card(card: str, guide: str, spellings: dict[str, str]) -> str | None:
+    path, _, name = card.rpartition("#")
+    if path and round_close.canonical_ref(path) != round_close.canonical_ref(guide):
+        return None
+    if not re.fullmatch(r"IMPL-[0-9]+", name):
+        return None
+    return spellings.get(tier.normalise_card(name))
 
 
 def verify_collections_cover_runs(
@@ -143,20 +112,12 @@ def verify_collections_cover_runs(
     guide_cards = {
         round_close.canonical_ref(f"{guide_ref}#{card}"): card for card in guide_names
     }
-    guide_card_ids = set(guide_cards.values())
 
     def card_ref(value: object) -> str | None:
-        if not isinstance(value, str):
-            return None
-        if value in guide_card_ids:
-            value = f"{guide_ref}#{value}"
-        ref = round_close.canonical_ref(value)
-        if ref in guide_cards:
-            return ref
-        if "#" not in value:
-            spelling = receipt_spellings.get(tier.normalise_card(value))
-            if spelling is not None:
-                return round_close.canonical_ref(f"{guide_ref}#{spelling}")
+        if isinstance(value, str) and (
+            name := _guide_card(value, guide_ref, receipt_spellings)
+        ):
+            return round_close.canonical_ref(f"{guide_ref}#{name}")
         return None
 
     expected: set[str] = set()
@@ -733,14 +694,14 @@ def generate(
                 continue
             state = receipt.get("terminal_state")
             for card in attempt_identity.record_value(receipt, "cards") or ():
-                guide_spelling = receipt_spellings.get(
-                    tier.normalise_card(str(card).rpartition("#")[2])
-                )
-                predicted_card = guide_spelling if guide_spelling is not None else card
+                name = _guide_card(str(card), guide_ref, receipt_spellings)
+                if name is None:
+                    continue
+                key = f"{guide_ref}#{name}"
                 if state == "complete":
-                    predicted.setdefault(f"{guide_ref}#{predicted_card}", "implemented")
+                    predicted.setdefault(key, "implemented")
                 else:
-                    predicted[f"{guide_ref}#{predicted_card}"] = str(state)
+                    predicted[key] = str(state)
     verify_collections_cover_runs(
         root, guide_path, run_paths, collection_paths, attempt_context_cards
     )
@@ -927,32 +888,29 @@ def generate(
     return {"schema": "report-kit-v1", "output": str(output), "roles": written}
 
 
-def _signer_decisions_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Emit report signer decisions")
-    commands = parser.add_subparsers(dest="command", required=True)
-    signer = commands.add_parser(
-        "signer-decisions", help="write decisions for report-author --role signer"
-    )
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    signer = parser.add_subparsers(required=True).add_parser("signer-decisions")
     signer.add_argument("--draft", type=Path, required=True)
     signer.add_argument("--signer-run-id", required=True)
-    signer.add_argument("--output", type=Path, required=True)
-    return parser
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    args = _signer_decisions_parser().parse_args(argv)
+    signer.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    run_id = args.signer_run_id
+    if not run_id.strip() or run_id.strip() != run_id or not run_id.isprintable():
+        signer.error("invalid --signer-run-id")
     try:
-        decisions = signer_decisions(
-            draft=args.draft,
-            signer_run_id=args.signer_run_id,
-            output=args.output,
+        text = args.draft.read_text(encoding="utf-8")
+        payload = json.dumps(
+            {
+                "signer_run_id": run_id,
+                "report_sha256": implementation_authorship.content_digest(text),
+                "card_outcomes": implementation_authorship.card_outcomes(text),
+            },
+            sort_keys=True,
         )
-    except round_close.RoundCloseError as error:
-        print(str(error), file=sys.stderr)
-        return 2
-    print(json.dumps(decisions, indent=2, sort_keys=True))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+        if args.output:
+            args.output.write_text(payload + "\n", encoding="utf-8")
+        else:
+            print(payload)
+    except (OSError, ValueError, implementation_authorship.AuthorshipError) as error:
+        signer.error(str(error))

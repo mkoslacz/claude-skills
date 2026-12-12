@@ -31,71 +31,9 @@ from tools.protected_runtime_record import (
 SCHEMA = "implementation-report-authorship-v1"
 HEADING = "Implementation report authorship"
 ROLES = {"drafter": "mechanical evidence gathering", "signer": "synthesis/integration"}
-#: Every readable non-empty card map has one standard/default judgment floor;
-#: committed reports that already carry drafter and signer records remain readable.
+#: Every readable non-empty card map has one standard/default author; committed
+#: reports that already carry drafter and signer records remain readable.
 SINGLE_AUTHOR_FLOOR = ("standard", "default")
-
-
-def _codex_offered_efforts(
-    model: str, catalogue: Mapping[str, Any], *, transport: str
-) -> list[str]:
-    if transport == "native":
-        models = catalogue.get("models")
-        efforts = models.get(model) if isinstance(models, Mapping) else None
-        return (
-            [e for e in efforts if isinstance(e, str) and e]
-            if isinstance(efforts, list)
-            else []
-        )
-    result = catalogue.get("result", catalogue)
-    rows = result.get("data") if isinstance(result, Mapping) else None
-    if not isinstance(rows, list):
-        return []
-    for row in rows:
-        if isinstance(row, Mapping) and row.get("model") == model:
-            efforts = row.get("supportedReasoningEfforts")
-            if isinstance(efforts, list):
-                return [
-                    e["reasoningEffort"]
-                    for e in efforts
-                    if isinstance(e, Mapping)
-                    and isinstance(e.get("reasoningEffort"), str)
-                ]
-    return []
-
-
-def _codex_signer_effort(
-    model: str, default_effort: str, catalogue: Mapping[str, Any], *, transport: str
-) -> str:
-    """Historical single-author signer records retain their calibrated effort rule."""
-
-    return routes.fast_tier_effort(
-        model,
-        _codex_offered_efforts(model, catalogue, transport=transport),
-        default_effort,
-    )
-
-
-def _apply_codex_signer_pair(
-    result: dict[str, Any], role: str, runtime: str, catalogue: Path | None, contract: str
-) -> dict[str, Any]:
-    """Current Codex signers use the exact economy pair; old contracts keep their pair."""
-
-    if role != "signer" or runtime != "codex" or catalogue is None:
-        return result
-    loaded = json.loads(catalogue.read_text())
-    result["catalogue"] = loaded
-    efforts = routes._advisory_codex_efforts(contract).get("economy", ())
-    if not efforts or efforts[0] is None:
-        return result
-    transport = "native" if loaded.get("schema") == "codex-native-capabilities-v1" else "cli"
-    listing = loaded if transport == "native" else loaded.get("catalogue", {})
-    model, effort = routes.resolve_codex_pair(
-        "economy", "default", listing, transport=transport, contract=contract
-    )
-    result["resolved"] = {"model": model, "effort": effort}
-    result["arguments"] = {"model": model, "reasoning_effort": effort}
-    return result
 
 
 class AuthorshipError(ValueError):
@@ -292,23 +230,13 @@ def resolve_route(
         }
     if role == "signer" and report is not None:
         outcomes = card_outcomes(report)
-    if role == "signer" and outcomes is not None and single_author_class(outcomes):
-        # The signer keeps its `final` authority; only its rung is the class floor.
-        single = routes.resolve_cardless_rung(
-            contract,
-            task_class="coordination",
-            runtime=runtime,
-            selectors="model,effort",
-            catalogue=catalogue,
-            claude_probes=probes,
+    single = role == "signer" and (
+        (outcomes is not None and single_author_class(outcomes))
+        or (
+            runtime == "codex"
+            and routes._advisory_codex_routes(contract)["economy"][0][1]
         )
-        single["tier"], single["profile"] = _signer_floor(
-            runtime, contract, outcomes
-        )
-        single.update(task_class=ROLES[role], authority="final")
-        return _with_claude_model_validity(
-            _apply_codex_signer_pair(single, role, runtime, catalogue, contract), runtime
-        )
+    )
     alternative = role == "drafter" and runtime == "claude-code"
     reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
     if alternative and reason is None:
@@ -323,7 +251,7 @@ def resolve_route(
         pair = f"{model}:{effort}"
     result = routes.resolve_cardless_rung(
         contract,
-        task_class=ROLES[role],
+        task_class="coordination" if single else ROLES[role],
         runtime=runtime,
         selectors="model,effort",
         alternative=alternative,
@@ -334,9 +262,13 @@ def resolve_route(
     )
     if runtime == "codex" and catalogue is not None:
         result["catalogue"] = json.loads(catalogue.read_text())
-    return _with_claude_model_validity(
-        _apply_codex_signer_pair(result, role, runtime, catalogue, contract), runtime
-    )
+    if single:
+        result.update(task_class=ROLES[role], authority="final")
+        if outcomes is None or not single_author_class(outcomes):
+            result["tier"], result["profile"] = _signer_floor(
+                runtime, contract, outcomes
+            )
+    return _with_claude_model_validity(result, runtime)
 
 
 def _with_claude_model_validity(result: dict[str, Any], runtime: str) -> dict[str, Any]:
@@ -709,29 +641,27 @@ def _validate_author(
             raise AuthorshipError("REPORT_AUTHORSHIP_ROUTE: missing Codex catalogue")
         transport = str(r.get("transport"))
         listing = catalogue if transport == "native" else catalogue.get("catalogue", {})
+        signer = role == "signer"
         expected = routes.resolve_codex_pair(
-            tier, profile, listing, transport=transport, contract=contract
+            tier,
+            profile,
+            listing,
+            transport=transport,
+            contract=contract,
+            auxiliary=signer,
         )
         accepted = {expected}
-        if role == "signer":
-            economy_efforts = routes._advisory_codex_efforts(contract).get(
-                "economy", ()
+        if (
+            signer
+            and outcomes
+            and not routes._advisory_codex_routes(contract)["economy"][0][1]
+        ):
+            # Older reports could sign with either the fast or strongest effort.
+            accepted.add(
+                routes.resolve_codex_pair(
+                    tier, profile, listing, transport=transport, contract=contract
+                )
             )
-            if economy_efforts and economy_efforts[0] is not None:
-                accepted.add(
-                    routes.resolve_codex_pair(
-                        "economy",
-                        "default",
-                        listing,
-                        transport=transport,
-                        contract=contract,
-                    )
-                )
-            elif outcomes is not None and single_author_class(outcomes):
-                signer_effort = _codex_signer_effort(
-                    expected[0], expected[1], listing, transport=transport
-                )
-                accepted.add((expected[0], signer_effort))
         if (model, effort) not in accepted:
             raise AuthorshipError(
                 "REPORT_AUTHORSHIP_ROUTE: Codex pair does not match its rung"

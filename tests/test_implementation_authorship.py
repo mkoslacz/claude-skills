@@ -97,31 +97,12 @@ def _committed_contract_identity():
     }
 
 
-def signed_authorship(text, directory, head="a" * 40, *, contract=None):
-    """Sign fixtures against the selected contract and matching model catalogue."""
-    contract = contract or subject.routes.read_runtime_contract()
-    identity = {
-        "toolkit_commit": subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=subject.routes.TOOLKIT_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip(),
-        "runtime_execution_sha256": hashlib.sha256(contract.encode()).hexdigest(),
-    }
+def signed_authorship(text, directory, head="a" * 40):
+    """Sign fixtures against the contract blob named by this checkout's HEAD."""
     with patch.object(
-        subject, "contract_identity", return_value=identity
-    ), patch.object(
-        subject.routes, "read_runtime_contract", return_value=contract
+        subject, "contract_identity", return_value=_committed_contract_identity()
     ):
-        return _signed_authorship(
-            text,
-            directory,
-            head,
-            contract=contract,
-            current_calibration="claude-fable-5-2" in contract,
-        )
+        return _signed_authorship(text, directory, head)
 
 
 def signed_authorship_with_fable(text, directory, contract):
@@ -130,7 +111,7 @@ def signed_authorship_with_fable(text, directory, contract):
     def stable_route(role, runtime, **kwargs):
         result = resolve_route(role, runtime, **kwargs)
         if role == "signer" and runtime == "claude-code":
-            pair = {"model": "claude-fable-5-1", "effort": "high"}
+            pair = {"model": "claude-fable-5-2", "effort": "high"}
             result["resolved"] = pair
             result["arguments"] = pair.copy()
         return result
@@ -139,7 +120,7 @@ def signed_authorship_with_fable(text, directory, contract):
         patch.object(subject, "resolve_route", side_effect=stable_route),
         patch.object(subject.routes, "read_runtime_contract", return_value=contract),
     ):
-        return signed_authorship(text, directory, contract=contract)
+        return signed_authorship(text, directory)
 
 
 class ImplementationAuthorshipTests(unittest.TestCase):
@@ -304,7 +285,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         from tools import launch_preconditions, wave_driver
 
         contract = launch_preconditions.read_runtime_contract()
-        cache = write_cache(self.root / "catalogue.json", current_calibration=True)
+        cache = write_cache(self.root / "catalogue.json")
         self.assertEqual(
             wave_driver.resolve_launch_pair(
                 "economy",
@@ -463,7 +444,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         artifact = fixture.output.relative_to(fixture.root).as_posix()
         facts = fixture.facts()
         rendered = round_close.render_report(fixture.template, fixture.guide, facts)
-        cache = write_cache(self.root / "catalogue.json", current_calibration=True)
+        cache = write_cache(self.root / "catalogue.json")
 
         def cli(args, *, status=0):
             output, errors = io.StringIO(), io.StringIO()
@@ -660,8 +641,6 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         ):
             route = subject.resolve_route(role, "codex", catalogue=catalogue)
             self.assertEqual(tuple(route["resolved"].values()), pair)
-            if role == "signer":
-                self.assertEqual((route["tier"], route["profile"]), ("high", "default"))
             native = self.root / f"codex-{role}.jsonl"
             native.write_text(
                 "\n".join(
@@ -849,27 +828,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     subprocess.run(["git", "add", new], cwd=root, check=True)
                     # One implemented card is the single-author class: unsigned, it
                     # lacks its one author, never a drafter.
-                    if with_contract:
-                        with self.assertRaisesRegex(
-                            AssertionError,
-                            "REPORT_SIGNATURE_STALE"
-                            if signed
-                            else "REPORT_UNSIGNED_DRAFT",
-                        ):
-                            staged_reader(root)
-                    else:
-                        with patch.object(
-                            subject.routes,
-                            "read_runtime_contract",
-                            return_value=_committed_runtime_contract(),
-                        ):
-                            with self.assertRaisesRegex(
-                                AssertionError,
-                                "REPORT_SIGNATURE_STALE"
-                                if signed
-                                else "REPORT_UNSIGNED_DRAFT",
-                            ):
-                                staged_reader(root)
+                    with self.assertRaisesRegex(
+                        AssertionError,
+                        "REPORT_SIGNATURE_STALE" if signed else "REPORT_UNSIGNED_DRAFT",
+                    ):
+                        staged_reader(root)
                     # Committed authorship was read natively when it was admitted.
                     (root / new).write_text(successor)
                     subprocess.run(["git", "add", new], cwd=root, check=True)
@@ -1008,19 +971,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     )
 
                 self.assertEqual([], preflight(successor))
-                changed = successor.replace("named test exit 0", "changed evidence")
-                if with_contract:
-                    error = preflight(changed)[0]
-                else:
-                    with patch.object(
-                        subject.routes,
-                        "read_runtime_contract",
-                        return_value=_committed_runtime_contract(),
-                    ):
-                        error = preflight(changed)[0]
                 self.assertEqual(
                     "REPORT_SIGNATURE_STALE: report differs from signed decisions",
-                    error,
+                    preflight(
+                        successor.replace("named test exit 0", "changed evidence")
+                    )[0],
                 )
 
     def test_preflight_admits_a_supplement_successor_of_a_signed_report(self):
@@ -1335,9 +1290,7 @@ class SingleAuthorReportTests(unittest.TestCase):
     def test_the_report_route_cli_reaches_the_class_through_its_report(self):
         """Integration repair of IMPL-5: `report-route --report` reads the draft's outcomes."""
 
-        cache = write_cache(
-            self.root / "catalogue.json", current_calibration=True
-        )
+        cache = write_cache(self.root / "catalogue.json")
         small = self.root / "small.md"
         small.write_text(report_of("implemented"), encoding="utf-8")
         large = self.root / "large.md"
@@ -1451,10 +1404,8 @@ class SingleAuthorReportTests(unittest.TestCase):
         self.assertEqual(None, signed)
 
     def test_committed_contract_signs_with_a_reader_admitted_identity(self):
-        contract = _committed_runtime_contract()
-        with patch.object(subject.routes, "read_runtime_contract", return_value=contract):
-            signer, _ = self.author("signer", "claude-code", REPORT)
-            signed = self.sign_directly(REPORT, signer)
+        signer, _ = self.author("signer", "claude-code", REPORT)
+        signed = self.sign_directly(REPORT, signer)
         identity = subject.payload(signed)["contract"]
         contract = _committed_runtime_contract()
         self.assertEqual(_committed_contract_identity(), identity)
@@ -1605,9 +1556,7 @@ class SingleAuthorReportTests(unittest.TestCase):
         refusal = "REPORT_DRAFTER_REQUIRED: no recorded evidence-only drafter"
         self.assertFalse(subject.single_author_class({}))
         self.assertEqual(subject.errors(report, require_signer=False), [refusal])
-        catalogue = write_cache(
-            self.root / "strict-catalogue.json", current_calibration=True
-        )
+        catalogue = write_cache(self.root / "strict-catalogue.json")
         strict = subject.resolve_route("signer", "claude-code", catalogue=catalogue)
         self.assertEqual(("standard", "promoted"), (strict["tier"], strict["profile"]))
 
@@ -1623,7 +1572,7 @@ class SingleAuthorReportTests(unittest.TestCase):
         draft.write_text(
             round_close.render_report(fixture.template, fixture.guide, facts)
         )
-        cache = write_cache(self.root / "catalogue.json", current_calibration=True)
+        cache = write_cache(self.root / "catalogue.json")
 
         def cli(*args):
             output, errors = io.StringIO(), io.StringIO()
@@ -1819,73 +1768,52 @@ class SingleAuthorReportTests(unittest.TestCase):
     def test_codex_single_author_signer_accepts_legacy_max_and_refuses_low(
         self,
     ) -> None:
-        from tests.test_launch_preconditions import model_catalogue_fixture
-
         report = report_of("implemented", "implemented")
-        catalogue = self.root / "legacy-codex.json"
-        catalogue.write_text(
-            json.dumps(
-                {
-                    "status": "ready",
-                    "version": "codex-cli 0.159.2",
-                    "catalogue": model_catalogue_fixture(),
-                }
-            )
-        )
-        legacy_contract = _committed_runtime_contract()
-        route = subject.resolve_route(
-            "signer",
-            "codex",
-            catalogue=catalogue,
-            contract=legacy_contract,
-            report=report,
-        )
+        signed, _route = self.sign_alone(report, "codex")
+        record = subject.payload(signed)
+        assert record is not None
+        # The current pair is explicit. Recheck the retained alternative under
+        # its own immutable calibration, including the former max fallback.
+        resolution = record["signer"]["resolution"]
         self.assertEqual(
-            tuple(route["resolved"].values()), ("gpt-6-luna", "high")
+            resolution["resolved"], {"model": "gpt-6.1-terra", "effort": "low"}
         )
-        native = self.root / "legacy-codex-signer.jsonl"
-
-        def historical_author(effort):
-            resolution = copy.deepcopy(route)
-            resolution["resolved"]["effort"] = effort
-            resolution["arguments"]["reasoning_effort"] = effort
-            native.write_text(
-                "\n".join(
-                    json.dumps(row)
-                    for row in (
-                        {"type": "session_meta", "payload": {"id": "legacy-max"}},
-                        {
-                            "type": "turn_context",
-                            "timestamp": datetime.now(UTC).isoformat(),
-                            "payload": {"model": "gpt-6-luna", "effort": effort},
-                        },
-                    )
-                )
-                + "\n"
-            )
-            with patch.object(subject, "_validate_author", return_value=None):
-                return subject.record_author(
-                    "signer", resolution, native, report=report
-                )
-
-        outcomes = subject.card_outcomes(report)
-        subject._validate_author(
-            historical_author("max"),
-            "signer",
-            contract=legacy_contract,
-            recheck_native=True,
-            outcomes=outcomes,
+        previous = "5d7fdacc15e930e12f115debb7fcc71e8957b64e"
+        contract = subprocess.check_output(
+            ["git", "show", previous + ":references/runtime-execution.md"],
+            cwd=subject.routes.TOOLKIT_ROOT,
         )
-        with self.assertRaisesRegex(
-            subject.AuthorshipError, "REPORT_AUTHORSHIP_ROUTE"
-        ):
-            subject._validate_author(
-                historical_author("low"),
-                "signer",
-                contract=legacy_contract,
-                recheck_native=True,
-                outcomes=outcomes,
-            )
+        record["contract"] = {
+            "toolkit_commit": previous,
+            "runtime_execution_sha256": hashlib.sha256(contract).hexdigest(),
+        }
+        resolution["resolved"]["model"] = resolution["arguments"]["model"] = record[
+            "signer"
+        ]["launch_receipt"]["accepted_model"] = "gpt-6-luna"
+        record["signer"]["resolution"]["resolved"]["effort"] = "max"
+        record["signer"]["resolution"]["arguments"]["reasoning_effort"] = "max"
+        record["signer"]["launch_receipt"]["accepted_effort"] = "max"
+        history = self.root / "prior-contract"
+        fixture = ImplementationAuthorshipTests()
+        fixture._history_repository(history, with_contract=False)
+
+        def committed_errors(name):
+            path = f"docs/impl-guides/{name}.md"
+            text = subject.embed(report, record)
+            (history / path).parent.mkdir(parents=True, exist_ok=True)
+            (history / path).write_text(text)
+            fixture._history_commit(history, path, "retain " + name)
+            return subject.errors(text, root=history, artifact_path=path)
+
+        self.assertEqual(committed_errors("legacy-max"), [])
+        # Arbitrary lower efforts remain refused.
+        record["signer"]["resolution"]["resolved"]["effort"] = "low"
+        record["signer"]["resolution"]["arguments"]["reasoning_effort"] = "low"
+        record["signer"]["launch_receipt"]["accepted_effort"] = "low"
+        self.assertIn(
+            "REPORT_AUTHORSHIP_ROUTE",
+            "; ".join(committed_errors("unlisted-low")),
+        )
 
 
 if __name__ == "__main__":

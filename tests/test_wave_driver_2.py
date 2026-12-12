@@ -618,7 +618,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         for placeholder, value in (
             ("<implementation report path>", report),
             ("<report commit>", git(self.root, "rev-parse", "HEAD")),
-            ("<family alias>", "opus"),
+            ("<family alias>", "fable"),
             ("<effort>", "high"),
             ("<nonce>", "nonce-1"),
             ("<clean checkout at the report commit>", str(target)),
@@ -3316,9 +3316,9 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
                     "parent_record": str(parent),
                     "child_records": str(children),
                     "models": {
-                        "gpt-6-luna": ["max"],
-                        "gpt-6.1-sol": ["ultra"],
-                        "gpt-6-astra": ["ultra"],
+                        "gpt-6.1-terra": ["low"],
+                        "gpt-6.2-sol": ["low", "medium"],
+                        "gpt-6.3-astra": ["high", "xhigh", "max"],
                     },
                 }
             ),
@@ -3584,7 +3584,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     def launch_verify(
         self,
         *extra: str,
-        model: str = "opus",
+        model: str = "fable",
         wave: str = "2",
         integration_base: str | None = None,
         collections: Sequence[Path] | None = None,
@@ -3779,7 +3779,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         context = json.loads((self.out / "launch-context.json").read_text())[
             "protected_dispatch"
         ]
-        self.assertEqual("claude-opus-5-5", context["envelope"]["resolved_model"])
+        self.assertEqual("claude-fable-5-2", context["envelope"]["resolved_model"])
         self.assertEqual("high", context["envelope"]["resolved_effort"])
         self.assertEqual(
             f"/impl-verify {GUIDE_PATH} {self.REPORT}", context["instruction"]
@@ -3790,7 +3790,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
             sorted(calls[0]),
         )
-        self.assertEqual("opus", calls[0]["arguments"]["model"])
+        self.assertEqual("fable", calls[0]["arguments"]["model"])
         self.assertEqual("high", calls[0]["arguments"]["effort"])
         self.assertEqual(
             json.loads((self.out / "binding.json").read_text()),
@@ -3833,7 +3833,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         prompt = 'say "hi" \\ back\nline two \u2028 zażółć 日本 `x` ${y}'
         arguments = {
             "label": "impl-verify x",
-            "model": "opus",
+            "model": "fable",
             "phase": "Verify",
             "prompt": prompt,
         }
@@ -3851,7 +3851,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 [
                     [
                         prompt,
-                        {"label": "impl-verify x", "phase": "Verify", "model": "opus"},
+                        {"label": "impl-verify x", "phase": "Verify", "model": "fable"},
                     ]
                 ],
                 ran["calls"],
@@ -4041,7 +4041,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     ) -> None:
         good = {
             "arguments": {
-                "model": "opus",
+                "model": "fable",
                 "effort": "max",
                 "phase": "Verify",
                 "label": "x",
@@ -4052,12 +4052,12 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "runtime": "claude-code",
         }
         efforts = ["high", "max"]
-        subject.validate_verify_call(good, "claude-opus-5-5", efforts)
+        subject.validate_verify_call(good, "claude-fable-5-2", efforts)
         for label, change in (
             ("agent key", {"agent": "orchestrator"}),
             (
                 "canonical model",
-                {"arguments": {**good["arguments"], "model": "claude-opus-5-5"}},
+                {"arguments": {**good["arguments"], "model": "claude-fable-5-2"}},
             ),
             ("inherited effort", {"arguments": {**good["arguments"], "effort": ""}}),
             (
@@ -4068,9 +4068,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         ):
             with self.subTest(case=label), self.assertRaises(subject.WaveDriverError):
                 subject.validate_verify_call(
-                    {**good, **change}, "claude-opus-5-5", efforts
+                    {**good, **change}, "claude-fable-5-2", efforts
                 )
-        code, _, err = self.launch_verify(model="claude-opus-5-5")
+        code, _, err = self.launch_verify(model="claude-fable-5-2")
         self.assertEqual(2, code)
         self.assertIn("family alias", err)
         self.assertEqual([], self.calls())
@@ -4243,7 +4243,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "--required-readings",
             str(self.readings),
             "--model",
-            "opus",
+            "fable",
             "--effort",
             "high",
             "--run-nonce",
@@ -5514,7 +5514,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
     def launch_outcome(
         self,
         *extra: str,
-        model: str = "opus",
+        model: str = "fable",
         effort: str = "high",
         include_default_capture: bool = True,
         include_target: bool = True,
@@ -6599,7 +6599,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
             )
             artifacts = []
-            for out, dispatch_model in ((verify.out, "opus"), (self.out, "opus")):
+            for out, dispatch_model in ((verify.out, "fable"), (self.out, "fable")):
                 inventory = json.loads((out / "inventory.json").read_text())
                 launch_context = json.loads((out / "launch-context.json").read_text())
                 call = json.loads((out / "dispatch-calls.json").read_text())[0]
@@ -6732,8 +6732,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     "runtime": {"version": "codex-cli 0.157.1"},
                     "data": [
                         {
-                            "model": "gpt-6-astra",
-                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                            "model": "gpt-6.3-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
                         }
                     ],
                     "nextCursor": None,
@@ -6746,8 +6746,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             "codex",
             "--codex-catalogue",
             str(catalogue),
-            model="gpt-6-astra",
-            effort="ultra",
+            model="gpt-6.3-astra",
+            effort="high",
         )
         request = json.loads((self.out / "launch-context.json").read_text())[
             "protected_dispatch"
@@ -6771,8 +6771,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     "runtime": {"version": "codex-cli 0.157.1"},
                     "data": [
                         {
-                            "model": "gpt-6-astra",
-                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                            "model": "gpt-6.3-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
                         }
                     ],
                     "nextCursor": None,
@@ -6785,8 +6785,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             "codex",
             "--codex-catalogue",
             str(catalogue),
-            model="gpt-6-astra",
-            effort="ultra",
+            model="gpt-6.3-astra",
+            effort="high",
         )
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         context = json.loads((self.out / "launch-context.json").read_text())
@@ -6848,8 +6848,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     "runtime": {"version": "codex-cli 0.157.1"},
                     "data": [
                         {
-                            "model": "gpt-6-astra",
-                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                            "model": "gpt-6.3-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
                         }
                     ],
                     "nextCursor": None,
@@ -6863,8 +6863,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             "codex",
             "--codex-catalogue",
             str(catalogue),
-            model="gpt-6-astra",
-            effort="ultra",
+            model="gpt-6.3-astra",
+            effort="high",
         )
 
         preflight_result = (
@@ -6934,8 +6934,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             "codex",
             "--codex-catalogue",
             str(catalogue),
-            model="gpt-6-astra",
-            effort="ultra",
+            model="gpt-6.3-astra",
+            effort="high",
         )
         self.assertEqual(2, code)
         self.assertIn("WAVE_DRIVER_OUTCOME:", err)
@@ -7261,8 +7261,8 @@ class LaunchOutcomeDefaultTargetTests(unittest.TestCase):
                     "runtime": {"version": "codex-cli 0.157.1"},
                     "data": [
                         {
-                            "model": "gpt-6-astra",
-                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                            "model": "gpt-6.3-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
                         }
                     ],
                     "nextCursor": None,
@@ -7281,8 +7281,8 @@ class LaunchOutcomeDefaultTargetTests(unittest.TestCase):
                 "codex",
                 "--codex-catalogue",
                 str(catalogue),
-                model="gpt-6-astra",
-                effort="ultra",
+                model="gpt-6.3-astra",
+                effort="high",
                 include_target=False,
             )
 
