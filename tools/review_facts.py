@@ -33,7 +33,7 @@ SORT_COLUMNS = ("param_count", "bool_flags")
 COLS = ("line", "name", "lines", "max_nesting", *SORT_COLUMNS)
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "else", "guard"}
 TEST_NAME = re.compile(
-    r"^test(?:_|[A-Z])|(?:[_.-]t|[a-z0-9]T)ests?\.|(?:[_.-]s|[a-z0-9]S)pec\."
+    r"^verify[_-]|^test(?:_|[A-Z])|(?:[_.-]t|[a-z0-9]T)ests?\.|(?:[_.-]s|[a-z0-9]S)pec\."
 )
 SMELL = re.compile(
     r"(?<![A-Z])"

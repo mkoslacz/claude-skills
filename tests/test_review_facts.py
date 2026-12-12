@@ -388,6 +388,64 @@ class ReviewFactsTests(unittest.TestCase):
             },
         )
 
+    def test_verify_filename_prefixes_and_controls(self) -> None:
+        for path in (
+            "verify-controls.cjs",
+            "verify_profiles.py",
+            "nested/verify-controls.cjs",
+            "nested/deeper/verify_profiles.py",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(review_facts._is_test(path))
+
+        for path in (
+            "verify",
+            "src/check-verify_controls.py",
+            "src/verifier.py",
+            "verify-generated/opendeck-plugin.cjs",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(review_facts._is_test(path))
+
+        for path in ("test_helper.py", "src/WidgetTests.swift"):
+            with self.subTest(path=path):
+                self.assertTrue(review_facts._is_test(path))
+
+    def test_verify_scripts_are_tests_in_the_public_facts_packet(self) -> None:
+        controls = lines(801, "const control = 'opendeck-plugin Verifier';")
+        profiles = lines(801, "profile = 'opendeck-plugin Verifier'")
+        plugin = lines(501, "const plugin = true;")
+        verifier = lines(501, "class Verifier:", "value = 1")
+        sections = packet(
+            {
+                "fixtures/nested/verify-controls.cjs": controls,
+                "fixtures/nested/deeper/verify_profiles.py": profiles,
+                "verify-generated/opendeck-plugin.cjs": plugin,
+                "verify-output/verifier.py": verifier,
+            }
+        )
+
+        self.assertEqual(
+            [row["path"] for row in sections["file_sizes"]["tests"]],
+            [
+                "fixtures/nested/deeper/verify_profiles.py",
+                "fixtures/nested/verify-controls.cjs",
+            ],
+        )
+        self.assertEqual(
+            [row["path"] for row in sections["file_sizes"]["production"]],
+            [
+                "verify-generated/opendeck-plugin.cjs",
+                "verify-output/verifier.py",
+            ],
+        )
+        mentions = sections["module_test_map"]["mentions"]
+        self.assertGreater(
+            mentions["verify-generated/opendeck-plugin.cjs"]["by_stem"], 0
+        )
+        self.assertGreater(mentions["verify-output/verifier.py"]["by_type"], 0)
+        self.assertEqual(sections["module_test_map"]["zero_test_mentions"], [])
+
     def test_a_prior_audit_is_never_opened_or_counted(self) -> None:
         files = {
             "docs/audits/code-review-report-v1.md": "PRIORAUDITMARKER scripts/tool.sh\n",
