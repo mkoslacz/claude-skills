@@ -9710,7 +9710,7 @@ class ShardTwoReExportTests(unittest.TestCase):
 
 class HistoricalNotReadRecoveryTests(_FindingGuardSupport, unittest.TestCase):
     SOURCE_PATH = "docs/audits/outcome-a.md"
-    RECOVERY_PATH = "docs/audits/outcome-rec-old.md"
+    RECOVERY_PATH = "docs/audits/history.md"
     RECOVERY = """# Outcome review recovery
 - **Mode:** not-read-recovery
 
@@ -9762,14 +9762,49 @@ Recovered reading.
             historical = self.run_guard(root, "check", "--base", "HEAD")
 
             self.assertEqual(0, historical.returncode, historical.stderr)
-            new_path = "docs/audits/outcome-rec-new.md"
-            self.write(root, new_path, self.RECOVERY)
-            prospective = self.run_guard(root, "check", "--base", "HEAD")
+            new_path = "docs/audits/prospective.md"
+            for scope_ref in (f"{self.SOURCE_PATH}#EFF-01", "none"):
+                with self.subTest(scope_ref=scope_ref):
+                    self.write(
+                        root,
+                        new_path,
+                        self.RECOVERY.replace(
+                            f"`{self.SOURCE_PATH}#EFF-01`", scope_ref
+                        ),
+                    )
+                    prospective = self.run_guard(root, "check", "--base", "HEAD")
+                    self.assertNotEqual(0, prospective.returncode, prospective.stderr)
+                    self.assertIn(
+                        "not-read-recovery reports are historical only",
+                        prospective.stderr,
+                    )
 
-        self.assertNotEqual(0, prospective.returncode, prospective.stderr)
-        self.assertIn(
-            "not-read-recovery reports are historical only", prospective.stderr
-        )
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_committed_recovery_scope_must_resolve_to_source_findings(self) -> None:
+        for missing_ref in (
+            f"{self.SOURCE_PATH}#EFF-99",
+            "docs/audits/unrelated.md#EFF-01",
+        ):
+            with (
+                self.subTest(missing_ref=missing_ref),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.init_git(root)
+                self.write(root, self.SOURCE_PATH, self.source_report())
+                self.write(
+                    root,
+                    self.RECOVERY_PATH,
+                    self.RECOVERY.replace(f"{self.SOURCE_PATH}#EFF-01", missing_ref),
+                )
+                self.git(root, "add", ".")
+                self.git(root, "commit", "-qm", "invalid historical recovery")
+                result = self.run_guard(root, "check", "--base", "HEAD")
+                self.assertNotEqual(0, result.returncode, result.stderr)
+                self.assertIn(
+                    f"Handoff Scope names missing source finding {GUARD._canonical_artifact_path(missing_ref)}",
+                    result.stderr,
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_editing_a_historical_recovery_report_stays_immutable(self) -> None:
@@ -9792,16 +9827,23 @@ Recovered reading.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.repository(root)
-            new_path = "docs/audits/outcome-rec-new.md"
-            self.write(root, new_path, self.RECOVERY)
-            self.git(root, "add", new_path)
-
-            plan = GUARD.derive_staged_gate_plan(root)
-
-        self.assertFalse(plan.executable)
-        self.assertIn(
-            "not-read-recovery reports are historical only", " ".join(plan.reasons)
-        )
+            new_path = "docs/audits/prospective.md"
+            for scope_ref in (f"{self.SOURCE_PATH}#EFF-01", "none"):
+                with self.subTest(scope_ref=scope_ref):
+                    self.write(
+                        root,
+                        new_path,
+                        self.RECOVERY.replace(
+                            f"`{self.SOURCE_PATH}#EFF-01`", scope_ref
+                        ),
+                    )
+                    self.git(root, "add", new_path)
+                    plan = GUARD.derive_staged_gate_plan(root)
+                    self.assertFalse(plan.executable)
+                    self.assertIn(
+                        "not-read-recovery reports are historical only",
+                        " ".join(plan.reasons),
+                    )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_nonlegacy_shapes_get_no_scope_exemption(self) -> None:

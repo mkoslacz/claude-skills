@@ -1441,11 +1441,8 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
 
 
 def _parse_not_read_recovery(lines: list[str], artifact: Artifact) -> None:
-    name = PurePosixPath(artifact.path).name.casefold()
     artifact.not_read_recovery = (
-        "outcome" in name
-        and "- **Mode:** not-read-recovery" in lines
-        and "## Recovery evidence" in lines
+        "- **Mode:** not-read-recovery" in lines and "## Recovery evidence" in lines
     )
 
 
@@ -2834,7 +2831,9 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
     return frozenset(artifact.attempted_card_subset)
 
 
-def _validate_scope(artifact: Artifact) -> list[str]:
+def _validate_scope(
+    artifact: Artifact, finding_keys: set[str] | frozenset[str] = frozenset()
+) -> list[str]:
     """Validate the Handoff Scope against finding and card inventories.
 
     The precedence chain `card_sources or card_results or card_verifications or
@@ -2876,6 +2875,10 @@ def _validate_scope(artifact: Artifact) -> list[str]:
         recovery_ids = {ref.rpartition("#")[2] for ref in exact_refs}
         if not exact_refs:
             errors.append("Handoff Scope must contain an exact historical recovery ref")
+        errors.extend(
+            f"Handoff Scope names missing source finding {ref}"
+            for ref in sorted(exact_refs - finding_keys)
+        )
         if bare - recovery_ids:
             errors.append(
                 "Handoff Scope has IDs outside its exact recovery refs: "
@@ -3478,7 +3481,8 @@ def analyze(root: Path) -> Analysis:
                         landed_resolved[commit] = full_sha
     for artifact in active:
         errors.extend(
-            f"{artifact.path}: {error}" for error in _validate_scope(artifact)
+            f"{artifact.path}: {error}"
+            for error in _validate_scope(artifact, finding_keys)
         )
         for card in artifact.cards:
             errors.extend(
