@@ -7316,9 +7316,9 @@ def resume_machine(
         root,
         frozenset(
             [
-                canonical_ref(ref).rpartition("#")[0]
+                report
                 for segment in segments
-                for ref in REF_TOKEN.findall(segment.text)
+                for report in cited_source_reports(segment.physical, segment.text)
             ]
             + list(roots)
         ),
@@ -8330,6 +8330,19 @@ def _open_refs_or_empty(root: Path) -> tuple[str, ...]:
 
 def _closed_refs(root: Path) -> tuple[str, ...]:
     return tuple(dict.fromkeys(REF_TOKEN.findall(_guard_output(root, "closed"))))
+
+
+def cited_source_reports(path: str, text: str) -> frozenset[str]:
+    """The reports a guide's cards cite as `**Source:**`, never its prose mentions.
+
+    `cycle_membership` attributes a ref to a cycle from these and the cycle's
+    roots: a guide that names another cycle's finding to keep it out of scope
+    does not make that finding its own.
+    """
+    cards = report_preflight._guard()._artifact_from_text(path, text)[0].cards
+    return frozenset(
+        canonical_ref(ref).rpartition("#")[0] for card in cards for ref in card.sources
+    )
 
 
 def cycle_membership(
@@ -9572,11 +9585,22 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
             )
         )
     else:
+        goal_roots = (
+            source_field(
+                lifecycle_paths.read_artifact(
+                    root,
+                    lifecycle_paths.physical_path(root, goal_doc),
+                    encoding="utf-8",
+                ),
+                "Source reports",
+            )
+            if goal_doc
+            else ()
+        )
         in_cycle = cycle_membership(
             root,
-            frozenset(
-                canonical_ref(ref).rpartition("#")[0] for ref in REF_TOKEN.findall(text)
-            ),
+            cited_source_reports(guide, text)
+            | {canonical_ref(path) for path in goal_roots},
             parent_cycle,
         )
         cycle_open = [ref for ref in opened if in_cycle(ref)]

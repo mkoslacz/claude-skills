@@ -1118,6 +1118,31 @@ class CycleScopedReconcileTests(unittest.TestCase):
             err,
         )
 
+    def test_a_sibling_finding_the_guide_prose_names_stays_outside_the_cycle(self):
+        # pragmatic v170 CR-01: a guide naming another cycle's EFF to keep it out
+        # of scope does not make it a cycle source; only card `**Source:**` does.
+        sibling = "docs/audits/sibling-outcome.md"
+        text = REPORT.format(name="sibling-outcome.md").replace("OP-01", "EFF-01")
+
+        class ProseNamingFixture(MidCycleEntryFixture):
+            def write(self, path: str, body: str) -> None:
+                if path == self.guide:
+                    body = body.replace(
+                        "\n## ",
+                        f"\n\nOut of this target: `{sibling}#EFF-01`.\n\n## ",
+                        1,
+                    )
+                super().write(path, body)
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ProseNamingFixture(Path(directory), {sibling: text})
+            status, out, err = fixture.cli()
+            rows = subject._render_progress_body(fixture.root, fixture.guide)["rows"]
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(json.loads(out)["open_outside_cycle"], [f"{sibling}#EFF-01"])
+        cycle_row = next(row for row in rows if row["level"] == "open — this cycle")
+        self.assertEqual(cycle_row["done"], "0")
+
     def test_achieved_closing_outcomes_end_the_cycle_without_a_terminal(self):
         fixture = self.fixture
         fixture.write(fixture.outcome, fixture.closing_outcome_text(achieved=True))

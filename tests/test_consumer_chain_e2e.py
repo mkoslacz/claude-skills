@@ -117,6 +117,13 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " launch-verify admit it and a context with other content still refuses, both"
         " layouts in tests/test_attempt_context_identity_e2e.py"
     ),
+    identity("docs/audits/pragmatic-review-report-v170.md"): (
+        "a cycle-membership attribution defect, not a chain shape (operator decision,"
+        " guardian session 2026-12-12): a guide naming a sibling cycle's EFF in prose"
+        " no longer makes it a cycle source; resume reports it outside the cycle in"
+        " tests/test_round_close_outcome_resume.py and the consumer's own EFF replan"
+        " resumes on its copy, while a cycle-own entering EFF still refuses"
+    ),
 }
 NO_CHAIN_SHAPE_REPORTS = frozenset(
     {
@@ -130,6 +137,7 @@ NO_CHAIN_SHAPE_REPORTS = frozenset(
         identity("docs/audits/pragmatic-review-report-v161.md"),
         identity("docs/audits/pragmatic-review-report-v162.md"),
         identity("docs/audits/pragmatic-review-report-v163.md"),
+        identity("docs/audits/pragmatic-review-report-v170.md"),
     }
 )
 
