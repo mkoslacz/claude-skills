@@ -1103,6 +1103,8 @@ class CloseRoundTests(base.StubToolkitFixture):
                 has_context_budget=False,
             ),
         )
+        (self.root / "tools" / "concurrent_test_run.py").unlink()
+        (self.root / "tools" / "skill_payload_budget.py").unlink()
         with patch.dict(
             os.environ,
             {
@@ -1160,6 +1162,34 @@ class CloseRoundTests(base.StubToolkitFixture):
             inner_steps["context"]["skip_reason"],
         )
         self.assertEqual(0, list(inner_steps).count("install"))
+
+    def test_foreign_close_round_refuses_implicit_gate_before_any_close_step(
+        self,
+    ) -> None:
+        (self.root / "tools" / "skill_payload_budget.py").unlink()
+
+        code, output, error = drive(
+            "close-round",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--records",
+            str(self.records),
+            "--skip",
+            "retain=the fixture launched no workflow",
+        )
+
+        self.assertEqual((2, ""), (code, output))
+        self.assertIn("WAVE_DRIVER_FOREIGN_GATE_COMMAND", error)
+        self.assertIn("--gate-command", error)
+        self.assertIn("CLAUDE.md `## Quality gates`", error)
+        self.assertEqual([], self.calls())
+        self.assertFalse((self.run_dir / "close-round" / "final-clone").exists())
 
     def test_final_handover_uses_the_latest_collection_head_for_integration_base(
         self,

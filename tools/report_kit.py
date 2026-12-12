@@ -6,12 +6,17 @@ Antigravity from an `agy-swarm-launch-plan-v1` whose member is that author.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import (
     agy_models,
@@ -19,6 +24,7 @@ from tools import (
     claude_models,
     implementation_authorship,
     round_close,
+    tier_honouring as tier,
 )
 from tools.refusal_route import next_step, untail
 
@@ -66,6 +72,61 @@ def _display(path: Path, root: Path) -> str:
         return str(path)
 
 
+def _receipt_spellings(cards: Sequence[str]) -> dict[str, str]:
+    """Map normalized card IDs to the guide's one authoritative spelling."""
+    spellings: dict[str, str] = {}
+    for card in cards:
+        normalized = tier.normalise_card(card)
+        prior = spellings.get(normalized)
+        if prior is not None:
+            raise round_close.RoundCloseError(
+                "report-kit: guide headings normalize to the same card identity: "
+                f"{prior} and {card}"
+            )
+        spellings[normalized] = card
+    return spellings
+
+
+def signer_decisions(
+    *, draft: Path, signer_run_id: str, output: Path
+) -> dict[str, Any]:
+    """Write the exact decision object consumed by the report signer."""
+    if (
+        not signer_run_id
+        or signer_run_id != signer_run_id.strip()
+        or any(ord(character) < 32 for character in signer_run_id)
+    ):
+        raise round_close.RoundCloseError(
+            "report-kit: --signer-run-id must be a nonblank single-line ID"
+        )
+    try:
+        text = draft.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise round_close.RoundCloseError(
+            f"report-kit: draft is not readable UTF-8: {draft}: {error}"
+        ) from error
+    try:
+        outcomes = implementation_authorship.card_outcomes(text)
+    except implementation_authorship.AuthorshipError as error:
+        raise round_close.RoundCloseError(
+            f"report-kit: draft has malformed card outcomes: {error}"
+        ) from error
+    decisions: dict[str, Any] = {
+        "signer_run_id": signer_run_id,
+        "report_sha256": implementation_authorship.content_digest(text),
+        "card_outcomes": outcomes,
+    }
+    try:
+        output.write_text(
+            json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    except OSError as error:
+        raise round_close.RoundCloseError(
+            f"report-kit: cannot write signer decisions: {output}: {error}"
+        ) from error
+    return decisions
+
+
 def verify_collections_cover_runs(
     root: Path,
     guide_path: Path,
@@ -75,11 +136,12 @@ def verify_collections_cover_runs(
 ) -> None:
     """Refuse a report kit when its collections omit cards from any wave."""
     guide_ref = _display(guide_path, root)
+    guide_names = round_close.CARD_HEADING.findall(
+        guide_path.read_text(encoding="utf-8")
+    )
+    receipt_spellings = _receipt_spellings(guide_names)
     guide_cards = {
-        round_close.canonical_ref(f"{guide_ref}#{card}"): card
-        for card in round_close.CARD_HEADING.findall(
-            guide_path.read_text(encoding="utf-8")
-        )
+        round_close.canonical_ref(f"{guide_ref}#{card}"): card for card in guide_names
     }
     guide_card_ids = set(guide_cards.values())
 
@@ -89,7 +151,13 @@ def verify_collections_cover_runs(
         if value in guide_card_ids:
             value = f"{guide_ref}#{value}"
         ref = round_close.canonical_ref(value)
-        return ref if ref in guide_cards else None
+        if ref in guide_cards:
+            return ref
+        if "#" not in value:
+            spelling = receipt_spellings.get(tier.normalise_card(value))
+            if spelling is not None:
+                return round_close.canonical_ref(f"{guide_ref}#{spelling}")
+        return None
 
     expected: set[str] = set()
 
@@ -289,6 +357,8 @@ def _brief(
         *(f"- `{card}`" for card in card_ids),
         "",
         f"## Output: {output}",
+        "",
+        "Once the implementation report draft has its final contents, run `python3 <resolved-toolkit>/tools/report_kit.py signer-decisions --draft <report draft> --signer-run-id <signer launch no_history_run_id> --output <decisions.json>` and pass that file to `round_close.py report-author --role signer --decisions`.",
         "",
         "Write only in the report-kit output directory, as `mechanical-report-v1` facts "
         '(`"schema": "mechanical-report-v1"`, `"role": "implementation"`) '
@@ -539,6 +609,7 @@ def generate(
     guide_path = _input_path(root, guide, directory=False)
     guide_text = guide_path.read_text(encoding="utf-8")
     card_names = round_close.CARD_HEADING.findall(guide_text)
+    receipt_spellings = _receipt_spellings(card_names)
     if not card_names:
         raise round_close.RoundCloseError(
             "report-kit: guide carries no implementation cards"
@@ -662,10 +733,14 @@ def generate(
                 continue
             state = receipt.get("terminal_state")
             for card in attempt_identity.record_value(receipt, "cards") or ():
+                guide_spelling = receipt_spellings.get(
+                    tier.normalise_card(str(card).rpartition("#")[2])
+                )
+                predicted_card = guide_spelling if guide_spelling is not None else card
                 if state == "complete":
-                    predicted.setdefault(f"{guide_ref}#{card}", "implemented")
+                    predicted.setdefault(f"{guide_ref}#{predicted_card}", "implemented")
                 else:
-                    predicted[f"{guide_ref}#{card}"] = str(state)
+                    predicted[f"{guide_ref}#{predicted_card}"] = str(state)
     verify_collections_cover_runs(
         root, guide_path, run_paths, collection_paths, attempt_context_cards
     )
@@ -850,3 +925,34 @@ def generate(
             "effort": effort,
         }
     return {"schema": "report-kit-v1", "output": str(output), "roles": written}
+
+
+def _signer_decisions_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Emit report signer decisions")
+    commands = parser.add_subparsers(dest="command", required=True)
+    signer = commands.add_parser(
+        "signer-decisions", help="write decisions for report-author --role signer"
+    )
+    signer.add_argument("--draft", type=Path, required=True)
+    signer.add_argument("--signer-run-id", required=True)
+    signer.add_argument("--output", type=Path, required=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _signer_decisions_parser().parse_args(argv)
+    try:
+        decisions = signer_decisions(
+            draft=args.draft,
+            signer_run_id=args.signer_run_id,
+            output=args.output,
+        )
+    except round_close.RoundCloseError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    print(json.dumps(decisions, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7282,6 +7282,28 @@ def _archive_gate_artifacts(directory: Path, name: str) -> None:
         os.replace(path, directory / f"{name}.run-{run_number}{suffix}")
 
 
+def require_gate_command_for_root(
+    root: Path, gate_command: Sequence[str] | None
+) -> None:
+    """Require foreign close-round calls to choose their own quality gate."""
+    if gate_command is not None:
+        return
+    toolkit_markers = (
+        root / "tools" / "concurrent_test_run.py",
+        root / "tools" / "skill_payload_budget.py",
+    )
+    if all(path.is_file() for path in toolkit_markers):
+        return
+    raise WaveDriverError(
+        "WAVE_DRIVER_FOREIGN_GATE_COMMAND: target is missing Plumbrule's implicit "
+        "gate; pass --gate-command using the target repo's CLAUDE.md `## Quality gates`"
+        "; "
+        + next_step(
+            _driver("close-round", "<wave>", "<run-id>", "--gate-command <command>")
+        )
+    )
+
+
 def close_round(
     *,
     root: Path,
@@ -7296,6 +7318,7 @@ def close_round(
 ) -> dict[str, Any]:
     """Retain, commit every writer, close the wave and, with `--final`, run the official gates."""
 
+    require_gate_command_for_root(root, inputs.target_gate or None)
     try:
         gate_overlays = validate_gate_overlays(root, inputs.gate_overlays)
         if gate_overlays and not inputs.final:

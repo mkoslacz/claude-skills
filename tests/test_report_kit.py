@@ -18,7 +18,14 @@ from unittest.mock import patch
 from tests.artifact_layout import identity
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import claude_models, report_kit, round_close, round_evidence
+from tests.report_authorship_fixture import author as fixture_author
+from tools import (
+    claude_models,
+    implementation_authorship,
+    report_kit,
+    round_close,
+    round_evidence,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -228,6 +235,9 @@ class ReportKitTests(unittest.TestCase):
         self.assertEqual(digest + "\n", digest_path.read_text(encoding="utf-8"))
         self.assertIn(digest, script)
         self.assertIn(report_kit.NO_REMEASUREMENT_RULE, brief)
+        self.assertIn(
+            "tools/report_kit.py signer-decisions --draft <report draft>", brief
+        )
         self.assertNotIn("## Required readings", brief)
         self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
         self.assertIn(str(self.run_dir.relative_to(self.root)), brief)
@@ -1107,6 +1117,67 @@ class CollectionCoverageTests(unittest.TestCase):
             [identity(card) for card in cards],
         )
 
+    def test_padded_and_unpadded_receipts_use_the_exact_guide_spelling(self) -> None:
+        for heading, receipt in (("IMPL-01", "IMPL-1"), ("IMPL-1", "IMPL-01")):
+            with self.subTest(heading=heading, receipt=receipt):
+                self.guide.write_text(
+                    f"### {heading}: sample\n\n#### Definition of Done\n- [ ] Complete.\n",
+                    encoding="utf-8",
+                )
+                self.write_launch(self.run_paths[0], [heading])
+                self.write_collection(self.collection_paths[0], [receipt])
+
+                self.generate(
+                    [self.run_paths[0]],
+                    [self.collection_paths[0]],
+                    f"spelling-{heading}",
+                )
+
+                route = json.loads(
+                    (
+                        self.root
+                        / f"spelling-{heading}"
+                        / "signer-run"
+                        / "signer-route.json"
+                    ).read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    {f"docs/impl-guides/fixture.md#{heading}": "implemented"},
+                    route["basis"]["outcomes"],
+                )
+
+    def test_ambiguous_normalized_headings_refuse_deterministically(self) -> None:
+        self.guide.write_text(
+            "### IMPL-1: plain\n### IMPL-01: padded\n", encoding="utf-8"
+        )
+        with self.assertRaises(round_close.RoundCloseError) as first:
+            report_kit.verify_collections_cover_runs(
+                self.root,
+                self.guide,
+                self.run_paths[:1],
+                self.collection_paths[:1],
+                None,
+            )
+        with self.assertRaises(round_close.RoundCloseError) as second:
+            report_kit.verify_collections_cover_runs(
+                self.root,
+                self.guide,
+                self.run_paths[:1],
+                self.collection_paths[:1],
+                None,
+            )
+        self.assertEqual(str(first.exception), str(second.exception))
+        self.assertIn("IMPL-1 and IMPL-01", str(first.exception))
+
+    def test_unrelated_receipt_does_not_cover_an_attempted_card(self) -> None:
+        self.write_launch(self.run_paths[0], ["IMPL-1"])
+        self.write_collection(self.collection_paths[0], ["IMPL-3"])
+
+        with self.assertRaises(round_close.RoundCloseError) as refused:
+            self.generate([self.run_paths[0]], [self.collection_paths[0]], "unrelated")
+
+        self.assertIn("IMPL-1", str(refused.exception))
+
     def test_uncovered_required_reading_refuses(self) -> None:
         self.write_collection(self.collection_paths[0], ["IMPL-1"])
         readings_path = self.run_paths[0] / "close-round" / "required-readings.json"
@@ -1158,6 +1229,98 @@ class CollectionCoverageTests(unittest.TestCase):
             with self.subTest(output=output_name):
                 self.generate([run_path], [self.collection_paths[0]], output_name)
                 self.assertTrue((self.root / output_name / "signer-brief.md").is_file())
+
+
+class SignerDecisionsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.draft = self.root / "draft.md"
+        self.draft.write_text(
+            DRAFT.replace("{outcome}", "implemented"), encoding="utf-8"
+        )
+        self.output = self.root / "decisions.json"
+
+    def run_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "report_kit.py"), *arguments],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_signer_decisions_cli_emits_the_actual_signer_input(self) -> None:
+        signer = fixture_author(self.root, "signer")
+        signer_run_id = signer["launch_receipt"]["no_history_run_id"]
+        help_result = self.run_cli("signer-decisions", "--help")
+        self.assertEqual(0, help_result.returncode, help_result.stderr)
+        completed = self.run_cli(
+            "signer-decisions",
+            "--draft",
+            str(self.draft),
+            "--signer-run-id",
+            signer_run_id,
+            "--output",
+            str(self.output),
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+
+        text = self.draft.read_text(encoding="utf-8")
+        decisions = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(
+            {"signer_run_id", "report_sha256", "card_outcomes"}, set(decisions)
+        )
+        self.assertEqual(signer_run_id, decisions["signer_run_id"])
+        self.assertEqual(
+            implementation_authorship.content_digest(text), decisions["report_sha256"]
+        )
+        self.assertEqual(
+            implementation_authorship.card_outcomes(text), decisions["card_outcomes"]
+        )
+
+        signed = implementation_authorship.sign(
+            text,
+            author=signer,
+            decisions=decisions,
+            admission={
+                "head": "a" * 40,
+                "preflight": 0,
+                "finding_guard": 0,
+                "report_sha256": decisions["report_sha256"],
+            },
+        )
+        self.assertEqual([], implementation_authorship.errors(signed))
+
+    def test_malformed_draft_and_invalid_id_do_not_write_partial_output(self) -> None:
+        self.draft.write_text("not a report\n", encoding="utf-8")
+        malformed = self.run_cli(
+            "signer-decisions",
+            "--draft",
+            str(self.draft),
+            "--signer-run-id",
+            "report-signer-123",
+            "--output",
+            str(self.output),
+        )
+        self.assertEqual(2, malformed.returncode)
+        self.assertFalse(self.output.exists())
+
+        self.draft.write_text(
+            DRAFT.replace("{outcome}", "implemented"), encoding="utf-8"
+        )
+        invalid_id = self.run_cli(
+            "signer-decisions",
+            "--draft",
+            str(self.draft),
+            "--signer-run-id",
+            "   ",
+            "--output",
+            str(self.output),
+        )
+        self.assertEqual(2, invalid_id.returncode)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

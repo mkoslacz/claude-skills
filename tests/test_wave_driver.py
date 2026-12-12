@@ -4609,6 +4609,20 @@ class StubToolkitFixture(GitFixture):
 
     def setUp(self) -> None:
         super().setUp()
+        (self.root / "tools").mkdir(exist_ok=True)
+        for marker in ("concurrent_test_run.py", "skill_payload_budget.py"):
+            (self.root / "tools" / marker).write_text(
+                "# toolkit fixture\n", encoding="utf-8"
+            )
+        git(
+            self.root,
+            "add",
+            "--",
+            "tools/concurrent_test_run.py",
+            "tools/skill_payload_budget.py",
+        )
+        git(self.root, "commit", "--quiet", "--message", "fixture toolkit gate markers")
+        self.base = git(self.root, "rev-parse", "HEAD")
         self.toolkit = self.directory / "stub-toolkit"
         (self.toolkit / "tools").mkdir(parents=True)
         for name in self.TOOLS:
