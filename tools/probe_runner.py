@@ -67,6 +67,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -1627,11 +1628,13 @@ def _reported_test_count_text(output: str) -> int | None:
     return sum(counts)
 
 
+def _is_swift_step(step: _RunStep) -> bool:
+    return bool(step.argv) and _runner_name(step.argv[0]) in {"swift", "xcrun"}
+
+
 def _swift_steps(steps: tuple[_RunStep, ...]) -> tuple[_SwiftTestReading, ...]:
     return tuple(
-        _swift_test_reading(step.output)
-        for step in steps
-        if _runner_name(step.argv[0]) in {"swift", "xcrun"}
+        _swift_test_reading(step.output) for step in steps if _is_swift_step(step)
     )
 
 
@@ -1645,43 +1648,22 @@ def reported_test_count(output: str | Run) -> int | None:
     than read off the first line, and `ran_count` reads the same number this
     function does, because "how many tests ran" must have one answer.
     """
-    if isinstance(output, Run) and (swift := _swift_steps(output.steps)):
-        if any(not reading.identities for reading in swift):
-            return None
-        other = tuple(
-            step
-            for step in output.steps
-            if _runner_name(step.argv[0]) not in {"swift", "xcrun"}
-        )
-        return sum(len(reading.identities) for reading in swift) + (
-            reported_test_count(
-                Run("".join(step.output for step in other), steps=other)
-            )
-            or 0
-        )
-    if isinstance(output, Run) and any(
-        _is_phpunit_argv(step.argv) for step in output.steps
-    ):
-        counts: list[int] = []
+    if isinstance(output, Run):
+        total = 0
+        remaining = []
         for step in output.steps:
-            if not _is_phpunit_argv(step.argv):
+            if _is_swift_step(step):
+                count = len(_swift_test_reading(step.output).identities) or None
+            elif _is_phpunit_argv(step.argv):
+                count = _phpunit_summary_count(step.output)
+            else:
+                remaining.append(step.output)
                 continue
-            count = _phpunit_summary_count(step.output)
-            if count is None:
-                return None
-            if count == 0:
-                return 0
-            counts.append(count)
-        # A step that is not PHPUnit (a migration, a seed) reports no suite; the
-        # runners among them are read exactly as an unchained command is.
-        other = _reported_test_count_text(
-            "".join(
-                step.output for step in output.steps if not _is_phpunit_argv(step.argv)
-            )
-        )
-        if other is not None:
-            counts.append(other)
-        return sum(counts)
+            if not count:
+                return count
+            total += count
+        if total:
+            return total + (_reported_test_count_text("".join(remaining)) or 0)
     return _reported_test_count_text(
         output.output if isinstance(output, Run) else output
     )
@@ -2713,30 +2695,7 @@ def measure(
             baseline_steps=windowed.baseline_steps,
             mutation_steps=windowed.run.steps if windowed.run is not None else (),
         )
-    run = windowed.run
-    assert run is not None  # no refusal means the mutated run happened
-    baseline_count = windowed.baseline_count
-    baseline = windowed.baseline
-    baseline_source = windowed.baseline_source
-    measured = _measured(
-        probe,
-        root,
-        run,
-        baseline,
-        baseline_count,
-        windowed.baseline_scenario_result,
-        baseline_source,
-        windowed.baseline_actions,
-        windowed.mutation_actions,
-        windowed.baseline_duration_seconds,
-        windowed.mutation_duration_seconds,
-        windowed.baseline_steps,
-    )
-    return replace(
-        measured,
-        baseline_steps=windowed.baseline_steps,
-        mutation_steps=run.steps,
-    )
+    return _measured(probe, root, windowed)
 
 
 def _inside_the_window(
@@ -2874,20 +2833,7 @@ def _inside_the_window(
     )
 
 
-def _measured(
-    probe: Probe,
-    root: Path,
-    run: Run,
-    baseline: frozenset[str],
-    baseline_count: int,
-    baseline_scenario_result: tuple[int, int, tuple[str, ...]] | None,
-    baseline_source: str,
-    baseline_actions: int,
-    mutation_actions: int,
-    baseline_duration_seconds: float,
-    mutation_duration_seconds: float,
-    baseline_steps: tuple[_RunStep, ...] = (),
-) -> Result:
+def _measured(probe: Probe, root: Path, windowed: _Windowed) -> Result:
     """The verdict for a probe whose restore `measure` has just confirmed.
 
     Reached only after the read-back came back clean, which is what makes every
@@ -2898,46 +2844,45 @@ def _measured(
     turns that into the next probe's option to reuse it; this function only ever
     reports its own truth.
     """
+    run = windowed.run
+    assert run is not None  # a successful mutation window includes the mutated run
+    baseline = windowed.baseline
+    baseline_count = windowed.baseline_count
     scenario = probe.scenario_identity is not None
-    baseline_ran_str = "" if scenario else str(baseline_count)
-    baseline_tuple = tuple(sorted(baseline))
+    restored = partial(
+        Result,
+        baseline=tuple(sorted(baseline)),
+        baseline_ran="" if scenario else str(baseline_count),
+        baseline_scenario_result=windowed.baseline_scenario_result,
+        baseline_source=windowed.baseline_source,
+        baseline_steps=windowed.baseline_steps,
+        mutation_steps=run.steps,
+        restore_verified=True,
+        baseline_actions=windowed.baseline_actions,
+        mutation_actions=windowed.mutation_actions,
+        baseline_duration_seconds=windowed.baseline_duration_seconds,
+        mutation_duration_seconds=windowed.mutation_duration_seconds,
+    )
     if run.error:
-        return Result(
+        return restored(
             probe.probe_id,
             "refused",
             (f"{run.error}; {probe.target_path} was restored byte-for-byte",),
-            baseline=baseline_tuple,
-            baseline_ran=baseline_ran_str,
-            baseline_scenario_result=baseline_scenario_result,
-            baseline_source=baseline_source,
-            restore_verified=True,
-            baseline_actions=baseline_actions,
-            mutation_actions=mutation_actions,
-            baseline_duration_seconds=baseline_duration_seconds,
-            mutation_duration_seconds=mutation_duration_seconds,
         )
     scenario_result: tuple[int, int, tuple[str, ...]] | None = None
     if scenario:
         if run.returncode is None:
-            return Result(
+            return restored(
                 probe.probe_id,
                 "refused",
                 ("scenario-uncollected: declared script has no exit status",),
-                baseline=baseline_tuple,
-                baseline_scenario_result=baseline_scenario_result,
-                baseline_source=baseline_source,
-                restore_verified=True,
-                baseline_actions=baseline_actions,
-                mutation_actions=mutation_actions,
-                baseline_duration_seconds=baseline_duration_seconds,
-                mutation_duration_seconds=mutation_duration_seconds,
             )
         scenario_result = script_scenario_result(run.returncode, probe)
         probed = set(scenario_result[2])
     else:
         uncollected = uncollected_reason(run)
         if uncollected:
-            return Result(
+            return restored(
                 probe.probe_id,
                 "refused",
                 (
@@ -2945,19 +2890,11 @@ def _measured(
                     "difference would name that collapse rather than the assertion; "
                     f"{probe.target_path} was restored byte-for-byte",
                 ),
-                baseline=baseline_tuple,
-                baseline_ran=baseline_ran_str,
-                baseline_source=baseline_source,
-                restore_verified=True,
-                baseline_actions=baseline_actions,
-                mutation_actions=mutation_actions,
-                baseline_duration_seconds=baseline_duration_seconds,
-                mutation_duration_seconds=mutation_duration_seconds,
             )
         probed_count = reported_test_count(run)
         assert probed_count is not None
         if probed_count < baseline_count:
-            return Result(
+            return restored(
                 probe.probe_id,
                 "refused",
                 (
@@ -2969,14 +2906,6 @@ def _measured(
                     f"{probe.target_path} was restored byte-for-byte",
                 ),
                 ran=ran_count(run),
-                baseline_ran=baseline_ran_str,
-                baseline=baseline_tuple,
-                baseline_source=baseline_source,
-                restore_verified=True,
-                baseline_actions=baseline_actions,
-                mutation_actions=mutation_actions,
-                baseline_duration_seconds=baseline_duration_seconds,
-                mutation_duration_seconds=mutation_duration_seconds,
             )
         probed = _probe_failures(probe, run.output)
     reddened = tuple(sorted(probed - baseline))
@@ -2994,22 +2923,13 @@ def _measured(
     caveat = ""
     if predicted:
         if contained:
-            return Result(
+            return restored(
                 probe.probe_id,
                 "refused",
                 (f"{contained}; {probe.target_path} was restored byte-for-byte",),
                 ran=ran_count(run.output),
                 healed=healed,
-                baseline=baseline_tuple,
-                baseline_ran=baseline_ran_str,
                 scenario_result=scenario_result,
-                baseline_scenario_result=baseline_scenario_result,
-                baseline_source=baseline_source,
-                restore_verified=True,
-                baseline_actions=baseline_actions,
-                mutation_actions=mutation_actions,
-                baseline_duration_seconds=baseline_duration_seconds,
-                mutation_duration_seconds=mutation_duration_seconds,
             )
         verdict = "match" if set(reddened) == predicted else "mismatch"
         # An overshoot — every predicted test reddened and more with it — is the
@@ -3030,7 +2950,7 @@ def _measured(
     if set(reddened) - predicted and _swift_test_reading(run.output).recognized:
         verdict = "refused"
         reasons = ("swift-unrelated-failure: unexpected XCTest failures",)
-    elif swift := _swift_steps(baseline_steps):
+    elif swift := _swift_steps(windowed.baseline_steps):
         before = {name for reading in swift for name in reading.identities}
         after = {
             name for reading in _swift_steps(run.steps) for name in reading.identities
@@ -3046,24 +2966,15 @@ def _measured(
         elif before - after:
             verdict = "refused"
             reasons = ("collection-shrunk: baseline XCTest case absent after mutation",)
-    return Result(
+    return restored(
         probe_id=probe.probe_id,
         verdict=verdict,
         reasons=reasons,
         caveat=caveat,
         reddened=reddened,
         healed=healed,
-        baseline=baseline_tuple,
         ran="" if scenario else ran_count(run),
-        baseline_ran=baseline_ran_str,
         scenario_result=scenario_result,
-        baseline_scenario_result=baseline_scenario_result,
-        baseline_source=baseline_source,
-        restore_verified=True,
-        baseline_actions=baseline_actions,
-        mutation_actions=mutation_actions,
-        baseline_duration_seconds=baseline_duration_seconds,
-        mutation_duration_seconds=mutation_duration_seconds,
     )
 
 

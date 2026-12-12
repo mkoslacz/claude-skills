@@ -9754,6 +9754,25 @@ Recovered reading.
         self.git(root, "commit", "-qm", "historical outcome recovery")
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_conventional_recovery_names_keep_the_same_history_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.RECOVERY_PATH = "docs/audits/outcome-rec-old.md"
+            self.repository(root)
+            historical = self.run_guard(root, "check", "--base", "HEAD")
+            self.assertEqual(0, historical.returncode, historical.stderr)
+            path = "docs/audits/outcome-rec-new.md"
+            self.write(root, path, self.RECOVERY)
+            prospective = self.run_guard(root, "check", "--base", "HEAD")
+            self.assertNotEqual(0, prospective.returncode)
+            reason = "not-read-recovery reports are historical only"
+            self.assertIn(reason, prospective.stderr)
+            self.git(root, "add", path)
+            plan = GUARD.derive_staged_gate_plan(root)
+            self.assertFalse(plan.executable)
+            self.assertIn(reason, " ".join(plan.reasons))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cli_admits_committed_recovery_and_refuses_a_new_copy(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

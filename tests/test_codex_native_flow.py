@@ -1123,6 +1123,12 @@ class NativeFlowTests(unittest.TestCase):
         )
 
     def test_native_collection_replays_the_bound_toolkit_contract(self) -> None:
+        self._native_replay(legacy=False)
+
+    def test_native_collection_replays_a_pre_digest_declaration(self) -> None:
+        self._native_replay(legacy=True)
+
+    def _native_replay(self, *, legacy: bool) -> None:
         import shutil
 
         toolkit = self.directory / "historical-toolkit"
@@ -1159,6 +1165,10 @@ class NativeFlowTests(unittest.TestCase):
         self.prepare(extra=("--toolkit", str(toolkit)))
         call = self.calls[0]
         self.assertEqual(call["arguments"]["model"], "gpt-6.2-sol")
+        if legacy:
+            declaration = json.loads(self.declaration.read_text())
+            declaration["agents"][0].pop("native_contract_sha256")
+            self.declaration.write_text(json.dumps(declaration))
         child = self.fake_spawn(call)
         self.bind(call, child)
         snapshot = self.capture(call)
