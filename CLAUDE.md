@@ -574,7 +574,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   historical shape request it with `include_launcher=True`.
   A card the verifier keeps `partial` advances one calibrated Codex rung through `prepare
   --routing-retries <json>` (`{"Agent 1": {"record": "<prior run>/records/agent1-….jsonl", "reason": …}}`,
-  e.g. `gpt-6-luna` max → `gpt-6.2-sol` ultra); tier honouring rechecks it against the launch record's
+  the next calibrated rung of the same line); tier honouring rechecks it against the launch record's
   own cards (16.12.85). An executor running past the Claude model cache's freshness makes `run-wave`
   end `CLAUDE_MODEL_EVIDENCE_REQUIRED`: `claude_models.py refresh`, then rerun `run-wave`, which picks
   up the finished executors and renders the script.
