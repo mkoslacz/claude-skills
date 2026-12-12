@@ -1142,7 +1142,9 @@ class CollectionCoverageTests(unittest.TestCase):
                     ).read_text(encoding="utf-8")
                 )
                 self.assertEqual(
-                    {f"docs/impl-guides/fixture.md#{heading}": "implemented"},
+                    {
+                        f"{self.guide.relative_to(self.root).as_posix()}#{heading}": "implemented"
+                    },
                     route["basis"]["outcomes"],
                 )
 

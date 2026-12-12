@@ -2213,12 +2213,7 @@ class CodexWaveCloseTests(unittest.TestCase):
             message_files=messages,
         )
         integration_base = first["head"]
-        record = (
-            fixture.root
-            / "docs"
-            / "impl-guides"
-            / "report-impl-report-20260802-2332.md"
-        )
+        record = fixture.root / "docs/impl-guides/report-impl-report-20260802-2332.md"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(
             "# Implementation Report — self-launched wave fixture\n\n"
@@ -2294,12 +2289,7 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
 
         integration_base = first["head"]
-        record = (
-            fixture.root
-            / "docs"
-            / "impl-guides"
-            / "report-impl-report-20260802-2330.md"
-        )
+        record = fixture.root / "docs/impl-guides/report-impl-report-20260802-2330.md"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(
             "# Implementation Report — wave fixture\n\n"
@@ -2700,12 +2690,7 @@ class CodexWaveCloseTests(unittest.TestCase):
             borrowed.model,
             borrowed.effort,
         )
-        record = (
-            fixture.root
-            / "docs"
-            / "impl-guides"
-            / "report-impl-report-20260802-2330.md"
-        )
+        record = fixture.root / "docs/impl-guides/report-impl-report-20260802-2330.md"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(
             "# Implementation Report — wave fixture\n\n"
@@ -4582,12 +4567,7 @@ class CodexWaveCardSubsetTests(unittest.TestCase):
         )
 
         integration_base = first["head"]
-        record = (
-            fixture.root
-            / "docs"
-            / "impl-guides"
-            / "report-impl-report-20260802-2331.md"
-        )
+        record = fixture.root / "docs/impl-guides/report-impl-report-20260802-2331.md"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(
             "# Implementation Report — card subset fixture\n\n"
