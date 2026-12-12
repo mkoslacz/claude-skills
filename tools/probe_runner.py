@@ -229,7 +229,7 @@ class _NodeTapReading:
 @dataclass(frozen=True)
 class _SwiftTestReading:
     recognized: bool
-    count: int | None = None
+    identities: frozenset[str] = frozenset()
     failures: frozenset[str] = frozenset()
     error: str = ""
 
@@ -1542,7 +1542,7 @@ def _swift_test_reading(output: str) -> _SwiftTestReading:
         if match.group("status") == "failed":
             failures.add(identity)
     return _SwiftTestReading(
-        bool(identities), len(identities) if identities else None, frozenset(failures)
+        bool(identities), frozenset(identities), frozenset(failures)
     )
 
 
@@ -1613,8 +1613,7 @@ def _reported_test_count_text(output: str) -> int | None:
     if swift.error:
         return None
     if swift.recognized:
-        assert swift.count is not None
-        counts.append(swift.count)
+        counts.append(len(swift.identities))
     has_phpunit = bool(
         PHPUNIT_OK_SUMMARY.search(output) or PHPUNIT_TESTS_SUMMARY.search(output)
     )
@@ -1628,6 +1627,14 @@ def _reported_test_count_text(output: str) -> int | None:
     return sum(counts)
 
 
+def _swift_steps(steps: tuple[_RunStep, ...]) -> tuple[_SwiftTestReading, ...]:
+    return tuple(
+        _swift_test_reading(step.output)
+        for step in steps
+        if _runner_name(step.argv[0]) in {"swift", "xcrun"}
+    )
+
+
 def reported_test_count(output: str | Run) -> int | None:
     """How many tests the run reported executing, or `None` if it never said.
 
@@ -1638,6 +1645,20 @@ def reported_test_count(output: str | Run) -> int | None:
     than read off the first line, and `ran_count` reads the same number this
     function does, because "how many tests ran" must have one answer.
     """
+    if isinstance(output, Run) and (swift := _swift_steps(output.steps)):
+        if any(not reading.identities for reading in swift):
+            return None
+        other = tuple(
+            step
+            for step in output.steps
+            if _runner_name(step.argv[0]) not in {"swift", "xcrun"}
+        )
+        return sum(len(reading.identities) for reading in swift) + (
+            reported_test_count(
+                Run("".join(step.output for step in other), steps=other)
+            )
+            or 0
+        )
     if isinstance(output, Run) and any(
         _is_phpunit_argv(step.argv) for step in output.steps
     ):
@@ -2709,6 +2730,7 @@ def measure(
         windowed.mutation_actions,
         windowed.baseline_duration_seconds,
         windowed.mutation_duration_seconds,
+        windowed.baseline_steps,
     )
     return replace(
         measured,
@@ -2864,6 +2886,7 @@ def _measured(
     mutation_actions: int,
     baseline_duration_seconds: float,
     mutation_duration_seconds: float,
+    baseline_steps: tuple[_RunStep, ...] = (),
 ) -> Result:
     """The verdict for a probe whose restore `measure` has just confirmed.
 
@@ -3007,6 +3030,22 @@ def _measured(
     if set(reddened) - predicted and _swift_test_reading(run.output).recognized:
         verdict = "refused"
         reasons = ("swift-unrelated-failure: unexpected XCTest failures",)
+    elif swift := _swift_steps(baseline_steps):
+        before = {name for reading in swift for name in reading.identities}
+        after = {
+            name for reading in _swift_steps(run.steps) for name in reading.identities
+        }
+        collected = (
+            before
+            if probe.canonical_predictions
+            else {method_name(name) for name in before}
+        )
+        if predicted - collected:
+            verdict = "refused"
+            reasons = ("baseline-uncollected: predicted XCTest case absent",)
+        elif before - after:
+            verdict = "refused"
+            reasons = ("collection-shrunk: baseline XCTest case absent after mutation",)
     return Result(
         probe_id=probe.probe_id,
         verdict=verdict,

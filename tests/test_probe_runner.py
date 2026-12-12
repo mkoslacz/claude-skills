@@ -5379,6 +5379,16 @@ class SwiftTestInventoryTests(unittest.TestCase):
                 self.assertIsNone(probe_runner.reported_test_count(output))
                 self.assertTrue(probe_runner.uncollected_reason(output))
 
+    def test_swift_steps_require_terminal_xctest_cases(self):
+        summary = "Ran 2 tests in 0.123s"
+        for argv in (("swift", "test"), ("xcrun", "swift", "test")):
+            with self.subTest(argv=argv):
+                step = probe_runner._RunStep(argv, summary, 0)
+                run = probe_runner.Run(summary, steps=(step,))
+                self.assertIsNone(probe_runner.reported_test_count(run))
+                self.assertTrue(probe_runner.uncollected_reason(run))
+        self.assertEqual(probe_runner.reported_test_count(summary), 2)
+
     def test_managed_swift_route_collects_discriminates_and_restores(self) -> None:
         source = (
             "import XCTest\n"
@@ -5457,10 +5467,15 @@ class SwiftTestInventoryTests(unittest.TestCase):
             "mutated = 'let guardIsPresent = false' in text\n"
             "mode = os.environ['SWIFT_FIXTURE_MODE']\n"
             "if not mutated:\n"
-            "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' passed.\")\n"
+            "  name = 'testReplacement' if mode == 'absent-baseline' else 'testKeepsGuard'\n"
+            "  print(f\"Test Case '-[AppModule.SampleTests {name}]' passed.\")\n"
             "  print(\"Test Case '-[AppModule.SampleTests testOtherRule]' passed.\")\n"
             "elif mode == 'missing':\n"
             "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' failed.\")\n"
+            "elif mode in ('substitution', 'absent-baseline'):\n"
+            "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' failed.\")\n"
+            "  name = 'testReplacement' if mode == 'substitution' else 'testOtherRule'\n"
+            "  print(f\"Test Case '-[AppModule.SampleTests {name}]' passed.\")\n"
             "else:\n"
             "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' failed.\")\n"
             "  print(\"Test Case '-[OtherModule.OtherTests testUnexpected]' failed.\")\n"
@@ -5468,6 +5483,8 @@ class SwiftTestInventoryTests(unittest.TestCase):
         for mode, reason in (
             ("unrelated", "swift-unrelated-failure"),
             ("missing", "collection-shrunk"),
+            ("substitution", "collection-shrunk"),
+            ("absent-baseline", "baseline-uncollected"),
         ):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
