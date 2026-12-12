@@ -271,6 +271,12 @@ the relevant code/path is gone; otherwise use `partial` or `not checked`. Silenc
 - **`exhaust-all-defects`:** once a card is `partial` or `failed`, check every remaining DoD
   criterion, edge case and test scenario; record each defect so one repair round receives the
   complete list. Never stop at the first defect.
+- **`finite-shape-contract`:** for a detector/parser with declared `Supported shapes` and
+  `Out-of-scope shapes`, walk every declared shape and its concrete positive and negative controls.
+  A failing in-contract control contributes to the complete defect sweep. A synthetic shape outside
+  the contract is low/advisory evidence only; by itself it cannot downgrade a passing card or start
+  a repair round. Source-mandated and inherited shapes remain in scope even when a card lists them
+  as out of scope.
 
 #### 2b. DoD checklist
 For each point in the Definition of Done:

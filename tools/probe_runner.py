@@ -7,11 +7,11 @@ Spec and validation
 ------------------
 The spec is one JSON object with a `probes` list. Each probe names `probe_id`, `target_path`, `payload_old`, `payload_new`, `command`, and `predicted_reddened_tests`; `card` is optional provenance. `payload_old` must occur verbatim exactly once, and applying `payload_new` must change the file bytes. An empty `payload_new` deletes the old text. An empty prediction is valid only when the spec declares a `green_control` and says what it demonstrates.
 
-The target must be a regular file. Both root and target are resolved before containment is checked, so an absolute path, `..`, or a symlink at any level cannot escape the root. A probe command is lexed with shell quoting rules but is never passed through a shell. Its first word must name an allowed test runner (`python`, `node`, `npm`, `npx`, or `pytest`), with a trailing version removed and a venv's executable accepted by basename. An unquoted shell operator is refused; `&&` alone is allowed as sequencing between argument lists, stopping on the first failure. Quoted operators remain one argument.
+The target must be a regular file. Both root and target are resolved before containment is checked, so an absolute path, `..`, or a symlink at any level cannot escape the root. A probe command is lexed with shell quoting rules but is never passed through a shell. Its first word must name an allowed test runner (`python`, `node`, `npm`, `npx`, `pytest`, `swift`, or `xcrun`), with a trailing version removed and a venv's executable accepted by basename. An unquoted shell operator is refused; `&&` alone is allowed as sequencing between argument lists, stopping on the first failure. Quoted operators remain one argument.
 
-Predicted names must resolve to tests declared in the repository. Python predictions use full unittest identities; Node predictions use statically readable `test`/`it` title strings, and dynamic template titles are omitted. PHPUnit predictions may use `Class::method with data set #N` or a named data set; exported argument text is discarded when matching identities.
+Predicted names must resolve to tests declared in the repository. Python predictions use full unittest identities; Node predictions use statically readable `test`/`it` title strings, and dynamic template titles are omitted. Swift predictions use XCTest declarations in test sources. PHPUnit predictions may use `Class::method with data set #N` or a named data set; exported argument text is discarded when matching identities.
 
-Every refusal code emitted by this module is named here: `target-missing:`, `target-outside-root:`, `payload-absent:`, `payload-ambiguous:`, `payload-inert:`, `predicted-test-unknown:`, `undeclared-green-prediction:`, `command-refused:`, `command-unrunnable:`, `command-timeout:`, `mutation-failed:`, `baseline-uncollected:`, `probed-uncollected:`, `command-signalled:`, `phpunit-status-contradiction:`, `scenario-uncollected:`, `scenario-output-empty:`, `temp-root-contained:`, `group-discrimination-mismatch:`, `grouped-fail-stop:`, `grouped-run-skipped:`, `grouped-plan-refused:`, `collection-shrunk:`, `probe-raised:`, `tree-left-mutated:`, `run-abandoned:`, and `incomplete-prediction:`. These codes describe refused or incomplete measurements; a refusal is never converted to an ordinary mismatch.
+Every refusal code emitted by this module is named here: `target-missing:`, `target-outside-root:`, `payload-absent:`, `payload-ambiguous:`, `payload-inert:`, `predicted-test-unknown:`, `undeclared-green-prediction:`, `command-refused:`, `command-unrunnable:`, `command-timeout:`, `mutation-failed:`, `baseline-uncollected:`, `probed-uncollected:`, `command-signalled:`, `phpunit-status-contradiction:`, `swift-unrelated-failure:`, `scenario-uncollected:`, `scenario-output-empty:`, `temp-root-contained:`, `group-discrimination-mismatch:`, `grouped-fail-stop:`, `grouped-run-skipped:`, `grouped-plan-refused:`, `collection-shrunk:`, `probe-raised:`, `tree-left-mutated:`, `run-abandoned:`, and `incomplete-prediction:`. These codes describe refused or incomplete measurements; a refusal is never converted to an ordinary mismatch.
 
 Measurement
 -----------
@@ -92,6 +92,15 @@ NON_EMPTY_FIELDS = ("probe_id", "target_path", "payload_old", "command")
 FAILING_TEST = re.compile(r"^(?:FAIL|ERROR):\s+(\S+)(?:\s+\(([\w.]+)\))?")
 CANONICAL_TEST_ID = re.compile(r"^(?:[A-Za-z_]\w*\.){2,}test_\w+$")
 TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
+SWIFT_TEST_DEFINITION = re.compile(r"^[ \t]*func[ \t]+(test\w*)[ \t]*\(", re.MULTILINE)
+SWIFT_TEST_CASE = re.compile(
+    r"^Test Case '-\[(?P<type>[A-Za-z_][\w.]*) (?P<test>test\w*)\]' "
+    r"(?P<status>passed|failed)(?: \((?P<duration>\d+(?:\.\d+)? seconds)\))?\.?$"
+)
+SWIFT_UI_TEST_NAME = re.compile(r"ui[ _-]?tests?", re.IGNORECASE)
+SWIFT_TERMINAL_CASE = re.compile(
+    r"^Test Case .*\b(?:passed|failed)(?: \([^()\r\n]*\))?\.?$"
+)
 
 # A `node:test` identity is the *title string* of a `test(...)`/`it(...)` call,
 # never an identifier, so it is read out of the source rather than derived from
@@ -131,6 +140,9 @@ NODE_SUBTEST_DEFINITION = re.compile(
 
 NODE_TEST_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"})
 """The extensions `node --test` itself collects, and no others."""
+
+SWIFT_TEST_SUFFIX = ".swift"
+"""Swift sources in `Tests/` or files ending in `Tests.swift` are inventoried."""
 
 UNWALKED_DIRECTORIES = frozenset({".git", "node_modules"})
 """Never descended when enumerating Node tests.
@@ -214,6 +226,14 @@ class _NodeTapReading:
     error: str = ""
 
 
+@dataclass(frozen=True)
+class _SwiftTestReading:
+    recognized: bool
+    count: int | None = None
+    failures: frozenset[str] = frozenset()
+    error: str = ""
+
+
 COMMAND_PUNCTUATION = "();<>|&"
 """The characters `shlex` lexes as shell operators rather than as word text.
 
@@ -226,7 +246,9 @@ argument, and only an *unquoted* operator becomes a token of its own.
 COMMAND_SEPARATOR = "&&"
 """The one shell operator a probe command may carry — see the module docstring."""
 
-ALLOWED_COMMAND_NAMES = frozenset({"python", "node", "npm", "npx", "pytest"})
+ALLOWED_COMMAND_NAMES = frozenset(
+    {"python", "node", "npm", "npx", "pytest", "swift", "xcrun"}
+)
 """The programs a probe may start, matched on the first word's basename.
 
 A probe measures a test suite, so this is the list of things that run one. It is
@@ -1097,6 +1119,11 @@ def _python_test_names(text: str) -> set[str]:
     }
 
 
+def _swift_test_names(text: str) -> set[str]:
+    """Every XCTest-style `func testName()` declaration in a test source."""
+    return {match.group(1) for match in SWIFT_TEST_DEFINITION.finditer(text)}
+
+
 def _unescape_js_title(raw: str) -> str:
     """One `node:test` title as the runner will print it, from its source form."""
     if "\\" not in raw:
@@ -1151,6 +1178,20 @@ def is_node_test_path(relative: Path) -> bool:
     )
 
 
+def is_swift_test_path(relative: Path) -> bool:
+    """Whether this is a Swift Package Manager or XCTest test source."""
+    if relative.suffix != SWIFT_TEST_SUFFIX:
+        return False
+    parents = relative.parts[:-1]
+    if any(part in UNWALKED_DIRECTORIES or part.startswith(".") for part in parents):
+        return False
+    if any(part.casefold() in {"uitests", "ui tests"} for part in parents):
+        return False
+    if "uitests" in relative.stem.casefold():
+        return False
+    return "Tests" in parents or relative.name.endswith("Tests.swift")
+
+
 def is_python_test_path(relative: Path) -> bool:
     """Whether this path matches `tests/**/*.py` or unittest's `test*.py` pattern."""
     if relative.suffix != ".py" or not relative.parts:
@@ -1183,6 +1224,11 @@ def node_test_files(root: Path) -> list[Path]:
     return _test_files(root, is_node_test_path)
 
 
+def swift_test_files(root: Path) -> list[Path]:
+    """Every Swift test source under `root`, pruning hidden and vendored trees."""
+    return _test_files(root, is_swift_test_path)
+
+
 def python_test_inventory(root: Path) -> set[str]:
     """Every `test_*` method in `tests/**/*.py` or a `test*.py` source."""
     names: set[str] = set()
@@ -1213,8 +1259,20 @@ def node_test_inventory(root: Path) -> set[str]:
     return names
 
 
+def swift_test_inventory(root: Path) -> set[str]:
+    """Every statically declared XCTest method in an inventoried Swift source."""
+    names: set[str] = set()
+    for path in swift_test_files(root):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        names.update(_swift_test_names(text))
+    return names
+
+
 def test_inventory(root: Path) -> set[str]:
-    """Every test identity `root` declares, in either language, or an empty set.
+    """Every test identity `root` declares, in a supported language, or empty.
 
     The predicted-name check covers the runners this inventory can hold;
     PHPUnit predictions are judged by the PHPUnit run.
@@ -1237,7 +1295,11 @@ def test_inventory(root: Path) -> set[str]:
     one, so it is paid rather than cached — a cache would have to stay correct
     across the payload mutations a probe run makes to the very tree it reads.
     """
-    return python_test_inventory(root) | node_test_inventory(root)
+    return (
+        python_test_inventory(root)
+        | node_test_inventory(root)
+        | swift_test_inventory(root)
+    )
 
 
 def _node_tap_terminal_summary(
@@ -1499,6 +1561,33 @@ def _node_tap_reading(output: str) -> _NodeTapReading:
     )
 
 
+def _swift_test_reading(output: str) -> _SwiftTestReading:
+    """Read terminal XCTest records, refusing unsupported terminal case shapes."""
+    identities: set[str] = set()
+    failures: set[str] = set()
+    for line in output.splitlines():
+        if not SWIFT_TERMINAL_CASE.fullmatch(line):
+            continue
+        match = SWIFT_TEST_CASE.fullmatch(line)
+        if match is None:
+            return _SwiftTestReading(
+                True, error="terminal XCTest case line has an unsupported shape"
+            )
+        if SWIFT_UI_TEST_NAME.search(match.group("type")):
+            return _SwiftTestReading(
+                True, error="Xcode UI test orchestration is outside the supported shape"
+            )
+        identity = f"{match.group('type')}.{match.group('test')}"
+        if identity in identities:
+            return _SwiftTestReading(True, error="duplicate XCTest case identity")
+        identities.add(identity)
+        if match.group("status") == "failed":
+            failures.add(identity)
+    return _SwiftTestReading(
+        bool(identities), len(identities) if identities else None, frozenset(failures)
+    )
+
+
 def failing_test_identities(output: str) -> set[str]:
     """The fullest unambiguous IDs a supported runner reported."""
     found: set[str] = set()
@@ -1510,6 +1599,9 @@ def failing_test_identities(output: str) -> set[str]:
     node = _node_tap_reading(output)
     if not node.error:
         found.update(node.failures)
+    swift = _swift_test_reading(output)
+    if not swift.error:
+        found.update(swift.failures)
     return found
 
 
@@ -1541,6 +1633,18 @@ def _probe_failures(probe: Probe, output: str) -> set[str]:
     return failing_tests(output)
 
 
+def _is_swift_command(command: str) -> bool:
+    refusal, segments = command_argv(command)
+    if refusal:
+        return False
+    return any(
+        _runner_name(argv[0]) == "swift"
+        or _runner_name(argv[0]) == "xcrun"
+        and any(argument in {"swift", "xcodebuild"} for argument in argv[1:])
+        for argv in segments
+    )
+
+
 def _phpunit_summary_count(output: str) -> int | None:
     counts = [
         *(int(count) for count in PHPUNIT_OK_SUMMARY.findall(output)),
@@ -1559,6 +1663,12 @@ def _reported_test_count_text(output: str) -> int | None:
     if node.recognized:
         assert node.count is not None
         counts.append(node.count)
+    swift = _swift_test_reading(output)
+    if swift.error:
+        return None
+    if swift.recognized:
+        assert swift.count is not None
+        counts.append(swift.count)
     has_phpunit = bool(
         PHPUNIT_OK_SUMMARY.search(output) or PHPUNIT_TESTS_SUMMARY.search(output)
     )
@@ -1636,10 +1746,9 @@ def uncollected_reason(output: str | Run) -> str:
     discard a measurement that was taken (`IV-10`). Comparing against the count
     the run itself reported needs no knowledge of how large the suite should be.
 
-    Node's TAP reporter is the second supported grammar. Its terminal summary
-    and result records must agree; a cancelled run, an independent suite-wrapper
-    failure, a file-level exit, or duplicate bare titles is ambiguous probe
-    evidence and therefore remains uncollected.
+    Node's TAP reporter and terminal XCTest case records are the other supported
+    grammars. Their completion evidence must be case-specific; summaries without
+    case records remain uncollected.
     """
     output_text = output.output if isinstance(output, Run) else output
     node = _node_tap_reading(output_text)
@@ -2024,8 +2133,9 @@ def validate_probe_content(
     if unknown:
         reasons.append(
             f"predicted-test-unknown: {', '.join(unknown)} names no test this "
-            "repository declares — no Python `test_*` method under tests/ and no "
-            "`node:test` title in a file `node --test` collects; the prediction "
+            "repository declares — no Python `test_*` method under tests/, no "
+            "`node:test` title in a file `node --test` collects, and no XCTest "
+            "declaration in an inventoried Swift test source; the prediction "
             "describes code that has since been revised"
         )
     if (
@@ -2055,13 +2165,20 @@ def _virtual_inventory(files: Mapping[str, tuple[str, bytes]]) -> set[str]:
         if kind != "regular" or not relative.parts:
             continue
         python = is_python_test_path(relative)
-        if not python and not is_node_test_path(relative):
+        node = is_node_test_path(relative)
+        swift = is_swift_test_path(relative)
+        if not python and not node and not swift:
             continue
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        names.update(_python_test_names(text) if python else _node_test_names(text))
+        if python:
+            names.update(_python_test_names(text))
+        elif node:
+            names.update(_node_test_names(text))
+        else:
+            names.update(_swift_test_names(text))
     return names
 
 
@@ -2916,6 +3033,33 @@ def _measured(
         if probe.canonical_predictions
         else {method_name(name) for name in probe.predicted}
     )
+    if _is_swift_command(probe.command):
+        observed = set(reddened)
+        expected = predicted
+        if not probe.canonical_predictions:
+            observed = {method_name(name) for name in observed}
+        unrelated = sorted(observed - expected)
+        if unrelated:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    "swift-unrelated-failure: terminal XCTest records include "
+                    f"unpredicted failures {', '.join(unrelated)}; "
+                    f"{probe.target_path} was restored byte-for-byte",
+                ),
+                reddened=reddened,
+                healed=healed,
+                ran=ran_count(run),
+                baseline=baseline_tuple,
+                baseline_ran=baseline_ran_str,
+                baseline_source=baseline_source,
+                restore_verified=True,
+                baseline_actions=baseline_actions,
+                mutation_actions=mutation_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
+                mutation_duration_seconds=mutation_duration_seconds,
+            )
     reasons: tuple[str, ...] = ()
     # `IV-04`: an empty difference measured with the temporary root inside the
     # probe root is unobservability, not a reading. Only the empty case is

@@ -227,6 +227,16 @@ writes verifier inputs. Zero commits end `wave N: blocked — no writer commit` 
 card gets one same-wave `prepare --cards` repair redispatch (widen via `--decisions`) within the internal limit.
 When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands.
 
+**`wave-worktree-cleanup`:** place every wave writer checkout under
+`.plumbrule/tmp.noindex/waves/`. For Codex writer closeout, retain each writer's producing commit and
+capture; after the verbatim commit, take the refreshed `retained-clean` capture and immediately
+remove that clean merged writer checkout. Preserve the capture. A dirty or unmerged checkout stays
+available for recovery and is never removed by blanket cleanup. Where a post-round residue sweep is
+needed, use `tools/codex_wave.py close --prune --upstream <actual-upstream-ref>`: it removes only a
+clean worktree whose commit is an ancestor of, or patch-equivalent to, the guarded upstream; dirty,
+unique, and parked worktrees remain. The upstream must be the branch this repository merges into;
+when that ref cannot be established, leave pruning blocked.
+
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite
 writers. Repairs also take `--cards`, `--verification`, `--measurement-repairs`, `--attempt-context`.

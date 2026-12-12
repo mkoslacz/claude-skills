@@ -1452,6 +1452,62 @@ class ExhaustAllDefectsContractTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+class FiniteShapeContractTests(unittest.TestCase):
+    def test_impl_guide_declares_finite_detector_shapes_when_acquiring_dod(
+        self,
+    ) -> None:
+        text = skill_text("impl-guide")
+        section = text.split("A card's `#### Context`", 1)[1].split(
+            "The fourth provenance obligation", 1
+        )[0]
+        rule = normalized(section).casefold()
+        self.assertIn("`finite-shape-contract`", rule)
+        self.assertIn("closed `supported shapes` list", rule)
+        self.assertIn("explicit `out-of-scope shapes`", rule)
+        self.assertIn("concrete positive and negative test cases", rule)
+        self.assertIn("source-mandated or inherited requirements", rule)
+
+    def test_impl_verify_walks_in_contract_cases_and_advises_on_synthetic_extras(
+        self,
+    ) -> None:
+        text = skill_text("impl-verify")
+        start = text.index("### Step 2: Per-card verification")
+        section = text[start:].split("### Step 3:", 1)[0]
+        rule = normalized(section).casefold()
+        self.assertLess(
+            rule.index("`exhaust-all-defects`"), rule.index("`finite-shape-contract`")
+        )
+        for phrase in (
+            "every declared shape",
+            "positive and negative controls",
+            "low/advisory evidence only",
+            "cannot downgrade a passing card",
+            "source-mandated and inherited shapes remain in scope",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rule)
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class WaveWorktreeCleanupContractTests(unittest.TestCase):
+    def test_cleanup_location_order_and_prune_guard_stay_explicit(self) -> None:
+        text = skill_text("start-impl")
+        start = text.index("### How to launch a guide execution wave")
+        section = text[start:].split("For cycle guides", 1)[0]
+        rule = normalized(section).casefold()
+        self.assertIn("`wave-worktree-cleanup`", rule)
+        self.assertIn(".plumbrule/tmp.noindex/waves/", rule)
+        capture = rule.index("refreshed `retained-clean` capture")
+        removal = rule.index("immediately remove that clean merged writer checkout")
+        self.assertLess(capture, removal)
+        self.assertIn("preserve the capture", rule)
+        self.assertIn("dirty or unmerged checkout", rule)
+        self.assertIn("tools/codex_wave.py close --prune --upstream", rule)
+        self.assertIn("ancestor of, or patch-equivalent to", rule)
+        self.assertIn("dirty, unique, and parked worktrees remain", rule)
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
 class FalsifiabilitySampleGroupingTests(unittest.TestCase):
     """IMPL-04: verifier samples preserve identities and grouped evidence."""
 

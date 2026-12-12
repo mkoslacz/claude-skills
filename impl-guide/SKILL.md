@@ -518,6 +518,11 @@ at comparable work, so such a bullet passes or fails on host state rather than o
 work; the reproducible substitutes are the test **count**, the module set, the exit status, and the
 `Failing records:` set.
 
+**`finite-shape-contract`:** when a card adds or changes a regex, text-matching, NLP, or other
+heuristic detector/parser, its DoD declares a closed `Supported shapes` list and explicit
+`Out-of-scope shapes`. Pin each listed shape with concrete positive and negative test cases. The
+list cannot exclude source-mandated or inherited requirements.
+
 The fourth provenance obligation follows the same shape but cannot be derived from the card's own
 files: a card whose final `#### Scope` names any file a declared `corpus-sweep` reads owes that
 sweep's module a named line in its `#### Definition of Done`, an obligation the planner derives by

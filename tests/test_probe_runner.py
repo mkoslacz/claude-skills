@@ -717,6 +717,8 @@ class CommandAdmissionTests(unittest.TestCase):
             "npm run test",
             "npx tsc",
             "pytest -q",
+            "swift test",
+            "xcrun xcodebuild test -scheme Demo",
         ):
             with self.subTest(admitted=command):
                 self.assertEqual(probe_runner.command_refusal(command), "")
@@ -724,6 +726,10 @@ class CommandAdmissionTests(unittest.TestCase):
         for command in ("sh destroy.sh", "bash -c ls", "sleep 10", "true", "cat x"):
             with self.subTest(refused=command):
                 self.assertIn("command-refused", probe_runner.command_refusal(command))
+
+        self.assertIn(
+            "command-refused", probe_runner.command_refusal("swift test; rm target")
+        )
 
     def test_an_unquoted_operator_is_refused_from_an_admitted_interpreter_too(
         self,
@@ -917,9 +923,10 @@ class PhpUnitProbeTests(unittest.TestCase):
                 [
                     "predicted-test-unknown: tests.test_missing.Case.test_absent "
                     "names no test this repository declares — no Python `test_*` "
-                    "method under tests/ and no `node:test` title in a file "
-                    "`node --test` collects; the prediction describes code that "
-                    "has since been revised"
+                    "method under tests/, no `node:test` title in a file "
+                    "`node --test` collects, and no XCTest declaration in an "
+                    "inventoried Swift test source; the prediction describes code "
+                    "that has since been revised"
                 ],
             )
 
@@ -5260,6 +5267,213 @@ class NodeTestInventoryTests(unittest.TestCase):
             self.assertIn(invented_identity, refused[0])
 
             self.assertEqual(probe_runner.validate(probe(real_identity), root), [])
+
+
+class SwiftTestInventoryTests(unittest.TestCase):
+    def test_on_disk_and_virtual_inventories_collect_only_test_sources(self) -> None:
+        source = (
+            "import XCTest\n"
+            "final class SampleTests: XCTestCase {\n"
+            "    func testKeepsGuard() {}\n"
+            "    func helper() {}\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            tests = root / "Tests"
+            sources = root / "Sources"
+            tests.mkdir()
+            sources.mkdir()
+            (tests / "SampleTests.swift").write_text(source, encoding="utf-8")
+            (sources / "Feature.swift").write_text(
+                "func testProductionName() {}\n", encoding="utf-8"
+            )
+            (root / "SampleTests.swift").write_text(
+                "func testNamedTestFile() {}\n", encoding="utf-8"
+            )
+            ui_tests = root / "UITests"
+            ui_tests.mkdir()
+            (ui_tests / "LoginUITests.swift").write_text(
+                "func testLogin() {}\n", encoding="utf-8"
+            )
+
+            self.assertEqual(
+                probe_runner.swift_test_inventory(root),
+                {"testKeepsGuard", "testNamedTestFile"},
+            )
+            self.assertEqual(
+                probe_runner._virtual_inventory(
+                    {
+                        "Tests/SampleTests.swift": ("regular", source.encode()),
+                        "Sources/Feature.swift": (
+                            "regular",
+                            b"func testProductionName() {}\n",
+                        ),
+                    }
+                ),
+                {"testKeepsGuard"},
+            )
+            self.assertEqual(
+                probe_runner.test_inventory(root),
+                {"testKeepsGuard", "testNamedTestFile"},
+            )
+
+    def test_terminal_xctest_lines_count_cases_and_keep_failure_identity(self) -> None:
+        output = (
+            "Compiling SampleTests.swift\n"
+            "Test Case '-[AppModule.SampleTests testKeepsGuard]' passed "
+            "(0.002 seconds).\n"
+            "Test Case '-[AppModule.SampleTests testRejectsMutation]' failed.\n"
+        )
+
+        self.assertEqual(probe_runner.reported_test_count(output), 2)
+        self.assertEqual(
+            probe_runner.failing_test_identities(output),
+            {"AppModule.SampleTests.testRejectsMutation"},
+        )
+        self.assertEqual(probe_runner.uncollected_reason(output), "")
+
+    def test_build_summaries_arbitrary_logs_and_unsupported_case_shapes_are_uncollected(
+        self,
+    ) -> None:
+        outputs = (
+            "Executed 2 tests, with 0 failures in 0.001 seconds.\n",
+            "Compiling SampleTests.swift; testKeepsGuard passed\n",
+            "Test Suite 'All tests' passed at 2026-01-01.\n",
+            "Test Case '-[AppUITests.LoginUITests testLogin]' passed "
+            "(0.001 seconds).\n",
+            "Test Case '-[AppModule.SampleTests testKeepsGuard]' started at 2026-01-01.\n",
+            "Test Case 'SampleTests.testKeepsGuard' passed (0.001 seconds)\n",
+        )
+        for output in outputs:
+            with self.subTest(output=output):
+                self.assertIsNone(probe_runner.reported_test_count(output))
+                self.assertTrue(probe_runner.uncollected_reason(output))
+
+    def test_managed_swift_route_collects_discriminates_and_restores(self) -> None:
+        source = (
+            "import XCTest\n"
+            "final class SampleTests: XCTestCase {\n"
+            "    func testKeepsGuard() {}\n"
+            "    func testOtherRule() {}\n"
+            "}\n"
+            "let guardIsPresent = true\n"
+        )
+        fake_swift = (
+            f"#!{sys.executable}\n"
+            "import os\n"
+            "from pathlib import Path\n"
+            "text = Path('Tests/SampleTests.swift').read_text()\n"
+            "mutated = 'let guardIsPresent = false' in text\n"
+            "mode = os.environ.get('SWIFT_FIXTURE_MODE', 'match')\n"
+            "rows = {\n"
+            "  'guard': \"Test Case '-[AppModule.SampleTests testKeepsGuard]'\",\n"
+            "  'other': \"Test Case '-[AppModule.SampleTests testOtherRule]'\",\n"
+            "}\n"
+            "if not mutated:\n"
+            "  print(rows['guard'] + ' passed (0.001 seconds).')\n"
+            "  print(rows['other'] + ' passed (0.001 seconds).')\n"
+            "elif mode == 'missing':\n"
+            "  print(rows['guard'] + ' failed (0.001 seconds).')\n"
+            "elif mode == 'unrelated':\n"
+            "  print(rows['guard'] + ' failed (0.001 seconds).')\n"
+            "  print(\"Test Case '-[OtherModule.OtherTests testUnexpected]' failed (0.001 seconds).\")\n"
+            "else:\n"
+            "  print(rows['guard'] + ' failed (0.001 seconds).')\n"
+            "  print(rows['other'] + ' passed (0.001 seconds).')\n"
+        )
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            tests = root / "Tests"
+            tests.mkdir()
+            target = tests / "SampleTests.swift"
+            target.write_text(source, encoding="utf-8")
+            swift = root / "swift"
+            swift.write_text(fake_swift, encoding="utf-8")
+            swift.chmod(0o755)
+            original = target.read_bytes()
+            probe = probe_runner.Probe(
+                probe_id="SWIFT-PROBE",
+                target_path="Tests/SampleTests.swift",
+                payload_old="let guardIsPresent = true",
+                payload_new="let guardIsPresent = false",
+                command="swift test",
+                predicted=("AppModule.SampleTests.testKeepsGuard",),
+                canonical_predictions=True,
+            )
+            with mock.patch.dict(os.environ, {"PATH": f"{root}:{os.environ['PATH']}"}):
+                result = probe_runner.execute(probe_runner.Spec(probes=[probe]), root)[
+                    0
+                ]
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(result.reddened, ("AppModule.SampleTests.testKeepsGuard",))
+            self.assertEqual(target.read_bytes(), original)
+            self.assertTrue(result.restore_verified)
+
+    def test_unrelated_failure_and_shrunk_collection_refuse_after_restore(self) -> None:
+        source = (
+            "import XCTest\n"
+            "final class SampleTests: XCTestCase {\n"
+            "    func testKeepsGuard() {}\n"
+            "    func testOtherRule() {}\n"
+            "}\n"
+            "let guardIsPresent = true\n"
+        )
+        fake_swift = (
+            f"#!{sys.executable}\n"
+            "import os\n"
+            "from pathlib import Path\n"
+            "text = Path('Tests/SampleTests.swift').read_text()\n"
+            "mutated = 'let guardIsPresent = false' in text\n"
+            "mode = os.environ['SWIFT_FIXTURE_MODE']\n"
+            "if not mutated:\n"
+            "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' passed.\")\n"
+            "  print(\"Test Case '-[AppModule.SampleTests testOtherRule]' passed.\")\n"
+            "elif mode == 'missing':\n"
+            "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' failed.\")\n"
+            "else:\n"
+            "  print(\"Test Case '-[AppModule.SampleTests testKeepsGuard]' failed.\")\n"
+            "  print(\"Test Case '-[OtherModule.OtherTests testUnexpected]' failed.\")\n"
+        )
+        for mode, reason in (
+            ("unrelated", "swift-unrelated-failure"),
+            ("missing", "collection-shrunk"),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                tests = root / "Tests"
+                tests.mkdir()
+                target = tests / "SampleTests.swift"
+                target.write_text(source, encoding="utf-8")
+                swift = root / "swift"
+                swift.write_text(fake_swift, encoding="utf-8")
+                swift.chmod(0o755)
+                original = target.read_bytes()
+                probe = probe_runner.Probe(
+                    probe_id="SWIFT-REFUSAL",
+                    target_path="Tests/SampleTests.swift",
+                    payload_old="let guardIsPresent = true",
+                    payload_new="let guardIsPresent = false",
+                    command="swift test",
+                    predicted=("AppModule.SampleTests.testKeepsGuard",),
+                    canonical_predictions=True,
+                )
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "PATH": f"{root}:{os.environ['PATH']}",
+                        "SWIFT_FIXTURE_MODE": mode,
+                    },
+                ):
+                    result = probe_runner.execute(
+                        probe_runner.Spec(probes=[probe]), root
+                    )[0]
+
+                self.assertEqual(result.verdict, "refused", result.reasons)
+                self.assertIn(reason, result.reasons[0])
+                self.assertTrue(result.restore_verified)
+                self.assertEqual(target.read_bytes(), original)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is required for TAP reader controls")
