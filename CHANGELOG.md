@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.86] - 2026-12-12
+
+Toolkit-repair hotfix for consumer defect R14, reported by the cheatboard-btt-hint-inline cycle on 16.12.85 ([pragmatic review v170](docs/audits/pragmatic-review-report-v170.md), CR-01 ⚠️ med.). Closed `landed` by the operator's decision G-456 (`docs/audits/operator-decisions-20261212-0918-v170-cr01-landed.md`), delivery commit `8dc4a085`.
+
+### Fixed
+- **Cycle membership reads card `**Source:**` refs, never prose mentions**: `round_close.py resume` and `progress` built `cycle_membership`'s sources from every report path a guide's text named, so an EFF guide naming a sibling cycle's `EFF-01` to keep it out of scope made it the cycle's own, and `resume` refused its entering accounting ("Next: none — report it"). Both sites now use `cited_source_reports` (the guard's own card `**Source:**` parse) plus the cycle's roots (resume: package roots; progress: the Goal doc's `**Source reports:**`); a cycle-own entering EFF still refuses (`#CR-01`).
+- **`CLAUDE.md` names the routing-retry rung without model IDs**, so `test_top_level_entrypoints_are_neutral_pointers_not_routing_tables` is green again (red on `main` since the 16.12.85 wrap-up).
+
+### Known
+- v170 carries a `NO_CHAIN_SHAPE` reason instead of a `CHAIN_MATRIX` cell, by operator decision (G-456); the consumer's shape is covered by the resume regression test and the pre-release replay on its copy.
+- No test isolates the Goal-roots half of the progress change; the consumer replay shows it (`open — this cycle` 3/5 → 2/4).
+
 ## [16.12.85] - 2026-12-11
 
 Package B-10 — performance hotspots in the review facts packet, subject-bundled review clusters, a planner pre-flight packet, `long-pole-first` packing, a scoped integrator revert probe, identical negative-control refusal, a default `launch-outcome` target with compact gate output, and the `exhaust-all-defects` verifier rule — delivered through one bounded Review Cycle with Codex writers under executor act X-13 (`gpt-6-luna`, one calibrated retry on `gpt-6.2-sol`). Rounds 1–2 verified IMPL-2..IMPL-8; IMPL-1 stayed `partial` through rounds 3 and 4 and the cycle ended BLOCKED on its stall terminator (terminal ledger `83ac3b99`). On the operator's decisions (`docs/audits/operator-decisions-20261211-0800-b10-closure.md`, G-452..G-455) OP-01 was `discharged`, IV-03..IV-06 `landed` and IV-02 `rejected`; no B-10 ref remains open.
