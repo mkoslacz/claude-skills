@@ -642,8 +642,9 @@ DELEGATED_CATALOGUE_CLAUSES = (
         "historical seven-model catalogue and current targets",
         "The historical 2026-09-05 catalogue listed `gpt-6-astra` (the catalogue default), "
         "`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and "
-        "`gpt-5.3-codex-spark`. It proves no current availability. Targets are `gpt-6-astra`, "
-        "`gpt-6.1-sol`, `gpt-6-luna`; resolve both coordinates against each dispatch's "
+        "`gpt-5.3-codex-spark`; it proves no current availability. The current catalogue default "
+        "is `gpt-6.3-astra`; calibrated model IDs are `gpt-6.1-terra`, `gpt-6.2-sol`, and "
+        "`gpt-6.3-astra`. Resolve both coordinates against each dispatch's "
         "complete live `model/list`. An absent model or effort is a named refusal, never a fallback.",
     ),
     (
@@ -3994,7 +3995,7 @@ def task_class_policy_defects(text: str) -> list[str]:
             "`advisory`",
             "delegated coordination child",
         ),
-        "planning": ("`standard/promoted`", "`final`", "`high`"),
+        "planning": ("`high/promoted`", "`final`"),
         "implementation": ("card route", "`advisory`", "verification closes"),
         "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
         "research and drafting": (
@@ -4526,7 +4527,8 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             claude_cache = write_cache(
-                root / ".claude/cache/model-catalog/fixture.json"
+                root / ".claude/cache/model-catalog/fixture.json",
+                current_calibration=True,
             )
             codex_cache = root / "codex-catalogue.json"
             codex_cache.write_text(
@@ -4546,7 +4548,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         claude_cache,
                         ("claude-sonnet-5-5", "high"),
                     ),
-                    ("codex", codex_cache, ("gpt-6-luna", "high")),
+                    ("codex", codex_cache, ("gpt-6.1-terra", "low")),
                 ):
 
                     def resolve(
@@ -4596,9 +4598,9 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         )
                         semantic = resolve("semantic review")
                         semantic_pair = (
-                            ("claude-opus-5-5", "high")
+                            ("claude-fable-5-2", "low")
                             if runtime == "claude-code"
-                            else ("gpt-6.1-sol", "ultra")
+                            else ("gpt-6.3-astra", "high")
                         )
                         semantic_route = (
                             ("standard", "promoted")
@@ -5698,6 +5700,49 @@ class ProtectedLaunchDocumentationTests(unittest.TestCase):
             ),
             [PROTECTED_MODEL_LAUNCH_DEFECT],
         )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_b11_protected_dispatch_requires_same_head_host_gate_evidence(self) -> None:
+        body = " ".join(
+            section_body(
+                RUNTIME_REFERENCE.read_text(encoding="utf-8"),
+                "### Protected dispatch payload",
+            ).split()
+        )
+        for fragment in (
+            "same-head-gate-before-verify",
+            "After the implementation report and staged-role commits",
+            "protected_gate_evidence.py snapshot",
+            "round_evidence.py gate-run",
+            "protected_gate_evidence.py bind",
+            "protected_dispatch.envelope.same_head_gate_evidence",
+            "a prior sandbox `NOT RUN` still requires the sequence",
+            "fresh verifier retains its judgment and publication gate",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, body)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_codex_top_retry_is_bound_to_failed_high_promoted_launch(self) -> None:
+        reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        calibration = " ".join(
+            section_body(
+                reference,
+                "### Delegated Codex CLI calibration (live catalogue measured "
+                "2026-12-12, codex-cli 0.177.3)",
+            ).split()
+        )
+        for fragment in (
+            "A failed `high/promoted` launch may take one retry at `gpt-6.3-astra:max`",
+            "the predecessor, exact card scope, retry allowance, and live capability all validate",
+            "This retry keeps `high/promoted` metadata",
+            "it is not an ordinary start profile",
+            "The service-tier override remains an independent launch choice",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, calibration)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
@@ -7229,18 +7274,18 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         collapsed_body = " ".join(body.split())
         self.assertIn("Claude family", body)
         self.assertIn("GPT-6 family", body)
-        self.assertIn("Haiku 5.5 at `high` (`claude-haiku-5-5`)", body)
+        self.assertIn("Haiku 5.5 at `medium` (`claude-haiku-5-5`)", body)
         header, rows = markdown_table(body, "Tier")
         self.assertEqual(len(rows), 3, rows)
         standard = next(row for row in rows if row[0] == "`standard`")
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
                 ("default", "Sonnet 5.5 at `high`"),
-                ("promoted", "Opus 5.5 at `high`"),
+                ("promoted", "Fable 5.2 at `low`"),
             ),
             "GPT-6 family ($/MTok in/out)": (
-                ("default", "Luna at its strongest accepted effort"),
-                ("promoted", "Sol at its strongest accepted effort"),
+                ("default", "Sol at `low`"),
+                ("promoted", "Sol at `medium`"),
             ),
         }
         for runtime_column, expected in expected_bindings.items():
@@ -7255,7 +7300,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 for (_, rung), (_, combination) in zip(rungs, expected, strict=True):
                     self.assertIn(combination, rung)
         gpt_high = table_rows(body)["`high`"]
-        self.assertIn("Astra at its strongest accepted effort", gpt_high)
+        self.assertIn("Astra at `high`", gpt_high)
         self.assertIn(
             "GPT-6 effort values are read from the active Codex call", collapsed_body
         )
@@ -7279,11 +7324,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
-            "Haiku 5.5 at `high` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
+            "Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
         )
         self.assertEqual(
             codex,
-            "Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50)",
+            "Terra at `low` (`gpt-6.1-terra`, 6.1)",
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -7299,7 +7344,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             standard[header.index("Claude family ($/MTok in/out)")],
             "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → "
-            "Opus 5.5 at `high` (`promoted`)",
+            "Fable 5.2 at `low` (`claude-fable-5-2`; `promoted`)",
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -7424,24 +7469,21 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5.5 `high` → sole retry Opus 5.5 `high`",
-                    "promoted starts on Opus 5.5 `high` → sole retry high/Fable 5.1 "
-                    "`xhigh`/`high`",
+                    "default Sonnet 5.5 `high` → sole retry Fable 5.2 `low`",
+                    "promoted starts on Fable 5.2 `low` → sole retry high/Fable 5.2 `medium`",
                 ),
                 "Codex": (
-                    "default Luna → sole retry Sol 6.1 (also economy, whose retry is the existing one-rung "
-                    "rule: `standard/default` Luna at `max`)",
-                    "promoted starts on Sol 6.1 → sole retry high/Astra",
+                    "default Sol 6.2 `low` → sole retry Sol 6.2 `medium`",
+                    "promoted starts on Sol 6.2 `medium` → sole retry high/Astra 6.3 `high`",
                 ),
             },
         )
 
         contradictory = reference.replace(
-            "Codex: default Luna → sole retry Sol 6.1 (also economy, whose retry is the existing one-rung\n"
-            "  rule: `standard/default` Luna at `max`); promoted starts on Sol 6.1 → sole retry high/Astra.",
+            "Codex: default Sol 6.2 `low` → sole retry Sol 6.2 `medium`; promoted starts on Sol 6.2 `medium`\n  → sole retry high/Astra 6.3 `high`.",
             "Claude: default Sonnet 5.5 `xhigh` → sole retry high/Opus 5.5 `max`; "
             "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`. "
-            "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
+            "Codex: default Sol → sole retry Sol; promoted starts on Sol → sole "
             "retry high/Astra.",
         )
         _, contradictory_defects = standard_retry_ladders(contradictory)
@@ -7832,7 +7874,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
         self.assertIn(
-            "At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 high`",
+            "At `high`, that buys `Fable 5.2 high` over `Fable 5.2 medium`",
             reference,
         )
         # IMPL-2 (…-0421) / OP-02: the Codex `high` row gained the ordered promoted
@@ -7840,7 +7882,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # the sentence that names what it promotes to.
         self.assertIn(
             "A Sol call already at the strongest accepted effort promotes to Astra at "
-            "its strongest accepted effort, the `high` row's own next calibrated rung.",
+            "its calibrated high effort, the `high` row's own next calibrated rung.",
             reference,
         )
 
@@ -8761,7 +8803,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             section_body(
                 self.runtime_reference(),
                 "### Delegated Codex CLI calibration (live catalogue measured "
-                "2026-10-07, codex-cli 0.159.2)",
+                "2026-12-12, codex-cli 0.177.3)",
             ).split()
         )
         # The section's on-demand narrative is read too: OP-04 asks for the list to
@@ -8771,17 +8813,21 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             .read_text(encoding="utf-8")
             .split()
         )
-        self.assertIn(
-            "Luna's strongest accepted effort measured `max` on 2026-10-07.",
-            calibration,
-        )
-        for model in ("`gpt-6-astra`", "`gpt-6.1-sol`", "`gpt-6-luna`"):
-            with self.subTest(model=model):
-                self.assertIn(model, calibration)
+        for pair in (
+            "`gpt-6.1-terra:low`",
+            "`gpt-6.2-sol:low`",
+            "`gpt-6.2-sol:medium`",
+            "`gpt-6.3-astra:high`",
+            "`gpt-6.3-astra:xhigh`",
+            "`gpt-6.3-astra:max`",
+        ):
+            with self.subTest(pair=pair):
+                self.assertIn(pair, calibration)
+                self.assertIn(pair, on_demand)
         for subject, text in (("runtime", calibration), ("on-demand", on_demand)):
             with self.subTest(subject=subject):
                 self.assertNotIn("fresh app-server catalogue accepts", text)
-                self.assertNotRegex(text, r"`low`, `medium`, `high`, `xhigh`")
+                self.assertNotIn("strongest accepted effort measured", text)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)

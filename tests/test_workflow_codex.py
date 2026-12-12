@@ -119,9 +119,14 @@ class DelegatedRunFixture(fixtures.GitFixture):
 
     def setUp(self):
         super().setUp()
+        self.claude_catalogue = write_cache(
+            self.directory / "claude-catalogue.json", current_calibration=True
+        )
         durable = tempfile.TemporaryDirectory(
             prefix=".workflow-fixture-",
-            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch"),
+            dir=evidence_retention.provision_writer_scratch(
+                Path(__file__).resolve().parents[1]
+            ),
         )
         self.addCleanup(durable.cleanup)
         self.records_root = Path(durable.name)
@@ -2156,13 +2161,17 @@ class WorkflowCodexTests(DelegatedRunFixture):
     def test_a_failed_delegated_card_retries_once_through_prepare(self):
         failed = self.directory / "agent-1-failed.jsonl"
         failed.write_text(
-            json.dumps({"type": "session_meta", "payload": {"id": "thread-luna"}})
+            json.dumps({"type": "session_meta", "payload": {"id": "thread-sol"}})
             + "\n"
             + json.dumps(
                 {
                     "type": "turn_context",
                     "timestamp": "2026-10-08T10:00:00Z",
-                    "payload": {"turn_id": "t", "model": "gpt-6-luna", "effort": "max"},
+                    "payload": {
+                        "turn_id": "t",
+                        "model": "gpt-6.2-sol",
+                        "effort": "low",
+                    },
                 }
             )
         )
@@ -2200,7 +2209,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         prepared = self.prepare(routing_retries={"Agent 1": retry})
         self.assertEqual(
             [(a["executor_model"], a["executor_effort"]) for a in prepared["agents"]],
-            [("gpt-6.1-sol", "ultra"), ("gpt-6-luna", "max")],
+            [("gpt-6.2-sol", "medium"), ("gpt-6.2-sol", "low")],
         )
         declared = json.loads(Path(prepared["tier_resolution"]).read_text())["agents"]
         self.assertEqual(
@@ -2211,6 +2220,10 @@ class WorkflowCodexTests(DelegatedRunFixture):
             (spec["calibration"]["tier"], spec["calibration"]["profile"]),
             ("standard", "promoted"),
         )
+        self.assertEqual(spec["routing_retry"], retry)
+        spec_path, spec, result = self.execute_agent(prepared["agents"][0])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((spec["model"], spec["effort"]), ("gpt-6.2-sol", "medium"))
 
     def test_close_persists_its_delegated_execution_record(self):
         prepared = self.prepare()
@@ -2905,8 +2918,12 @@ class CorpusStagePromptTests(unittest.TestCase):
     def test_read_spec_accepts_legacy_luna_spec_without_service_tier_key(self):
         from tools import evidence_retention
 
-        run_dir = evidence_retention.provision(
-            Path(__file__).resolve().parents[1], "scratch"
+        run_dir = Path(
+            tempfile.mkdtemp(
+                dir=evidence_retention.provision_writer_scratch(
+                    Path(__file__).resolve().parents[1]
+                )
+            )
         )
         self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         prefix = run_dir / "codex-A"
@@ -3053,7 +3070,9 @@ class DiskDirectCollectTests(DelegatedRunFixture):
 
     def test_a_relayed_historical_return_still_binds_out_by_its_digest(self):
         with tempfile.TemporaryDirectory(
-            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
+            dir=evidence_retention.provision_writer_scratch(
+                Path(__file__).resolve().parents[1]
+            )
         ) as directory:
             agent, _ = integrity._close_fixture(
                 Path(directory), "IMPL-8: OK\nTerminal state: complete"
@@ -3884,7 +3903,9 @@ class CleanRemeasurementFixSkipTests(unittest.TestCase):
 
     def test_the_close_receipt_carries_the_executor_state_and_the_remeasurement(self):
         with tempfile.TemporaryDirectory(
-            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
+            dir=evidence_retention.provision_writer_scratch(
+                Path(__file__).resolve().parents[1]
+            )
         ) as directory:
             agent, _ = integrity._close_fixture(
                 Path(directory),

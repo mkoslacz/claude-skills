@@ -21,7 +21,7 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 | Task class | Minimum route, authority, capability |
 |---|---|
 | coordination | `standard/default`, `advisory`; scheduling and exact evidence transport, no semantic verdict; binds a delegated coordination child, not the main session the operator chose. |
-| planning | `standard/promoted`, `final`; `high` for architecture/security/lifecycle redesign. |
+| planning | `high/promoted`, `final`; `high/promoted` for architecture/security/lifecycle redesign |
 | implementation | card route, `advisory`; economy only for bounded mechanics; verification closes. |
 | mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit; [report drafting](#implementation-report-authorship). |
 | research and drafting | `standard/default`, `advisory`; read-only research, code mapping and drafts whose every claim the orchestrator or a judgment owner re-verifies; it never signs, verifies, measures an outcome, plans a guide or owns a gate. |
@@ -363,6 +363,18 @@ a malformed inventory exits 1. Write the inventory outside the checkout, one ent
 "writer_terminal_evidence"]}]}`; a call without both parameters is `blocked`.
 
 ### Protected dispatch payload
+
+For every B-11 verification dispatch, apply `same-head-gate-before-verify` when its full gate
+exercises the sandbox or requires browser/Chrome/Playwright, SwiftPM/Xcode, or an external volume.
+After the implementation report and staged-role commits, take
+`protected_gate_evidence.py snapshot` at that exact HEAD, run the published full gate on the ordinary
+host with `round_evidence.py gate-run`, then bind the record and complete log with
+`protected_gate_evidence.py bind`. Put the descriptor in the existing
+`protected_dispatch.envelope.same_head_gate_evidence` before launch. A changed HEAD or failed bind
+requires a new snapshot → host gate → bind; a prior sandbox `NOT RUN` still requires the sequence.
+The host record supplies mechanical evidence only; the fresh verifier retains its judgment and
+publication gate. The command shapes and reader checks remain owned by
+`references/full-measurements.md` → `### Fresh same-HEAD gate evidence when the gate exercises the sandbox`.
 
 The prompt a protected verifier receives is generated and bound, never transcribed. `python3
 <resolved-toolkit>/tools/context_packet.py protected-payload --context <launch-context.json>
@@ -862,7 +874,8 @@ Rules:
   recorded in the implementation report. A missing tier never fails the guide execution wave. This
   clause governs implementation-wave tier mapping; the `BLOCKED` clause governs protected
   verdict admission.
-- **A card that fails is re-attempted one calibrated rung up, once.** `economy` advances to
+- **A card that fails is re-attempted one calibrated rung up, once.** A prior `failed` attempt is
+  evidence, not prediction; its failure supplies the escalation reason. `economy` advances to
   `standard/default`; `standard/default` uses a same-tier promoted rung when the advisory declares
   one, otherwise `high`; `standard/promoted` advances to `high`; and `high` uses its within-row
   alternative when one exists. If the next rung resolves to the pair that failed, it passes to that
@@ -889,7 +902,7 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
 shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-08-03; model update 2026-09-22; catalogue updated 2026-10-08)
+## Advisory calibration (Pareto pairs measured 2026-12-12)
 
 Step 2's enumerated values always win; record degradation.
 
@@ -900,59 +913,50 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5.5 at `high` (planning effort `max`; $4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
-| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `high` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
-| `economy` | Haiku 5.5 at `high` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50) |
+| `high` | Fable 5.2 at `medium` (`claude-fable-5-2`; `default`) → Fable 5.2 at `high` (`claude-fable-5-2`; `promoted` and planning) | Astra at `high` (`gpt-6.3-astra`; `default`) → Astra at `xhigh` (`gpt-6.3-astra`; `promoted`) |
+| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → Fable 5.2 at `low` (`claude-fable-5-2`; `promoted`) | Sol at `low` (`gpt-6.2-sol`, 6.2; `default`) → Sol at `medium` (`gpt-6.2-sol`; `promoted`) |
+| `economy` | Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Terra at `low` (`gpt-6.1-terra`, 6.1) |
 
-**Economy reason:** Mateusz, 2026-12-09: reliability at negligible cost.
+**Economy reason:** Mateusz, 2026-12-09: reliability at negligible cost. Codex cardless coordination,
+research and drafting, probe, mechanical evidence, and report signer use the same
+`gpt-6.1-terra:low` pair. Their authority and tier metadata remain the task-class route.
 
-**Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
-
-**Planning effort reason:** Mateusz, 2026-10-30: "niech pozostanie max tylko dla tych dwóch przypadków" (#G-135).
-
-### Delegated Codex CLI calibration (live catalogue measured 2026-10-07, codex-cli 0.159.2)
-
-The historical 2026-09-05 catalogue listed `gpt-6-astra` (the catalogue default), `gpt-5.6-sol`,
-`gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and `gpt-5.3-codex-spark`.
-It proves no current availability. Targets are `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-luna`;
-resolve both coordinates against each dispatch's complete live `model/list`. An absent model or
-effort is a named refusal, never a fallback.
-
-Luna's strongest accepted effort measured `max` on 2026-10-07. Live enumeration remains
-authoritative. Load the standing calibration and GPT-6 routing note only for a delegated Codex
-CLI route: `references/implementation-report-authorship.md` → `## Delegated Codex CLI calibration`.
+**Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet `medium`: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `high` → sole
-  retry Opus 5.5 `high`; promoted starts on Opus 5.5 `high` → sole retry high/Fable 5.1
-  `xhigh`/`high`.
-  Codex: default Luna → sole retry Sol 6.1 (also economy, whose retry is the existing one-rung
-  rule: `standard/default` Luna at `max`); promoted starts on Sol 6.1 → sole retry high/Astra.
-- Fast-tier effort split: Luna runs `economy`, the cardless `coordination` and
-  `research and drafting` classes at `high` when offered, else its strongest accepted effort, while
-  `standard` writers keep `max`. Default `standard` judgment stays at the exact calibrated floor,
-  Sol at `ultra` (the newest Sol release the live catalogue offers); Astra at `ultra` only on
-  `promoted`, `high` or an explicit override or escalation, and an explicit Astra pair is never refused.
-- GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
-  GPT-5.6 effort catalogue forward. Record the exact effort token used.
-- A runtime exposing neither family follows the generic rule: strongest available option,
-  degradation recorded.
-- **Within a row, the first-listed combination is the default unless an ordered promoted rung is
-  shown.** Pick another alternative only for a named reason and record it with the resolved
-  combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
-  rung described above. At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 high`; for Sol it
-  buys the strongest accepted effort only when the initial call was constrained below it. A Sol
-  call already at the strongest accepted effort promotes to Astra at its strongest accepted
-  effort, the `high` row's own next calibrated rung. A failure at the top/Astra rung stays failed.
-  The only other
-  route to either high-row alternative is a card genuinely architectural or structurally unusual,
-  or carrying complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle
-  contract is the worked example; being important, depended on, or verifying someone else's work
-  is not. A reason matching most of a guide execution wave's cards is evidence the reason is too
-  loose, not that the wave is hard: record it and re-measure the wording. No named reason or
-  profile → first-listed.
-- **A launch call with a model selector but no effort selector** collapses each combination to its
-  model. Step 2 governs the effort half; the default/profile/failure ladder still selects the model,
-  and the missing effort is reported rather than silently repaired.
+  retry Fable 5.2 `low`; promoted starts on Fable 5.2 `low` → sole retry high/Fable 5.2 `medium`.
+  Codex: default Sol 6.2 `low` → sole retry Sol 6.2 `medium`; promoted starts on Sol 6.2 `medium`
+  → sole retry high/Astra 6.3 `high`. The failed high/promoted retry at Astra `max` is separately
+  recorded above.
+
+### Delegated Codex CLI calibration (live catalogue measured 2026-12-12, codex-cli 0.177.3)
+
+Resolve both coordinates against each dispatch's complete live `model/list`; native dispatch uses
+the native capability payload. Select the newest offered version of the calibrated model line
+first, then require that release to advertise the exact table effort. An absent model or effort is
+a named refusal, never a fallback. Historical launches remain bound to the calibration in their
+recorded contract. The historical 2026-09-05 catalogue listed `gpt-6-astra` (its catalogue
+default), `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and
+`gpt-5.3-codex-spark`; it proves no current availability. The current catalogue default is
+`gpt-6.3-astra`; calibrated model IDs are `gpt-6.1-terra`, `gpt-6.2-sol`, and `gpt-6.3-astra`.
+Load the standing calibration and GPT-6 routing note only for a delegated Codex CLI route:
+`references/implementation-report-authorship.md` → `## Delegated Codex CLI calibration`.
+
+Both `standard` and `high` arrows are ordered default and promoted starts. A failed
+`high/promoted` launch may take one retry at `gpt-6.3-astra:max` when the predecessor, exact card
+scope, retry allowance, and live capability all validate. This retry keeps `high/promoted` metadata
+and is identified by its recorded failed predecessor; it is not an ordinary start profile.
+Other retries take the next distinct calibrated pair. The service-tier override remains an
+independent launch choice and never changes the reasoning-effort pair. Existing Luna writer launches
+keep the `fast` service-tier default on exec and app-server routes; `--codex-service-tier standard`
+or `--service-tier standard` opts out. The current Terra, Sol, and Astra calibrations use the
+standard service tier by default.
+
+The fast Codex pair `gpt-6.1-terra:low` serves economy plus cardless coordination, research and
+drafting, probe, mechanical evidence, and signer. A runtime exposing neither calibrated family
+follows the generic rule: strongest available option, degradation recorded. Record the exact effort
+token used. Operator overrides still require exact advertised capability and their existing
+approval, attribution, and role-floor proof.
 
 ## Step 3 — choose the workspace mode
 

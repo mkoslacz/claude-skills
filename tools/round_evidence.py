@@ -813,20 +813,32 @@ def _python_identity(
     root: Path, name: str, environ: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
     interpreter = _resolve_gate_name(root, name, "python", environ)
+    environment = os.environ if environ is None else dict(environ)
     try:
-        # Started through the located path, so a virtual environment it belongs
-        # to answers with its own distributions, as the gate's would; and from an
-        # empty directory, so no module in the repository can shadow the
-        # snippet's imports or run during the probe.
-        with tempfile.TemporaryDirectory(prefix="plumbrule-python-identity-") as empty:
-            answer = subprocess.run(
-                [str(interpreter), "-c", FULL_GATE_PYTHON_SNIPPET],
-                cwd=empty,
-                env=os.environ if environ is None else dict(environ),
-                timeout=FULL_GATE_PYTHON_TIMEOUT,
-                capture_output=True,
-                check=False,
-            )
+        # `-P` keeps the checkout off sys.path while `/` avoids a writable temp
+        # directory; invoking the located interpreter preserves its venv.
+        answer = subprocess.run(
+            [str(interpreter), "-B", "-P", "-c", FULL_GATE_PYTHON_SNIPPET],
+            cwd="/",
+            env=environment,
+            timeout=FULL_GATE_PYTHON_TIMEOUT,
+            capture_output=True,
+            check=False,
+        )
+        if answer.returncode and re.search(
+            rb"(?im)^unknown option: -P(?:\r?\n|$)", answer.stderr
+        ):
+            with tempfile.TemporaryDirectory(
+                prefix="plumbrule-python-identity-"
+            ) as empty:
+                answer = subprocess.run(
+                    [str(interpreter), "-B", "-c", FULL_GATE_PYTHON_SNIPPET],
+                    cwd=empty,
+                    env=environment,
+                    timeout=FULL_GATE_PYTHON_TIMEOUT,
+                    capture_output=True,
+                    check=False,
+                )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RoundEvidenceError(
             f"python {name!r} did not answer the identity probe: {error}; {next_step(ROUTE_GATE_RUN)}"

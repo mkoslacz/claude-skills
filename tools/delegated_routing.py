@@ -835,8 +835,9 @@ def codex_retry(
     """The one rung a failed Codex starting-rung launch admits: tier, profile, pair.
 
     The `routing_retry` schema `validate_request` reads for Claude: the failed
-    record must be this card's own starting-rung launch, and only the next
-    calibrated rung whose pair differs is admitted; the top rung has none.
+    record must be this card's own starting-rung launch. Codex advances to the
+    next calibrated rung; failed high/promoted may use the catalogue's retry-only
+    `max` effort while keeping its assigned tier and profile.
     """
     from tools import tier_honouring as tiers
     from tools.launch_preconditions import resolve_codex_pair
@@ -875,6 +876,30 @@ def codex_retry(
         )
     if previous.cards:
         _validate_retry_cards(previous, cards)
+    if (tier, profile) == ("high", "promoted"):
+        if transport == "native":
+            offered = catalogue.get("models", {}).get(start[0])
+        else:
+            result = catalogue.get("result", catalogue)
+            rows = result.get("data", []) if isinstance(result, Mapping) else []
+            matching = [
+                row for row in rows if isinstance(row, Mapping) and row.get("model") == start[0]
+            ]
+            offered = (
+                [
+                    item.get("reasoningEffort")
+                    for item in matching[0].get("supportedReasoningEfforts", [])
+                    if isinstance(item, Mapping)
+                ]
+                if len(matching) == 1
+                else None
+            )
+        if not isinstance(offered, list) or "max" not in offered:
+            raise RoutingRefusal(
+                "ROUTING_RETRY_INVALID: retry-only pair "
+                f"{start[0]}/max is not offered by this catalogue"
+            )
+        return tier, profile, start[0], "max"
     ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
     for rung in ladder[ladder.index((tier, profile)) + 1 :]:
         following = pair(*rung)

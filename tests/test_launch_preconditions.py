@@ -63,6 +63,9 @@ def model_catalogue_fixture() -> dict[str, object]:
 
     return {
         "data": [
+            row("gpt-6.3-astra", full + ["persistent"]),
+            row("gpt-6.2-sol", full + ["ultra"]),
+            row("gpt-6.1-terra", full + ["ultra"]),
             row("gpt-6-astra", full),
             row("gpt-6.1-sol", full),
             row("gpt-6-sol", full),
@@ -104,6 +107,9 @@ def _expected_pair_from_table(
     )
     model_row = next(item for item in data if item["model"] == model)
     efforts = [e["reasoningEffort"] for e in model_row["supportedReasoningEfforts"]]
+    calibrated = re.search(r"\bat `([^`]+)`", arm)
+    if calibrated:
+        return model, calibrated.group(1)
     if "at `high` when offered" in arm and "high" in efforts:
         return model, "high"
     return model, efforts[-1]
@@ -119,16 +125,16 @@ class ModuleContractTests(unittest.TestCase):
 
 
 class CodexPairResolverTests(unittest.TestCase):
-    def test_sol_61_minimum_refuses_older_sol_on_both_transports(self) -> None:
+    def test_astra_63_minimum_refuses_older_astra_on_both_transports(self) -> None:
         for transport, catalogue in zip(
             ("cli", "native"),
-            CodexNewestLineReleaseTests.catalogues(("gpt-6-sol",)),
+            CodexNewestLineReleaseTests.catalogues(("gpt-6-astra",)),
             strict=True,
         ):
             with (
                 self.subTest(transport=transport),
                 self.assertRaisesRegex(
-                    ValueError, "DELEGATED_PAIR_UNRESOLVED.*gpt-6.1-sol"
+                    ValueError, "DELEGATED_PAIR_UNRESOLVED.*gpt-6.3-astra"
                 ),
             ):
                 launch_preconditions.resolve_codex_pair(
@@ -138,18 +144,18 @@ class CodexPairResolverTests(unittest.TestCase):
             launch_preconditions.resolve_codex_pair(
                 "high", "default", model_catalogue_fixture()
             ),
-            ("gpt-6.1-sol", "ultra"),
+            ("gpt-6.3-astra", "high"),
         )
 
     def test_every_tier_profile_pair_is_read_from_the_advisory_table(self) -> None:
         catalogue = model_catalogue_fixture()
         contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text()
         cases = (
-            ("high", "default", ("gpt-6.1-sol", "ultra")),
-            ("high", "promoted", ("gpt-6-astra", "ultra")),
-            ("standard", "default", ("gpt-6-luna", "max")),
-            ("standard", "promoted", ("gpt-6.1-sol", "ultra")),
-            ("economy", "default", ("gpt-6-luna", "high")),
+            ("high", "default", ("gpt-6.3-astra", "high")),
+            ("high", "promoted", ("gpt-6.3-astra", "xhigh")),
+            ("standard", "default", ("gpt-6.2-sol", "low")),
+            ("standard", "promoted", ("gpt-6.2-sol", "medium")),
+            ("economy", "default", ("gpt-6.1-terra", "low")),
         )
         for tier, profile, expected in cases:
             with self.subTest(tier=tier, profile=profile):
@@ -162,35 +168,47 @@ class CodexPairResolverTests(unittest.TestCase):
                     expected,
                 )
 
-    def test_the_last_catalogue_effort_is_the_strongest_accepted_one(self) -> None:
+    def test_effort_order_does_not_change_the_calibrated_pair(self) -> None:
         catalogue = model_catalogue_fixture()
         data = catalogue["data"]
         assert isinstance(data, list)
-        sol = next(row for row in data if row["model"] == "gpt-6.1-sol")
-        sol["supportedReasoningEfforts"] = sol["supportedReasoningEfforts"][:-1]
+        sol = next(row for row in data if row["model"] == "gpt-6.2-sol")
+        sol["supportedReasoningEfforts"].reverse()
         self.assertEqual(
-            launch_preconditions.resolve_codex_pair("high", "default", catalogue),
-            ("gpt-6.1-sol", "max"),
+            launch_preconditions.resolve_codex_pair("standard", "default", catalogue),
+            ("gpt-6.2-sol", "low"),
         )
+
+    def test_newest_release_must_offer_the_exact_calibrated_effort(self) -> None:
+        catalogue = model_catalogue_fixture()
+        row = next(item for item in catalogue["data"] if item["model"] == "gpt-6.2-sol")
+        row["supportedReasoningEfforts"] = [
+            item for item in row["supportedReasoningEfforts"] if item["reasoningEffort"] != "low"
+        ]
+        with self.assertRaisesRegex(ValueError, "calibrated effort 'low'"):
+            launch_preconditions.resolve_codex_pair("standard", "default", catalogue)
 
     def test_a_table_model_absent_from_the_catalogue_refuses_by_name(self) -> None:
         catalogue = model_catalogue_fixture()
         data = catalogue["data"]
         assert isinstance(data, list)
-        catalogue["data"] = [row for row in data if row["model"] != "gpt-6.1-sol"]
-        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*sol"):
+        catalogue["data"] = [row for row in data if row["model"] != "gpt-6.3-astra"]
+        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*astra"):
             launch_preconditions.resolve_codex_pair("high", "default", catalogue)
 
     def test_high_promoted_rung_refuses_if_astra_is_absent(self) -> None:
         catalogue = model_catalogue_fixture()
-        data = catalogue["data"]
-        assert isinstance(data, list)
-        catalogue["data"] = [row for row in data if row["model"] != "gpt-6-astra"]
-        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*astra"):
+        astra = next(row for row in catalogue["data"] if row["model"] == "gpt-6.3-astra")
+        astra["supportedReasoningEfforts"] = [
+            item
+            for item in astra["supportedReasoningEfforts"]
+            if item["reasoningEffort"] != "xhigh"
+        ]
+        with self.assertRaisesRegex(ValueError, "calibrated effort 'xhigh'"):
             launch_preconditions.resolve_codex_pair("high", "promoted", catalogue)
         self.assertEqual(
             launch_preconditions.resolve_codex_pair("high", "default", catalogue),
-            ("gpt-6.1-sol", "ultra"),
+            ("gpt-6.3-astra", "high"),
         )
 
     def test_the_probe_task_class_resolves_the_economy_row(self) -> None:
@@ -206,19 +224,19 @@ class CodexPairResolverTests(unittest.TestCase):
         )
         self.assertEqual(
             launch_preconditions.probe_launch_coordinates(catalogue),
-            ("gpt-6-luna", "high", "read-only"),
+            ("gpt-6.1-terra", "low", "read-only"),
         )
 
     @staticmethod
     def fast_tier_catalogues(
-        luna_efforts: list[str], luna: str = "gpt-6-luna"
+        terra_efforts: list[str], terra: str = "gpt-6.1-terra"
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """A CLI `model/list` and a native file naming Luna, Sol and Astra."""
+        """A CLI `model/list` and native file for the calibrated current pairs."""
 
         models = {
-            luna: luna_efforts,
-            "gpt-6.1-sol": ["high", "ultra"],
-            "gpt-6-astra": ["high", "ultra"],
+            terra: terra_efforts,
+            "gpt-6.2-sol": ["low", "medium", "high", "ultra"],
+            "gpt-6.3-astra": ["low", "high", "xhigh", "max", "ultra"],
         }
         cli = {
             "data": [
@@ -235,10 +253,10 @@ class CodexPairResolverTests(unittest.TestCase):
         native = {"schema": "codex-native-capabilities-v1", "models": models}
         return cli, native
 
-    def test_economy_and_the_probe_class_resolve_luna_at_high_on_both_transports(
+    def test_economy_and_probe_resolve_terra_low_on_both_transports(
         self,
     ) -> None:
-        efforts = ["low", "medium", "high", "xhigh", "max"]
+        efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
         for transport, catalogue in zip(
             ("cli", "native"), self.fast_tier_catalogues(efforts), strict=True
         ):
@@ -248,13 +266,13 @@ class CodexPairResolverTests(unittest.TestCase):
                         launch_preconditions.resolve_codex_pair(
                             tier, "default", catalogue, transport=transport
                         ),
-                        ("gpt-6-luna", "high"),
+                        ("gpt-6.1-terra", "low"),
                     )
 
-    def test_standard_keeps_the_strongest_effort_and_never_the_fast_tier_one(
+    def test_standard_uses_its_exact_default_and_promoted_pairs(
         self,
     ) -> None:
-        efforts = ["low", "medium", "high", "xhigh", "max"]
+        efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
         for transport, catalogue in zip(
             ("cli", "native"), self.fast_tier_catalogues(efforts), strict=True
         ):
@@ -263,21 +281,36 @@ class CodexPairResolverTests(unittest.TestCase):
                     launch_preconditions.resolve_codex_pair(
                         "standard", "default", catalogue, transport=transport
                     ),
-                    ("gpt-6-luna", "max"),
+                    ("gpt-6.2-sol", "low"),
                 )
                 self.assertEqual(
                     launch_preconditions.resolve_codex_pair(
                         "standard", "promoted", catalogue, transport=transport
                     ),
-                    ("gpt-6.1-sol", "ultra"),
+                    ("gpt-6.2-sol", "medium"),
                 )
 
-    def test_a_luna_without_high_resolves_economy_at_its_strongest_effort(
+    def test_economy_refuses_when_terra_lacks_the_exact_effort(
         self,
     ) -> None:
         for transport, catalogue in zip(
             ("cli", "native"),
-            self.fast_tier_catalogues(["low", "medium"]),
+            self.fast_tier_catalogues(["medium", "high"]),
+            strict=True,
+        ):
+            with self.subTest(transport=transport):
+                with self.assertRaisesRegex(ValueError, "calibrated effort 'low'"):
+                    launch_preconditions.resolve_codex_pair(
+                        "economy", "default", catalogue, transport=transport
+                    )
+
+    def test_newest_terra_release_is_selected_before_effort_validation(
+        self,
+    ) -> None:
+        efforts = ["low", "medium", "high"]
+        for transport, catalogue in zip(
+            ("cli", "native"),
+            self.fast_tier_catalogues(efforts, terra="gpt-6.2-terra"),
             strict=True,
         ):
             with self.subTest(transport=transport):
@@ -285,49 +318,15 @@ class CodexPairResolverTests(unittest.TestCase):
                     launch_preconditions.resolve_codex_pair(
                         "economy", "default", catalogue, transport=transport
                     ),
-                    ("gpt-6-luna", "medium"),
+                    ("gpt-6.2-terra", "low"),
                 )
-
-    def test_a_newer_luna_release_resolves_at_high_and_a_non_luna_row_does_not(
-        self,
-    ) -> None:
-        efforts = ["low", "high", "max"]
-        for transport, catalogue in zip(
-            ("cli", "native"),
-            self.fast_tier_catalogues(efforts, luna="gpt-6.1-luna"),
-            strict=True,
-        ):
-            with self.subTest(transport=transport):
-                self.assertEqual(
-                    launch_preconditions.resolve_codex_pair(
-                        "economy", "default", catalogue, transport=transport
-                    ),
-                    ("gpt-6.1-luna", "high"),
-                )
-        # A contract routing `economy` to a model outside the fast tier keeps that
-        # model's strongest accepted effort.
-        contract = _live_contract()
-        lines = contract.splitlines()
-        index = next(
-            i for i, line in enumerate(lines) if line.startswith("| `economy` |")
-        )
-        cells = lines[index].split("|")
-        cells[3] = " Sol at its strongest accepted effort (6.1; $2/$10) "
-        lines[index] = "|".join(cells)
-        cli, _ = self.fast_tier_catalogues(["low", "high", "max"])
-        self.assertEqual(
-            launch_preconditions.resolve_codex_pair(
-                "economy", "default", cli, contract="\n".join(lines) + "\n"
-            ),
-            ("gpt-6.1-sol", "ultra"),
-        )
 
     def test_a_probe_coordinate_may_only_agree_with_the_resolver(self) -> None:
         catalogue = model_catalogue_fixture()
         resolved = launch_preconditions.probe_launch_coordinates(catalogue)
         for field, value in (
             ("model", "gpt-5.4-mini"),
-            ("effort", "low"),
+            ("effort", "high"),
         ):
             with (
                 self.subTest(field=field),
@@ -356,8 +355,8 @@ class CodexPairResolverTests(unittest.TestCase):
         catalogue = model_catalogue_fixture()
         data = catalogue["data"]
         assert isinstance(data, list)
-        catalogue["data"] = [row for row in data if row["model"] != "gpt-6-luna"]
-        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*luna"):
+        catalogue["data"] = [row for row in data if row["model"] != "gpt-6.1-terra"]
+        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*terra"):
             launch_preconditions.probe_launch_coordinates(catalogue)
 
     def test_mutating_one_advisory_cell_moves_the_resolver(self) -> None:
@@ -371,8 +370,14 @@ class CodexPairResolverTests(unittest.TestCase):
         column = next(
             index for index, cell in enumerate(header) if "GPT-6 family" in cell
         )
+        row_index = next(
+            index for index, line in enumerate(lines) if line.startswith("| `standard` |")
+        )
+        cells = lines[row_index].split("|")
         self.assertIn("Sol at", cells[column])
-        cells[column] = cells[column].replace("Sol at", "Luna at", 1)
+        cells[column] = cells[column].replace(
+            "Sol at `low` (`gpt-6.2-sol`", "Terra at `low` (`gpt-6.1-terra`", 1
+        )
         lines[row_index] = "|".join(cells)
         with tempfile.TemporaryDirectory() as directory:
             mutated = Path(directory) / "runtime-execution.md"
@@ -382,18 +387,21 @@ class CodexPairResolverTests(unittest.TestCase):
             ):
                 self.assertEqual(
                     launch_preconditions.resolve_codex_pair(
-                        "high", "default", model_catalogue_fixture()
+                        "standard", "default", model_catalogue_fixture()
                     ),
-                    ("gpt-6-luna", "max"),
+                    ("gpt-6.1-terra", "low"),
                 )
 
 
-#: Catalogue-shaped fixture updated to the 2026-10-07 Sol minimum.
+#: Catalogue-shaped fixture carries the current calibration's three model lines.
 LIVE_CODEX_IDS = (
+    "gpt-6.3-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-reserve",
     "gpt-6-astra",
     "gpt-6.1-sol",
     "gpt-6-luna",
-    "gpt-reserve",
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
@@ -410,9 +418,9 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     """
 
     NOT_OFFERED = (
-        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6.1-sol' is not uniquely "
+        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6.3-astra' is not uniquely "
         "present in model/list",
-        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6.1-sol' has no accepted "
+        "DELEGATED_PAIR_UNRESOLVED: advisory model 'gpt-6.3-astra' has no accepted "
         "effort on native transport",
     )
 
@@ -420,7 +428,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     def catalogues(ids: tuple[str, ...]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Today's shape of a CLI `model/list` and a native capabilities file."""
 
-        efforts = ["low", "high"]
+        efforts = ["low", "medium", "high", "xhigh"]
         cli = {
             "data": [
                 {
@@ -459,60 +467,62 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
             except launch_preconditions.DelegatedPairUnresolved as refusal:
                 selected.append(str(refusal))
             else:
-                self.assertEqual(effort, "high", "the strongest accepted effort")
+                self.assertEqual(effort, {"high": "high", "standard": "low", "economy": "low"}[tier])
                 selected.append(model)
         return selected[0], selected[1]
 
     def test_the_newest_offered_release_of_the_routed_line_is_selected(self) -> None:
         for tier, added, expected in (
-            ("high", "gpt-6.2-sol", "gpt-6.2-sol"),
-            ("standard", "gpt-6.1-luna", "gpt-6.1-luna"),
-            ("high", "gpt-6.9-sol", "gpt-6.9-sol"),
+            ("high", "gpt-6.4-astra", "gpt-6.4-astra"),
+            ("standard", "gpt-6.3-sol", "gpt-6.3-sol"),
+            ("economy", "gpt-6.2-terra", "gpt-6.2-terra"),
+            ("high", "gpt-6.9-astra", "gpt-6.9-astra"),
         ):
             with self.subTest(added=added):
                 self.assertEqual(
                     self.resolve(tier, (*LIVE_CODEX_IDS, added)), (expected,) * 2
                 )
-        # Live today: `gpt-5.6-sol` beside `gpt-6.1-sol` is older, never selected.
-        self.assertEqual(self.resolve("high", LIVE_CODEX_IDS), ("gpt-6.1-sol",) * 2)
+        self.assertEqual(self.resolve("high", LIVE_CODEX_IDS), ("gpt-6.3-astra",) * 2)
 
     def test_the_resolver_selects_no_release_outside_the_line_or_below_it(
         self,
     ) -> None:
         for label, ids in (
-            ("an older version", ("gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5")),
-            ("another line", ("gpt-7-terra", "gpt-6-luna", "codex-auto-review")),
-            ("outside the grammar", ("gpt-7-sol-mini", "gpt-reserve", "gpt-7.sol")),
+            ("an older version", ("gpt-5.6-astra", "gpt-5.6-luna", "gpt-5.5")),
+            ("another line", ("gpt-7-terra", "gpt-6.2-sol", "codex-auto-review")),
+            ("outside the grammar", ("gpt-7-astra-mini", "gpt-reserve", "gpt-7.astra")),
         ):
             with self.subTest(never=label):
                 self.assertEqual(self.resolve("high", ids), self.NOT_OFFERED)
         # A further token after the line is a variant, never the line's release.
         self.assertEqual(
-            self.resolve("high", (*LIVE_CODEX_IDS, "gpt-7-sol-mini")),
-            ("gpt-6.1-sol",) * 2,
+            self.resolve("high", (*LIVE_CODEX_IDS, "gpt-7-astra-mini")),
+            ("gpt-6.3-astra",) * 2,
         )
         # A line the calibration lists no identifier for resolves nothing, even
         # though the historical catalogue sentence names `gpt-5.6-terra`.
-        terra = _live_contract().replace("Luna at", "Terra at")
+        terra = _live_contract().replace(
+            "Terra at `low` (`gpt-6.1-terra`, 6.1)", "Luna at `low`"
+        )
         self.assertEqual(
             self.resolve("economy", (*LIVE_CODEX_IDS, "gpt-7-terra"), terra),
             (
                 "DELEGATED_PAIR_UNRESOLVED: delegated calibration names no unique "
-                "model for 'Terra'",
+                "model for 'Luna'",
             )
             * 2,
         )
 
     def test_a_version_orders_numerically_component_by_component(self) -> None:
         self.assertEqual(
-            self.resolve("high", (*LIVE_CODEX_IDS, "gpt-6.9-sol", "gpt-6.10-sol")),
-            ("gpt-6.10-sol",) * 2,
+            self.resolve("high", (*LIVE_CODEX_IDS, "gpt-6.9-astra", "gpt-6.10-astra")),
+            ("gpt-6.10-astra",) * 2,
         )
         read = launch_preconditions.codex_line_version
-        ordered = ("gpt-5.6-sol", "gpt-6-sol", "gpt-6.1-sol", "gpt-7-sol")
+        ordered = ("gpt-5.6-astra", "gpt-6-astra", "gpt-6.3-astra", "gpt-7-astra")
         self.assertEqual(
             [read(model) for model in ordered],
-            [("sol", (5, 6)), ("sol", (6,)), ("sol", (6, 1)), ("sol", (7,))],
+            [("astra", (5, 6)), ("astra", (6,)), ("astra", (6, 3)), ("astra", (7,))],
         )
         versions = [read(model)[1] for model in ordered]
         self.assertEqual(versions, sorted(versions))
@@ -525,14 +535,14 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     ) -> None:
         from tools import protected_codex
 
-        ids = (*LIVE_CODEX_IDS, "gpt-6-sol", "gpt-7-astra")
+        ids = (*LIVE_CODEX_IDS, "gpt-6.1-sol", "gpt-7-astra")
         for transport, catalogue in zip(
             ("cli", "native"), self.catalogues(ids), strict=True
         ):
             with self.subTest(transport=transport):
                 for profile, expected in (
-                    ("default", [("gpt-6.1-sol", "high"), ("gpt-7-astra", "high")]),
-                    ("promoted", [("gpt-7-astra", "high")]),
+                    ("default", [("gpt-7-astra", "high"), ("gpt-7-astra", "xhigh")]),
+                    ("promoted", [("gpt-7-astra", "xhigh")]),
                 ):
                     self.assertEqual(
                         launch_preconditions.judgment_pairs_at_or_above(
@@ -551,7 +561,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
         metadata = {"protected_dispatch": {"envelope": {}}}
         self.assertEqual(
             protected_codex.protected_pair(metadata, catalogue, None, None),
-            ("gpt-6.1-sol", "high"),
+            ("gpt-7-astra", "high"),
         )
         # Only a released Sol 6.1 or a newer Astra meets the floor; Astra stays the
         # pair a promoted-profile route resolves.
@@ -559,7 +569,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
             protected_codex.protected_pair(metadata, catalogue, "gpt-7-astra", "high"),
             ("gpt-7-astra", "high"),
         )
-        for model in ("gpt-6-sol", "gpt-6-astra"):
+        for model in ("gpt-6.2-sol", "gpt-6.1-terra"):
             with (
                 self.subTest(refused=model),
                 self.assertRaisesRegex(ValueError, "PROTECTED_REASONING_FLOOR: "),
@@ -569,7 +579,7 @@ class CodexNewestLineReleaseTests(unittest.TestCase):
     def test_the_grants_and_the_judgment_ladder_stay_the_tables_own(self) -> None:
         self.assertEqual(
             launch_preconditions.codex_grant_models(),
-            ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"),
+            ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"),
         )
         self.assertEqual(
             launch_preconditions.resolve_judgment_route("codex", "high", "default"),
@@ -730,11 +740,11 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
             [],
         )
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "high"),
-            ["high/default", "standard/promoted"],
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-fable-5-3", "high"),
+            ["high/promoted"],
         )
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "max"), []
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-fable-5-3", "max"), []
         )
 
     def test_a_newer_release_never_inherits_an_effortless_arms_interface(self) -> None:
@@ -778,14 +788,14 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
                     expected,
                 )
 
-    def test_standard_codex_judgment_uses_high_default_and_sol(self) -> None:
+    def test_standard_codex_judgment_uses_high_default_and_astra(self) -> None:
         contract = _live_contract()
         route = launch_preconditions.resolve_judgment_route(
             "codex", "standard", "default", contract
         )
         self.assertEqual(("high", "default"), route)
         self.assertEqual(
-            ("gpt-6.1-sol", "ultra"),
+            ("gpt-6.3-astra", "high"),
             launch_preconditions.resolve_codex_pair(
                 *route, model_catalogue_fixture(), contract=contract
             ),
@@ -798,8 +808,8 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
         # `high/promoted`, a rung the Claude column lists once, so no pair resolved.
         contract = _live_contract()
         for runtime, tier, profile, expected in (
-            ("claude-code", "high", "promoted", ("high", "default")),
-            ("claude", "high", "promoted", ("high", "default")),
+            ("claude-code", "high", "promoted", ("high", "promoted")),
+            ("claude", "high", "promoted", ("high", "promoted")),
             ("claude-code", "high", "default", ("high", "default")),
             ("claude-code", "standard", "promoted", ("standard", "promoted")),
             ("codex", "high", "promoted", ("high", "promoted")),
@@ -832,9 +842,9 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
     def test_the_ladder_is_one_ordering_and_one_set_of_pairs_per_floor(self) -> None:
         contract = _live_contract()
         pairs = launch_preconditions.judgment_pairs_at_or_above
-        standard_promoted = ("claude-opus-5-5", "high")
-        fable = _claude_combination(contract, "high", 0, 1)[0]
-        high = [("claude-opus-5-5", "high"), (fable, "xhigh"), (fable, "high")]
+        standard_promoted = ("claude-fable-5-2", "low")
+        fable = "claude-fable-5-2"
+        high = [(fable, "medium"), (fable, "high")]
         self.assertEqual(
             launch_preconditions.JUDGMENT_LADDER,
             (("standard", "promoted"), ("high", "default"), ("high", "promoted")),
@@ -851,22 +861,25 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
             [standard_promoted, *high],
         )
         self.assertEqual(pairs("claude", ("high", "default"), contract), high)
-        self.assertEqual(pairs("claude-code", ("high", "promoted"), contract), [])
+        self.assertEqual(
+            pairs("claude-code", ("high", "promoted"), contract),
+            [("claude-fable-5-2", "high")],
+        )
         catalogue = model_catalogue_fixture()
         self.assertEqual(
             pairs("codex", ("high", "default"), contract, catalogue=catalogue),
-            [("gpt-6.1-sol", "ultra"), ("gpt-6-astra", "ultra")],
+            [("gpt-6.3-astra", "high"), ("gpt-6.3-astra", "xhigh")],
         )
         self.assertEqual(
             pairs("codex", ("high", "promoted"), contract, catalogue=catalogue),
-            [("gpt-6-astra", "ultra")],
+            [("gpt-6.3-astra", "xhigh")],
         )
         without_astra = {
             **catalogue,
             "data": [
                 row
                 for row in catalogue["data"]  # type: ignore[attr-defined]
-                if row["model"] != "gpt-6-astra"
+                if row["model"] != "gpt-6.3-astra"
             ],
         }
         self.assertEqual(
@@ -974,7 +987,8 @@ class CardlessRungTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.catalogue_home = Path(directory.name)
         self.model_catalogue = write_cache(
-            self.catalogue_home / ".claude/cache/model-catalog/fixture.json"
+            self.catalogue_home / ".claude/cache/model-catalog/fixture.json",
+            current_calibration=True,
         )
         home = patch.dict(
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.catalogue_home / ".claude")}
@@ -1048,7 +1062,8 @@ class CardlessRungTests(unittest.TestCase):
     ) -> None:
         record = self.resolve(EVIDENCE_CLASS, "model,effort")
         self.assertEqual(
-            record["arguments"], {"model": "claude-haiku-5-5", "effort": "high"}
+            record["arguments"],
+            {"model": "claude-haiku-5-5", "effort": "medium"},
         )
         self.assertEqual(record["resolved"], record["arguments"])
         self.assertEqual(record["model_evidence"]["kind"], "cache")
@@ -1184,10 +1199,10 @@ class CardlessRungTests(unittest.TestCase):
         # Read off the two cells by hand, not by the parser under test.
         variants = {
             "planning": {
-                "default": ("standard", "promoted", "final", None),
+                "default": ("high", "promoted", "final", None),
                 "high": (
                     "high",
-                    "default",
+                    "promoted",
                     "final",
                     "architecture/security/lifecycle redesign",
                 ),
@@ -1200,8 +1215,8 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(
             self.refuse("planning", "model,effort"),
             "RUNG_VARIANT_REQUIRED: 'planning' names 2 routes by role or condition; "
-            "pass --variant default (`standard/promoted`, `final`) or --variant high "
-            "(`high/default`, `final`, for architecture/security/lifecycle redesign)",
+            "pass --variant default (`high/promoted`, `final`) or --variant high "
+            "(`high/promoted`, `final`, for architecture/security/lifecycle redesign)",
         )
         self.assertEqual(
             self.refuse("gates", "model,effort"),
@@ -1218,8 +1233,6 @@ class CardlessRungTests(unittest.TestCase):
                     model, effort = _claude_combination(
                         contract, tier, 1 if profile == "promoted" else 0
                     )
-                    if task_class == "planning":
-                        effort = "max"
                     self.assertEqual(
                         (
                             record["tier"],
@@ -1243,7 +1256,7 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(
             self.refuse("planning", "model,effort", "--variant", "owner"),
             "RUNG_VARIANT_UNKNOWN: 'planning' takes --variant default "
-            "(`standard/promoted`, `final`) or --variant high (`high/default`, "
+            "(`high/promoted`, `final`) or --variant high (`high/promoted`, "
             "`final`, for architecture/security/lifecycle redesign), not 'owner'",
         )
         self.assertEqual(
@@ -1256,7 +1269,7 @@ class CardlessRungTests(unittest.TestCase):
         planning = _routing_cell(contract, "planning")
         gates = _routing_cell(contract, "gates")
         plain = contract.replace(
-            planning, planning.split("; `high`", 1)[0] + ".", 1
+            planning, planning.split("; `high/promoted`", 1)[0] + ".", 1
         ).replace(gates, gates.replace("economy runner; ", "", 1), 1)
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "runtime-execution.md"
@@ -1267,11 +1280,15 @@ class CardlessRungTests(unittest.TestCase):
                         record = self.resolve(task_class, "model,effort")
                         self.assertEqual(
                             (record["tier"], record["profile"], record["authority"]),
-                            ("standard", "promoted", "final"),
+                            (
+                                ("high", "promoted", "final")
+                                if task_class == "planning"
+                                else ("standard", "promoted", "final")
+                            ),
                         )
                         self.assertIsNone(record.get("variant"))
 
-    def test_planning_effort_note_keeps_both_claude_variants_at_max(self) -> None:
+    def test_planning_uses_high_promoted_fable_pair(self) -> None:
         contract = _live_contract()
         for variant in ("default", "high"):
             with self.subTest(variant=variant):
@@ -1284,7 +1301,7 @@ class CardlessRungTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     record["arguments"],
-                    {"model": "claude-opus-5-5", "effort": "max"},
+                    {"model": "claude-fable-5-2", "effort": "high"},
                 )
 
         semantic = launch_preconditions.resolve_cardless_rung(
@@ -1295,23 +1312,10 @@ class CardlessRungTests(unittest.TestCase):
         )
         self.assertEqual(
             semantic["arguments"],
-            {"model": "claude-opus-5-5", "effort": "high"},
+            {"model": "claude-fable-5-2", "effort": "low"},
         )
 
-    def test_planning_effort_note_is_required_for_a_new_claude_rung(self) -> None:
-        contract = _live_contract()
-        without_note = contract.replace("planning effort `max`; ", "", 1)
-        self.assertNotEqual(without_note, contract)
-        with self.assertRaisesRegex(ValueError, "planning effort"):
-            launch_preconditions.resolve_cardless_rung(
-                without_note,
-                task_class="planning",
-                runtime="claude-code",
-                selectors="model,effort",
-                variant="default",
-            )
-
-    def test_codex_planning_variants_match_the_guide_base(self) -> None:
+    def test_codex_planning_variants_use_high_promoted(self) -> None:
         contract = _live_contract()
         base = subprocess.run(
             [
@@ -1345,25 +1349,29 @@ class CardlessRungTests(unittest.TestCase):
                         catalogue=catalogue,
                     )
                     self.assertEqual(
+                        (current["tier"], current["profile"]),
+                        ("high", "promoted"),
+                    )
+                    self.assertNotEqual(
                         (current["tier"], current["profile"], current["arguments"]),
                         (original["tier"], original["profile"], original["arguments"]),
                     )
 
     def test_a_codex_variant_refusal_names_the_floor_resolved_routes(self) -> None:
-        # The Codex runtime floor resolves both planning variants to `high/default`.
+        # Both planning variants retain the high/promoted route on Codex.
         contract = _live_contract()
         for variant, expected in (
             (
                 None,
                 "RUNG_VARIANT_REQUIRED: 'planning' names 2 routes by role or "
-                "condition; pass --variant default (`high/default`, `final`) or "
-                "--variant high (`high/default`, `final`, for "
+                "condition; pass --variant default (`high/promoted`, `final`) or "
+                "--variant high (`high/promoted`, `final`, for "
                 "architecture/security/lifecycle redesign)",
             ),
             (
                 "owner",
                 "RUNG_VARIANT_UNKNOWN: 'planning' takes --variant default "
-                "(`high/default`, `final`) or --variant high (`high/default`, "
+                "(`high/promoted`, `final`) or --variant high (`high/promoted`, "
                 "`final`, for architecture/security/lifecycle redesign), not 'owner'",
             ),
         ):
@@ -1477,7 +1485,7 @@ class CardlessRungTests(unittest.TestCase):
 
     def test_an_operator_pair_never_takes_a_final_route_below_itself(self) -> None:
         contract = _live_contract()
-        high_model, high_effort = _claude_combination(contract, "high")
+        high_model, high_effort = _claude_combination(contract, "high", 1)
         standard_model, standard_effort = _claude_combination(contract, "standard")
         directive = ("--reason", "architecture redesign")
         repository, override = self.cardless_row("planning", high_model, high_effort)
@@ -1506,7 +1514,7 @@ class CardlessRungTests(unittest.TestCase):
                 f"{standard_model}:{standard_effort}",
                 *directive,
             ),
-            "RUNG_OPERATOR_BELOW: 'planning' is `final` at high/default; "
+            "RUNG_OPERATOR_BELOW: 'planning' is `final` at high/promoted; "
             f"{standard_model}/{standard_effort} equals standard/default, below that "
             "route",
         )
@@ -1515,11 +1523,11 @@ class CardlessRungTests(unittest.TestCase):
                 "semantic review",
                 "model,effort",
                 "--operator-pair",
-                f"{high_model}:low",
+                "claude-sonnet-5-5:medium",
                 *directive,
             ),
             "RUNG_OPERATOR_UNPLACED: 'semantic review' is `final` at "
-            f"standard/promoted, and {high_model}/low is no calibrated rung, so "
+            "standard/promoted, and claude-sonnet-5-5/medium is no calibrated rung, so "
             "nothing shows it meets that route",
         )
         # A non-final route records the operator's pair either way.
@@ -1559,15 +1567,15 @@ class CardlessRungTests(unittest.TestCase):
         # A handed calibration must govern both the resolved pair and placement
         # of an explicit operator pair; reading the shipped file would ignore it.
         live = _live_contract()
-        sol = "Sol at its strongest accepted effort (6.1; `default`; $2/$10)"
+        astra = "Astra at `high` (`gpt-6.3-astra`; `default`)"
         handed = live.replace(
-            sol, "Astra at its strongest accepted effort (`default`; $10/$50)", 1
+            astra, "Sol at `low` (`gpt-6.2-sol`; `default`)", 1
         )
         self.assertNotEqual(handed, live)
         catalogue_data = model_catalogue_fixture()
         with tempfile.TemporaryDirectory() as directory:
             catalogue = self.codex_catalogue(directory)
-            for contract, resolved in ((live, "gpt-6.1-sol"), (handed, "gpt-6-astra")):
+            for contract, resolved in ((live, "gpt-6.3-astra"), (handed, "gpt-6.2-sol")):
                 with self.subTest(resolved=resolved):
                     record = launch_preconditions.resolve_cardless_rung(
                         contract,
@@ -1590,33 +1598,21 @@ class CardlessRungTests(unittest.TestCase):
                             "high", "default", catalogue_data, contract=contract
                         )[0],
                     )
-            # An operator pair is placed on the handed table too. A table that
-            # deliberately calibrates high/default to Luna makes Luna meet that
-            # declared floor; the shipped file places Luna below it.
-            luna = live.replace(
-                sol,
-                "Luna at its strongest accepted effort (`default`; $0.10/$0.50)",
-                1,
-            )
-            pair = (
-                "gpt-6-luna:"
-                + launch_preconditions.resolve_codex_pair(
-                    "standard", "default", catalogue_data
-                )[1]
-            )
-            for contract, source in ((luna, "operator"), (live, None)):
-                with self.subTest(placement="handed" if source else "file"):
+            # A higher Sol effort is placed on the handed high/default route, but
+            # remains below the shipped high/default floor at standard/promoted.
+            for contract, expected_source in ((handed, "operator"), (live, None)):
+                with self.subTest(placement="handed" if expected_source else "file"):
                     arguments: dict[str, Any] = {
                         "task_class": "semantic review",
                         "runtime": "codex",
                         "selectors": "model,effort",
                         "catalogue": catalogue,
-                        "operator_pair": pair,
+                        "operator_pair": "gpt-6.2-sol:medium",
                         "reason": "named",
                     }
-                    if source:
+                    if expected_source:
                         self.assertEqual(
-                            source,
+                            expected_source,
                             launch_preconditions.resolve_cardless_rung(
                                 contract, **arguments
                             )["source"],
@@ -1628,24 +1624,27 @@ class CardlessRungTests(unittest.TestCase):
                             )
         # Omitting the contract still reads the shipped file.
         self.assertEqual(
-            "gpt-6.1-sol",
+            "gpt-6.2-sol",
             launch_preconditions.resolve_codex_pair(
                 "standard", "promoted", catalogue_data
             )[0],
         )
 
     def test_an_operator_pair_is_placed_by_the_fast_tier_rule(self) -> None:
-        # Luna `high` is the `economy/default` pair and Luna `max` the
-        # `standard/default` one, so a `final` route refuses each by that placement.
+        # A higher effort on the economy or standard model keeps that row's
+        # placement, so a final high judgment still refuses it.
         contract = _live_contract()
         with tempfile.TemporaryDirectory() as directory:
             catalogue = self.codex_catalogue(directory)
-            for effort, placed in (("high", "economy"), ("max", "standard")):
+            for pair, placed in (
+                ("gpt-6.1-terra:ultra", "economy/default"),
+                ("gpt-6.2-sol:medium", "standard/promoted"),
+            ):
                 with (
-                    self.subTest(effort=effort),
+                    self.subTest(pair=pair),
                     self.assertRaisesRegex(
                         ValueError,
-                        f"RUNG_OPERATOR_BELOW.*gpt-6-luna/{effort} equals {placed}/default",
+                        f"RUNG_OPERATOR_BELOW.*{pair.replace(':', '/')} equals .*{placed}",
                     ),
                 ):
                     launch_preconditions.resolve_cardless_rung(
@@ -1654,9 +1653,60 @@ class CardlessRungTests(unittest.TestCase):
                         runtime="codex",
                         selectors="model,effort",
                         catalogue=catalogue,
-                        operator_pair=f"gpt-6-luna:{effort}",
+                        operator_pair=pair,
                         reason="named",
                     )
+
+    def test_codex_higher_effort_override_keeps_approval_and_role_floor_checks(self) -> None:
+        catalogue = self.catalogue_home / "codex.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "status": "ready",
+                    "version": "codex-cli 0.177.3",
+                    "catalogue": model_catalogue_fixture(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        args = (
+            "--task-class",
+            "semantic review",
+            "--runtime",
+            "codex",
+            "--selectors",
+            "model,effort",
+            "--catalogue",
+            str(catalogue),
+            "--operator-pair",
+            "gpt-6.3-astra:max",
+            "--reason",
+            "approved higher effort",
+        )
+        self.assertIn("ROUTING_OVERRIDE_REQUIRED", self.rung(*args)[2])
+
+        repository, override = self.cardless_row(
+            "semantic review", "gpt-6.3-astra", "max"
+        )
+        with chdir(repository):
+            code, out, err = self.rung(*args, *override)
+        self.assertEqual((code, err), (0, ""))
+        record = json.loads(out)
+        self.assertEqual(record["source"], "operator")
+        self.assertEqual(record["resolved"], {"model": "gpt-6.3-astra", "effort": "max"})
+
+        below_repository, below_override = self.cardless_row(
+            "semantic review", "gpt-6.2-sol", "medium"
+        )
+        below_index = args.index("gpt-6.3-astra:max")
+        below = (
+            *args[:below_index],
+            "gpt-6.2-sol:medium",
+            *args[below_index + 1 :],
+        )
+        with chdir(below_repository):
+            _code, _out, refusal = self.rung(*below, *below_override)
+        self.assertIn("RUNG_OPERATOR_BELOW", refusal)
 
     def test_a_codex_agent_resolves_its_row_through_the_live_catalogue(self) -> None:
         contract = _live_contract()
@@ -1666,8 +1716,8 @@ class CardlessRungTests(unittest.TestCase):
                 (EVIDENCE_CLASS, None, "economy", "default"),
                 ("coordination", None, "standard", "default"),
                 ("research and drafting", None, "standard", "default"),
-                ("planning", "default", "high", "default"),
-                ("planning", "high", "high", "default"),
+                ("planning", "default", "high", "promoted"),
+                ("planning", "high", "high", "promoted"),
                 ("semantic review", None, "high", "default"),
                 ("synthesis/integration", None, "high", "default"),
                 ("gates", "owner", "high", "default"),
@@ -1681,7 +1731,9 @@ class CardlessRungTests(unittest.TestCase):
                         task_class
                         in launch_preconditions.FAST_TIER_AUXILIARY_TASK_CLASSES
                     ):
-                        effort = "high"
+                        model, effort = _expected_pair_from_table(
+                            "economy", "default", model_catalogue_fixture(), contract
+                        )
                     code, out, err = self.rung(
                         "--task-class",
                         task_class,
@@ -1751,7 +1803,7 @@ class CardlessRungTests(unittest.TestCase):
                         "--catalogue",
                         str(unversioned),
                     ),
-                    "DELEGATED_MODEL_UNREACHABLE: model 'gpt-6-luna' on unknown "
+                    "DELEGATED_MODEL_UNREACHABLE: model 'gpt-6.1-terra' on unknown "
                     "codex-cli: requires codex-cli 0.153.3 or newer",
                 ),
                 (
@@ -1762,12 +1814,12 @@ class CardlessRungTests(unittest.TestCase):
                         "--catalogue",
                         str(catalogue),
                         "--operator-pair",
-                        "gpt-6-luna:ultra",
+                        "gpt-6.1-terra:persistent",
                         "--reason",
                         "operator",
                     ),
-                    "DELEGATED_MODEL_UNREACHABLE: model 'gpt-6-luna' on codex-cli "
-                    "0.157.1: resolved effort 'ultra' is unavailable",
+                    "DELEGATED_MODEL_UNREACHABLE: model 'gpt-6.1-terra' on codex-cli "
+                    "0.157.1: resolved effort 'persistent' is unavailable",
                 ),
             ):
                 with self.subTest(arguments=arguments):
@@ -1784,13 +1836,12 @@ class CardlessRungTests(unittest.TestCase):
             {k: v for k, v in low.items() if k != "model_evidence"},
             {k: v for k, v in high.items() if k != "model_evidence"},
         )
-        # OP-03 (G-RUNG b): the family alias, so the harness runs the newest release;
-        # `resolved` keeps the listed id that protected admission reads as a minimum.
+        # Session effort stays independent of the exact calibrated dispatch pair.
         self.assertEqual(
-            low["arguments"], {"model": "claude-opus-5-5", "effort": "high"}
+            low["arguments"], {"model": "claude-fable-5-2", "effort": "low"}
         )
         self.assertEqual(
-            low["resolved"], {"model": "claude-opus-5-5", "effort": "high"}
+            low["resolved"], {"model": "claude-fable-5-2", "effort": "low"}
         )
 
     def test_model_only_judgment_uses_agent_alias_without_lowering_its_effort(
@@ -1811,8 +1862,8 @@ class CardlessRungTests(unittest.TestCase):
                 self.assertEqual(
                     workflow["arguments"],
                     {
-                        "model": "claude-opus-5-5",
-                        "effort": "max" if task_class == "planning" else "high",
+                        "model": "claude-fable-5-2",
+                        "effort": "high" if task_class == "planning" else "low",
                     },
                 )
 
@@ -1825,7 +1876,7 @@ class CardlessRungTests(unittest.TestCase):
             data["catalogue"]["data"] = [
                 row
                 for row in data["catalogue"]["data"]
-                if row["model"] != "gpt-6.1-sol"
+                if row["model"] != "gpt-6.3-astra"
             ]
             path.write_text(json.dumps(data), encoding="utf-8")
             kwargs: dict[str, Any] = {
@@ -1833,9 +1884,9 @@ class CardlessRungTests(unittest.TestCase):
                 "selectors": "model,effort",
                 "catalogue": path,
             }
-            # A catalogue without Sol 6.1 refuses by name; it never falls back to Astra.
+            # A catalogue without Astra refuses the judgment route by name.
             with self.assertRaisesRegex(
-                ValueError, "gpt-6.1-sol.*not uniquely present"
+                ValueError, "gpt-6.3-astra.*not uniquely present"
             ):
                 launch_preconditions.resolve_cardless_rung(
                     _live_contract(), task_class="semantic review", **kwargs
@@ -1843,15 +1894,15 @@ class CardlessRungTests(unittest.TestCase):
             record = launch_preconditions.resolve_cardless_rung(
                 _live_contract(), task_class=EVIDENCE_CLASS, **kwargs
             )
-            self.assertEqual(record["resolved"]["model"], "gpt-6-luna")
+            self.assertEqual(record["resolved"]["model"], "gpt-6.1-terra")
             self.assertEqual(record["authority"], "evidence-only")
 
     def test_explicit_cheaper_judgment_pair_cannot_bypass_the_floor(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             catalogue = self.codex_catalogue(directory)
             for pair, refusal in (
-                ("gpt-6-luna:max", "RUNG_OPERATOR_BELOW"),
-                ("gpt-6.1-sol:high", "RUNG_OPERATOR_UNPLACED"),
+                ("gpt-6.1-terra:high", "RUNG_OPERATOR_BELOW"),
+                ("gpt-6.2-sol:high", "RUNG_OPERATOR_BELOW"),
             ):
                 with (
                     self.subTest(pair=pair),
@@ -1866,14 +1917,14 @@ class CardlessRungTests(unittest.TestCase):
                         operator_pair=pair,
                         reason="same cheap model as the coordinating parent",
                     )
-            # The floor is the strongest accepted Sol effort: that pair is placed.
+            # The high/default calibrated pair meets the floor.
             placed = launch_preconditions.resolve_cardless_rung(
                 _live_contract(),
                 task_class="semantic review",
                 runtime="codex",
                 selectors="model,effort",
                 catalogue=catalogue,
-                operator_pair="gpt-6.1-sol:ultra",
+                operator_pair="gpt-6.3-astra:high",
                 reason="named",
             )
             self.assertEqual("operator", placed["source"])
@@ -2136,7 +2187,7 @@ class CardlessRungTests(unittest.TestCase):
         unmarked = _with_claude_cell(
             contract,
             "economy",
-            f"{effortless.replace(' at `high`', '')} — or {effortful}",
+            f"{effortless.replace(' at `medium`', '')} — or {effortful}",
         )
         self.assertNotEqual(unmarked, contract)
         model, effort = _claude_combination(swapped, "economy")
@@ -2155,8 +2206,8 @@ class CardlessRungTests(unittest.TestCase):
                 copy.write_text(unmarked, encoding="utf-8")
                 self.assertEqual(
                     self.refuse(EVIDENCE_CLASS, "model"),
-                    "RUNG_UNPARSEABLE: the economy/default combination names neither "
-                    "an effort nor 'no `effort` parameter'",
+            "RUNG_UNPARSEABLE: the economy/default combination names neither "
+            "an effort nor 'no `effort` parameter'",
                 )
                 copy.write_text(
                     contract.replace("## Advisory calibration", "## Advisory notes", 1),
@@ -2343,7 +2394,10 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(
             wave_driver.advisory_claude_routes(contract),
             {
-                "high": (_claude_combination(contract, "high"),),
+                "high": (
+                    _claude_combination(contract, "high"),
+                    _claude_combination(contract, "high", 1),
+                ),
                 "standard": (
                     _claude_combination(contract, "standard", 0),
                     _claude_combination(contract, "standard", 1),
@@ -2356,7 +2410,7 @@ class CardlessRungTests(unittest.TestCase):
             _claude_combination(contract, "economy"),
             wave_driver.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
-        self.assertEqual(_claude_combination(contract, "economy")[1], "high")
+        self.assertEqual(_claude_combination(contract, "economy")[1], "medium")
         with self.assertRaises(wave_driver.WaveDriverError) as missing:
             wave_driver.advisory_claude_routes(
                 contract.replace("## Advisory calibration", "## Advisory notes", 1)
@@ -2374,7 +2428,7 @@ class CardlessRungTests(unittest.TestCase):
         )
         self.assertEqual(
             wave_driver.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
-            ("claude-opus-5-5", "high"),
+            ("claude-fable-5-2", "low"),
         )
 
     def test_the_shipped_entry_point_resolves_and_writes_no_file(self) -> None:
@@ -2408,7 +2462,7 @@ class CardlessRungTests(unittest.TestCase):
                 "cardless-rung-v1",
                 {
                     "model": _claude_combination(_live_contract(), "economy")[0],
-                    "effort": "high",
+                    "effort": "medium",
                 },
             ),
         )
@@ -2846,11 +2900,11 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 str(binary),
                 "exec",
                 "--model",
-                "gpt-6-luna",
+                "gpt-6.1-terra",
                 "--sandbox",
                 "read-only",
                 "-c",
-                "model_reasoning_effort=high",
+                "model_reasoning_effort=low",
                 "--cd",
                 ".",
                 (directory / "writer-brief.txt").read_text(),
@@ -2858,11 +2912,11 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         )
         call = round_evidence.read_calls(directory / "calls.json")[0]
         self.assertEqual(call["argv"], executed)
-        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6-luna", "high"))
+        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6.1-terra", "low"))
         declaration = json.loads((directory / "tier-resolution.json").read_text())
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"],
-            "resolved: gpt-6-luna/high from economy/default",
+            "resolved: gpt-6.1-terra/low from economy/default",
         )
 
     def test_a_probe_launch_refuses_a_typed_model_that_disagrees(self) -> None:
@@ -2899,7 +2953,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(
             result.stderr.strip(),
             "delegated launch blocked: DELEGATED_PAIR_DISAGREES: probe pins "
-            "gpt-5.4-mini/high against resolved gpt-6-luna/high",
+            "gpt-5.4-mini/low against resolved gpt-6.1-terra/low",
         )
         self.assertFalse((directory / "calls.json").exists())
 
@@ -2953,9 +3007,9 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         call = round_evidence.read_calls(inventories[0])[0]
         self.assertEqual(call["argv"], executed)
         self.assertEqual(call["provenance"], launch_preconditions.PROBE_TASK_CLASS)
-        self.assertEqual((call["model"], call["effort"]), ("gpt-6-luna", "high"))
+        self.assertEqual((call["model"], call["effort"]), ("gpt-6.1-terra", "low"))
         self.assertEqual(call["calls"], str(inventories[0]))
-        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6-luna", "high"))
+        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6.1-terra", "low"))
         self.assertFalse((directory / "tier-resolution.json").exists())
 
     def test_a_same_host_verifier_records_no_worker_declaration(self) -> None:
@@ -3114,7 +3168,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         declaration = json.loads((directory / "tier-resolution.json").read_text())
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"],
-            "resolved: gpt-6-luna/high from economy/default",
+            "resolved: gpt-6.1-terra/low from economy/default",
         )
 
     def test_a_context_with_neither_guide_nor_probe_class_is_still_refused(
@@ -3196,11 +3250,11 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             "--cd",
             ".",
             "--model",
-            "gpt-6.1-sol",
+            "gpt-6.3-astra",
             "--sandbox",
             "workspace-write",
             "-c",
-            "model_reasoning_effort=ultra",
+            "model_reasoning_effort=high",
             (self.directory / "writer-brief.txt").read_text(),
         ]
         result = subprocess.run(
@@ -3232,7 +3286,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         )
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"],
-            "resolved: gpt-6.1-sol/ultra from high/default",
+            "resolved: gpt-6.3-astra/high from high/default",
         )
         # The exec route declares the same typed evidence the app-server route
         # does: `declare` owns it, whichever launcher called it. The prompt here is
@@ -3245,8 +3299,8 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 "schema": launch_preconditions.CODEX_LAUNCH_CALIBRATION_SCHEMA,
                 "tier": "high",
                 "profile": "default",
-                "model": "gpt-6.1-sol",
-                "effort": "ultra",
+                "model": "gpt-6.3-astra",
+                "effort": "high",
                 "contract_blob": launch_preconditions.git_blob_oid(
                     launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_bytes()
                 ),

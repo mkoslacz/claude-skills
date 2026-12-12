@@ -80,9 +80,9 @@ class NativeFlowTests(unittest.TestCase):
                     "parent_record": str(self.parent),
                     "child_records": str(self.native_dir),
                     "models": {
-                        "gpt-6-luna": ["low", "max"],
-                        "gpt-6.1-sol": ["high", "ultra"],
-                        "gpt-6-astra": ["high", "ultra"],
+                        "gpt-6.1-terra": ["low"],
+                        "gpt-6.2-sol": ["low", "medium"],
+                        "gpt-6.3-astra": ["high", "xhigh", "max"],
                     },
                 }
             )
@@ -461,8 +461,8 @@ class NativeFlowTests(unittest.TestCase):
         retry = {"record": str(self.directory / "failed.jsonl"), "reason": "failed"}
         call = {
             "arguments": {
-                "model": "gpt-6-luna",
-                "reasoning_effort": "max",
+                "model": "gpt-6.2-sol",
+                "reasoning_effort": "low",
             },
             "record": str(record),
             "routing_retry": retry,
@@ -476,8 +476,8 @@ class NativeFlowTests(unittest.TestCase):
                             "agent": "Agent 1",
                             "assigned_tier": "standard",
                             "start_profile": "default",
-                            "declared_model": "gpt-6-luna",
-                            "declared_effort": "max",
+                            "declared_model": "gpt-6.2-sol",
+                            "declared_effort": "low",
                             "native_call": call,
                         }
                     ]
@@ -490,16 +490,17 @@ class NativeFlowTests(unittest.TestCase):
             runtime="codex",
             cards=("IMPL-1",),
             description="IMPL-1",
-            model="gpt-6-luna",
-            effort="max",
+            model="gpt-6.2-sol",
+            effort="low",
             issued_at=None,
             card_statuses={"IMPL-1": "FAILED"},
         )
         catalogue = {
             "schema": "codex-native-capabilities-v1",
             "models": {
-                "gpt-6-luna": ["max"],
-                "gpt-6-astra": ["ultra"],
+                "gpt-6.1-terra": ["low"],
+                "gpt-6.2-sol": ["low"],
+                "gpt-6.3-astra": ["high", "xhigh"],
             },
         }
 
@@ -563,7 +564,7 @@ class NativeFlowTests(unittest.TestCase):
         )
         retry_call = self.calls[0]
         self.assertEqual(
-            ("gpt-6.1-sol", "ultra"),
+            ("gpt-6.2-sol", "medium"),
             (
                 retry_call["arguments"]["model"],
                 retry_call["arguments"]["reasoning_effort"],
@@ -668,7 +669,7 @@ class NativeFlowTests(unittest.TestCase):
                 (c["arguments"]["model"], c["arguments"]["reasoning_effort"])
                 for c in self.calls
             ],
-            [("gpt-6-luna", "max"), ("gpt-6-luna", "max"), ("gpt-6.1-sol", "ultra")],
+            [("gpt-6.1-terra", "low"), ("gpt-6.2-sol", "low"), ("gpt-6.3-astra", "high")],
         )
         self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
         for i, call in enumerate(self.calls, 1):
@@ -1053,7 +1054,7 @@ class NativeFlowTests(unittest.TestCase):
         self.prepare()
         self.assertEqual(
             [c["arguments"]["model"] for c in self.calls],
-            ["gpt-6.1-sol", "gpt-6.1-sol"],
+            ["gpt-6.2-sol", "gpt-6.3-astra"],
         )
 
     def test_native_pairs_read_the_contract_of_the_named_toolkit(self) -> None:
@@ -1067,17 +1068,17 @@ class NativeFlowTests(unittest.TestCase):
             shutil.copytree(source / part, toolkit / part, symlinks=True)
         contract = toolkit / "references" / "runtime-execution.md"
         text = contract.read_text(encoding="utf-8")
-        luna = "| Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50) |"
-        self.assertEqual(1, text.count(luna))
+        terra = "| Terra at `low` (`gpt-6.1-terra`, 6.1) |"
+        self.assertEqual(1, text.count(terra))
         contract.write_text(
-            text.replace(luna, "| Sol at its strongest accepted effort ($2/$10) |"),
+            text.replace(terra, "| Sol at its strongest accepted effort ($2/$10) |"),
             encoding="utf-8",
         )
         self.setup_guide(["economy"])
         self.prepare(extra=("--toolkit", str(toolkit)))
         declared = json.loads(self.declaration.read_text())["agents"]
         self.assertEqual(
-            (["gpt-6.1-sol"], ["gpt-6.1-sol"]),
+            (["gpt-6.1-terra"], ["gpt-6.1-terra"]),
             (
                 [c["arguments"]["model"] for c in self.calls],
                 [entry["declared_model"] for entry in declared],
@@ -1429,7 +1430,7 @@ class NativeFlowTests(unittest.TestCase):
         original = json.loads(self.capabilities.read_text())
         original_ledger = self.ledger.read_bytes()
         for name, mutate in (
-            ("missing-model", lambda c: c["models"].pop("gpt-6.1-sol")),
+            ("missing-model", lambda c: c["models"].pop("gpt-6.1-terra")),
             (
                 "legacy-is-not-alias",
                 lambda c: c.update(models={"gpt-5.6-luna": ["max"]}),
@@ -1502,7 +1503,7 @@ class NativeFlowTests(unittest.TestCase):
         child = self.fake_spawn(call)
         self.bind(call, child)
         records = codex_native.rows(child)
-        records[2]["payload"]["effort"] = "low"
+        records[2]["payload"]["effort"] = "medium"
         write_rows(child, records)
         self.assertEqual(
             self.capture(call, 1)["error"].strip(),
@@ -1657,10 +1658,8 @@ class NativeFlowTests(unittest.TestCase):
     def test_an_equal_native_pair_for_two_tiers_agrees_only_through_its_binding(
         self,
     ) -> None:
-        # `economy/default` and `standard/default` both resolve to Luna at its
-        # strongest effort. The public tier check exempts that collapse only for
-        # rows whose `codex-native-binding-v1` re-proves declaration, actual spawn
-        # call, child rollout and live resolution.
+        # Current `economy/default` and `standard/default` are exact but distinct
+        # pairs; the binding carries each declaration through the public tier check.
         self.setup_guide(["economy", "standard"])
         self.prepare()
         self.assertEqual(
@@ -1668,7 +1667,7 @@ class NativeFlowTests(unittest.TestCase):
                 (c["arguments"]["model"], c["arguments"]["reasoning_effort"])
                 for c in self.calls
             ],
-            [("gpt-6-luna", "max"), ("gpt-6-luna", "max")],
+            [("gpt-6.1-terra", "low"), ("gpt-6.2-sol", "low")],
         )
         for call in self.calls:
             self.bind(call, self.fake_spawn(call))
@@ -1778,8 +1777,10 @@ class NativeFlowTests(unittest.TestCase):
                                 "name": "spawn_agent",
                                 "description": (
                                     "Available model overrides:\n"
+                                    "- `gpt-6.3-astra`: Complex model. Reasoning efforts: high (default), xhigh, max. Service tiers: priority.\n"
                                     "- `gpt-6.2-sol`: Fast model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra. Service tiers: priority.\n"
                                     "- `gpt-6.2-astra`: Complex model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra. Service tiers: priority.\n"
+                                    "- `gpt-6.1-terra`: Economy model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra, persistent. Service tiers: priority.\n"
                                     "- `gpt-6.1-sol`: Previous model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra. Service tiers: priority.\n"
                                     "- `gpt-6-luna`: Fast affordable model. Reasoning efforts: low, medium (default), high, xhigh, max. Service tiers: priority.\n"
                                 ),
@@ -1806,8 +1807,10 @@ class NativeFlowTests(unittest.TestCase):
         )
         self.assertEqual(
             {
+                "gpt-6.3-astra": ["high", "xhigh", "max"],
                 "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6.2-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "gpt-6.1-terra": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
                 "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
             },
@@ -1868,26 +1871,26 @@ class NativeFlowTests(unittest.TestCase):
         ):
             codex_native.capabilities(caps_path, self.root)
 
-        # Exact exposed capabilities pass and resolve Luna to max + newest Sol/Astra.
+        # Exact exposed capabilities pass and resolve each calibrated model line.
         caps_path.write_text(
             json.dumps({**base_caps, "models": exposed}),
             encoding="utf-8",
         )
         admitted = codex_native.capabilities(caps_path, self.root)
         self.assertEqual(
-            ("gpt-6-luna", "max"),
+            ("gpt-6.1-terra", "low"),
             launch_preconditions.resolve_codex_pair(
                 "standard", "default", admitted, transport="native"
             ),
         )
         self.assertEqual(
-            ("gpt-6.2-sol", "ultra"),
+            ("gpt-6.2-sol", "low"),
             launch_preconditions.resolve_codex_pair(
                 "high", "default", admitted, transport="native"
             ),
         )
         self.assertEqual(
-            ("gpt-6.2-astra", "ultra"),
+            ("gpt-6.3-astra", "xhigh"),
             launch_preconditions.resolve_codex_pair(
                 "high", "promoted", admitted, transport="native"
             ),

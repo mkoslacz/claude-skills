@@ -60,9 +60,9 @@ class DelegatedRoutingTests(unittest.TestCase):
             }
             for i, (model, effort) in enumerate(
                 [
-                    ("claude-haiku-5-5", "high"),
+                    ("claude-haiku-5-5", "medium"),
                     ("claude-sonnet-5-5", "high"),
-                    ("claude-opus-5-5", "high"),
+                    ("claude-fable-5-2", "medium"),
                 ],
                 1,
             )
@@ -965,14 +965,14 @@ class DelegatedRoutingTests(unittest.TestCase):
 
         for index, next_pair in enumerate(
             [
-                ("claude-sonnet-5-5", "high"),
-                ("claude-opus-5-5", "high"),
-                ("claude-fable-5-1", "xhigh"),
+                ("claude-sonnet-5-5", "low"),
+                ("claude-fable-5-2", "low"),
+                ("claude-fable-5-2", "high"),
             ]
         ):
             with self.subTest(tier=tier.TIER_WORDS[index]):
                 failed_pair = (
-                    {"model": "claude-opus-5-5", "effort": "high"}
+                    {"model": "claude-fable-5-2", "effort": "medium"}
                     if index == 2
                     else self.calls[index]["arguments"]
                 )
@@ -1014,23 +1014,19 @@ class DelegatedRoutingTests(unittest.TestCase):
         previous.write_text(
             "\n".join(
                 json.dumps(row)
-                for row in native_records(model="claude-opus-5-5", effort="high")
+                for row in native_records(model="claude-fable-5-2", effort="low")
             )
         )
         previous.with_suffix(".meta.json").write_text(
             json.dumps({"description": "IMPL-2"})
         )
         retry = {"record": str(previous), "reason": "targeted test failed"}
-        contract = read_runtime_contract().replace(
-            "Opus 5.5 at `xhigh` (`promoted`)",
-            "Opus 5.5 at `high` (`promoted`)",
-            1,
-        )
-        for effort in ("xhigh", "high"):
+        contract = read_runtime_contract()
+        for effort in ("medium",):
             call = {
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
-                "arguments": {"model": "claude-fable-5-1", "effort": effort},
+                "arguments": {"model": "claude-fable-5-2", "effort": effort},
                 "routing_retry": retry,
             }
             with self.subTest(model="fable", effort=effort):
@@ -1044,13 +1040,13 @@ class DelegatedRoutingTests(unittest.TestCase):
                     call=call,
                     contract=contract,
                 )
-                self.assertEqual(proof["requested_model"], "claude-fable-5-1")
+                self.assertEqual(proof["requested_model"], "claude-fable-5-2")
                 self.assertEqual(proof["requested_effort"], effort)
 
         opus_call = {
             "runtime": "claude",
             "model_evidence": model_evidence(),
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-fable-5-2", "effort": "high"},
             "routing_retry": retry,
         }
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RUNG_MISMATCH"):
@@ -1059,7 +1055,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 cards=["IMPL-2"],
                 tier="standard",
                 profile="promoted",
-                model="claude-opus-5-5",
+                model="claude-fable-5-2",
                 effort="high",
                 call=opus_call,
                 contract=contract,
@@ -1071,8 +1067,8 @@ class DelegatedRoutingTests(unittest.TestCase):
                 cards=["IMPL-2"],
                 tier="high",
                 profile="default",
-                model="claude-opus-5-5",
-                effort="high",
+                model="claude-fable-5-2",
+                effort="medium",
                 call=opus_call,
                 contract=contract,
             )
@@ -1139,16 +1135,16 @@ class DelegatedRoutingTests(unittest.TestCase):
             runtime="codex",
             cards=("IMPL-1",),
             description="IMPL-1",
-            model="gpt-6-luna",
-            effort="max",
+            model="gpt-6.2-sol",
+            effort="low",
             issued_at=None,
         )
         catalogue = {
             "schema": "codex-native-capabilities-v1",
             "models": {
-                "gpt-6-luna": ["max"],
-                "gpt-6.1-sol": ["ultra"],
-                "gpt-6-astra": ["ultra"],
+                "gpt-6.1-terra": ["low"],
+                "gpt-6.2-sol": ["low", "medium"],
+                "gpt-6.3-astra": ["high", "xhigh", "max"],
             },
         }
         with patch.object(tier, "read_record", return_value=previous) as read_record:
@@ -1156,8 +1152,8 @@ class DelegatedRoutingTests(unittest.TestCase):
                 (
                     "standard",
                     "promoted",
-                    "gpt-6.1-sol",
-                    "ultra",
+                    "gpt-6.2-sol",
+                    "medium",
                 ),
                 codex_retry(
                     tier="standard",
@@ -1176,21 +1172,21 @@ class DelegatedRoutingTests(unittest.TestCase):
             runtime="codex",
             cards=(),
             description=None,
-            model="gpt-6-luna",
-            effort="max",
+            model="gpt-6.2-sol",
+            effort="low",
             issued_at=None,
         )
         catalogue = {
             "schema": "codex-native-capabilities-v1",
             "models": {
-                "gpt-6-luna": ["max"],
-                "gpt-6.1-sol": ["ultra"],
-                "gpt-6-astra": ["ultra"],
+                "gpt-6.1-terra": ["low"],
+                "gpt-6.2-sol": ["low", "medium"],
+                "gpt-6.3-astra": ["high", "xhigh", "max"],
             },
         }
         with patch.object(tier, "read_record", return_value=previous):
             self.assertEqual(
-                ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+                ("standard", "promoted", "gpt-6.2-sol", "medium"),
                 codex_retry(
                     tier="standard",
                     profile="default",
@@ -1200,6 +1196,70 @@ class DelegatedRoutingTests(unittest.TestCase):
                 ),
             )
 
+    def test_native_high_promoted_retry_requires_failed_astra_xhigh(self) -> None:
+        record = self.root / "failed-astra.jsonl"
+        previous = tier.LaunchRecord(
+            path=record,
+            runtime="codex",
+            cards=("IMPL-1",),
+            description="IMPL-1",
+            model="gpt-6.3-astra",
+            effort="xhigh",
+            issued_at=None,
+        )
+        catalogue = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {
+                "gpt-6.1-terra": ["low"],
+                "gpt-6.2-sol": ["low", "medium"],
+                "gpt-6.3-astra": ["high", "xhigh", "max"],
+            },
+        }
+        with patch.object(tier, "read_record", return_value=previous):
+            self.assertEqual(
+                ("high", "promoted", "gpt-6.3-astra", "max"),
+                codex_retry(
+                    tier="high",
+                    profile="promoted",
+                    cards=["IMPL-1"],
+                    retry={"record": str(record), "reason": "failed high rung"},
+                    catalogue=catalogue,
+                ),
+            )
+        without_max = copy.deepcopy(catalogue)
+        without_max["models"]["gpt-6.3-astra"].remove("max")
+        with (
+            patch.object(tier, "read_record", return_value=previous),
+            self.assertRaisesRegex(RoutingRefusal, "retry-only pair.*not offered"),
+        ):
+            codex_retry(
+                tier="high",
+                profile="promoted",
+                cards=["IMPL-1"],
+                retry={"record": str(record), "reason": "failed high rung"},
+                catalogue=without_max,
+            )
+        terminal = tier.LaunchRecord(
+            path=record,
+            runtime="codex",
+            cards=("IMPL-1",),
+            description="IMPL-1",
+            model="gpt-6.3-astra",
+            effort="max",
+            issued_at=None,
+        )
+        with (
+            patch.object(tier, "read_record", return_value=terminal),
+            self.assertRaisesRegex(RoutingRefusal, "not this card's starting rung"),
+        ):
+            codex_retry(
+                tier="high",
+                profile="promoted",
+                cards=["IMPL-1"],
+                retry={"record": str(record), "reason": "terminal max"},
+                catalogue=catalogue,
+            )
+
     def test_native_codex_retry_refuses_an_unavailable_next_rung(self) -> None:
         record = self.root / "failed-native.jsonl"
         previous = tier.LaunchRecord(
@@ -1207,16 +1267,17 @@ class DelegatedRoutingTests(unittest.TestCase):
             runtime="codex",
             cards=("IMPL-1",),
             description="IMPL-1",
-            model="gpt-6-luna",
-            effort="max",
+            model="gpt-6.2-sol",
+            effort="low",
             issued_at=None,
             card_statuses={"IMPL-1": "FAILED"},
         )
         catalogue = {
             "schema": "codex-native-capabilities-v1",
             "models": {
-                "gpt-6-luna": ["max"],
-                "gpt-6-astra": ["ultra"],
+                "gpt-6.1-terra": ["low"],
+                "gpt-6.2-sol": ["low"],
+                "gpt-6.3-astra": ["high", "xhigh"],
             },
         }
         with (
@@ -1240,12 +1301,19 @@ class DelegatedRoutingTests(unittest.TestCase):
         catalogue = {
             "data": [
                 {
-                    "model": "gpt-6-luna",
-                    "supportedReasoningEfforts": [{"reasoningEffort": "max"}],
+                    "model": "gpt-6.2-sol",
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": "low"},
+                        {"reasoningEffort": "medium"},
+                    ],
                 },
                 {
-                    "model": "gpt-6.1-sol",
-                    "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                    "model": "gpt-6.3-astra",
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": "high"},
+                        {"reasoningEffort": "xhigh"},
+                        {"reasoningEffort": "max"},
+                    ],
                 },
             ],
             "nextCursor": None,
@@ -1257,8 +1325,8 @@ class DelegatedRoutingTests(unittest.TestCase):
                 runtime="codex",
                 cards=("IMPL-56", "IMPL-57", "IMPL-58"),
                 description="IMPL-56, IMPL-57, IMPL-58",
-                model="gpt-6-luna",
-                effort="max",
+                model="gpt-6.2-sol",
+                effort="low",
                 issued_at=None,
                 card_statuses=statuses,
             )
@@ -1269,7 +1337,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         ):
             with patch.object(tier, "read_record", return_value=launch(statuses)):
                 self.assertEqual(
-                    ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+                    ("standard", "promoted", "gpt-6.2-sol", "medium"),
                     codex_retry(
                         tier="standard",
                         profile="default",
@@ -1330,8 +1398,8 @@ class DelegatedRoutingTests(unittest.TestCase):
             (
                 "high",
                 "IMPL-3",
-                ("claude-fable-5-1", "xhigh"),
-                ("claude-fable-5-1", "xhigh"),
+                ("claude-fable-5-2", "medium"),
+                ("claude-fable-5-2", "high"),
                 False,
             ),
         ):
@@ -1366,7 +1434,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                     )
                 else:
                     with self.assertRaisesRegex(
-                        RoutingRefusal, "ROUTING_RUNG_MISMATCH"
+                RoutingRefusal, "ROUTING_RETRY_INVALID"
                     ):
                         self.request(call, assigned=assigned, card=card)
 

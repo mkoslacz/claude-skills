@@ -411,6 +411,7 @@ def prepare_executor(
         "base": base,
         "agent": agent.plan.name,
         "cards": list(agent.plan.cards),
+        "routing_retry": dict(retry) if retry is not None else None,
         "prefix": str(prefix),
         "record": str(record),
         "worktree": str(worktree),
@@ -1880,10 +1881,34 @@ def run(spec_path: Path) -> int:
                 spec["model"],
                 spec["effort"],
             )
-            # The table's newest accepted pair must still be available at dispatch.
-            expected = pre.resolve_codex_pair(
-                spec["calibration"]["tier"], spec["calibration"]["profile"], catalogue
-            )
+            retry = spec.get("routing_retry")
+            if retry is None:
+                expected = pre.resolve_codex_pair(
+                    spec["calibration"]["tier"],
+                    spec["calibration"]["profile"],
+                    catalogue,
+                )
+            else:
+                from tools.delegated_routing import RoutingRefusal, codex_retry
+
+                try:
+                    retry_tier, retry_profile, model, effort = codex_retry(
+                        tier=spec["calibration"]["tier"],
+                        profile=spec["calibration"]["profile"],
+                        cards=spec["cards"],
+                        retry=retry,
+                        catalogue=catalogue,
+                    )
+                except RoutingRefusal as error:
+                    raise ValueError(str(error)) from error
+                if (retry_tier, retry_profile) != (
+                    spec["calibration"]["tier"],
+                    spec["calibration"]["profile"],
+                ):
+                    raise ValueError(
+                        "ROUTING_RETRY_INVALID: retry changed its assigned tier/profile"
+                    )
+                expected = (model, effort)
             if expected != (spec["model"], spec["effort"]):
                 raise ValueError(
                     "DELEGATED_PAIR_DISAGREES: prepare again from the live catalogue"

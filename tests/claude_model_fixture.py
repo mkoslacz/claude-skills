@@ -10,7 +10,10 @@ from typing import Any
 
 
 def cache(
-    *, now: float | None = None, extra: dict[str, list[str] | None] | None = None
+    *,
+    now: float | None = None,
+    extra: dict[str, list[str] | None] | None = None,
+    current_calibration: bool = False,
 ) -> dict[str, Any]:
     when = time.time() * 1000 if now is None else now
     efforts = ["low", "medium", "high", "xhigh", "max"]
@@ -23,6 +26,8 @@ def cache(
         "claude-fable-5-1": efforts,
         **(extra or {}),
     }
+    if current_calibration:
+        pairs["claude-fable-5-2"] = efforts
     return {
         "version": 2,
         "fetchedAt": when - 1000,
@@ -47,10 +52,15 @@ def cache(
 
 
 def evidence(
-    *, now: float | None = None, extra: dict[str, list[str] | None] | None = None
+    *,
+    now: float | None = None,
+    extra: dict[str, list[str] | None] | None = None,
+    current_calibration: bool = False,
 ) -> dict[str, Any]:
     when = time.time() * 1000 if now is None else now
-    payload = cache(now=when, extra=extra)
+    payload = cache(
+        now=when, extra=extra, current_calibration=current_calibration
+    )
     return {
         "schema": "claude-model-evidence-v1",
         "kind": "cache",

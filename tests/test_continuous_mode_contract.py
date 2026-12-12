@@ -854,6 +854,17 @@ class SkillPointerTests(unittest.TestCase):
         )
         self.assertIn("The mode adds no terminator", collapsed)
 
+    def test_b11_verify_dispatch_binds_a_same_head_host_gate_before_launch(self) -> None:
+        collapsed = collapse(self.text)
+        self.assertIn("For every B-11 verify dispatch", collapsed)
+        self.assertIn("same-head-gate-before-verify", collapsed)
+        self.assertIn("After the implementation report and staged-role commits", collapsed)
+        self.assertIn("protected_gate_evidence.py snapshot", collapsed)
+        self.assertIn("round_evidence.py gate-run", collapsed)
+        self.assertIn("protected_gate_evidence.py bind", collapsed)
+        self.assertIn("prior sandbox `NOT RUN` still requires this sequence", collapsed)
+        self.assertIn("A changed HEAD or failed binding requires a fresh snapshot", collapsed)
+
     def test_the_delivery_section_matches_the_dirty_first_revision(self) -> None:
         digest = hashlib.sha256(delivery_section(self.text).encode("utf-8")).hexdigest()
         self.assertEqual(

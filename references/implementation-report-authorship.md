@@ -14,13 +14,14 @@ The embedded section is report content, not a separate state store.
 
 ### Draft and sign
 
-One standard/default author on either runtime gathers the evidence from durable wave/workstream
-records, close-round's recorded readings (the `required-readings.json` the signer already
-receives), gate logs, and Git; decides identities, outcomes, deviations,
-warnings, and Handoff State; and signs the report. The author does not clone the repository or
-re-run unit tests, DoD readings, or mutation probes — independent re-measurement belongs to
-`/impl-verify`. The author follows the standard/default route,
-then passes `round_close.py preflight` and `finding_guard.py check`.
+The final author gathers the evidence from durable wave/workstream records, close-round's recorded
+readings (the `required-readings.json` the signer already receives), gate logs, and Git; decides
+identities, outcomes, deviations, warnings, and Handoff State; and signs the report. The author does
+not clone the repository or re-run unit tests, DoD readings, or mutation probes — independent
+re-measurement belongs to `/impl-verify`. Claude authors follow the standard/default or higher
+judgment route. Codex signers launch with the exact economy pair while retaining their `final`
+authority and outcome-derived tier/profile floor. Each author then passes `round_close.py preflight`
+and `finding_guard.py check`.
 For each attempted card, record its literal `Read how` command and full literal result measured at
 the report's `Result` commit in that card's `Card results` Evidence cell or detailed `### IMPL-nn`
 section. Before signing or committing the editable draft, run
@@ -41,9 +42,10 @@ The author's report draft has no drafter record. Render it with
 `--report` to `report-kit` and `report-author` so the route and record use its card outcomes. The
 author's `report-author` output replaces the draft facts' `authorship` value. `sign()` and the
 report reader derive the one-author class from the signed report's bytes, never from a caller flag.
-The one author uses at least the `standard/default` floor; a lower route is refused
-`REPORT_SIGNER_BELOW_FLOOR`. A route or record resolved without a readable outcome map keeps the
-runtime floor. Existing committed reports with drafter and signer records continue to validate.
+The one-author class uses at least the `standard/default` judgment floor; a lower route is refused
+`REPORT_SIGNER_BELOW_FLOOR`. Codex's economy signer pair does not lower that tier/profile floor. A
+route or record resolved without a readable outcome map keeps the runtime floor. Existing committed
+reports with drafter and signer records continue to validate.
 
 The signer runs `round_close.py report-author --role signer --resolution <resolution.json>
 --native <launch-record> --draft <draft> --artifact-path <report path> --decisions
@@ -302,12 +304,20 @@ This continues `references/runtime-execution.md` → `### Delegated Codex CLI ca
 advisory table, Step 2, `## Delegated routing authority` and `## Delegated execution` named here
 are that file's.
 
-The operator's standing implementation calibration is the table's Luna `max` start and Sol 6.1
-retry/promoted rung. It grants no executor opt-in; the cycle's executor act under
-`## Delegated routing authority` does. Delegated Luna writer launches request the `fast` service
-tier by default on both the exec and app-server routes (with `--codex-service-tier standard` /
-`--service-tier standard` to opt back out to standard), while Sol and Astra launches keep the
-standard tier and no user Codex config is read or modified.
+The operator's current Codex pairs are Terra 6.1 `low` for economy and cardless coordination,
+research and drafting, probe, mechanical evidence, and signer; Sol 6.2 `low`/`medium` for
+standard/default and standard/promoted; and Astra 6.3 `high`/`xhigh` for high/default and
+high/promoted. A failed high/promoted launch may retry once at Astra `max` under the exact failed
+predecessor and card-scope proof. It keeps high/promoted metadata and carries its retry record.
+These pairs grant no executor opt-in; the cycle's executor act under `## Delegated routing
+authority` does. Delegated Luna writer launches retain the `fast` service tier by default on exec
+and app-server routes; `--codex-service-tier standard` or `--service-tier standard` opts out to
+standard. That service-tier choice is independent of the model/effort pair; Terra, Sol and Astra
+do not inherit `fast` from their calibrated effort.
+
+Already committed launches and signer records continue to resolve through their recorded
+calibration. The scoped Claude report drafter remains Sonnet 5.5 `medium` for reliable transcription;
+its reason and approval remain in `references/runtime-execution.md`.
 
 The GPT-6 column governs routes, never the catalogue-default label. Record the exact accepted
 effort. Codex child `model` and `reasoning` selectors follow Step 2's live capability resolution;

@@ -75,6 +75,8 @@ _JUDGMENT_ROUTING_SECTION = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _MODEL_AT_EFFORT = re.compile(r"^\s*([A-Z][A-Za-z0-9.-]*)\s+at\b")
+_CODEX_MODEL_ID_IN_ARM = re.compile(r"\b(gpt-\d+(?:\.\d+)*-[a-z]+)\b")
+_CODEX_EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
 _CALIBRATION_MODEL_ID = re.compile(r"`(gpt-[A-Za-z0-9.-]+)`")
 _CODEX_MODEL_ID = re.compile(r"gpt-(\d+(?:\.\d+)*)-([a-z]+)")
 
@@ -449,9 +451,31 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
                 raise _delegated_pair_unresolved(
                     f"{family_prefix.upper()} cell for tier {tier!r} has no model arm"
                 )
-            models.append(
-                _calibration_model_id(contract, family_prefix, model_match.group(1))
-            )
+            explicit_ids = _CODEX_MODEL_ID_IN_ARM.findall(arm)
+            if explicit_ids:
+                parsed = codex_line_version(explicit_ids[0])
+                family_version = tuple(
+                    int(part) for part in family_prefix.removeprefix("gpt-").split(".")
+                )
+                if (
+                    len(explicit_ids) != 1
+                    or parsed is None
+                    or parsed[0] != model_match.group(1).casefold()
+                    or parsed[1][: len(family_version)] != family_version
+                ):
+                    raise _delegated_pair_unresolved(
+                        f"{family_prefix.upper()} cell for tier {tier!r} has an "
+                        "ambiguous or mismatched model identifier"
+                    )
+                models.append(explicit_ids[0])
+            elif models and (
+                previous := codex_line_version(models[-1])
+            ) is not None and previous[0] == model_match.group(1).casefold():
+                models.append(models[-1])
+            else:
+                models.append(
+                    _calibration_model_id(contract, family_prefix, model_match.group(1))
+                )
         if tier in routes:
             raise _delegated_pair_unresolved(
                 f"advisory table names tier {tier!r} more than once"
@@ -460,6 +484,54 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
     if not routes:
         raise _delegated_pair_unresolved("advisory table has no tier rows")
     return routes
+
+
+def _advisory_codex_efforts(contract: str) -> dict[str, tuple[str | None, ...]]:
+    """Read exact effort tokens in the Codex cells; old strongest-effort rows stay readable."""
+
+    sections = _ADVISORY_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise _delegated_pair_unresolved(
+            "runtime contract has no unique Advisory calibration section"
+        )
+    rows = [
+        cells for line in sections[0].splitlines() if (cells := _markdown_cells(line))
+    ]
+    headers = [
+        (index, cells)
+        for index, cells in enumerate(rows)
+        if cells and cells[0].strip("`*").casefold() == "tier"
+    ]
+    if len(headers) != 1:
+        raise _delegated_pair_unresolved("advisory table has no unique Tier header")
+    header_index, header = headers[0]
+    columns = [
+        index
+        for index, cell in enumerate(header)
+        if re.search(r"\bgpt-[0-9]+(?:\.[0-9]+)?\s+family\b", cell.casefold())
+    ]
+    if len(columns) != 1:
+        raise _delegated_pair_unresolved(
+            "advisory table has no unique GPT family column"
+        )
+    column = columns[0]
+    efforts: dict[str, tuple[str | None, ...]] = {}
+    for cells in rows[header_index + 1 :]:
+        if len(cells) <= column:
+            continue
+        tier = cells[0].strip("`*").casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", tier):
+            continue
+        efforts[tier] = tuple(
+            match.group(1)
+            if "else" not in arm.casefold()
+            and (match := re.search(r"\bat\s+`([^`]+)`", arm))
+            else None
+            for arm in cells[column].split("→")
+        )
+    if not efforts:
+        raise _delegated_pair_unresolved("advisory table has no tier rows")
+    return efforts
 
 
 # --- the advisory Claude column --------------------------------------------------------
@@ -646,10 +718,16 @@ def codex_grant_models() -> tuple[str, ...]:
         ) from error
     sections = _DELEGATED_CALIBRATION_SECTION.findall(contract)
     defaults = (
-        re.findall(r"`([^`]+)`\s*\(the\s+catalogue\s+default\)", sections[0])
+        re.findall(
+            r"The current catalogue default is\s+`([^`]+)`", sections[0]
+        )
         if len(sections) == 1
         else []
     )
+    if len(sections) == 1 and not defaults:
+        defaults = re.findall(
+            r"`([^`]+)`\s*\(the\s+catalogue\s+default\)", sections[0]
+        )
     if len(defaults) != 1:
         raise _delegated_pair_unresolved(
             "delegated calibration names no unique catalogue default"
@@ -687,9 +765,9 @@ def resolve_codex_pair(
     it, so one resolution reads one table; omitted, the shipped file is read.
     The calibrated identifier is its line's minimum: the newest release of that
     line the catalogue offers at or above it is selected (`codex_line_version`).
-    The `economy` row, the probe class and an ``auxiliary`` cardless class resolve
-    a fast-tier model at `high` when offered (`fast_tier_effort`); every other
-    row keeps the strongest accepted effort.
+    Current rows bind an exact effort, which is required on that newest release.
+    Historical rows without an exact effort retain their former strongest-effort
+    behavior. Auxiliary cardless classes use the economy pair when it is explicit.
     """
 
     if contract is None:
@@ -700,18 +778,31 @@ def resolve_codex_pair(
                 f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
             ) from error
     routes = _advisory_codex_routes(contract)
-    arms = routes.get(PROBE_TASK_CLASS_TIER if tier == PROBE_TASK_CLASS else tier)
+    effort_routes = _advisory_codex_efforts(contract)
+    route_tier = PROBE_TASK_CLASS_TIER if tier == PROBE_TASK_CLASS else tier
     auxiliary = auxiliary or tier in (PROBE_TASK_CLASS, PROBE_TASK_CLASS_TIER)
+    selected_tier = route_tier
+    if auxiliary and effort_routes.get("economy", (None,))[0] is not None:
+        selected_tier = "economy"
+    arms = routes.get(selected_tier)
     if arms is None:
         raise _delegated_pair_unresolved(f"advisory table names no tier {tier!r}")
     if profile == "default":
-        model = arms[0]
+        arm_index = 0
+        model = arms[arm_index]
     elif profile == "promoted" and len(arms) == 2:
-        model = arms[1]
+        arm_index = 1
+        model = arms[arm_index]
     else:
         raise _delegated_pair_unresolved(
             f"tier {tier!r} has no unambiguous {profile!r} arm"
         )
+    calibrated_efforts = effort_routes.get(selected_tier, ())
+    calibrated_effort = (
+        calibrated_efforts[arm_index]
+        if arm_index < len(calibrated_efforts)
+        else None
+    )
 
     if not isinstance(catalogue, Mapping):
         raise _delegated_pair_unresolved("catalogue is unreadable")
@@ -732,9 +823,14 @@ def resolve_codex_pair(
             raise _delegated_pair_unresolved(
                 f"advisory model {model!r} has no accepted effort on native transport"
             )
-        return model, (
-            fast_tier_effort(model, efforts, efforts[-1]) if auxiliary else efforts[-1]
-        )
+        if calibrated_effort is not None:
+            if calibrated_effort not in efforts:
+                raise _delegated_pair_unresolved(
+                    f"advisory model {model!r} does not offer calibrated effort "
+                    f"{calibrated_effort!r} on native transport"
+                )
+            return model, calibrated_effort
+        return model, fast_tier_effort(model, efforts, efforts[-1]) if auxiliary else efforts[-1]
     if transport != "cli" or catalogue.get("schema") == "codex-native-capabilities-v1":
         raise _delegated_pair_unresolved(
             "CLI model/list required; native availability is not CLI evidence"
@@ -758,19 +854,25 @@ def resolve_codex_pair(
         raise _delegated_pair_unresolved(
             f"advisory model {model!r} has no accepted effort"
         )
-    last = efforts[-1]
-    effort = last.get("reasoningEffort") if isinstance(last, Mapping) else None
-    if not isinstance(effort, str) or not effort:
+    offered = [
+        item.get("reasoningEffort")
+        for item in efforts
+        if isinstance(item, Mapping)
+        and isinstance(item.get("reasoningEffort"), str)
+        and item.get("reasoningEffort")
+    ]
+    if calibrated_effort is not None:
+        if calibrated_effort not in offered:
+            raise _delegated_pair_unresolved(
+                f"advisory model {model!r} does not offer calibrated effort "
+                f"{calibrated_effort!r} on CLI transport"
+            )
+        return model, calibrated_effort
+    if not offered:
         raise _delegated_pair_unresolved(
             f"advisory model {model!r} has no readable strongest effort"
         )
-    if auxiliary:
-        offered = [
-            e["reasoningEffort"]
-            for e in efforts
-            if isinstance(e, Mapping) and isinstance(e.get("reasoningEffort"), str)
-        ]
-        effort = fast_tier_effort(model, offered, effort)
+    effort = fast_tier_effort(model, offered, offered[-1]) if auxiliary else offered[-1]
     return model, effort
 
 
@@ -1334,8 +1436,8 @@ def _thread_client_flags(argv: object) -> dict[str, str]:
 
 def _launch_call(
     request: LaunchCalibrationRequest, agent: object, argv: object
-) -> tuple[str, Path]:
-    """The calls.json entry this declaration entry launched: base and catalogue."""
+) -> tuple[str, Path, Mapping[str, Any]]:
+    """The calls.json entry this declaration launched: base, catalogue and retry proof."""
 
     from tools.tier_honouring import normalise_card
 
@@ -1400,7 +1502,7 @@ def _launch_call(
         )
     if not isinstance(catalogue, str) or not catalogue:
         raise _CalibrationRefused(f"{LAUNCH_CALLS_NAME} names no catalogue for {agent}")
-    return base, Path(catalogue)
+    return base, Path(catalogue), call
 
 
 def _bound_rollout(
@@ -1633,7 +1735,7 @@ def _codex_launch_proof(request: LaunchCalibrationRequest, toolkit_root: Path) -
             f"guide {str(request.guide) if request.guide else None!r}"
         )
 
-    base, catalogue_path = _launch_call(request, agent, argv)
+    base, catalogue_path, launch_call = _launch_call(request, agent, argv)
     manifest, rollout = _bound_rollout(request.record)
     prompt, launched_at = _rollout_launch(
         manifest,
@@ -1734,11 +1836,31 @@ def _codex_launch_proof(request: LaunchCalibrationRequest, toolkit_root: Path) -
         readings = contracts
 
     resolved: dict[str, tuple[str, str]] = {}
+    retry = launch_call.get("routing_retry")
     for blob, text in readings.items():
         try:
-            resolved[blob] = resolve_codex_pair(
-                request.tier, request.profile, catalogue, transport="cli", contract=text
-            )
+            if retry is not None:
+                from tools.delegated_routing import codex_retry
+
+                retry_tier, retry_profile, model, effort = codex_retry(
+                    tier=request.tier,
+                    profile=request.profile,
+                    cards=request.cards,
+                    retry=retry,
+                    catalogue=catalogue,
+                    contract=text,
+                )
+                if (retry_tier, retry_profile) != (request.tier, request.profile):
+                    raise ValueError("retry changed its assigned tier/profile metadata")
+                resolved[blob] = (model, effort)
+            else:
+                resolved[blob] = resolve_codex_pair(
+                    request.tier,
+                    request.profile,
+                    catalogue,
+                    transport="cli",
+                    contract=text,
+                )
         except ValueError as error:
             raise _CalibrationRefused(
                 f"contract {blob[:12]} cannot resolve {request.tier}/{request.profile}: "
@@ -2698,18 +2820,6 @@ def resolve_cardless_rung(
             f"the {tier}/{profile} combination names neither an effort nor "
             f"{EFFORTLESS_ARM_MARK!r}",
         )
-    if task_class == "planning" and operator_pair is None and not alternative:
-        planning_efforts = re.findall(
-            r"^\| `high` \| [^|\n]*planning effort `([^`]+)`",
-            contract,
-            re.M,
-        )
-        if len(planning_efforts) != 1 or arm.model != "claude-opus-5-5":
-            raise _rung_refusal(
-                "RUNG_PLANNING_EFFORT",
-                "the planning effort must be uniquely named on the high-row Opus 5.5 arm",
-            )
-        arm = ClaudeArm(arm.model, (planning_efforts[0],))
     claude_models.canonical(arm.model)
     carries_effort = selectors == "model,effort"
     if arm.effort is not None and not carries_effort:
@@ -2841,18 +2951,26 @@ def _codex_rung(
                 )
         else:
             codex_preflight(version, listing, model, effort)
-        # Codex calibration is a model per tier/profile at its strongest effort.
+        # A structured override may raise a calibrated pair's effort, but only
+        # after live capability and the cardless role floor both validate it.
         placed = []
         for rung_tier, models in _advisory_codex_routes(contract).items():
             for rung_profile, candidate in zip(
                 tier_honouring.PROFILE_WORDS, models, strict=False
             ):
-                if candidate == model and (model, effort) == resolve_codex_pair(
+                routed_model, routed_effort = resolve_codex_pair(
                     rung_tier,
                     rung_profile,
                     listing,
                     transport=transport,
                     contract=contract,
+                )
+                if (
+                    routed_model == model
+                    and effort in _CODEX_EFFORT_ORDER
+                    and routed_effort in _CODEX_EFFORT_ORDER
+                    and _CODEX_EFFORT_ORDER.index(effort)
+                    >= _CODEX_EFFORT_ORDER.index(routed_effort)
                 ):
                     placed.append(f"{rung_tier}/{rung_profile}")
         meets_route(placed, f"{model}/{effort}")
