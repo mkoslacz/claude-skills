@@ -9708,6 +9708,142 @@ class ShardTwoReExportTests(unittest.TestCase):
         )
 
 
+class HistoricalNotReadRecoveryTests(_FindingGuardSupport, unittest.TestCase):
+    SOURCE_PATH = "docs/audits/outcome-a.md"
+    RECOVERY_PATH = "docs/audits/outcome-rec-old.md"
+    RECOVERY = """# Outcome review recovery
+- **Mode:** not-read-recovery
+
+## Recovery evidence
+Recovered reading.
+
+## Handoff
+- Source: `docs/audits/outcome-a.md`
+- Scope: `docs/audits/outcome-a.md#EFF-01`
+- State: reviewed
+- Evidence: recovered reading
+- Next: done
+"""
+
+    def source_report(self) -> str:
+        return """# Outcome review
+
+## Findings
+| ID | Severity | Area | Finding |
+|---|---|---|---|
+| EFF-01 | medium | app | Gap |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/outcome-a.md#EFF-01` | x | `echo 1` | 1; target: 0 |
+
+## Handoff
+- Source: source
+- Scope: EFF-01
+- State: reviewed
+- Evidence: reading
+- Next: done
+"""
+
+    def repository(self, root: Path) -> None:
+        self.init_git(root)
+        self.write(root, self.SOURCE_PATH, self.source_report())
+        self.write(root, self.RECOVERY_PATH, self.RECOVERY)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "historical outcome recovery")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_cli_admits_committed_recovery_and_refuses_a_new_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+
+            historical = self.run_guard(root, "check", "--base", "HEAD")
+
+            self.assertEqual(0, historical.returncode, historical.stderr)
+            new_path = "docs/audits/outcome-rec-new.md"
+            self.write(root, new_path, self.RECOVERY)
+            prospective = self.run_guard(root, "check", "--base", "HEAD")
+
+        self.assertNotEqual(0, prospective.returncode, prospective.stderr)
+        self.assertIn(
+            "not-read-recovery reports are historical only", prospective.stderr
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_editing_a_historical_recovery_report_stays_immutable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.write(
+                root,
+                self.RECOVERY_PATH,
+                self.RECOVERY.replace("Recovered reading.", "Edited reading."),
+            )
+
+            result = self.run_guard(root, "check", "--base", "HEAD")
+
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertIn("committed lifecycle artifact is immutable", result.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_gate_refuses_a_new_recovery_report(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            new_path = "docs/audits/outcome-rec-new.md"
+            self.write(root, new_path, self.RECOVERY)
+            self.git(root, "add", new_path)
+
+            plan = GUARD.derive_staged_gate_plan(root)
+
+        self.assertFalse(plan.executable)
+        self.assertIn(
+            "not-read-recovery reports are historical only", " ".join(plan.reasons)
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_nonlegacy_shapes_get_no_scope_exemption(self) -> None:
+        variants = (
+            self.RECOVERY.replace("## Recovery evidence\nRecovered reading.\n\n", ""),
+            self.RECOVERY.replace("not-read-recovery", "read-recovery"),
+            self.RECOVERY.replace("not-read-recovery", "closing").replace(
+                "## Recovery evidence\nRecovered reading.\n\n", ""
+            ),
+            self.RECOVERY.replace("`docs/audits/outcome-a.md#EFF-01`", "EFF-01"),
+        )
+        for index, content in enumerate(variants):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.init_git(root)
+                self.write(root, "README.md", "base\n")
+                self.git(root, "add", "README.md")
+                self.git(root, "commit", "-qm", "base")
+                self.write(root, f"docs/audits/outcome-rec-{index}.md", content)
+
+                result = self.run_guard(root, "check", "--base", "HEAD")
+
+                self.assertNotEqual(0, result.returncode, result.stderr)
+                self.assertIn("Handoff Scope", result.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_incomplete_handoff_still_fails_for_a_recovery_report(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "base\n")
+            self.git(root, "add", "README.md")
+            self.git(root, "commit", "-qm", "base")
+            incomplete = self.RECOVERY.replace("- Evidence: recovered reading\n", "")
+            self.write(root, self.RECOVERY_PATH, incomplete)
+
+            result = self.run_guard(root, "check", "--base", "HEAD")
+
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertIn("incomplete Handoff", result.stderr)
+
+
 class OrdinaryAchievedMeasurementTests(_FindingGuardSupport, unittest.TestCase):
     SOURCE_PATH = "docs/audits/outcome-review-original-20261002-1200.md"
     REPORT_PATH = "docs/audits/outcome-review-closing-20261002-1201.md"

@@ -303,6 +303,7 @@ class Artifact:
     # `_attempted_card_set_errors`'s readers, enumerated on
     # `effective_attempted_cards` — may refuse on them.
     attempted_card_subset_errors: list[str] = field(default_factory=list)
+    not_read_recovery: bool = False
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -1439,6 +1440,15 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"incomplete Handoff; missing: {missing}")
 
 
+def _parse_not_read_recovery(lines: list[str], artifact: Artifact) -> None:
+    name = PurePosixPath(artifact.path).name.casefold()
+    artifact.not_read_recovery = (
+        "outcome" in name
+        and "- **Mode:** not-read-recovery" in lines
+        and "## Recovery evidence" in lines
+    )
+
+
 SCOPE_OPEN_MARKER = re.compile(
     r"\b(?:"
     r"(?:consciously|deliberately|intentionally)\s+(?:left|kept|remain(?:s)?|stay(?:s)?)\s+open"
@@ -2406,6 +2416,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         errors.append(f"{relative}: {swallowed}")
     lines = _drop_quoted(lines, quoted)
     _parse_handoff(lines, artifact)
+    _parse_not_read_recovery(lines, artifact)
     artifact.scope_open_refs = _scope_open_refs(
         lines, artifact.handoff.get("Scope", "")
     )
@@ -2853,6 +2864,24 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     exact_refs = set(_extract_refs(scope, errors))
     bare = _bare_ids(scope)
     finding_ids = set(artifact.findings)
+    if artifact.not_read_recovery and not (
+        artifact.findings
+        or artifact.cards
+        or artifact.projections
+        or artifact.decisions
+        or artifact.effects
+        or artifact.results
+        or artifact.verifications
+    ):
+        recovery_ids = {ref.rpartition("#")[2] for ref in exact_refs}
+        if not exact_refs:
+            errors.append("Handoff Scope must contain an exact historical recovery ref")
+        if bare - recovery_ids:
+            errors.append(
+                "Handoff Scope has IDs outside its exact recovery refs: "
+                f"{sorted(bare - recovery_ids)}"
+            )
+        return errors
     card_sources = {source for card in artifact.cards for source in card.sources}
     roles: list[tuple[set[str], str, str]] = [
         (card_sources, "card **Source:** line", "card **Source:** lines"),
@@ -3944,6 +3973,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     lines = _drop_quoted(lines, quoted)
     artifact = Artifact(path)
     _parse_handoff(lines, artifact)
+    _parse_not_read_recovery(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_iv_carry(lines, artifact)
     _parse_cards(lines, artifact)
@@ -4016,6 +4046,8 @@ def _classify_lifecycle(
     other. The default is the strict reading.
     """
     artifact, shape = _artifact_from_text(path, content)
+    if artifact.not_read_recovery and not committed:
+        raise ValueError("not-read-recovery reports are historical only")
     refusals = [
         *artifact.errors,
         *([] if committed else artifact.attempted_card_subset_errors),
@@ -5406,11 +5438,13 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     for path in sorted(changed):
         active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")
         errors.extend(show_errors)
+        artifact = current.get(path)
+        if artifact and artifact.not_read_recovery and not active:
+            errors.append(f"{path}: not-read-recovery reports are historical only")
         if active:
             errors.append(
                 f"{path}: committed lifecycle artifact is immutable; write a new file"
             )
-        artifact = current.get(path)
         if artifact and not active and artifact.finding_carries:
             errors.append(
                 f"{path}: new reports must use Carried target IVs with original refs; re-emission creates no new task"
