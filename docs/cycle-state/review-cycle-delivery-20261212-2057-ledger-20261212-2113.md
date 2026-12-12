@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b11-impl-guide-20261212-2058.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3,Agent 4,Agent 5 | b11-r1-w1 | launch:a940839fbdaf1edbe9d903c607f7662bbd6843b9da8284bc9dbbce2b1299e4f4 |
+| docs/impl-guides/b11-impl-guide-20261212-2058.md | docs/impl-guides/b11-impl-guide-20261212-2058-verify-report-20261213-0020.md | 1 | 0 | planned | 1 | Agent 1,Agent 3,Agent 4 | b11-r2-w1 | launch:b59a63ebc5b2ede2ec57b2d1ab74f2bed77538c6d13633b037d33188966554d5 |
