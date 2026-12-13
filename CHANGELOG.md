@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.88] - 2026-12-13
+
+Package B-12 delivers 8 of 9 operator findings (`OP-01`–`OP-07`, `OP-09`) independently verified across five delivery rounds (`docs/audits/operator-findings-20261213-0945-b12-ai-review-concurrency-and-cycle-fixes.md`, latest verification `docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1838.md`). `OP-08` remains open and is intentionally re-scoped to Package B-13 for a simpler deterministic sentinel protocol replacing the free-text diagnostic parser.
+
+### Added
+
+- Operator-approved cycle budget amendments (`--budget-amendment <path>`) in `tools/round_close.py` (`observe` and `resume`), allowing committed decision records to extend `round_bound` and `stall_window` without mutating immutable `Goal doc` files (`#OP-03`).
+- FIFO ticket queueing (`_queued`) and `heavy`/`light` workload classification in `tools/host_gate_lock.py` (`#OP-04`).
+- Deepened AI/prompt/skill review checklists across Areas 18–24 (including independent auditor-pattern checks) and adaptive `C5a` / `C5b` reviewer splitting for prompt-heavy repositories (`#OP-05`, `#OP-06`).
+- Worker read-access preflight (`WORKER_READ_PREFLIGHT`) and coordinator readability check (`_coordinator_can_read`) in `tools/wave_driver.py` (`#OP-08`, partial — simplified in B-13).
+
+### Changed
+
+- Re-based `ORCHESTRATION_CODE_CAP_BYTES` in `tools/skill_payload_budget.py` from `4_324_000` to `4_420_000` while keeping `SKILL.md` `TARGET_BYTES = 48_000` and `HARD_CAP_BYTES = 50_000` unchanged (`#OP-01`).
+- Added the `behavior-over-meta-iv` severity boundary and explicit selective-repair IV-closure rules to `impl-verify/SKILL.md` (`#OP-07`).
+- Removed the leaked package label from `same-head-gate-before-verify`, surfaced Swift probe error reasons directly in `tools/probe_runner.py`, and pointed replan-attempt refusals in `tools/round_close.py` to `round_gaps` / `merge_collections` (`#OP-09`).
+
+### Fixed
+
+- Replaced substring stripping with token-level regex substitution in `references/finding_guard.py::_naming_mentions` so card IDs like `IMPL-2` no longer corrupt `IMPL-20` (`#OP-02`).
+
+### Known
+
+- `OP-08` stays open (to be replaced with a deterministic `SANDBOX_READ_EPERM` sentinel in B-13).
+- `tools/round_close.py repair-preflight` does not yet accept `--budget-amendment` (fixed in B-13).
+
+### Verification
+
+7,333 tests across 193 modules and all 11 local quality stages pass at release.
+
 ## [16.12.87] - 2026-12-13
 
 B11 closes all eight operator findings after three delivery rounds. The [closing review](https://github.com/mkoslacz/claude-skills/blob/v16.12.87/docs/audits/outcome-review-operator-findings-20261212-2030-b11-pareto-routing-and-codex-ergonomics-20261213-0337.md) confirms all eight expected effects. No follow-up effect finding remains.
