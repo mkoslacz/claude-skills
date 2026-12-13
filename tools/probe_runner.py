@@ -247,8 +247,9 @@ argument, and only an *unquoted* operator becomes a token of its own.
 COMMAND_SEPARATOR = "&&"
 """The one shell operator a probe command may carry — see the module docstring."""
 
-ALLOWED_COMMAND_NAMES = frozenset(
-    {"python", "node", "npm", "npx", "pytest", "swift", "xcrun"}
+SWIFT_COMMAND_NAMES = frozenset({"swift", "xcrun"})
+ALLOWED_COMMAND_NAMES = (
+    frozenset({"python", "node", "npm", "npx", "pytest"}) | SWIFT_COMMAND_NAMES
 )
 """The programs a probe may start, matched on the first word's basename.
 
@@ -1024,7 +1025,7 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 card=str(item.get("card", "")),
                 green_control=str(item.get("green_control", "")),
                 canonical_predictions=any(
-                    _runner_name(argv[0]) in {"swift", "xcrun"}
+                    _runner_name(argv[0]) in SWIFT_COMMAND_NAMES
                     for argv in command_argv(str(item["command"]))[1]
                 ),
                 scenario_identity=scenario_identity,
@@ -1629,7 +1630,7 @@ def _reported_test_count_text(output: str) -> int | None:
 
 
 def _is_swift_step(step: _RunStep) -> bool:
-    return bool(step.argv) and _runner_name(step.argv[0]) in {"swift", "xcrun"}
+    return bool(step.argv) and _runner_name(step.argv[0]) in SWIFT_COMMAND_NAMES
 
 
 def _swift_steps(steps: tuple[_RunStep, ...]) -> tuple[_SwiftTestReading, ...]:
@@ -1922,7 +1923,7 @@ def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
         if _is_phpunit_argv(segment):
             continue
         runner = _runner_name(segment[0])
-        if runner in {"swift", "xcrun"}:
+        if runner in SWIFT_COMMAND_NAMES:
             args = segment[1:] if runner == "xcrun" else ("swift", *segment[1:])
             if args[:2] != ("swift", "test") and not (
                 runner == "xcrun" and args[:1] == ("xcodebuild",) and "test" in args[1:]

@@ -5270,6 +5270,50 @@ class NodeTestInventoryTests(unittest.TestCase):
 
 
 class SwiftTestInventoryTests(unittest.TestCase):
+    def test_swift_dispatch_consults_shared_command_family(self) -> None:
+        names = probe_runner.SWIFT_COMMAND_NAMES
+        self.assertEqual(names, frozenset({"swift", "xcrun"}))
+        family = mock.MagicMock()
+        family.__contains__.side_effect = names.__contains__
+        with mock.patch.object(probe_runner, "SWIFT_COMMAND_NAMES", family):
+            for argv in (("swift", "test"), ("xcrun", "swift", "test")):
+                with self.subTest(argv=argv):
+                    command = " ".join(argv)
+                    family.reset_mock()
+                    self.assertEqual(probe_runner.command_argv(command), ("", (argv,)))
+                    family.__contains__.assert_called_once_with(argv[0])
+
+                    probe = {
+                        "probe_id": "swift",
+                        "command": command,
+                        "target_path": "Foo.swift",
+                        "payload_old": "yes",
+                        "payload_new": "no",
+                        "predicted_reddened_tests": ["Foo.Math.testAdd"],
+                    }
+                    family.reset_mock()
+                    with mock.patch.object(
+                        probe_runner, "command_argv", return_value=("", (argv,))
+                    ):
+                        spec = probe_runner.parse_spec_bytes(
+                            json.dumps({"probes": [probe]}).encode(), "spec"
+                        )
+                    self.assertFalse(spec.errors)
+                    self.assertTrue(spec.probes[0].canonical_predictions)
+                    family.__contains__.assert_called_once_with(argv[0])
+
+                    family.reset_mock()
+                    self.assertTrue(
+                        probe_runner._is_swift_step(probe_runner._RunStep(argv, "", 0))
+                    )
+                    family.__contains__.assert_called_once_with(argv[0])
+
+            family.reset_mock()
+            self.assertFalse(
+                probe_runner._is_swift_step(probe_runner._RunStep((), "", 0))
+            )
+            family.__contains__.assert_not_called()
+
     def test_on_disk_and_virtual_inventories_collect_only_test_sources(self) -> None:
         source = (
             "import XCTest\n"
@@ -5344,8 +5388,15 @@ class SwiftTestInventoryTests(unittest.TestCase):
                         spec.probes[0], "Test Case '-[Different.Other testAdd]' failed."
                     ),
                 )
-        for command in ("swift run", "xcrun sh", "xcrun swift build"):
-            self.assertIn("command-refused", probe_runner.command_refusal(command))
+        for command in (
+            "swift run",
+            "xcrun sh",
+            "xcrun swift build",
+            "xcrun xcodebuild build",
+        ):
+            refusal, argv = probe_runner.command_argv(command)
+            self.assertIn("command-refused", refusal)
+            self.assertEqual(argv, ())
 
     def test_terminal_xctest_lines_count_cases_and_keep_failure_identity(self) -> None:
         output = (
