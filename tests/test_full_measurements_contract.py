@@ -448,6 +448,30 @@ class RoundBoundAmendmentTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, intake)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_immutable_budget_decisions_are_replayed_in_order_on_both_commands(
+        self,
+    ) -> None:
+        intake = collapsed(text("references/package-intake.md"))
+        for field in (
+            "Status",
+            "Goal doc",
+            "First guide",
+            "Cycle plan",
+            "New round bound",
+            "New stall window",
+        ):
+            self.assertIn(f"**{field}:**", intake)
+        self.assertIn("**Status:** approved", intake)
+        self.assertIn("leave both files untouched", intake)
+        self.assertIn("For legacy editable packages only", intake)
+        cycle = text("review-cycle/SKILL.md")
+        for action in ("resume", "observe"):
+            self.assertRegex(
+                cycle,
+                rf"round_close\.py {action} .*--budget-amendment <first> --budget-amendment <second>",
+            )
+
 
 class ExplicitLaunchSelectorTests(unittest.TestCase):
     """An orchestrator-facing launch passes model and effort after the preflight."""

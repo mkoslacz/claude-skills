@@ -5725,7 +5725,7 @@ class ProtectedLaunchDocumentationTests(unittest.TestCase):
             "round_evidence.py gate-run",
             "protected_gate_evidence.py bind",
             "protected_dispatch.envelope.same_head_gate_evidence",
-            "to every B-11 verification dispatch.",
+            "to every verification dispatch.",
             "For any consumer repository, apply it when the gate exercises the sandbox, "
             "needs browser/Chrome/Playwright, SwiftPM/Xcode or an external volume, "
             "or previously reported sandbox `NOT RUN`.",

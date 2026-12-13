@@ -1681,6 +1681,14 @@ def uncollected_reason(output: str | Run) -> str:
     node = _node_tap_reading(output_text)
     if node.error:
         return f"the Node TAP output is incomplete or inconsistent: {node.error}"
+    readings = (
+        _swift_steps(output.steps)
+        if isinstance(output, Run) and output.steps
+        else (_swift_test_reading(output_text),)
+    )
+    for swift in readings:
+        if swift.error:
+            return f"the XCTest output is unsupported: {swift.error}"
     ran = reported_test_count(output)
     if ran is None:
         return (

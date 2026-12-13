@@ -41,7 +41,7 @@ from datetime import datetime
 from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NoReturn
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -1654,6 +1654,7 @@ def observe(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Write one `O(n)` observation: digest, cardinality, left and entered.
     Every noninitial observation names this ledger’s previous snapshot, whose refs must equal the preceding observation."""
@@ -1741,6 +1742,7 @@ def observe(
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
         global_gate_resumption=global_gate_resumption,
+        budget_amendments=budget_amendments,
     )
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
@@ -1834,6 +1836,7 @@ def target_subset_route(
     below_floor: frozenset[str] = frozenset(),
     committed: bool = False,
     global_gate_resumption: str | None = None,
+    budget_amendments: Sequence[str] = (),
 ) -> str | None:
     """The lawful route of a refused observation target subset, from the replay's sets.
 
@@ -1860,6 +1863,7 @@ def target_subset_route(
     return (
         NEXT_OBSERVE.replace("<n>", str(iteration))
         + act
+        + _budget_flags(budget_amendments)
         + "".join(f" --target-subset {ref}" for ref in sorted(lawful))
     )
 
@@ -1873,6 +1877,7 @@ def _validate_observation_targets(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    budget_amendments: Sequence[str] = (),
 ) -> None:
     """Validate a prospective row through the same oracle before writing either file.
 
@@ -1913,10 +1918,16 @@ def _validate_observation_targets(
             outcomes=outcomes,
             outcome_accounting=outcome_accounting,
             global_gate_resumption=global_gate_resumption,
+            budget_amendments=budget_amendments,
             _prospective_observation=cells,
             _prospective_open_set=current,
         )
         return
+    if budget_amendments:
+        _, committed_guide = _committed_text(root, guide)
+        package = _resume_package_tuple(committed_guide)
+        _resume_budget(root, package, budget_amendments)
+        _check_ledger_plan(ledger.read_text(encoding="utf-8"), package["Parent cycle"])
     # Before a completed verification there are no machine-held IVs. Retain the
     # initial guide's sources and every target of the preceding observation.
     targets = frozenset(
@@ -1951,7 +1962,11 @@ def _validate_observation_targets(
         )
     except contract.ScopeViolation as error:
         route = target_subset_route(
-            iteration=iteration, typed=typed, open_set=current, prior_targets=targets
+            iteration=iteration,
+            typed=typed,
+            open_set=current,
+            prior_targets=targets,
+            budget_amendments=budget_amendments,
         )
         raise RoundCloseError(
             f"{error}; the replay admits this --target-subset list; {next_step(route)}"
@@ -6330,7 +6345,8 @@ def _guide_segments(
                     ):
                         raise RoundCloseError(
                             f"resume: the replanned guide's first attempt {candidate} is "
-                            "committed; resume from its verification once that is committed"
+                            "committed; reuse evidence with round_gaps and merge_collections "
+                            "in tools/round_evidence.py, then resume from its verification once that is committed"
                             f"; {next_step(NEXT_IMPL_VERIFY)}"
                         )
             elif head_source and canonical_ref(head_source[0]) == guide_id:
@@ -6766,6 +6782,120 @@ def _handover_route(
     return NEXT_GLOBAL_GATE_ACT.format(report=report, command=command)
 
 
+def _budget_flags(paths: Sequence[str]) -> str:
+    return "".join(f" --budget-amendment {shlex.quote(path)}" for path in paths)
+
+
+def _check_ledger_plan(ledger_text: str, parent: str) -> None:
+    if canonical_ref(
+        (_package_field(ledger_text, "Cycle plan") or "").strip("`")
+    ) != canonical_ref(parent):
+        raise RoundCloseError(
+            f"resume: ledger Cycle plan differs from package; {next_step()}"
+        )
+
+
+def _budget_amendment(
+    root: Path, path: str, package: Mapping[str, str], bound: int, window: int
+) -> tuple[int, int]:
+    """Apply one committed, visible operator approval to the preceding limits."""
+
+    def refuse(detail: str, route: str | None = None) -> NoReturn:
+        raise RoundCloseError(
+            f"budget amendment {path!r}: {detail}; {next_step(route)}"
+        )
+
+    if not re.fullmatch(
+        r"docs/(?:audits/operator-decisions-[^/#]+|cycle-state/[^/#]*decisions[^/#]*)\.md",
+        canonical_ref(path),
+    ):
+        refuse("expected an operator decision or cycle decisions path")
+    try:
+        physical, text = _committed_text(root, path)
+        fields = {
+            label: _package_field(text, label)
+            for label in (
+                "Status",
+                "Goal doc",
+                "First guide",
+                "Cycle plan",
+                "New round bound",
+                "New stall window",
+            )
+        }
+    except (OSError, ValueError) as error:
+        refuse(*step_route(str(error), None))
+    if canonical_ref(physical) != canonical_ref(path):
+        refuse("decision path must name the committed file directly")
+    if fields["Status"] != "approved":
+        refuse("Status must be approved")
+    for field, key in (
+        ("Goal doc", "Goal doc"),
+        ("First guide", "First guide"),
+        ("Cycle plan", "Parent cycle"),
+    ):
+        value = fields[field] or ""
+        if value.startswith("`") and value.endswith("`"):
+            value = value[1:-1]
+        if canonical_ref(value) != package[key]:
+            refuse(f"{field} must name the active package's {key}")
+    new_bound = fields["New round bound"] or ""
+    if not re.fullmatch(r"[1-9][0-9]*", new_bound) or int(new_bound) <= bound:
+        refuse(f"New round bound must be an integer greater than {bound}")
+    new_window = fields["New stall window"]
+    if new_window is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", new_window) or int(new_window) < window:
+            refuse(f"New stall window must be an integer of at least {window}")
+        window = int(new_window)
+    return int(new_bound), window
+
+
+def _resume_budget(
+    root: Path, package: Mapping[str, str], amendments: Sequence[str]
+) -> tuple[str, str, int, int]:
+    """Bind the unamended package before replaying any operator decisions."""
+    goal_path, goal_text = _committed_text(root, package["Goal doc"])
+    if _resume_package_tuple(goal_text) != package:
+        raise RoundCloseError(
+            f"resume: guide and Goal package identity differ; {next_step()}"
+        )
+    bound_text = _package_field(goal_text, "Round bound") or ""
+    if not re.fullmatch(r"[1-9][0-9]*", bound_text):
+        raise RoundCloseError(
+            f"resume: Round bound must be a positive integer; {next_step()}"
+        )
+    bound = int(bound_text)
+    minimum = _phase_contract().DeliveryPhaseMachine.GLOBAL_STALL_WINDOW
+    stall = _package_field(goal_text, "Stall window")
+    window = str(minimum) if stall is None else stall
+    parent = package["Parent cycle"]
+    if parent != "none — standalone goal":
+        _, parent_text = _committed_text(root, parent)
+        if _resume_package_tuple(parent_text) != package:
+            raise RoundCloseError(
+                f"resume: parent cycle package identity differs; {next_step()}"
+            )
+        if _package_field(parent_text, "Round bound") != bound_text:
+            raise RoundCloseError(
+                f"resume: parent cycle Round bound differs from Goal; {next_step()}"
+            )
+        parent_stall = _package_field(parent_text, "Stall window")
+        if (str(minimum) if parent_stall is None else parent_stall) != window:
+            raise RoundCloseError(
+                f"resume: parent cycle Stall window differs from Goal; {next_step()}"
+            )
+    if not re.fullmatch(r"[0-9]+", window) or int(window) < minimum:
+        raise RoundCloseError(
+            f"resume: Stall window must be an integer of at least {minimum}; {next_step()}"
+        )
+    effective_window = int(window)
+    for path in amendments:
+        bound, effective_window = _budget_amendment(
+            root, path, package, bound, effective_window
+        )
+    return goal_path, goal_text, bound, effective_window
+
+
 @read_scope()
 @_late_reading_scope()
 def resume_machine(
@@ -6777,6 +6907,7 @@ def resume_machine(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    budget_amendments: Sequence[str] = (),
     _pending_attempt: attempt_identity.AttemptIdentity | None = None,
     _prospective_observation: tuple[str, ...] | None = None,
     _prospective_open_set: frozenset[str] | None = None,
@@ -6809,29 +6940,15 @@ def resume_machine(
             else " --outcome-accounting <accounting.json>"
         )
     )
+    caller_command += _budget_flags(budget_amendments)
     guard, contract = report_preflight._guard(), _phase_contract()
     guide, guide_text = _committed_text(root, guide)
     guide_id = canonical_ref(guide)
     package = _resume_package_tuple(guide_text)
-    goal_path, goal_text = _committed_text(root, package["Goal doc"])
-    if _resume_package_tuple(goal_text) != package:
-        raise RoundCloseError(
-            f"resume: guide and Goal package identity differ; {next_step()}"
-        )
+    goal_path, goal_text, bound, stall_window = _resume_budget(
+        root, package, budget_amendments
+    )
     parent = package["Parent cycle"]
-    if parent != "none — standalone goal":
-        parent_path, parent_text = _committed_text(root, parent)
-        if _resume_package_tuple(parent_text) != package:
-            raise RoundCloseError(
-                f"resume: parent cycle package identity differs; {next_step()}"
-            )
-    bound = int(_package_field(goal_text, "Round bound") or "0")
-    if parent != "none — standalone goal" and _package_field(
-        parent_text, "Round bound"
-    ) != str(bound):
-        raise RoundCloseError(
-            f"resume: parent cycle Round bound differs from Goal; {next_step()}"
-        )
     roots = tuple(canonical_ref(p) for p in source_field(goal_text, "Source reports"))
     for source_path in roots:
         _committed_text(root, source_path)
@@ -6932,12 +7049,7 @@ def resume_machine(
     findings = frozenset(ref for card in artifact.cards for ref in card.sources)
     ledger_path = ledger.resolve().relative_to(root).as_posix()
     ledger_text = _prospective_ledger_text(root, ledger, _prospective_observation)
-    if canonical_ref(
-        (_package_field(ledger_text, "Cycle plan") or "").strip("`")
-    ) != canonical_ref(parent):
-        raise RoundCloseError(
-            f"resume: ledger Cycle plan differs from package; {next_step()}"
-        )
+    _check_ledger_plan(ledger_text, parent)
     _, _, rows = _register_rows(
         ledger_text.splitlines(), LEDGER_HEADER, step="resume/ledger"
     )
@@ -7230,33 +7342,7 @@ def resume_machine(
             terminal_context=context,
         )
 
-    minimum_stall_window = machine.GLOBAL_STALL_WINDOW
-    default_stall_window = str(minimum_stall_window)
-    stall_window = _package_field(goal_text, "Stall window")
-    effective_goal_stall = (
-        default_stall_window if stall_window is None else stall_window
-    )
-    if parent != "none — standalone goal":
-        parent_stall = _package_field(parent_text, "Stall window")
-        effective_parent_stall = (
-            default_stall_window if parent_stall is None else parent_stall
-        )
-        if effective_parent_stall != effective_goal_stall:
-            raise RoundCloseError(
-                f"resume: parent cycle Stall window differs from Goal; {next_step()}"
-            )
-    if stall_window is not None:
-        if (
-            not re.fullmatch(r"[0-9]+", stall_window)
-            or int(stall_window) < minimum_stall_window
-        ):
-            raise RoundCloseError(
-                "resume: Stall window must be an integer of at least "
-                f"{minimum_stall_window}"
-                f"; {next_step()}"
-            )
-        machine.GLOBAL_STALL_WINDOW = int(stall_window)
-
+    machine.GLOBAL_STALL_WINDOW = stall_window
     observation_commit = None
     # Each guide's own card -> Source mapping, read once for the card closures.
     segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}
@@ -7387,6 +7473,7 @@ def resume_machine(
                 "decision_closed": frozenset(machine._decision_closures),
                 "below_floor": machine.below_floor_ivs,
                 "global_gate_resumption": global_gate_resumption,
+                "budget_amendments": budget_amendments,
             }
             # A typed row's targets are refused here, all at once, with the one
             # lawful route the replay's own sets admit (pragmatic v165 CR-02).
@@ -8020,6 +8107,8 @@ def resume_machine(
         "ledger_observed_spent_rounds": ledger_spent,
         "spent_rounds": spent,
         "round_bound": bound,
+        "stall_window": stall_window,
+        "budget_amendments": list(budget_amendments),
         "budget_state": "exhausted" if spent >= bound else "available",
         "next_attempt": spent + 1 if spent < bound and not stopped else None,
         "open_counts": {
@@ -8078,6 +8167,7 @@ def resume(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
     return resume_machine(
         root=root,
@@ -8087,6 +8177,7 @@ def resume(
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
         global_gate_resumption=global_gate_resumption,
+        budget_amendments=budget_amendments,
     )[1]
 
 
@@ -10121,6 +10212,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     for command in (observation, continuation):
         command.add_argument(
+            "--budget-amendment",
+            action="append",
+            default=[],
+            metavar="PATH",
+            help="committed operator budget decision, repeat in approval order",
+        )
+        command.add_argument(
             "--global-gate-resumption",
             help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
         )
@@ -10416,6 +10514,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.outcome_accounting
                     else None,
                     global_gate_resumption=args.global_gate_resumption,
+                    budget_amendments=args.budget_amendment,
                 )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]
@@ -10435,6 +10534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.outcome_accounting
                 else None,
                 global_gate_resumption=args.global_gate_resumption,
+                budget_amendments=args.budget_amendment,
             )
         elif args.command == "correct-head":
             result = correct_head(

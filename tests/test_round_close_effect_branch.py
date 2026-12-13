@@ -903,7 +903,8 @@ class EffectBranchResumeTests(unittest.TestCase):
                 1,
                 "",
                 "round close blocked: resume: the replanned guide's first attempt "
-                f"{identity(fixture.effect_impl)} is committed; resume from its verification "
+                f"{identity(fixture.effect_impl)} is committed; reuse evidence with round_gaps "
+                "and merge_collections in tools/round_evidence.py, then resume from its verification "
                 f"once that is committed; {next_step(subject.NEXT_IMPL_VERIFY)}\n",
             ),
             (status, out, identity_text(err)),

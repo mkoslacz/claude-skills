@@ -364,7 +364,7 @@ a malformed inventory exits 1. Write the inventory outside the checkout, one ent
 
 ### Protected dispatch payload
 
-Apply `same-head-gate-before-verify` to every B-11 verification dispatch. For any consumer
+Apply `same-head-gate-before-verify` to every verification dispatch. For any consumer
 repository, apply it when the gate exercises the sandbox, needs browser/Chrome/Playwright,
 SwiftPM/Xcode or an external volume, or previously reported sandbox `NOT RUN`.
 After the implementation report and staged-role commits, take

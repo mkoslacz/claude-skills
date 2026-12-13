@@ -156,7 +156,7 @@ contract; its `## Full-gate evidence` alone admits reusing the whole-tree suite 
 whole-set acceptance sweep has one owner per round, only as `references/full-measurements.md` names. Every verifier
 still stages only its own report and independently runs its report-staged Markdown-reader gate.
 
-Apply `same-head-gate-before-verify` to every B-11 verification dispatch. For any consumer
+Apply `same-head-gate-before-verify` to every verification dispatch. For any consumer
 repository, apply it when the gate exercises the sandbox, needs browser/Chrome/Playwright,
 SwiftPM/Xcode or an external volume, or previously reported sandbox `NOT RUN`.
 After the implementation report and staged-role commits, snapshot that exact HEAD with
@@ -254,6 +254,17 @@ integer `N` is cycle-wide, default 5; only an operator budget amendment
 (`references/package-intake.md`) changes it. The `N`th verification and outcome are
 legal; `BOUND` fires in `begin_implementation_attempt` before `/start-impl` attempt `N + 1`, agents,
 or a report.
+
+For immutable packages repeat `--budget-amendment` on both commands, one path per committed
+operator decision in approval order. After two increases use
+
+```bash
+python3 <resolved-toolkit>/tools/round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger> --budget-amendment <first> --budget-amendment <second>
+python3 <resolved-toolkit>/tools/round_close.py observe --root <repo> --guide <guide> --ledger <ledger> --iter <n> --delivery-round <i> --phase <phase> --previous <snapshot> --target-subset <ref> --round-cost <cost> --progress <status> --gate <gate> --terminator <stop> --budget-amendment <first> --budget-amendment <second>
+```
+
+Check `budget_amendments`, `round_bound`, `stall_window` and `next_attempt` in resume JSON.
+The decisions preserve spent rounds and grant no launch.
 
 ### 4. Severity floor
 

@@ -2824,6 +2824,7 @@ MEASURED_UNCOLLECTED_OUTPUTS = {
     ),
     "a runner that is not unittest": "collected 3 items\n3 passed in 0.04s\n",
     "an incomplete Node TAP document": "TAP version 13\n1..1\n# tests 1\n",
+    "an Xcode UI test": "Test Case '-[AppUITests testTap]' passed.\n",
     "a pattern that matched nothing": "Ran 0 tests in 0.000s\n\nOK\n",
     "a suite that collapsed entirely": (
         "ERROR: tests.test_a (unittest.loader._FailedTest.tests.test_a)\n"
@@ -5466,6 +5467,28 @@ class SwiftTestInventoryTests(unittest.TestCase):
                 self.assertIsNone(probe_runner.reported_test_count(output))
                 self.assertTrue(probe_runner.uncollected_reason(output))
 
+    def test_xctest_reasons_preserve_individual_step_boundaries(self) -> None:
+        valid = "Test Case '-[AppTests testTap]' passed.\n"
+        argv = ("swift", "test")
+
+        def stepped(second: str) -> probe_runner.Run:
+            return probe_runner.Run(
+                valid + second,
+                steps=tuple(
+                    probe_runner._RunStep(argv, row, 0) for row in (valid, second)
+                ),
+            )
+
+        self.assertEqual(probe_runner.uncollected_reason(stepped(valid)), "")
+        for row, reason in (
+            (valid.replace("AppTests", "AppUITests"), "Xcode UI test"),
+            (valid * 2, "duplicate XCTest case identity"),
+            ("Test Case 'AppTests.testTap' passed.\n", "unsupported shape"),
+        ):
+            for output in (row, stepped(row)):
+                with self.subTest(output=output):
+                    self.assertIn(reason, probe_runner.uncollected_reason(output))
+
     def test_swift_steps_require_terminal_xctest_cases(self):
         summary = "Ran 2 tests in 0.123s"
         for argv in (("swift", "test"), ("xcrun", "swift", "test")):
@@ -5553,7 +5576,9 @@ class SwiftTestInventoryTests(unittest.TestCase):
             "text = Path('Tests/SampleTests.swift').read_text()\n"
             "mutated = 'let guardIsPresent = false' in text\n"
             "mode = os.environ['SWIFT_FIXTURE_MODE']\n"
-            "if not mutated:\n"
+            "if mode == ('ui-mutation' if mutated else 'ui-baseline'):\n"
+            "  print(\"Test Case '-[AppUITests testTap]' passed.\")\n"
+            "elif not mutated:\n"
             "  name = 'testReplacement' if mode == 'absent-baseline' else 'testKeepsGuard'\n"
             "  print(f\"Test Case '-[AppModule.SampleTests {name}]' passed.\")\n"
             "  print(\"Test Case '-[AppModule.SampleTests testOtherRule]' passed.\")\n"
@@ -5572,6 +5597,8 @@ class SwiftTestInventoryTests(unittest.TestCase):
             ("missing", "collection-shrunk"),
             ("substitution", "collection-shrunk"),
             ("absent-baseline", "baseline-uncollected"),
+            ("ui-baseline", "baseline-uncollected"),
+            ("ui-mutation", "probed-uncollected"),
         ):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
@@ -5605,7 +5632,9 @@ class SwiftTestInventoryTests(unittest.TestCase):
 
                 self.assertEqual(result.verdict, "refused", result.reasons)
                 self.assertIn(reason, result.reasons[0])
-                self.assertTrue(result.restore_verified)
+                if mode.startswith("ui-"):
+                    self.assertIn("Xcode UI test", result.reasons[0])
+                self.assertEqual(result.restore_verified, mode != "ui-baseline")
                 self.assertEqual(target.read_bytes(), original)
 
 

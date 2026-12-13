@@ -858,7 +858,7 @@ class SkillPointerTests(unittest.TestCase):
         self,
     ) -> None:
         collapsed = collapse(self.text)
-        self.assertIn("to every B-11 verification dispatch.", collapsed)
+        self.assertIn("to every verification dispatch.", collapsed)
         self.assertIn("same-head-gate-before-verify", collapsed)
         self.assertIn(
             "After the implementation report and staged-role commits", collapsed

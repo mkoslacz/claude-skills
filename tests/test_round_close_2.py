@@ -1128,7 +1128,9 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 ledger=self.helper.ledger,
             )
 
-    def public(self, guide: str, verification: str) -> tuple[int, str, str]:
+    def public(
+        self, guide: str, verification: str, *extra: str
+    ) -> tuple[int, str, str]:
         with patch.object(subject, "validate_record_bytes", return_value=[]):
             return drive(
                 "resume",
@@ -1140,7 +1142,118 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 verification,
                 "--ledger",
                 str(self.helper.ledger),
+                *extra,
             )
+
+    def budget_chain(self, second_window: str = "") -> tuple[str, ...]:
+        first = "docs/audits/operator-decisions-budget.md"
+        second = "docs/cycle-state/review-cycle-decisions-2.md"
+        (self.root / first).write_text(
+            base.budget_decision(10) + "**New stall window:** 3\n"
+        )
+        (self.root / second).parent.mkdir(exist_ok=True)
+        (self.root / second).write_text(base.budget_decision(15) + second_window)
+        self.helper.commit()
+        return ("--budget-amendment", first, "--budget-amendment", second)
+
+    def test_operator_chain_extends_five_spent_rounds_without_changing_history(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, bound=5, through_round_six=False)
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        digest = hashlib.sha256(goal.read_bytes()).digest()
+        ledger = self.helper.ledger.read_bytes()
+        flags = self.budget_chain()
+
+        def replay(*args: str) -> dict[str, Any]:
+            code, out, err = self.public(paths["g1"], paths["v5"], *args)
+            self.assertEqual(code, 0, err)
+            return json.loads(out)
+
+        original = replay()
+        self.assertEqual("exhausted", original["budget_state"])
+        self.assertIsNone(original["next_attempt"])
+        for chain, expected in ((flags[:2], 10), (flags, 15)):
+            result = replay(*chain)
+            self.assertEqual(result["budget_amendments"], list(chain[1::2]))
+            self.assertEqual(result["round_bound"], expected)
+            self.assertEqual(result["stall_window"], 3)
+            self.assertEqual(result["budget_state"], "available")
+            self.assertEqual(result["spent_rounds"], 5)
+            self.assertEqual(result["next_attempt"], 6)
+            self.assertFalse(result["launch_admitted"])
+            for key in (
+                "guide_chain",
+                "verified",
+                "dirty",
+                "open_target_ivs",
+                "open_set_digest",
+                "ledger_iteration",
+            ):
+                self.assertEqual(result[key], original[key], key)
+        self.assertEqual(original, replay())
+        self.assertEqual(digest, hashlib.sha256(goal.read_bytes()).digest())
+        self.assertEqual(ledger, self.helper.ledger.read_bytes())
+
+    def test_observe_then_resume_amended_sixth_round_preserves_historical_denominators(
+        self,
+    ) -> None:
+        flags = self.budget_chain("**New stall window:** 3\n")
+        paths = build_replan_history(self.helper, bound=5, sixth_bound=10)
+        ledger = self.helper.ledger
+        previous = self.root / ".git" / "previous.json"
+        iv = identity(paths["v4"]) + "#IV-01"
+        previous.write_text(json.dumps({"refs": [iv]}))
+        observe = (
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(ledger),
+            "--guide",
+            paths["g1"],
+            "--iter",
+            "6",
+            "--delivery-round",
+            "6",
+            "--phase",
+            "verify dirty",
+            "--round-cost",
+            "1",
+            "--progress",
+            "dirty",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--target-subset",
+            iv,
+            "--previous",
+            str(previous),
+        )
+        before = ledger.read_bytes()
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            for chain, cause in (
+                ((), "current package bound"),
+                (flags[:2] * 2, flags[1]),
+            ):
+                err = base.refuses(self, *observe, *chain)
+                self.assertIn(cause, err)
+                self.assertEqual(before, ledger.read_bytes())
+                self.assertFalse((self.root / subject.EVIDENCE_ROOT).exists())
+            result = succeeds(self, *observe, *flags)
+        self.assertTrue(Path(result["snapshot"]).is_file())
+        self.helper.commit()
+        code, out, err = self.public(paths["g1"], paths["v6"], *flags)
+        self.assertEqual(code, 0, err)
+        replay = json.loads(out)
+        self.assertEqual(replay["budget_amendments"], list(flags[1::2]))
+        self.assertEqual(replay["round_bound"], 15)
+        self.assertEqual(replay["stall_window"], 3)
+        self.assertEqual(replay["spent_rounds"], 6)
+        self.assertEqual(replay["next_attempt"], 7)
+        self.assertEqual(replay["ledger_iteration"], 6)
+        self.assertIn("current package bound", self.public(paths["g1"], paths["v6"])[2])
 
     def staged_replan_text(
         self, helper: base.RoundCloseResumeTests, paths: dict[str, str]
@@ -1470,6 +1583,17 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 machine.GLOBAL_STALL_WINDOW,
             ),
         )
+
+    def test_amended_window_is_local_to_this_replay(self) -> None:
+        paths = self.replayed_stall_history(self.helper)
+        flags = self.budget_chain("**New stall window:** 4\n")
+        for chain, expected in ((flags[:2], 3), (flags, 4)):
+            code, out, err = self.public(paths["g0"], paths["v5"], *chain)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)["stall_window"], expected)
+        code, _, err = self.public(paths["g0"], paths["v5"])
+        self.assertEqual(1, code)
+        self.assertIn("terminal stall stop", err)
 
     def test_a_stall_window_below_the_default_is_refused(self) -> None:
         paths = self.replayed_stall_history(self.helper, "1")
@@ -1954,7 +2078,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
     def test_admission_only_resume_refuses_once_the_replan_has_an_attempt(self) -> None:
         paths = build_replan_history(self.helper)
         with self.assertRaisesRegex(
-            subject.RoundCloseError, "first attempt .* is committed"
+            subject.RoundCloseError,
+            r"first attempt .* is committed.*round_gaps.*merge_collections.*resume from its verification",
         ):
             self.resume(paths["g1"], paths["v5"])
 

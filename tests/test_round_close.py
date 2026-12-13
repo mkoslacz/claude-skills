@@ -2442,6 +2442,16 @@ class RoundCloseRetainTests(unittest.TestCase):
         )
 
 
+def budget_decision(bound: int, parent: str = "none — standalone goal") -> str:
+    return (
+        "**Status:** approved\n"
+        "**Goal doc:** `docs/impl-guides/first-guide-goal.md`\n"
+        "**First guide:** `docs/impl-guides/first-guide.md`\n"
+        f"**Cycle plan:** `{parent}`\n"
+        f"**New round bound:** {bound}\n"
+    )
+
+
 class RoundCloseReplayTests(unittest.TestCase):
     """IMPL-1: the phase machine is replayed over the registers, not narrated."""
 
@@ -2684,6 +2694,140 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.assertEqual(result["admission"]["delivery_round"], 29)
         self.assertEqual(result["prior_verdict"], "unavailable")
         self.assertIsNone(result["inherited_verification_head"])
+
+    def test_budget_amendments_bind_each_visible_field_and_monotonic_limit(
+        self,
+    ) -> None:
+        self.prepare_committed_resume(spent=5, bound=5)
+        root = self.directory.resolve()
+        package = subject._resume_package_tuple((root / self.GUIDE).read_text())
+        first = "docs/cycle-state/decisions-1.md"
+        (root / first).parent.mkdir()
+        approved = budget_decision(10, package["Parent cycle"])
+        (root / first).write_text(approved + "**New stall window:** 3\n")
+        cases = [
+            (approved.replace(line, replacement), line.split(":")[0][2:])
+            for line in approved.splitlines()
+            for replacement in (
+                "",
+                line + "\n" + line,
+                f"<!-- {line} -->",
+                line + " invalid",
+            )
+        ]
+        cases.extend(
+            (approved.replace("10", value), "New round bound")
+            for value in ("0", "-1", "5", "4", "5.5", "+10")
+        )
+        cases.extend(
+            (
+                approved.replace("10", "15") + f"**New stall window:** {window}\n",
+                "New stall window",
+            )
+            for window in ("", "one", "2.5", "1", "2")
+        )
+        for index, (text, _) in enumerate(cases):
+            (root / f"docs/cycle-state/bad-decisions-{index}.md").write_text(text)
+        git(root, "add", "docs/cycle-state")
+        git(root, "commit", "-qm", "approval fixtures")
+        for index, (text, label) in enumerate(cases):
+            path = f"docs/cycle-state/bad-decisions-{index}.md"
+            chain = [first, path] if label == "New stall window" else [path]
+            with (
+                self.subTest(text=text),
+                self.assertRaises(subject.RoundCloseError) as error,
+            ):
+                subject._resume_budget(root, package, chain)
+            self.assertIn(path, str(error.exception))
+            self.assertIn(label, str(error.exception))
+            self.assertEqual(1, str(error.exception).count("Next:"))
+        for path in (
+            first,
+            "docs/cycle-state/../cycle-state/decisions-1.md",
+            self.GUIDE,
+        ):
+            with (
+                self.subTest(path=path),
+                self.assertRaises(subject.RoundCloseError) as error,
+            ):
+                subject._resume_budget(root, package, [first, path])
+            self.assertIn(path, str(error.exception))
+        alias = "docs/cycle-state/decisions-link.md"
+        (root / alias).symlink_to(root / first)
+        with self.assertRaisesRegex(subject.RoundCloseError, "committed file directly"):
+            subject._resume_budget(root, package, [alias])
+        parent = subject.artifact_file(root, package["Parent cycle"])
+        parent.write_text(
+            parent.read_text().replace("**Round bound:** 5", "**Round bound:** 10")
+        )
+        git(root, "commit", "-qam", "disagreeing original plan")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "parent cycle Round bound differs"
+        ):
+            subject._resume_budget(root, package, [first])
+        parent.write_text(parent.read_text().replace(self.GUIDE_REF, "other.md"))
+        git(root, "commit", "-qam", "disagreeing original identity")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "parent cycle package identity"
+        ):
+            subject._resume_budget(root, package, [first])
+
+    def test_unverified_observation_refuses_uncommitted_or_changed_decision_before_writes(
+        self,
+    ) -> None:
+        self.prepare_committed_resume(spent=5, bound=5)
+        (self.directory / self.SOURCE).write_text(REPORT.format(name="source.md"))
+        git(self.directory, "commit", "-qam", "initial findings")
+        path = "docs/cycle-state/decisions-approval.md"
+        approval = self.directory / path
+        approval.parent.mkdir()
+        approval.write_text(budget_decision(10, "docs/impl-guides/cycle.md"))
+        for reason in (
+            "unavailable",
+            "uncommitted changes",
+            "ledger Cycle plan differs",
+        ):
+            if reason == "uncommitted changes":
+                git(self.directory, "add", path)
+                git(self.directory, "commit", "-qm", "approval")
+                approval.write_text(approval.read_text().replace("10", "15"))
+            if reason == "ledger Cycle plan differs":
+                approval.write_text(budget_decision(10, "docs/impl-guides/cycle.md"))
+                self.ledger.write_text(
+                    self.ledger.read_text().replace("cycle.md", "wrong.md")
+                )
+            before = self.ledger.read_bytes()
+            error = refuses(
+                self,
+                "observe",
+                "--root",
+                str(self.directory),
+                "--ledger",
+                str(self.ledger),
+                "--guide",
+                self.GUIDE,
+                "--iter",
+                "0",
+                "--delivery-round",
+                "5",
+                "--phase",
+                "initial",
+                "--round-cost",
+                "5",
+                "--progress",
+                "ready",
+                "--gate",
+                "none",
+                "--terminator",
+                "none",
+                "--budget-amendment",
+                path,
+            )
+            if reason != "ledger Cycle plan differs":
+                self.assertIn(path, error)
+            self.assertIn(reason, error)
+            self.assertEqual(before, self.ledger.read_bytes())
+            self.assertFalse((self.directory / subject.EVIDENCE_ROOT).exists())
 
     def test_stale_or_contradictory_committed_ledger_refuses(self) -> None:
         self.prepare_committed_resume()
@@ -4456,6 +4600,7 @@ def build_replan_history(
     helper: RoundCloseResumeTests,
     *,
     bound: int = 6,
+    sixth_bound: int | None = None,
     decision: bool = True,
     historical_card: bool = False,
     remeasured: bool = False,
@@ -4816,6 +4961,8 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
     }
     if not through_round_six:
         return paths
+    if sixth_bound is not None:
+        bound = sixth_bound
     i6 = g1.removesuffix(".md") + "-impl-report-20260101-1500.md"
     historical_result = (
         f"\n| `{g1_ref}#IMPL-5` | implemented | record-only: correction already checked |"

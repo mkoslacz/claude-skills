@@ -27,16 +27,36 @@ to either target field before then. `global_open_set` is a `pointers` key too, b
 `target_open_refs`; `target_findings` is top-level.
 
 **Budget amendment.** The bound `N` is fixed for a run, and only the operator's explicit approval
-changes it; no driver, agent, stall or default raises it. One committed change replaces the positive
+changes it; no driver, agent, stall or default raises it. The package identity, spent rounds, verified
+and dirty cards, open IVs and earlier decisions carry over unchanged. A bound below the `n` any
+verification recorded in `Delivery round: i of n` refuses, so an amendment never lowers the bound
+below an earlier recorded one.
+
+For an immutable Goal or plan (including a complete `## Handoff`), leave both files untouched.
+Commit one visible approval per file under `docs/audits/operator-decisions-*.md` or
+`docs/cycle-state/*decisions*.md`. Use one line per field, binding the original package exactly.
+
+```markdown
+**Status:** approved
+**Goal doc:** `<Goal path>`
+**First guide:** `<first guide path>`
+**Cycle plan:** `<parent cycle path>`
+**New round bound:** 10
+**New stall window:** 3
+```
+
+Use positive decimal integers. Each new bound must strictly increase the preceding effective
+bound. The optional stall window must be at least 2 and cannot decrease. Omit it to keep the
+preceding value. Pass each committed path with `--budget-amendment` in order to both
+`round_close.py resume` and `round_close.py observe` on every replay. The original Goal and plan
+must still agree. Reissue the submitted Goal condition using the effective `N` and `N + 1`.
+
+For legacy editable packages only, one committed change replaces the positive
 integer of the whole `**Round bound:** N` line in the Goal and in its parent plan with the same new
 value and changes no other Goal byte (`references/historical-reader-adjudication.md` step 4). It
 keeps any `**Budget state:**` at `approved` and records the provenance in the parent plan's
 `**Budget decision:**` and the decision register. `round_close.py resume` then reads the committed
-bound. The package identity, spent rounds, verified and dirty cards, open IVs and earlier decisions
-carry over unchanged. A bound below the `n` any verification recorded in `Delivery round: i of n`
-refuses, so an amendment never lowers the bound below an earlier recorded one. A Goal or plan that
-carries a complete `## Handoff` is immutable to `finding_guard.py check` and cannot be amended in
-place. A submitted Goal condition fixes the numeric `N` and `N + 1` as text, so emit it again from
+bound. A submitted Goal condition fixes the numeric `N` and `N + 1` as text, so emit it again from
 the amended Goal before the next attempt. The stall window `K` (default 2) is amended the same way: one `**Stall window:** K` line, an
 integer of at least 2, equal in the Goal and its parent plan, which `round_close.py resume` reads, so a
 raised `K` lifts a stall stop as a raised bound lifts BOUND; the plan's Termination row only displays it.
