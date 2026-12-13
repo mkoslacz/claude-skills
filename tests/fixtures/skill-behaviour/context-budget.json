@@ -9,6 +9,7 @@
   "families": {
     "review": {
       "ceiling_bytes": 214000,
+      "headroom_acknowledgement": "23,033 B of review headroom. The next mandatory-path review check should fit the existing ceiling. Keep detailed examples on demand and remeasure before adding them.",
       "measured_max_bytes": 190967,
       "measured_max_skill": "redo-code-review",
       "b6_remeasurement": {
