@@ -684,6 +684,56 @@ def fast_tier_effort(model: str, offered: Sequence[str], strongest: str) -> str:
     return strongest
 
 
+def _cli_offered_efforts(
+    model: str, catalogue: Mapping[str, Any]
+) -> tuple[str, list[str]]:
+    """The newest offered release of *model*'s line and the efforts a CLI `model/list` offers it."""
+
+    result = catalogue.get("result", catalogue)
+    if not isinstance(result, Mapping) or result.get("nextCursor") is not None:
+        raise _delegated_pair_unresolved("model/list is incomplete")
+    rows = result.get("data")
+    if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
+        raise _delegated_pair_unresolved("model/list is unreadable")
+    model = _newest_offered(model, (row.get("model") for row in rows))
+    matches = [row for row in rows if row.get("model") == model]
+    if len(matches) != 1:
+        raise _delegated_pair_unresolved(
+            f"advisory model {model!r} is not uniquely present in model/list"
+        )
+    efforts = matches[0].get("supportedReasoningEfforts")
+    if not isinstance(efforts, list) or not efforts:
+        raise _delegated_pair_unresolved(
+            f"advisory model {model!r} has no accepted effort"
+        )
+    return model, [
+        item.get("reasoningEffort")
+        for item in efforts
+        if isinstance(item, Mapping)
+        and isinstance(item.get("reasoningEffort"), str)
+        and item.get("reasoningEffort")
+    ]
+
+
+def strongest_release_pair(model: str, catalogue: Mapping[str, Any]) -> tuple[str, str]:
+    """The newest offered release of *model*'s line at its strongest accepted effort.
+
+    The retained unpinned-arm rule of a historical contract, read against one
+    CLI `model/list`; a line the catalogue does not offer is a named refusal.
+    """
+
+    if catalogue.get("schema") == "codex-native-capabilities-v1":
+        raise _delegated_pair_unresolved(
+            "CLI model/list required; native availability is not CLI evidence"
+        )
+    model, offered = _cli_offered_efforts(model, catalogue)
+    if not offered:
+        raise _delegated_pair_unresolved(
+            f"advisory model {model!r} has no readable strongest effort"
+        )
+    return model, offered[-1]
+
+
 def resolve_codex_pair(
     tier: str,
     profile: str,
@@ -755,32 +805,7 @@ def resolve_codex_pair(
             raise _delegated_pair_unresolved(
                 "CLI model/list required; native availability is not CLI evidence"
             )
-        result = catalogue.get("result", catalogue)
-        if not isinstance(result, Mapping) or result.get("nextCursor") is not None:
-            raise _delegated_pair_unresolved("model/list is incomplete")
-        rows = result.get("data")
-        if not isinstance(rows, list) or any(
-            not isinstance(row, Mapping) for row in rows
-        ):
-            raise _delegated_pair_unresolved("model/list is unreadable")
-        model = _newest_offered(model, (row.get("model") for row in rows))
-        matches = [row for row in rows if row.get("model") == model]
-        if len(matches) != 1:
-            raise _delegated_pair_unresolved(
-                f"advisory model {model!r} is not uniquely present in model/list"
-            )
-        efforts = matches[0].get("supportedReasoningEfforts")
-        if not isinstance(efforts, list) or not efforts:
-            raise _delegated_pair_unresolved(
-                f"advisory model {model!r} has no accepted effort"
-            )
-        offered = [
-            item.get("reasoningEffort")
-            for item in efforts
-            if isinstance(item, Mapping)
-            and isinstance(item.get("reasoningEffort"), str)
-            and item.get("reasoningEffort")
-        ]
+        model, offered = _cli_offered_efforts(model, catalogue)
     if _retry_top:
         if (tier, profile, calibrated_effort) != (
             "high",

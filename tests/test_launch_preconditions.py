@@ -582,6 +582,60 @@ LIVE_CODEX_IDS = (
 )
 
 
+class StrongestReleasePairTests(unittest.TestCase):
+    """The unpinned retained arm: the line's newest offered release, strongest effort."""
+
+    @staticmethod
+    def catalogue(*rows: tuple[str, tuple[str, ...]]) -> dict[str, Any]:
+        return {
+            "data": [
+                {
+                    "model": model,
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": effort} for effort in efforts
+                    ],
+                }
+                for model, efforts in rows
+            ],
+            "nextCursor": None,
+        }
+
+    def test_a_line_resolves_to_its_newest_release_at_its_strongest_effort(
+        self,
+    ) -> None:
+        catalogue = self.catalogue(
+            ("gpt-6.1-sol", ("high", "ultra")),
+            ("gpt-6.2-sol", ("low", "xhigh")),
+            ("gpt-6-astra", ("high", "ultra")),
+        )
+        self.assertEqual(
+            ("gpt-6.2-sol", "xhigh"),
+            launch_preconditions.strongest_release_pair("gpt-6.1-sol", catalogue),
+        )
+        self.assertEqual(
+            ("gpt-6-astra", "ultra"),
+            launch_preconditions.strongest_release_pair("gpt-6-astra", catalogue),
+        )
+
+    def test_a_line_the_catalogue_cannot_read_is_a_named_refusal(self) -> None:
+        offered = self.catalogue(("gpt-6-astra", ("ultra",)))
+        for name, catalogue in (
+            ("absent line", offered),
+            ("incomplete", {**offered, "nextCursor": "more"}),
+            ("native evidence", {"schema": "codex-native-capabilities-v1"}),
+            ("no efforts", self.catalogue(("gpt-6.1-sol", ()))),
+            (
+                "blank efforts",
+                {"data": [{"model": "gpt-6.1-sol", "supportedReasoningEfforts": [{}]}]},
+            ),
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaises(launch_preconditions.DelegatedPairUnresolved),
+            ):
+                launch_preconditions.strongest_release_pair("gpt-6.1-sol", catalogue)
+
+
 class CodexNewestLineReleaseTests(unittest.TestCase):
     """OP-06: a calibrated Codex id is its line's minimum on both transports.
 
