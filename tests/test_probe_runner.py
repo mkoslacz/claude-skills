@@ -5269,7 +5269,42 @@ class NodeTestInventoryTests(unittest.TestCase):
             self.assertEqual(probe_runner.validate(probe(real_identity), root), [])
 
 
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "01bafe433a71722761798ea3b2347ff75e32a42f",
+        "paths": ("tools/probe_runner.py",),
+        "sites": (
+            "tools/probe_runner.py:1027",
+            "tools/probe_runner.py:1632",
+            "tools/probe_runner.py:1925",
+        ),
+    },
+)
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """Find private Swift runner comparisons even when both names still agree."""
+    sites = []
+    for directory in ("tools", "references"):
+        for path in sorted((root / directory).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Compare):
+                    continue
+                if any(
+                    isinstance(names, (ast.Set, ast.List, ast.Tuple))
+                    and all(isinstance(item, ast.Constant) for item in names.elts)
+                    and {item.value for item in names.elts} == {"swift", "xcrun"}
+                    for names in node.comparators
+                ):
+                    sites.append(f"{path.relative_to(root)}:{node.lineno}")
+    return sorted(sites)
+
+
 class SwiftTestInventoryTests(unittest.TestCase):
+    def test_no_private_swift_runner_comparisons(self) -> None:
+        self.assertEqual([], class_history_sites(ROOT))
+
     def test_swift_dispatch_consults_shared_command_family(self) -> None:
         names = probe_runner.SWIFT_COMMAND_NAMES
         self.assertEqual(names, frozenset({"swift", "xcrun"}))
