@@ -1416,9 +1416,7 @@ def _naming_mentions(cell: str) -> set[str]:
         _source, visible_lines, quoted = _reader_visible(cell)
         visible = "\n".join(_drop_quoted(visible_lines, quoted))
     scan = _scan_refs(visible, continuations=False)
-    residue = scan.masked
-    for bare in ANY_ID.findall(residue):
-        residue = residue.replace(bare, " ")
+    residue = ANY_ID.sub(" ", scan.masked)
     if WORD_CHARACTER.search(residue):
         return set()
     return set(scan.refs) | set(ANY_ID.findall(scan.masked))

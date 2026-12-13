@@ -100,17 +100,23 @@ to `/tests-review`, which owns this lens and its report.
   to every cluster, while a valid unknown, ambiguous, or sensitive row is full only for that row.
   Protected synthesis keeps and reopens the complete original bytes for every planner
   `protected_reopen` path. A refused plan is fixed and re-run; it is not a licence to review less.
-- **Projects with >10 source files:** launch one protected semantic
-  agent per canonical cluster the plan populates and give each its cluster's source set plus its
-  cluster checklist (with the AI cluster explicitly N/A when absent). Each launched agent receives:
+- **Parallel dispatch:** For projects with >10 source files, by default launch one protected
+  semantic agent per canonical cluster the plan populates. Give each its cluster's source set
+  plus its cluster checklist. Record C5 as N/A and launch zero C5 reviewers for non-AI
+  projects. A modest AI component keeps one C5 reviewer on the parallel route. If AI material exceeds
+  roughly 150 KB across SKILL.md, runbooks, templates and evals, or the repository is primarily
+  prompts or skills with helper tooling, dispatch `C5a` and `C5b` in parallel even in small
+  projects, subject to the explicit area filter. Both get the same C5-routed original source set
+  (including its FULL fallback) and their assigned checklist sections from the canonical split.
+  Each launched agent receives:
     - first, `<full-prefix-file>` — the path to the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>`; the orchestrator runs the command once, validates its stdout, and saves those bytes outside the target's tracked tree. Read that file in full before anything else;
-    - then the expected base, full codebase source set, its checklist sections,
+    - then the expected base, assigned source set with access to reopen the full originals, its checklist sections,
       `references/untrusted-content.md`, and requested findings table, never a protocol copy.
   When agents launch, resolve every semantic agent at the resolved judgment floor through
   `references/runtime-execution.md`; an inline main-session review or synthesis must meet that
   floor or be delegated.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
-- **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
+- **Smaller projects:** review sequentially except for the C5 split above.
 
 An economy scout is optional and evidence-only: inventory, metrics, and exact observations, never
 findings or a clean/security/root-cause verdict. Skip it unless its protocol-plus-evidence cost

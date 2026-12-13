@@ -122,8 +122,9 @@ from pathlib import Path
 TARGET_BYTES = 48_000
 # Absolute cap; no waivers.
 HARD_CAP_BYTES = 50_000
-# Zero-net-growth cap: measured orchestration bytes x 1.02, rounded up to 1,000 B (G-451).
-ORCHESTRATION_CODE_CAP_BYTES = 4_324_000
+# The census measured 4,322,056 B at 01853a6d. Mateusz authorized this allowance
+# on 2026-12-13 to leave room for the review concurrency and cycle replay fixes.
+ORCHESTRATION_CODE_CAP_BYTES = 4_420_000
 
 # The rule every raise above states in prose, now executable (OP-04): the largest
 # surviving non-exempt skill x 1.10, rounded up to the next 1,000 B. `derived_target`

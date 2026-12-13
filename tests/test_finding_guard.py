@@ -2841,6 +2841,72 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
 @test_level(E2E_LEVEL)
 class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_naming_cells_preserve_prefix_related_cards(self) -> None:
+        cards = {"IMPL-2", "IMPL-7", "IMPL-8", "IMPL-20"}
+        cases = {
+            "IMPL-2, IMPL-7, IMPL-8, IMPL-20": cards,
+            "IMPL-20, IMPL-8, IMPL-7, IMPL-2": cards,
+            "IMPL-2, IMPL-21": {"IMPL-2", "IMPL-21"},
+            "IMPL-2, IMPL-2": {"IMPL-2"},
+            "IMPL-2, IMPL-20 extra": set(),
+            "see IMPL-2 for details": set(),
+            "see `docs/impl-guides/guide.md#IMPL-2` for details": set(),
+        }
+        for cell, expected in cases.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(expected, GUARD._naming_mentions(cell))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_prefix_related_card_names_license_both_downgrades(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guide_path = "docs/impl-guides/guide.md"
+            report_path = "docs/impl-guides/reverify.md"
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                guide_path,
+                GUIDE.replace("IMPL-01", "IMPL-2").replace("IMPL-02", "IMPL-20"),
+            )
+            self.write(
+                root,
+                "docs/impl-guides/verify.md",
+                VERIFIED.replace("IMPL-01", "IMPL-2").replace("IMPL-02", "IMPL-20"),
+            )
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "verified prefix-related cards")
+
+            report = (
+                DOUBLE_DOWNGRADE.replace(
+                    IV_ROW_FULL_REF,
+                    "| IV-01 | critical | IMPL-2, IMPL-20 | regressed |",
+                )
+                .replace("IMPL-01", "IMPL-2")
+                .replace("IMPL-02", "IMPL-20")
+            )
+            self.write(root, report_path, report)
+            accepted = GUARD.analyze(root)
+            self.assertEqual([], accepted.errors)
+            self.assertEqual([], GUARD.guard_changes(root, "HEAD", accepted))
+
+            self.write(
+                root,
+                report_path,
+                report.replace("IMPL-2, IMPL-20 |", "IMPL-2, IMPL-20 regressed |"),
+            )
+            refused = GUARD.analyze(root)
+            self.assertEqual([], refused.errors)
+            self.assertEqual(
+                [
+                    f"{report_path}: downgrades verified {identity(f'{guide_path}#{card}')}; "
+                    "reopening a verified card requires an IV finding row naming it"
+                    for card in ("IMPL-2", "IMPL-20")
+                ],
+                GUARD.guard_changes(root, "HEAD", refused),
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_immutability_bullet_states_the_handoff_scope_the_guard_enforces(
         self,

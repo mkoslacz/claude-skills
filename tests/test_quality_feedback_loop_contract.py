@@ -63,6 +63,63 @@ class QualityFeedbackLoopContractTests(unittest.TestCase):
             '❌ critical finding in Area 4 (Tests) — "no test infrastructure"', no_tests
         )
 
+    def test_review_areas_keep_their_operative_requirements(self) -> None:
+        text = (REFERENCE.parent / "review-areas.md").read_text(encoding="utf-8")
+        headings = list(re.finditer(r"^### (\d+)\. .+$", text, re.MULTILINE))
+        self.assertEqual(list(range(1, 25)), [int(h[1]) for h in headings])
+        areas = {
+            int(heading[1]): " ".join(
+                text[
+                    heading.end() : headings[index + 1].start()
+                    if index + 1 < len(headings)
+                    else len(text)
+                ].split()
+            )
+            for index, heading in enumerate(headings)
+        }
+        requirements = {
+            17: (
+                "Tier 1 (every project — absence = high finding)",
+                "`area-17-local-toolkit-medium`",
+                "For local/internal script toolkits, missing lint or format automation rates medium",
+                "unless it actively masks correctness or data-integrity failures",
+            ),
+            18: (
+                "`cross-file-contradiction-matrix`",
+                "Compare SKILL.md, runbooks, templates, reviewer briefs and external overrides",
+                "Exercise behavior with an absent reference, unavailable vault and unavailable MCP independently",
+                "Test framing and confirmation bias",
+            ),
+            20: (
+                "`routing-collision-check`",
+                "decision table for every pair of declared routes",
+                "verify that the explicit tie-breaker selects the intended route",
+                "A missing tie-breaker is a gap even when both routes have evals",
+                "Apply Area 21's `independent-auditor-check`",
+                "when scripts miss semantic, framing or visual failures",
+                "high-stakes, multi-step or executive/rendered AI work",
+            ),
+            21: (
+                "`independent-auditor-check`",
+                "require zero parent history and direct inspection of the final artifact",
+                "Give the blind reader only the raw brief, the task question without an answer key and the final rendition",
+                "Require adversarial `attack_questions` beyond the author's evidence",
+                "FAIL blocks delivery",
+                "hard limit of two to three rounds",
+                "Exempt simple deterministic one-shot tasks",
+            ),
+            23: (
+                "`route-eval-coverage-matrix`",
+                "Link each declared route to a runnable eval",
+                "separately from manual prompt packs, which cannot establish automated coverage",
+                "Audit grader falsifiability, drift from runbooks and duplication of deterministic validators",
+            ),
+        }
+        for area, obligations in requirements.items():
+            for obligation in obligations:
+                with self.subTest(area=area, obligation=obligation):
+                    self.assertIn(obligation, areas[area])
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

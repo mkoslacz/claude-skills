@@ -245,6 +245,10 @@ create a new guide merely because a card is dirty. Run
 newer implementation report binds to this verification-chain head, and the next selective verify
 folds over the cumulative chain.
 
+**`same-guide-iv-closure`:** After selective repair, remeasure the carried IV's original
+observable at HEAD. Close it in `## Resolved prior IVs` only if the fix meets it and every bound
+card is freshly verified. Record the exact original ref, full card set and fresh evidence.
+
 Only an actually emitted target `IV-nn` is new finding lineage and therefore goes through
 `/impl-guide {exact-verify-report} {floor}{PROFILE}` in a package, or
 `/impl-guide {exact-verify-report} low` outside one. An ordinary dirty card row does not justify an
@@ -271,6 +275,10 @@ the relevant code/path is gone; otherwise use `partial` or `not checked`. Silenc
 - **`exhaust-all-defects`:** once a card is `partial` or `failed`, check every remaining DoD
   criterion, edge case and test scenario; record each defect so one repair round receives the
   complete list. Never stop at the first defect.
+- **`behavior-over-meta-iv`:** Auxiliary prose or caller/route inventory omissions with no
+  behavioral, contract, security or data-integrity defect are at most low advisory. They alone
+  cannot justify medium or partial at a medium floor. Actual defects retain their normal severity
+  and outcome.
 - **`finite-shape-contract`:** for a detector/parser with declared `Supported shapes` and
   `Out-of-scope shapes`, walk every declared shape and its concrete positive and negative controls.
   A failing in-contract control contributes to the complete defect sweep. A synthetic shape outside
@@ -588,12 +596,11 @@ Carry every still-open earlier IV by its original exact reference in `## Carried
 
 Carry a `Source=holistic` IV with `Card=holistic`.
 
-List a prior card-bound IV in `## Resolved prior IVs` instead of carrying it only when every card it
-names is freshly `verified` in this report. Never list a holistic IV, and never one in both tables.
+Keep unmeasured, partly bound, still-failing and holistic IVs open. Record each IV in one table.
 
 | Finding | Cards | Evidence |
 |---|---|---|
-| exact original report#IV-ID | exact guide#IMPL-ID | this report's fresh `verified` row |
+| exact original report#IV-ID | all exact guide#IMPL-ID refs | HEAD observable and this report's fresh `verified` rows |
 
 Retain these refs in Handoff Scope. Do not re-emit them in Findings or Expected effects. Use the
 guard's canonical identities for historical explicit copies; preserve their occurrence provenance.

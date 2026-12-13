@@ -5,14 +5,20 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 
 ## Canonical cluster split
 
-The parallel-execution split shared by the three review skills — one agent per cluster:
+The parallel-execution split shared by the three review skills defaults to one agent per cluster:
 `C1` covers areas `1, 2, 3, 9, 16` (structure, readability, complexity and bloat);
 `C2` covers areas `5, 7, 8, 14, 15` (security, reliability, concurrency and data integrity);
 `C3` covers areas `4, 6, 17` (performance, tests and the quality loop);
 `C4` covers areas `10, 11, 12, 13` (configuration, DevOps, observability and dependencies);
-and `C5` covers areas `18-24` (LLM/agentic —
-a project with no AI components inspects the cluster and records
-it as N/A). These sets live only here; the review skills cite this block instead of restating them.
+and `C5` covers areas `18-24` (LLM/agentic).
+A project with no AI components records `C5` as N/A and launches no C5 reviewer.
+A modest AI component keeps one C5 reviewer when dispatching in parallel.
+For extended and redo reviews, if the AI material exceeds roughly 150 KB across SKILL.md,
+runbooks, templates and evals, or the repository is primarily prompts or skills with helper
+tooling, dispatch two dedicated parallel reviewers at the C5 dispatch step:
+`C5a` covers areas `18, 19, 20, 22` and `C5b` covers areas `21, 23, 24`.
+Both receive the same C5-routed source set and original bytes. These names identify reviewer
+assignments only. The canonical routes and FULL fallback still use C1 through C5.
 
 ## Code-lens source routing
 
@@ -222,6 +228,9 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Type checking works (if typed language)
 - Build passes
 
+- **`area-17-local-toolkit-medium`:** For local/internal script toolkits, missing lint or format
+  automation rates medium unless it actively masks correctness or data-integrity failures.
+
 **Tier 2 (projects with meaningful business logic — no measurement at all = medium, thresholds not configured = medium):**
 - Branch coverage measured and reported
 - Diff coverage gate on PR or pre-push; `whole-repo coverage` (bottom ten)
@@ -243,6 +252,10 @@ Mark as N/A if the project has no LLM/AI components.
 - Instruction clarity, prompt structure (system/user/assistant, separators, XML tags)
 - Few-shot examples (present, helpful, unbiased)
 - No redundant/contradictory instructions
+- **`cross-file-contradiction-matrix`:** Compare SKILL.md, runbooks, templates, reviewer briefs
+  and external overrides. Exercise behavior with an absent reference, unavailable vault and
+  unavailable MCP independently. Test framing and confirmation bias with inputs that change the
+  implied answer.
 - Prompt injection defense (user input isolated from instructions)
 - **Instruction footprint:** inspect the raw skill size with
   `<resolved-toolkit>/tools/skill_payload_budget.py` and the references the skill actually requires.
@@ -269,6 +282,11 @@ Mark as N/A if the project has no LLM/AI components.
 - Fallback chains for non-response/refusal
 - Agent loops with iteration limits and stop conditions
 - Complete context passed on handoff
+- **`routing-collision-check`:** Use a decision table for every pair of declared routes. Check
+  where their predicates overlap and verify that the explicit tie-breaker selects the intended
+  route. A missing tie-breaker is a gap even when both routes have evals.
+- Apply Area 21's `independent-auditor-check` when scripts miss semantic, framing or visual
+  failures in high-stakes, multi-step or executive/rendered AI work.
 
 ### 21. Output Parsing & Validation
 - Clearly defined response format (structured output)
@@ -276,6 +294,11 @@ Mark as N/A if the project has no LLM/AI components.
 - Output validated before downstream use
 - Retry logic on malformed output with backoff
 - Content filtering, safety checks, hallucination guardrails
+- **`independent-auditor-check`:** For the work identified in Area 20, require zero parent
+  history and direct inspection of the final artifact. Give the blind reader only the raw brief,
+  the task question without an answer key and the final rendition. Require adversarial
+  `attack_questions` beyond the author's evidence. FAIL blocks delivery. Set a hard limit of
+  two to three rounds. Exempt simple deterministic one-shot tasks.
 
 ### 22. LLM Costs & Efficiency
 - Model selection proportional to task complexity
@@ -290,6 +313,9 @@ Mark as N/A if the project has no LLM/AI components.
 
 ### 23. Evaluation & Response Quality
 - Automated or manual evals exist
+- **`route-eval-coverage-matrix`:** Link each declared route to a runnable eval. List automated
+  coverage separately from manual prompt packs, which cannot establish automated coverage.
+  Audit grader falsifiability, drift from runbooks and duplication of deterministic validators.
 - Quality metrics (accuracy, relevance, format compliance)
 - Regression testing for prompt changes
 - Golden dataset of input/output pairs

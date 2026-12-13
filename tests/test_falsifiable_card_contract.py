@@ -1403,6 +1403,89 @@ class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+class SelectiveIVContractTests(unittest.TestCase):
+    def test_advisory_omissions_do_not_downgrade_at_a_medium_floor(self) -> None:
+        text = (ROOT / "impl-verify/SKILL.md").read_text(encoding="utf-8")
+        defects = section_outside_fences(text, "#### 2a. Implementation status")
+        rule = " ".join(
+            defects.split("`behavior-over-meta-iv`", 1)[1].split("\n-", 1)[0].split()
+        )
+        self.assertIn("Auxiliary prose or caller/route inventory omissions", rule)
+        self.assertIn(
+            "with no behavioral, contract, security or data-integrity defect", rule
+        )
+        self.assertIn("at most low advisory", rule)
+        self.assertIn("cannot justify medium or partial at a medium floor", rule)
+        self.assertIn("Actual defects retain their normal severity and outcome", rule)
+
+    def test_same_guide_closure_requires_fresh_complete_observable_evidence(
+        self,
+    ) -> None:
+        text = (ROOT / "impl-verify/SKILL.md").read_text(encoding="utf-8")
+        repair = section_outside_fences(text, "### Whole-block evidence reuse")
+        self.assertIn("`same-guide-iv-closure`", repair)
+        rule = " ".join(
+            repair.split("`same-guide-iv-closure`", 1)[1].split("\n\n", 1)[0].split()
+        )
+        self.assertIn(
+            "After selective repair, remeasure the carried IV's original observable at HEAD",
+            rule,
+        )
+        self.assertIn(
+            "Close it in `## Resolved prior IVs` only if the fix meets it and every bound card is freshly verified",
+            rule,
+        )
+        self.assertIn(
+            "Record the exact original ref, full card set and fresh evidence", rule
+        )
+        findings = text.split("\n## Findings (sorted by severity)\n", 1)[1].split(
+            "\n## Expected effects\n", 1
+        )[0]
+        self.assertIn(
+            "Keep unmeasured, partly bound, still-failing and holistic IVs open.",
+            findings,
+        )
+        self.assertIn("Record each IV in one table.", findings)
+        self.assertIn("Retain these refs in Handoff Scope.", findings)
+
+    def test_selective_resolution_requires_both_cards_verified_in_the_repair(
+        self,
+    ) -> None:
+        predecessor_path = identity("docs/impl-guides/verification.md")
+        repair_path = identity("docs/impl-guides/reverification.md")
+        finding = f"{predecessor_path}#IV-01"
+        first = identity("docs/impl-guides/guide.md#IMPL-2")
+        second = identity("docs/impl-guides/guide.md#IMPL-20")
+        handoff = dict.fromkeys(GUARD.HANDOFF_FIELDS, "fixture")
+        predecessor = GUARD.Artifact(
+            predecessor_path,
+            handoff=handoff,
+            carried_ivs={finding: frozenset((first, second))},
+            verifications={first: "verified", second: "verified"},
+        )
+        repair = GUARD.Artifact(
+            repair_path,
+            handoff=handoff,
+            previous_verification=predecessor_path,
+            resolved_ivs={finding: frozenset((first, second))},
+            verifications={first: "verified", second: "not checked"},
+        )
+        closed, errors = GUARD.resolved_iv_closures([predecessor, repair], {})
+        self.assertEqual({}, closed)
+        self.assertEqual(
+            [
+                f"{repair_path}: resolved prior IV {finding} refused: every bound card must be verified in this report"
+            ],
+            errors,
+        )
+        repair.verifications[second] = "verified"
+        self.assertEqual(
+            ({finding: repair_path}, []),
+            GUARD.resolved_iv_closures([predecessor, repair], {}),
+        )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
 class ExhaustAllDefectsContractTests(unittest.TestCase):
     RULE = re.compile(
         r"`exhaust-all-defects`:\*{0,2} once a card is `partial` or `failed`, check every "

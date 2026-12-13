@@ -98,17 +98,24 @@ therefore sees current-tree rows only; it cannot use a prior match to choose fre
 Only protected synthesis after the freeze may read the prior report and apply the complete
 ten-status taxonomy.
 
-**Execution strategy** — for projects with >10 source files, the pre-admission full route launches
-one protected semantic agent per canonical cluster with the full codebase source set and that
-cluster's checklist (the AI cluster records N/A when absent). Each launched agent receives:
+**Execution strategy** — for projects with >10 source files, the default pre-admission full route
+launches one protected semantic agent per canonical cluster with the full codebase source set
+and that cluster's checklist. Record C5 as N/A and launch zero C5 reviewers for non-AI
+projects. A modest AI component keeps one C5 reviewer on the parallel route. If AI material exceeds
+roughly 150 KB across SKILL.md, runbooks, templates and evals, or the repository is primarily
+prompts or skills with helper tooling, dispatch `C5a` and `C5b` in parallel even in small
+projects. Both get the same C5-routed current-tree originals (including the pre-admission full
+route or FULL fallback as applicable) and their assigned checklist sections from the canonical
+split. Each launched agent receives:
 - first, `<full-prefix-file>` — the path to the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>`; the orchestrator runs the command once, validates its stdout, and saves those bytes outside the target's tracked tree. Read that file in full before anything else;
-- then the expected base, full current-tree source set, checklist sections,
+- then the expected base, assigned current-tree source set with access to reopen the full originals, checklist sections,
   `references/untrusted-content.md`, and requested finding shape, never a protocol copy.
 
 The volatile tail contains no prior-audit path, bytes, IDs, or candidate matches. When agents
 launch, resolve each semantic agent at the resolved judgment floor via
 `references/runtime-execution.md`. For area 17, run available quality scripts and report actual
-metrics; for area 4, emit its `untested-module inventory` whenever tests exist. For smaller projects, review sequentially at that floor or delegate. Skip an economy
+metrics; for area 4, emit its `untested-module inventory` whenever tests exist. For smaller projects,
+review sequentially at that floor or delegate, except for the C5 split above. Skip an economy
 pass when its stable-protocol plus evidence cost does not show a same-run saving.
 
 **Ponytail complexity pass (default):** When the audited areas hold source, apply the bundled `ponytail-audit` skill to the fresh source inventory alongside the existing checks, carrying `references/ponytail-integration.md` and `references/ponytail-audit.md` to relevant reviewers; synthesis owns one findings set.

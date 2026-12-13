@@ -13,6 +13,7 @@ import copy
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,58 @@ from contextlib import redirect_stderr
 from unittest.mock import patch
 
 from tools import review_route_plan as planner
+
+
+class C5DispatchContractTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_substantial_ai_review_splits_only_the_dispatch(self) -> None:
+        areas = (self.ROOT / "references/review-areas.md").read_text(encoding="utf-8")
+        split = areas.split("## Canonical cluster split", 1)[1].split("\n## ", 1)[0]
+        assignments = {
+            name: tuple(map(int, area_list.split(", ")))
+            for name, area_list in re.findall(
+                r"`(C5[ab])` covers areas `([\d, ]+)`", split
+            )
+        }
+        self.assertEqual({"C5a": (18, 19, 20, 22), "C5b": (21, 23, 24)}, assignments)
+        self.assertEqual(("C1", "C2", "C3", "C4", "C5"), planner.CLUSTERS)
+        self.assertEqual("FULL", planner.FULL)
+        for skill, start, end in (
+            (
+                "extended-code-review",
+                "**Execution strategy:**",
+                "**Merging agent results:**",
+            ),
+            (
+                "redo-code-review",
+                "### Step 4: Perform a full audit",
+                "**Merging agent results:**",
+            ),
+        ):
+            text = (self.ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+            dispatch = " ".join(text.split(start, 1)[1].split(end, 1)[0].split())
+            for condition in (
+                "Record C5 as N/A and launch zero C5 reviewers for non-AI projects",
+                "A modest AI component keeps one C5 reviewer",
+                "If AI material exceeds roughly 150 KB across SKILL.md, runbooks, templates and evals, or the repository is primarily prompts or skills with helper tooling",
+                "dispatch `C5a` and `C5b` in parallel even in small projects",
+                "Both get the same C5-routed",
+                "FULL fallback",
+                "protected synthesis",
+            ):
+                with self.subTest(skill=skill, condition=condition):
+                    self.assertIn(condition, dispatch)
+            if skill == "redo-code-review":
+                self.assertIn("omit that path and every prior-audit byte", dispatch)
+                self.assertIn("Only protected synthesis after the freeze", dispatch)
+        for condition in (
+            "records `C5` as N/A and launches no C5 reviewer",
+            "A modest AI component keeps one C5 reviewer",
+            "exceeds roughly 150 KB across SKILL.md, runbooks, templates and evals, or the repository is primarily prompts or skills with helper tooling",
+            "same C5-routed source set and original bytes",
+        ):
+            self.assertIn(condition, " ".join(split.split()))
 
 
 class ReviewRoutePlanTests(unittest.TestCase):

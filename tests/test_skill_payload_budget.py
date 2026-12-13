@@ -601,6 +601,26 @@ class HeadroomRuleTests(unittest.TestCase):
         self.assertEqual(1, exit_code)
         self.assertIn("orchestration cap breach:", err)
 
+    def test_orchestration_cli_accepts_the_cap_and_rejects_one_more_byte(self) -> None:
+        self.assertEqual(4_420_000, budget.ORCHESTRATION_CODE_CAP_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code = root / "tools" / "nested" / "fixture.py"
+            code.parent.mkdir(parents=True)
+            skill = root / "fixture-skill" / "SKILL.md"
+            skill.parent.mkdir()
+            skill.write_text("# Fixture\n", encoding="utf-8")
+            code.write_bytes(b" " * budget.ORCHESTRATION_CODE_CAP_BYTES)
+            exit_code, out, err = self.run_main(directory)
+            self.assertEqual((0, ""), (exit_code, err))
+            self.assertIn("orchestration code: 4420000 B | cap: 4420000 B", out)
+
+            with code.open("ab") as stream:
+                stream.write(b"\n")
+            exit_code, _out, err = self.run_main(directory)
+            self.assertEqual(1, exit_code)
+            self.assertIn("4420001 B, over the 4420000 B cap", err)
+
 
 if __name__ == "__main__":
     unittest.main()
