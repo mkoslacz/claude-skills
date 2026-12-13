@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -197,6 +198,98 @@ class WaveDriverRouteTests(unittest.TestCase):
                     subject._read_denial(example + "\n\ncat: src/a.py: EPERM"),
                     ("cat", "src/a.py"),
                 )
+
+    def test_open_diagnostics_and_tracebacks_share_access_rules(self) -> None:
+        path = "src/a, b.py"
+        error = f"PermissionError: [Errno 1] Operation not permitted: {path!r}"
+        for read, operations in (
+            (
+                True,
+                (
+                    "open(PATH)",
+                    "open(PATH, opener=None)",
+                    "open(file=PATH, encoding='utf-8', newline='', errors='replace')",
+                    "open(PATH, 'r', -1, 'utf-8')",
+                    "io.open(mode='rt', file=PATH, buffering=1)",
+                    "builtins.open(PATH, mode='rb')",
+                    "Path(PATH).open(encoding='utf-8')",
+                    "Path.open(Path(PATH), 'br')",
+                    "pathlib.Path(PATH).read_text(encoding='utf-8')",
+                    "Path(PATH).read_bytes()",
+                    "os.open(PATH, 0)",
+                    "os.open(PATH, flags=os.O_RDONLY)",
+                    "os.open(path=PATH, flags=0 | os.O_CLOEXEC, mode=0o600)",
+                    "os.open(PATH, (os.O_RDONLY | os.O_NOFOLLOW) | 0, 0o644)",
+                    f"os.open(PATH, {os.O_CLOEXEC})",
+                    "os.open(PATH, os.O_DIRECTORY)",
+                ),
+            ),
+            (
+                False,
+                (
+                    "open(PATH, mode='w', encoding='utf-8')",
+                    "open(PATH, mode='r+')",
+                    "open(PATH, mode=0)",
+                    "open(PATH, mode=opaque)",
+                    "open(PATH, opener=custom_open)",
+                    "io.open(PATH, 'rb', -1, None, None, None, True, callback)",
+                    "open(PATH, **options)",
+                    "open(PATH, 'r', mode='w')",
+                    "io.open(PATH, os.O_RDONLY)",
+                    "Path(PATH).open(mode='x')",
+                    "Path(PATH).open(0)",
+                    "os.open(PATH, 'r')",
+                    "os.open(PATH)",
+                    "os.open(PATH, 1)",
+                    "os.open(PATH, flags=2)",
+                    "os.open(PATH, flags=0 | os.O_APPEND)",
+                    "os.open(PATH, flags=os.O_RDONLY | os.O_TRUNC)",
+                    "os.open(PATH, os.O_CREAT | 0, 0o600)",
+                    "os.open(PATH, os.O_CLOEXEC | 1)",
+                    f"os.open(PATH, {os.O_CLOEXEC | os.O_RDWR})",
+                    f"os.open(PATH, {os.O_CREAT | os.O_RDONLY})",
+                    "os.open(PATH, flags)",
+                    "os.open(PATH, flags=os.O_RDONLY | unknown())",
+                    "os.open(PATH, other.O_RDONLY)",
+                    "os.open(PATH, os.O_RDONLY & os.O_CLOEXEC)",
+                ),
+            ),
+        ):
+            for template in operations:
+                operation = template.replace("PATH", repr(path))
+                with self.subTest(operation=operation):
+                    direct = f"{operation}: EPERM"
+                    denied = subject._read_denial(direct)
+                    self.assertEqual(
+                        denied[1] if denied else None, path if read else None
+                    )
+                    self.assertFalse(
+                        subject.classify_worker_sandbox_eperm(f"quoted: {direct}")
+                    )
+                    self.assertFalse(
+                        subject.classify_worker_sandbox_eperm(f"{operation}: OK")
+                    )
+                    self.assertEqual(
+                        subject.classify_worker_sandbox_eperm(f"{operation}\n{error}"),
+                        read,
+                    )
+
+    def test_direct_open_and_directory_paths(self) -> None:
+        for name in ("listdir", "scandir"):
+            for argument in ("src", "'src'", "path='src'"):
+                self.assertEqual(
+                    subject._read_denial(f"os.{name}({argument}): EPERM"),
+                    (name, "src"),
+                )
+            self.assertIsNone(subject._read_denial(f"os.{name}(path=lookup()): EPERM"))
+            self.assertIsNone(
+                subject._read_denial(f"os.{name}('src', path='other'): EPERM")
+            )
+        for path in ("src/a.py", "./src/a.py", "/root/src/a.py"):
+            self.assertEqual(
+                subject._read_denial(f"open({path}, O_RDONLY): EPERM"), ("open", path)
+            )
+            self.assertIsNone(subject._read_denial(f"open({path}, O_WRONLY): EPERM"))
 
     def test_traceback_locations_and_chained_receivers(self) -> None:
         header = 'Traceback (most recent call last):\n  File "job.py", line 7\n'

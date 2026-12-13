@@ -7230,20 +7230,16 @@ _READ_FLAGS = {
     "O_BINARY",
     "O_TEXT",
 }
+_READ_MASK = 0
+for _flag in _READ_FLAGS:
+    _READ_MASK |= getattr(os, _flag, 0)
+_CALL_ERROR = re.compile(rf"([\w.]+\s*\(.*\)):\s*(?:{_EPERM})", re.I)
 _READ_ERRORS = (
     re.compile(
         r"""PermissionError: \[Errno 1\] Operation not permitted: (?P<quote>['"])(?P<path>(?:(?!(?P=quote)).)+)(?P=quote)"""
     ),
     re.compile(
         rf"(?P<operation>{_READ_OPERATION}):?\s+(?:cannot open directory )?(?P<path>.+?): (?:{_EPERM})",
-        re.I,
-    ),
-    re.compile(
-        rf"""(?:os\.)?(?P<operation>open)\((?P<path>[^,]+),\s*(?:mode\s*=\s*)?(?:['"](?:r[bt]?|[bt]r)['"]|(?P<flags>[^,)]+))\): (?:{_EPERM})""",
-        re.I,
-    ),
-    re.compile(
-        rf"(?:os\.)?(?P<operation>{_READ_OPERATION})\((?P<path>[^,]+)\): (?:{_EPERM})",
         re.I,
     ),
     re.compile(
@@ -7296,14 +7292,154 @@ def _diagnostic_lines(text: str) -> Iterator[tuple[str, str]]:
         yield line, marked
 
 
-def _python_writes(source: str, marked: str) -> bool:
+def _read_flags(flags: ast.expr) -> bool:
+    """O_RDONLY is zero. Every operand must be a known non-mutating flag."""
+    pending = [flags]
+    while pending:
+        match pending.pop():
+            case ast.BinOp(left, ast.BitOr(), right):
+                pending.extend((left, right))
+            case ast.Name(name) | ast.Attribute(ast.Name("os"), name):
+                if name not in _READ_FLAGS:
+                    return False
+            case ast.Constant(value) if type(value) is int:
+                if value & ~_READ_MASK:
+                    return False
+            case _:
+                return False
+    return True
+
+
+def _read_open_path(
+    call: ast.Call, *, diagnostic: bool = False, forwarding: bool = False
+) -> ast.expr | None:
+    """Return the path operand only for a statically identifiable read."""
+    receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
+    module = receiver.id if isinstance(receiver, ast.Name) else ""
+    args = list(call.args)
+    if (
+        receiver is not None
+        and module not in {"os", "io", "builtins", "Path"}
+        and not (isinstance(receiver, ast.Attribute) and receiver.attr == "Path")
+    ):
+        args.insert(0, receiver)
+    if any(isinstance(arg, ast.Starred) for arg in args):
+        return None
+
+    # A bare POSIX open diagnostic shares the spelling of Python's built-in.
+    posix = module == "os" or (
+        diagnostic
+        and receiver is None
+        and (
+            any(kw.arg == "flags" for kw in call.keywords)
+            or (len(args) > 1 and _read_flags(args[1]))
+        )
+    )
+    parameters: tuple[str, ...]
+    if posix:
+        parameters = ("path", "flags", "mode", "dir_fd")
+    elif isinstance(call.func, ast.Attribute) and call.func.attr == "read_text":
+        parameters = ("file", "encoding", "errors", "newline")
+    elif isinstance(call.func, ast.Attribute) and call.func.attr == "read_bytes":
+        parameters = ("file",)
+    else:
+        parameters = (
+            "file",
+            "mode",
+            "buffering",
+            "encoding",
+            "errors",
+            "newline",
+            "closefd",
+            "opener",
+        )
+    if len(args) > len(parameters):
+        return None
+    bound = dict(zip(parameters, args, strict=False))
+    for kw in call.keywords:
+        if kw.arg is None or kw.arg not in parameters or kw.arg in bound:
+            return None
+        bound[kw.arg] = kw.value
+    if posix:
+        flags = bound.get("flags")
+        return bound.get("path") if flags is not None and _read_flags(flags) else None
+    opener = bound.get("opener")
+    if opener is not None and not (
+        isinstance(opener, ast.Constant) and opener.value is None
+    ):
+        return None
+    mode = bound.get("mode")
+    if (
+        mode is None
+        or (forwarding and isinstance(mode, ast.Name))
+        or (
+            isinstance(mode, ast.Constant)
+            and mode.value in ("r", "rt", "tr", "rb", "br")
+        )
+    ):
+        return bound.get("file")
+    return None
+
+
+def _direct_read(source: str) -> tuple[str, str] | None:
+    # POSIX tools can print a bare pathname in the first argument slot.
+    bare = re.match(
+        rf"(?:os\.)?(?:{_READ_OPERATION})\s*\(\s*([\w./-]+)(?=\s*[,\)])",
+        source,
+    )
+    if bare and not bare[1].isdecimal() and bare[1] not in {"None", "True", "False"}:
+        source = source[: bare.start(1)] + repr(bare[1]) + source[bare.end(1) :]
+    try:
+        call = ast.parse(source, mode="eval").body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    if not isinstance(call, ast.Call):
+        return None
+    match call.func:
+        case ast.Attribute(_, name) | ast.Name(name):
+            pass
+        case _:
+            return None
+    if name in {"open", "read_text", "read_bytes"}:
+        path = _read_open_path(call, diagnostic=True)
+    elif re.fullmatch(_READ_OPERATION, name):
+        if len(call.args) == 1 and not call.keywords:
+            path = call.args[0]
+        elif (
+            name in {"listdir", "scandir"}
+            and not call.args
+            and len(call.keywords) == 1
+            and call.keywords[0].arg == "path"
+        ):
+            path = call.keywords[0].value
+        else:
+            return None
+    else:
+        return None
+    match path:
+        case ast.Call(
+            ast.Name("Path") | ast.Attribute(ast.Name("pathlib"), "Path"), [arg], []
+        ):
+            path = arg
+    if (
+        isinstance(path, ast.Constant)
+        and isinstance(path.value, str)
+        and path.value
+        and "\x00" not in path.value
+    ):
+        return name, path.value
+    return None
+
+
+def _python_writes(source: str, marked: str, *, forwarding: bool = False) -> bool:
     """Inspect calls in a traceback source line without evaluating worker text."""
     if "(" not in source:
         return False
-    if source.endswith(":"):
-        source += " pass"
     try:
-        tree = ast.parse(source)
+        try:
+            tree = ast.parse(source)
+        except IndentationError:
+            tree = ast.parse(source + "\n    pass")
     except (SyntaxError, ValueError, RecursionError):
         return False
     tree_node: ast.AST = tree
@@ -7339,64 +7475,44 @@ def _python_writes(source: str, marked: str) -> bool:
             continue
         if _WRITE_OPERATION.fullmatch(name):
             return True
-        if name != "open":
-            continue
-        module = receiver is None or (
-            isinstance(receiver, ast.Name)
-            and receiver.id in {"io", "builtins", "os", "Path"}
-        )
-        index = 1 if module else 0
-        modes = [arg.value for arg in call.keywords if arg.arg in {"mode", "flags"}]
-        if len(call.args) > index:
-            modes.append(call.args[index])
-        for mode in modes:
-            if (
-                isinstance(mode, ast.Constant)
-                and isinstance(mode.value, str)
-                and any(flag in mode.value for flag in "wax+")
-            ):
-                return True
-            for node in ast.walk(mode):
-                flag = (
-                    node.attr
-                    if isinstance(node, ast.Attribute)
-                    else node.id
-                    if isinstance(node, ast.Name)
-                    else ""
-                )
-                if flag.startswith("O_") and flag not in _READ_FLAGS:
-                    return True
+        if (
+            name in {"open", "read_text", "read_bytes"}
+            and _read_open_path(call, forwarding=forwarding) is None
+        ):
+            return True
     return False
 
 
 def _read_denial(text: str) -> tuple[str, str] | None:
     """Associate a Python denial with its own operation, including library frames."""
     traceback = writing = False
+    forwarding = False
     frame: list[str] = []
     location = ""
     for line, marked in _diagnostic_lines(text):
         if not line or line == writer_checks._TRACEBACK_HEADER:
-            traceback, writing = bool(line), False
+            traceback, writing, forwarding = bool(line), False, False
             frame.clear()
             continue
         if line.startswith(('File "', "PermissionError:")):
             if frame:
-                writing |= _python_writes("\n".join(frame), location)
+                writing |= _python_writes(
+                    "\n".join(frame), location, forwarding=forwarding
+                )
                 frame.clear()
             if line.startswith('File "'):
+                forwarding = bool(re.search(r'(?:/|")pathlib(?:/[^"]+)?\.py"', line))
                 continue
             if writing:
                 writing = traceback = False
                 continue
+        if call := _CALL_ERROR.fullmatch(line):
+            if denial := _direct_read(call[1]):
+                return denial
+            continue
         for pattern in _READ_ERRORS:
             match = pattern.fullmatch(line)
             if match:
-                if flags := match.groupdict().get("flags"):
-                    names = {
-                        flag.strip().removeprefix("os.") for flag in flags.split("|")
-                    }
-                    if "O_RDONLY" not in names or not names <= _READ_FLAGS:
-                        continue
                 operation = match.groupdict().get("operation", "read")
                 path = match["path"].strip().strip("'\"")
                 if path and "\x00" not in path:

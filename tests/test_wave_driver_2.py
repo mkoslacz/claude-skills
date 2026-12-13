@@ -2371,6 +2371,68 @@ class CloseRoundTests(base.StubToolkitFixture):
             operation="read",
         )
 
+    def test_keyword_directory_read_preserves_the_independent_repair(self) -> None:
+        self.assert_worker_selection(
+            "os.scandir(path='src'): EPERM",
+            recovery=True,
+            operation="scandir",
+            path="src",
+        )
+
+    def test_custom_opener_keeps_both_repairs(self) -> None:
+        self.assert_worker_selection(
+            "open('src/a.py', mode='r', opener=custom_open): EPERM", recovery=False
+        )
+
+    def test_named_read_flags_recover_only_the_second_worker(self) -> None:
+        self.assert_worker_selection(
+            "os.open('src/a.py', flags=os.O_RDONLY): EPERM", recovery=True, worker=1
+        )
+
+    def test_zero_read_flags_keep_the_independent_repair(self) -> None:
+        self.assert_worker_selection("os.open('src/a.py', 0): EPERM", recovery=True)
+
+    def test_encoded_default_read_keeps_the_independent_repair(self) -> None:
+        self.assert_worker_selection(
+            "open('src/a.py', encoding='utf-8'): EPERM", recovery=True
+        )
+
+    def test_encoded_explicit_read_keeps_the_independent_repair(self) -> None:
+        self.assert_worker_selection(
+            "open('src/a.py', mode='r', encoding='utf-8'): EPERM", recovery=True
+        )
+
+    def test_encoded_write_keeps_both_repairs(self) -> None:
+        self.assert_worker_selection(
+            "open('src/a.py', mode='w', encoding='utf-8'): EPERM", recovery=False
+        )
+
+    def test_commented_write_context_keeps_both_repairs(self) -> None:
+        with patch(
+            "builtins.open",
+            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
+        ):
+            try:
+                with open("src/a.py", "wb") as out:  # output file
+                    self.fail(out.name)
+            except PermissionError as error:
+                failure = error
+        self.assert_worker_selection(
+            "".join(traceback.format_exception(failure, limit=1)), recovery=False
+        )
+
+    def test_numeric_write_flags_keep_both_repairs(self) -> None:
+        with patch.object(
+            os,
+            "open",
+            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
+        ):
+            try:
+                os.open("src/a.py", 1)
+            except PermissionError as error:
+                trace = traceback.format_exception(error, limit=1)
+        self.assert_worker_selection("".join(trace), recovery=False, worker=1)
+
     def test_formatted_indexed_write_keeps_both_repairs(self) -> None:
         files = [Path("src/a.py")]
         with patch.object(
