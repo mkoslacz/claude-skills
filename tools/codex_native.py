@@ -404,16 +404,14 @@ def native_launch_contract(entry: Mapping[str, Any], declared_at: str) -> str | 
     current = pre.read_runtime_contract(toolkit)
     if digest is not None and hashlib.sha256(current.encode()).hexdigest() == digest:
         return current
-    commits, contracts = pre.contract_candidates(
-        toolkit, protocol[1], datetime.fromisoformat(declared_at)
+    _, contracts = pre.contract_candidates(
+        toolkit,
+        protocol[1],
+        datetime.fromisoformat(declared_at),
+        prefer_commit=dispatch.get("base") if digest is None else None,
     )
-    if digest is None:
-        if (base := dispatch.get("base")) in commits:
-            return pre._toolkit_git(
-                toolkit, "show", f"{base}:{pre.RUNTIME_CONTRACT_PATH}"
-            ).decode()
-        if len(contracts) == 1:
-            return next(iter(contracts.values()))
+    if digest is None and len(contracts) == 1:
+        return next(iter(contracts.values()))
     for text in contracts.values():
         if hashlib.sha256(text.encode()).hexdigest() == digest:
             return text

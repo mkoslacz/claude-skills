@@ -1301,7 +1301,11 @@ def _blob_bodies(root: Path, oids: Sequence[str]) -> dict[str, bytes]:
 
 
 def contract_candidates(
-    toolkit_root: Path, digest: str, launched_at: datetime
+    toolkit_root: Path,
+    digest: str,
+    launched_at: datetime,
+    *,
+    prefer_commit: str | None = None,
 ) -> tuple[tuple[str, ...], dict[str, str]]:
     """Toolkit commits carrying worker protocol *digest* made by *launched_at*.
 
@@ -1309,6 +1313,8 @@ def contract_candidates(
     it, so it is no candidate: a later routing edit that keeps the protocol can
     neither grant nor revoke an earlier launch's calibration. Committer dates are
     whole seconds, so ``date <= floor(launched_at)`` is exactly "not later than".
+    A legacy native writer's base selects its exact contract only when it is
+    itself an eligible toolkit commit. Consumer repositories have other bases.
     Returns the kept commits and their distinct contracts, blob id to text.
     """
 
@@ -1318,6 +1324,8 @@ def contract_candidates(
     kept = [
         (commit, contract) for commit, stamp, contract in matching if stamp <= bound
     ]
+    if prefer_commit:
+        kept = [pair for pair in kept if pair[0] == prefer_commit] or kept
     wanted = {contract for _, contract in kept}
     return (
         tuple(commit for commit, _ in kept),

@@ -1180,6 +1180,27 @@ class NativeFlowTests(unittest.TestCase):
                 self.root, snapshot, snapshot["expected_base"], ["IMPL-1"]
             ),
         )
+        if legacy:
+            original = git(toolkit, "rev-parse", "HEAD")
+            git(
+                toolkit,
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qam",
+                "live calibration",
+            )
+            entry = declaration["agents"][0]
+            with self.assertRaisesRegex(
+                ValueError, "no unambiguous toolkit calibration"
+            ):
+                codex_native.native_launch_contract(entry, instant())
+            entry["native_call"]["writer_dispatch"]["base"] = original
+            self.assertEqual(
+                codex_native.native_launch_contract(entry, instant()), historical
+            )
 
     def test_a_hunt_then_repair_keeps_cost_and_launch_base(self) -> None:
         from tools import codex_wave
