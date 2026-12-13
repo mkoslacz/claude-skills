@@ -870,7 +870,7 @@ guard.
   table on any day. It closes and expires nothing: an age- or severity-based auto-close still needs
   its own measured failure, and this is the display that would make one visible.
 - Open review work is derived by `finding_guard.py open`, never stored as a second lifecycle state.
-  The [release wrap-up snapshot](docs/context/session-wrap-up-20260920-2111.md) preserves this
+  The [release wrap-up snapshot](docs/context/session-wrap-up-20261213-0928.md) preserves this
   session's exact refs; derive them again before acting. `/open-threads` gives the prioritized view.
 - `tests/test_foreign_repo_gate.py` is the end-to-end guard for an external repository; extend it
   when a finding concerns what a target repository encounters.
@@ -898,6 +898,12 @@ guard.
   `tests/test_concurrent_test_run.py`, which asserts both directions in one test — the selector
   absent, and `COVERAGE_FILE` still pointing at this module's own shard.
 ## Gotchas
+
+- After publishing the first implementation report on a direct IV replan, reuse the writer
+  collection from the result commit. Cover the report and stage commits with
+  `round_evidence.round_gaps(..., include_trailing_gap=True)` and validate the union with
+  `merge_collections` and `admitted_probe`. Replaying first-attempt admission at this point
+  refuses because the attempt is already committed. Bind fresh host evidence at the resulting HEAD.
 
 Detailed operational gotchas are preserved in [`docs/pipeline-notes.md`](docs/pipeline-notes.md).
 Shared AI memory currently has eight open findings in
