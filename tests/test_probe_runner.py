@@ -5394,6 +5394,7 @@ class SwiftTestInventoryTests(unittest.TestCase):
             "xcrun swift build",
             "xcrun xcodebuild build",
         ):
+            self.assertIn("command-refused", probe_runner.command_refusal(command))
             refusal, argv = probe_runner.command_argv(command)
             self.assertIn("command-refused", refusal)
             self.assertEqual(argv, ())
