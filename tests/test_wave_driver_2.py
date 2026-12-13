@@ -195,6 +195,16 @@ class CloseRoundTests(base.StubToolkitFixture):
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
+        if (
+            self._testMethodName
+            == "test_confirmed_read_recovery_preserves_a_real_cycle_repair"
+        ):
+            text = "**Parent cycle:** `cycle.md`\n" + text
+            (self.root / "cycle.md").write_text("# Cycle\n")
+            (self.root / "execution.md").write_text(
+                "# Ledger\n\n**Cycle plan:** `cycle.md`\n"
+            )
+            git(self.root, "add", "--", "cycle.md")
         if self._testMethodName == "test_close_round_final_records_definition_readings":
             text = text.replace("### IMPL-1:", "## Cards\n\n### IMPL-1:", 1)
         if self._testMethodName in {
@@ -2178,6 +2188,113 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertIn("No logic retry was spent", self.handover()[1])
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        code, out, err = drive(*shlex.split(result["next_command"])[2:])
+        self.assertEqual(0, code, err)
+        self.assertEqual(["IMPL-1"], json.loads(Path(out.strip()).read_text())["cards"])
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_confirmed_read_recovery_preserves_a_real_cycle_repair(self) -> None:
+        from tools import inner_redispatch
+
+        self.worker_return(
+            0,
+            "IMPL-1: FAILED\nopen('src/a.py', O_RDONLY): EPERM\nTerminal state: blocked",
+        )
+        self.worker_return(
+            1, "IMPL-2: FAILED — AssertionError\nTerminal state: complete"
+        )
+        code, result, err = self.close_round()
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code, err)
+        self.assertEqual(["IMPL-2"], result["failed_cards_redispatch"])
+        words = shlex.split(result["next_command"])[2:]
+        self.assertIn("--execution-budget", words)
+        self.assertIn("--claude-catalogue", words)
+        self.assertEqual("IMPL-1", words[words.index("--cards") + 1])
+        before = git(self.root, "rev-parse", "HEAD")
+        extra = words.copy()
+        extra[extra.index("--cards") + 1] = "IMPL-1,IMPL-2"
+        self.assertEqual(2, drive(*extra)[0])
+        mismatched = words.copy()
+        mismatched[mismatched.index("--records-root") + 1] = str(
+            self.directory / "another"
+        )
+        self.assertEqual(2, drive(*mismatched)[0])
+        declaration = self.run_dir / tier_honouring.RESOLUTION_FILENAME
+        retained = declaration.read_bytes()
+        altered = json.loads(retained)
+        altered["agents"][0]["record"] = altered["agents"][1]["record"]
+        declaration.write_text(json.dumps(altered))
+        self.assertEqual(2, drive(*words)[0])
+        declaration.write_bytes(retained)
+        self.worker_return(
+            0,
+            "IMPL-1: FAILED\nopen('src/a.py', O_RDONLY): EPERM\nTerminal state: complete",
+        )
+        self.assertEqual(2, drive(*words)[0])
+        self.worker_return(
+            0,
+            "IMPL-1: FAILED\nopen('src/a.py', O_RDONLY): EPERM\nTerminal state: blocked",
+        )
+        self.assertEqual(before, git(self.root, "rev-parse", "HEAD"))
+
+        code, out, err = drive(*words)
+        self.assertEqual(0, code, err)
+        launch = json.loads(Path(out.strip()).read_text())
+        self.assertEqual(["IMPL-1"], launch["cards"])
+        self.run_dir = Path(out.strip()).parent
+        self.assertIsNone(
+            subject._worker_redispatch_arguments(self.run_dir, launch, recovery=True)
+        )
+        self.worker_return(
+            0, "IMPL-1: FAILED — AssertionError\nTerminal state: complete"
+        )
+        (self.run_dir / "worktrees/A/src/a.py").write_text("incorrect\n")
+        code, out, err = drive(
+            "close-round",
+            "1",
+            self.run_dir.name,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--records",
+            str(self.records),
+            "--skip",
+            "retain=fixture",
+            "--skip",
+            "commit=fixture",
+            "--skip",
+            "context=fixture",
+        )
+        self.assertEqual(0, code, err)
+        action = json.loads(out)
+        self.assertEqual(["IMPL-1"], action["failed_cards_redispatch"])
+        repair = shlex.split(action["next_command"])[2:]
+        self.assertIn("--execution-budget", repair)
+        code, _, err = drive(*repair, "--run-id", "logic-repair")
+        self.assertEqual(0, code, err)
+        rows = inner_redispatch._rows(git(self.root, "show", "HEAD:execution.md"))
+        self.assertEqual(
+            [("0", "planned"), ("0", "planned"), ("1", "repair")],
+            [row[3:5] for row in rows],
+        )
+        self.assertEqual(3, len({row[7] for row in rows}))
+        with self.assertRaises(inner_redispatch.InnerRedispatchError):
+            inner_redispatch.admit(
+                root=self.root,
+                guide=self.root / GUIDE_PATH,
+                wave=1,
+                agents=["Agent 1"],
+                request={
+                    **self.budget,
+                    "dispatch": "extra",
+                    "kind": "repair",
+                    "cycle": 2,
+                },
+                reserve=False,
+            )
 
     def test_unconfirmed_worker_error_keeps_the_ordinary_repair(self) -> None:
         self.worker_return(

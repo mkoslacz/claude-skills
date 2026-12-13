@@ -37,6 +37,40 @@ class WaveDriverRouteTests(unittest.TestCase):
         failed, denied = subject._worker_failures([("one", launch)], fixture.root)
         self.assertEqual(["IMPL-1"], failed)
         self.assertEqual({"IMPL-1": {"operation": "cat", "path": "f1.py"}}, denied)
+        run = Path(launch["run_dir"])
+        original = json.loads(Path(launch["launch_input"]).read_text())
+        subject._write_close_round_record(
+            run,
+            1,
+            {
+                "command": "close-round",
+                "status": "blocked",
+                "guide": original["guide"],
+                "wave": 1,
+                "run_id": run.name,
+                "base": original["base"],
+                "worker_environment_refusals": denied,
+            },
+            (),
+        )
+        (run / subject.CLOSE_ROUND_DIRNAME).mkdir()
+        args = subject._worker_redispatch_arguments(run, original, recovery=True)
+        command = [
+            "prepare",
+            original["guide"],
+            "1",
+            original["base"],
+            "--root",
+            str(fixture.root),
+            "--records-root",
+            str(run.parent),
+            *args,
+        ]
+        self.assertEqual(2, drive(*command)[0])
+        code, out, err = drive(*command, "--cards", "IMPL-1")
+        self.assertEqual(0, code, err)
+        continued = json.loads(Path(out.strip()).read_text())
+        self.assertEqual(["IMPL-1"], continued["agents"][0]["cards"])
         child.unlink()
         with self.assertRaisesRegex(ValueError, "CODEX_NATIVE_EVIDENCE"):
             subject._extract_native_return_text(Path(call["record"]))
@@ -47,6 +81,9 @@ class WaveDriverRouteTests(unittest.TestCase):
             "ls: src: Operation not permitted",
             "cat: src/a.py: EPERM",
             "open 'src/a.py': Operation not permitted",
+            "open('src/a.py', 'r'): EPERM",
+            "open('src/a.py', O_RDONLY): Operation not permitted",
+            'os.open("src/a.py", os.O_RDONLY): EPERM',
             "os.listdir('src'): EPERM",
             "ls: cannot open directory 'src': Operation not permitted",
             "Error: EPERM: operation not permitted, scandir 'src'",
@@ -66,16 +103,31 @@ class WaveDriverRouteTests(unittest.TestCase):
             "FAILED tests/test_example.py",
             "write: src/a.py: EPERM",
             "open('src/a.py', 'w')\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            "os.truncate('src/a.py', 0)\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            "    os.truncate('src/a.py', 0)\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            "open('src/a.py', 'r+'): EPERM",
+            "open('src/a.py', O_WRONLY): Operation not permitted",
             "Path('src/a.py').unlink()\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
             "mkdir: src: Operation not permitted",
             "EPERM: operation not permitted, unlink 'src'",
             "Example: ls: src: EPERM",
+            "Example:\n    ls: src: EPERM",
+            "Example:\n\n    cat: src/a.py: EPERM",
             "Example:\n```\nls: src: EPERM\n```",
             "`ls: src: EPERM`",
             "open: EPERM",
         ):
             with self.subTest(message=message):
                 self.assertFalse(subject.classify_worker_sandbox_eperm(message))
+
+    def test_worker_denial_is_local_to_the_failed_read(self) -> None:
+        for operation, line in (
+            ("cat", "cat: src/a.py: EPERM"),
+            ("open", "open('src/a.py', 'rb'): EPERM"),
+        ):
+            diagnostic = f"Updated write() tests\n{line}\nUnrelated write() note"
+            self.assertTrue(subject.classify_worker_sandbox_eperm(diagnostic))
+            self.assertEqual(subject._read_denial(diagnostic), (operation, "src/a.py"))
 
     def fixture(
         self, fixture_type=wave_driver_tests.StubToolkitFixture, method="runTest"

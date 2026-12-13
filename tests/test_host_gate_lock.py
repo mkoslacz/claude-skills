@@ -262,6 +262,27 @@ class SerializationTests(HostGateCase):
         )
         self.assertEqual(list(self.scratch.glob("*.wait-*")), [])
 
+    def test_foreign_queue_lookalikes_are_neither_opened_as_pipes_nor_deleted(
+        self,
+    ) -> None:
+        prefix = f"{self.lock.name}.wait-00000000000000000000-tmp"
+        foreign = self.scratch / (prefix + "-not-a-ticket")
+        foreign.write_bytes(b"keep")
+        pipe = self.scratch / (prefix + "12345678")
+        os.mkfifo(pipe)
+        link = self.scratch / (prefix + "abcdefgh")
+        link.symlink_to(foreign)
+        empty = self.scratch / (prefix + "ijklmnop")
+        empty.touch()
+        process = self.spawn(
+            [sys.executable, str(TOOL), "run", "--wait-seconds", "0", "--", "true"]
+        )
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assertEqual(foreign.read_bytes(), b"keep")
+        self.assertTrue(pipe.is_fifo())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(empty.is_file())
+
     def test_command_class_depends_on_the_invoked_program_and_its_options(self) -> None:
         for expected, commands in (
             (
@@ -273,6 +294,11 @@ class SerializationTests(HostGateCase):
                     "/bin/python3.13 -m mypy",
                     "python -m pytest -n auto",
                     "pytest -n4",
+                    "pytest -qn4",
+                    "python3 -m pytest -vvn auto",
+                    "node run-full.js --test",
+                    "node ./tools/concurrent_test_run.js -- --test",
+                    "sh -c 'node -- run-full.js --test'",
                     "pytest --numprocesses=3",
                     "xcodebuild test",
                     "swift test",
@@ -295,6 +321,7 @@ class SerializationTests(HostGateCase):
                     "sh -c 'test -f mypy'",
                     "echo xcodebuild",
                     "pytest -- -n4",
+                    "pytest -q -- -qn4",
                     "node --test concurrent_test_run.py",
                     "shellcheck x.sh",
                 ],

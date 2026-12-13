@@ -40,6 +40,7 @@ import re
 import secrets
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -129,11 +130,11 @@ def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "lig
             if arg == "--":
                 break
             if re.fullmatch(
-                r"-n(?:=?(?:auto|logical|\d+))?|--numprocesses(?:=.*)?", arg
+                r"-[qvsxlf]*n(?:=?(?:auto|logical|\d+))?|--numprocesses(?:=.*)?", arg
             ):
                 return "heavy"
         return "light"
-    if (name == "node" and "--test" in args) or name in {
+    if (name == "node" and args[:1] == ["--test"]) or name in {
         "unittest",
         "test",
         "[",
@@ -324,6 +325,12 @@ def _stops_raise() -> Iterator[None]:
                 signal.signal(signum, handler)
 
 
+def _unlink_ticket(ticket: Path, descriptor: int) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        if os.path.samestat(ticket.lstat(), os.fstat(descriptor)):
+            ticket.unlink()
+
+
 @contextlib.contextmanager
 def _queued(path: Path) -> Iterator[Callable[[], bool]]:
     """Publish a locked ticket. An unlocked earlier ticket belongs to a dead waiter."""
@@ -340,7 +347,9 @@ def _queued(path: Path) -> Iterator[Callable[[], bool]]:
             published = path.with_name(
                 f"{prefix}{time.monotonic_ns():020}-{ticket.name}"
             )
-            ticket.rename(published)
+            os.write(descriptor, os.fsencode(published.name))
+            os.link(ticket, published)
+            ticket.unlink()
             ticket = published
         except OSError as error:
             raise HostGateUnavailable(f"cannot queue for {path}: {error}") from error
@@ -353,13 +362,24 @@ def _queued(path: Path) -> Iterator[Callable[[], bool]]:
                     if not re.fullmatch(r"\d{20}-tmp[\w-]+", prior.name[len(prefix) :]):
                         continue
                     try:
-                        other = os.open(prior, os.O_RDONLY | os.O_NOFOLLOW)
+                        info = prior.lstat()
+                        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                            continue
+                        other = os.open(
+                            prior, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                        )
                     except FileNotFoundError:
                         continue
                     try:
+                        marker = os.fsencode(prior.name)
+                        if (
+                            not os.path.samestat(info, os.fstat(other))
+                            or os.pread(other, len(marker) + 1, 0) != marker
+                        ):
+                            continue
                         if not _try_lock(other):
                             return False
-                        prior.unlink(missing_ok=True)
+                        _unlink_ticket(prior, other)
                     finally:
                         os.close(other)
             except OSError as error:
@@ -370,8 +390,10 @@ def _queued(path: Path) -> Iterator[Callable[[], bool]]:
 
         yield first
     finally:
-        os.close(descriptor)
-        ticket.unlink(missing_ok=True)
+        try:
+            _unlink_ticket(ticket, descriptor)
+        finally:
+            os.close(descriptor)
 
 
 @contextlib.contextmanager

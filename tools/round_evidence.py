@@ -4991,7 +4991,14 @@ def declare(
                 wave=wave,
                 agents=[agent.name for agent in plan],
             )
-        except inner_redispatch.InnerRedispatchError as error:
+            if isinstance(budget_request, Mapping) and "recovery" in budget_request:
+                wave_driver.validate_recovery_selection(
+                    root, output.parent.parent, guide, wave, budget_request, plan
+                )
+        except (
+            inner_redispatch.InnerRedispatchError,
+            wave_driver.WaveDriverError,
+        ) as error:
             detail, next_route = untail(error, ROUTE_DECLARE)
             raise RoundEvidenceError(f"{detail}; {next_step(next_route)}") from error
         if native_calls:

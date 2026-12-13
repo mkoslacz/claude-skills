@@ -2694,6 +2694,15 @@ def prepare(
             reserve=False,
         )
     )
+    if isinstance(execution_budget, Mapping) and "recovery" in execution_budget:
+        validate_recovery_selection(
+            root,
+            records_root,
+            guide_path,
+            wave,
+            execution_budget,
+            [a.plan for a in agents],
+        )
     repeated = repeated_card_headings(
         text, [card for agent in agents for card in agent.plan.cards]
     )
@@ -7025,15 +7034,23 @@ def _run_wave_reach(
     )
 
 
+def _last_close_number(run_dir: Path, wave: int) -> int:
+    return max(
+        (
+            int(match.group(1))
+            for path in run_dir.glob(f"close-round-{wave}-run-*.json")
+            if (
+                match := re.fullmatch(rf"close-round-{wave}-run-(\d+)\.json", path.name)
+            )
+        ),
+        default=0,
+    )
+
+
 def _write_close_round_record(
     run_dir: Path, wave: int, result: Mapping[str, Any], invocation: Sequence[str]
 ) -> Path:
-    runs = [
-        int(match.group(1))
-        for path in run_dir.glob(f"close-round-{wave}-run-*.json")
-        if (match := re.fullmatch(rf"close-round-{wave}-run-(\d+)\.json", path.name))
-    ]
-    run_number = max(runs, default=0) + 1
+    run_number = _last_close_number(run_dir, wave) + 1
     record_path = run_dir / f"close-round-{wave}-run-{run_number}.json"
     with record_path.open("x", encoding="utf-8") as stream:
         json.dump(
@@ -7196,7 +7213,7 @@ def _format_remaining_admissions_section(
 _READ_OPERATION = r"ls|cat|open|read|readdir|listdir|scandir|opendir"
 _EPERM = r"EPERM(?:: operation not permitted)?|Operation not permitted"
 _WRITE_OPERATION = re.compile(
-    r"""\b(?:write(?:_text|_bytes)?|mkdir|touch|unlink|chmod|rename|remove)\s*\(|\bopen\([^)]*,\s*(?:mode\s*=\s*)?['"][wax+]|\bO_(?:WRONLY|RDWR|CREAT)\b"""
+    r"""\b(?:write(?:_text|_bytes)?|mkdir|touch|unlink|chmod|rename|remove|truncate|ftruncate|rmdir|replace)\s*\(|\bopen\([^)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"""
 )
 _READ_ERRORS = (
     re.compile(
@@ -7204,6 +7221,10 @@ _READ_ERRORS = (
     ),
     re.compile(
         rf"(?P<operation>{_READ_OPERATION}):?\s+(?:cannot open directory )?(?P<path>.+?): (?:{_EPERM})",
+        re.I,
+    ),
+    re.compile(
+        rf"""(?:os\.)?(?P<operation>open)\((?P<path>[^,]+),\s*(?:mode\s*=\s*)?(?:['"]r[bt]?['"]|(?:os\.)?O_RDONLY)\): (?:{_EPERM})""",
         re.I,
     ),
     re.compile(
@@ -7220,24 +7241,32 @@ _READ_ERRORS = (
 def _read_denial(text: str) -> tuple[str, str] | None:
     """Match diagnostic lines, never an occurrence inside a quoted instruction."""
     fenced = False
+    previous = ""
     for line in text.splitlines():
-        if line.strip().startswith(("```", "~~~")):
+        line = line.strip()
+        if line.startswith(("```", "~~~")):
             fenced = not fenced
+            previous = ""
             continue
-        if fenced:
+        if fenced or not line or re.fullmatch(r"[~^ ]+", line):
+            continue
+        context, previous = previous, line
+        if re.fullmatch(r"(?:example|quoted?|sample):", context, re.I):
+            continue
+        if line.startswith("PermissionError:") and _WRITE_OPERATION.search(context):
             continue
         for pattern in _READ_ERRORS:
-            match = pattern.fullmatch(line.strip())
+            match = pattern.fullmatch(line)
             if match:
                 operation = match.groupdict().get("operation", "read")
-                path = match["path"].strip("'\"")
+                path = match["path"].strip().strip("'\"")
                 if path and "\x00" not in path:
                     return operation, path
     return None
 
 
 def classify_worker_sandbox_eperm(text: str) -> bool:
-    return not _WRITE_OPERATION.search(text) and _read_denial(text) is not None
+    return _read_denial(text) is not None
 
 
 def _coordinator_can_read(root: Path, worktree: Path, path: str) -> bool:
@@ -7263,7 +7292,10 @@ def _coordinator_can_read(root: Path, worktree: Path, path: str) -> bool:
 
 
 def _worker_failures(
-    runs: Sequence[tuple[str, Mapping[str, Any]]], root: Path | None
+    runs: Sequence[tuple[str, Mapping[str, Any]]],
+    root: Path | None,
+    *,
+    require_blocked: bool = False,
 ) -> tuple[list[str], dict[str, dict[str, str]]]:
     from tools import workflow_codex
 
@@ -7283,6 +7315,12 @@ def _worker_failures(
                 tier.normalise_card(c)
                 for c in attempt_identity.record_value(agent, "cards") or ()
             ]
+            if require_blocked:
+                _, terminal = workflow_codex._executor_report_lines(
+                    text, cards, require_complete=False
+                )
+                if terminal != "blocked":
+                    continue
             blocks: dict[str, list[str]] = {}
             succeeded: set[str] = set()
             current = None
@@ -7322,6 +7360,203 @@ def _worker_failures(
                 ):
                     denied[card] = {"operation": operation, "path": path}
     return failed, denied
+
+
+def validate_worker_recovery(
+    *,
+    root: Path,
+    run: Path,
+    dispatch: str,
+    record: str,
+    guide: str,
+    feedback: str,
+    wave: int,
+    agents: Sequence[str],
+) -> set[str]:
+    """Recheck the original reservation, blocked close and retained worker returns."""
+    from tools import codex_native
+
+    try:
+        launch = _launch_declaration(run, wave)
+        calls = json.loads((run / CALLS_NAME).read_text())
+        declaration = json.loads((run / tier.RESOLUTION_FILENAME).read_text())
+        number = _last_close_number(run, wave)
+        closed = json.loads((run / f"close-round-{wave}-run-{number}.json").read_text())
+        request = inner_redispatch.calls_budget(calls)
+        base = launch["base"]
+        if (
+            not isinstance(request, Mapping)
+            or attempt_identity.record_value(request, "dispatch") != dispatch
+            or request["record"] != record
+            or attempt_identity.record_value(request, "feedback") != feedback
+            or request["kind"] != "planned"
+            or "recovery" in request
+            or launch["schema"] != "wave-launch-input-v1"
+            or Path(launch["root"]).resolve() != root.resolve()
+            or launch["run_id"] != run.name
+            or launch["guide"] != guide
+            or closed["command"] != "close-round"
+            or closed["status"] != "blocked"
+            or attempt_identity.record_value(closed, "wave") != wave
+            or closed["run_id"] != run.name
+            or closed["guide"] != guide
+            or closed["base"] != base
+            or not FULL_SHA.fullmatch(base)
+            or not _is_ancestor(root, base, "HEAD")
+        ):
+            raise WaveDriverError(
+                f"the retained run does not bind this blocked dispatch; {next_step()}"
+            )
+        owners = [call["agent"] for call in calls]
+        inner_redispatch._reservation_row(
+            root, base, record, request, guide, wave, owners
+        )
+        eligible: set[str] = set()
+        for call, owner, entry in zip(
+            calls, launch["agents"], declaration["agents"], strict=True
+        ):
+            name = call["agent"]
+            if name not in agents:
+                continue
+            writer = call["writer_dispatch"]
+            path = Path(call["record"])
+            if (
+                owner["name"] != name
+                or owner["record"] != str(path)
+                or entry["agent"] != name
+                or entry["record"] != path.name
+                or entry["runtime"] != call["runtime"]
+                or path.is_symlink()
+                or path.resolve().parent != run.resolve() / RECORDS_DIRNAME
+                or writer["base"] != base
+                or attempt_identity.record_value(writer["test_scope"], "cards")
+                != attempt_identity.record_value(owner, "cards")
+            ):
+                raise WaveDriverError(
+                    f"writer evidence differs from its declared scope; {next_step()}"
+                )
+            if "native_call" in entry or call.get("transport") == "native":
+                binding = json.loads(path.read_text())
+                if (
+                    entry["native_call"] != call
+                    or binding["schema"] != codex_native.BINDING
+                    or binding["agent"] != name
+                    or Path(binding["declaration"]).resolve()
+                    != run.resolve() / tier.RESOLUTION_FILENAME
+                ):
+                    raise WaveDriverError(
+                        f"recovery requires the original native binding; {next_step()}"
+                    )
+            _, denied = _worker_failures(
+                [(run.name, {"agents": [owner]})], root, require_blocked=True
+            )
+            if not denied or any(
+                closed["worker_environment_refusals"].get(card) != issue
+                for card, issue in denied.items()
+            ):
+                raise WaveDriverError(
+                    f"{name} has no matching confirmed read denial; {next_step()}"
+                )
+            eligible.update(denied)
+        if not set(agents) <= set(owners):
+            raise WaveDriverError(f"recovery adds an owner; {next_step()}")
+        return eligible
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        detail, route = untail(error)
+        raise WaveDriverError(
+            f"WORKER_SANDBOX_EPERM: invalid recovery evidence: {detail}; {next_step(route)}"
+        ) from error
+
+
+def validate_recovery_selection(
+    root: Path,
+    records_root: Path,
+    guide: Path,
+    wave: int,
+    request: Mapping[str, Any],
+    plan: Sequence[tier.PlanAgent],
+) -> None:
+    """A reserved writer may continue only its denied cards in the same records root."""
+    claim = request["recovery"]
+    run = Path(claim["run"])
+    eligible = validate_worker_recovery(
+        root=root,
+        run=run,
+        dispatch=attempt_identity.record_value(claim, "dispatch"),
+        record=request["record"],
+        guide=guide.resolve().relative_to(root.resolve()).as_posix(),
+        feedback=attempt_identity.record_value(request, "feedback"),
+        wave=wave,
+        agents=[agent.name for agent in plan],
+    )
+    if run.resolve().parent != records_root.resolve() or eligible != {
+        card for agent in plan for card in agent.cards
+    }:
+        raise WaveDriverError(
+            f"WORKER_SANDBOX_EPERM: recovery requires the original records root and exact denied cards; {next_step()}"
+        )
+
+
+def _worker_redispatch_arguments(
+    run: Path, launch: Mapping[str, Any], *, recovery: bool
+) -> list[str] | None:
+    """Keep the original attempt and give its continuation a separate cost row."""
+    calls = json.loads((run / CALLS_NAME).read_text())
+    request = inner_redispatch.calls_budget(calls)
+    if not isinstance(request, Mapping):
+        return []
+    if request["kind"] != "planned" or (recovery and "recovery" in request):
+        return None
+    dispatch = attempt_identity.record_value(request, "dispatch")
+    budget = {
+        "record": request["record"],
+        "feedback": attempt_identity.record_value(request, "feedback"),
+        "dispatch": dispatch + (".read-recovery" if recovery else ".repair"),
+        "kind": "planned" if recovery else "repair",
+        "cycle": 0 if recovery else 1,
+    }
+    if recovery:
+        budget["recovery"] = {"dispatch": dispatch, "run": str(run.resolve())}
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        dir=run / CLOSE_ROUND_DIRNAME,
+        prefix="execution-budget-",
+        suffix=".json",
+        delete=False,
+    ) as dest:
+        json.dump(budget, dest)
+    arguments = ["--execution-budget", dest.name]
+    for key in (
+        "verification",
+        "measurement_repairs",
+        "attempt_context",
+        "install_command",
+    ):
+        if value := attempt_identity.record_value(launch, key):
+            arguments.extend(("--" + key.replace("_", "-"), value))
+    if (run / DECISIONS_NAME).is_file():
+        arguments.extend(("--decisions", str(run / DECISIONS_NAME)))
+    call = calls[0]
+    if call.get("transport") == "native":
+        arguments.extend(("--native-capabilities", call["catalogue"]))
+    elif "agy" in launch:
+        arguments.extend(
+            (
+                "--orchestrator-runtime",
+                launch["orchestrator_runtime"],
+                "--agy-models",
+                launch["agy"]["models_file"],
+            )
+        )
+    elif context := launch.get("executor_context"):
+        for key in ("executor_choice", "cycle_invocation", "orchestrator_runtime"):
+            arguments.extend(("--" + key.replace("_", "-"), context[key]))
+    elif evidence := call.get("model_evidence"):
+        flag = (
+            "--claude-catalogue" if evidence["kind"] == "cache" else "--claude-probes"
+        )
+        arguments.extend((flag, evidence["source"]))
+    return arguments
 
 
 def _failed_cards_for_redispatch(
@@ -8611,6 +8846,9 @@ def close_round(
         next_note = f"Repair {failed_name} (see {failed.log if failed else ''}.out), then rerun this invocation; completed commits are detected and not repeated."
     elif environment_refusals:
         affected = ",".join(environment_refusals)
+        recovery_arguments = _worker_redispatch_arguments(
+            run_dir, launched, recovery=True
+        )
         next_command = shlex.join(
             [
                 "python3",
@@ -8625,6 +8863,7 @@ def close_round(
                 str(root),
                 "--records-root",
                 str(records_root),
+                *(recovery_arguments or []),
             ]
         )
         details = ", ".join(
@@ -8637,6 +8876,9 @@ def close_round(
             "workspace with the same sandbox controls and launch inputs. "
             "No logic retry was spent on the read denial."
         )
+        if recovery_arguments is None:
+            next_command = "none"
+            next_note += " No planned continuation remains. Retain the blocked record for operator recovery."
         if failed_cards_redispatch:
             next_note += f" Independent repair still due for {','.join(failed_cards_redispatch)}."
     elif status == "blocked":
@@ -8659,6 +8901,10 @@ def close_round(
             f"--cards {shlex.quote(cards_arg)} "
             f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
         )
+        if (run_dir / CALLS_NAME).is_file():
+            arguments = _worker_redispatch_arguments(run_dir, launched, recovery=False)
+            if arguments:
+                next_command += " " + shlex.join(arguments)
         next_note = (
             f"Wave {wave} writer returned FAILED for {cards_arg}; run one in-round repair "
             "redispatch at the next dispatch identity (within the internal redispatch limit). "
