@@ -129,6 +129,112 @@ class WaveDriverRouteTests(unittest.TestCase):
             self.assertTrue(subject.classify_worker_sandbox_eperm(diagnostic))
             self.assertEqual(subject._read_denial(diagnostic), (operation, "src/a.py"))
 
+    def test_worker_traceback_respects_the_failed_operation(self) -> None:
+        error = "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
+        header = 'Traceback (most recent call last):\n  File "worker.py", line 7\n'
+        for operation in (
+            "path.open(mode='w')",
+            "with Path('src/a.py').open('wb') as out:",
+            "path.open('ab')",
+            "path.open('xt')",
+            "path.open('rb+')",
+            "path.open(mode = 'r+b')",
+            "open('src/a.py', mode='a+')",
+            "self.fp = open(Path('src/a.py'), 'wb')",
+            "os.open('src/a.py', os.O_CLOEXEC | os.O_RDWR)",
+        ):
+            with self.subTest(operation=operation):
+                self.assertFalse(
+                    subject.classify_worker_sandbox_eperm(f"{operation}\n{error}")
+                )
+                trace = (
+                    f"{header}    {operation}\n    ^^^^^\n"
+                    '  File "pathlib.py", line 88\n    return io.open(self, mode)\n'
+                )
+                self.assertFalse(subject.classify_worker_sandbox_eperm(trace + error))
+                self.assertTrue(
+                    subject.classify_worker_sandbox_eperm(trace + header + error)
+                )
+        for context in (
+            "path.open(mode='rb')",
+            "with path.open('r') as src:",
+            "Updated write() tests",
+            "Note: path.open('w') succeeded",
+            "path.write_text('done')\n\n",
+        ):
+            with self.subTest(context=context):
+                self.assertTrue(
+                    subject.classify_worker_sandbox_eperm(f"{context}\n{error}")
+                )
+
+    def test_only_read_flags_and_unquoted_diagnostics_select_recovery(self) -> None:
+        for flags in (
+            "O_CLOEXEC | O_RDONLY",
+            "os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK",
+        ):
+            diagnostic = f"os.open('src/a.py', {flags}): Operation not permitted"
+            self.assertEqual(subject._read_denial(diagnostic), ("open", "src/a.py"))
+        for flags in (
+            "O_WRONLY",
+            "os.O_RDWR",
+            "O_CREAT",
+            "O_TRUNC",
+            "O_APPEND",
+            "UNKNOWN",
+        ):
+            self.assertIsNone(
+                subject._read_denial(f"open('src/a.py', O_RDONLY | {flags}): EPERM")
+            )
+        for example in (
+            "Example:\n    ls: src: EPERM\n\n    cat: src/b.py: EPERM",
+            "Sample:\nls: src: EPERM\ncat: src/b.py: EPERM",
+            "Quoted:\n    Traceback (most recent call last):\n"
+            "    PermissionError: [Errno 1] Operation not permitted: 'src'",
+        ):
+            with self.subTest(example=example):
+                self.assertIsNone(subject._read_denial(example))
+                self.assertEqual(
+                    subject._read_denial(example + "\n\ncat: src/a.py: EPERM"),
+                    ("cat", "src/a.py"),
+                )
+
+    def test_explicit_filesystem_actions_do_not_inherit_the_bare_error_default(
+        self,
+    ) -> None:
+        error = "PermissionError: [Errno 1] Operation not permitted: 'src'"
+        for action in (
+            "os.link('src', 'dest')",
+            "os.symlink('src', 'dest')",
+            "os.chown('src', 0, 0)",
+            "os.utime('src', None)",
+            "os.makedirs('src')",
+            "Path('src').hardlink_to('dest')",
+            "path.symlink_to('dest')",
+            "os.setxattr('src', key, value)",
+        ):
+            with self.subTest(action=action):
+                self.assertIsNone(subject._read_denial(f"{action}\n{error}"))
+        for action in (
+            "os.listdir('src')",
+            "os.scandir('src')",
+            "os.open('src', os.O_RDONLY)",
+        ):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    subject._read_denial(f"{action}\n{error}"), ("read", "src")
+                )
+        self.assertIsNone(subject._read_denial(error + " -> 'dest'"))
+        for action in (
+            "os.open('a', os.O_RDONLY)",
+            "io.open('a', 'rb')",
+            "builtins.open('a')",
+        ):
+            with self.subTest(action=action):
+                denial = (
+                    f"{action}\nPermissionError: [Errno 1] Operation not permitted: 'a'"
+                )
+                self.assertEqual(subject._read_denial(denial), ("read", "a"))
+
     def fixture(
         self, fixture_type=wave_driver_tests.StubToolkitFixture, method="runTest"
     ):

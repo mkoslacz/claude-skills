@@ -2296,6 +2296,71 @@ class CloseRoundTests(base.StubToolkitFixture):
                 reserve=False,
             )
 
+    def assert_worker_selection(self, diagnostic: str, *, recovery: bool) -> None:
+        self.worker_return(0, f"IMPL-1: FAILED\n{diagnostic}\nTerminal state: blocked")
+        self.worker_return(
+            1, "IMPL-2: FAILED — AssertionError\nTerminal state: complete"
+        )
+        code, result, err = self.close_round()
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT if recovery else 0, code, err)
+        self.assertEqual(
+            {"IMPL-1": {"operation": "open", "path": "src/a.py"}} if recovery else {},
+            result["worker_environment_refusals"],
+        )
+        both = ["IMPL-1", "IMPL-2"]
+        self.assertEqual(
+            ["IMPL-2"] if recovery else both, result["failed_cards_redispatch"]
+        )
+        words = shlex.split(result["next_command"])[2:]
+        self.assertEqual("prepare", words[0])
+        selected = ["IMPL-1"] if recovery else both
+        self.assertEqual(",".join(selected), words[words.index("--cards") + 1])
+        code, out, err = drive(*words)
+        self.assertEqual(0, code, err)
+        self.assertEqual(selected, json.loads(Path(out.strip()).read_text())["cards"])
+
+    def test_path_write_traceback_keeps_both_repairs(self) -> None:
+        self.assert_worker_selection(
+            "Path('src/a.py').open('w')\n"
+            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            recovery=False,
+        )
+
+    def test_multiline_example_keeps_both_repairs(self) -> None:
+        self.assert_worker_selection(
+            "Example:\n    ls: src: EPERM\n    cat: src/a.py: EPERM",
+            recovery=False,
+        )
+
+    def test_link_denial_does_not_reserve_read_recovery(self) -> None:
+        self.assert_worker_selection(
+            "os.link('src/a.py', 'dest')\n"
+            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            recovery=False,
+        )
+
+    def test_update_mode_across_traceback_frames_keeps_both_repairs(self) -> None:
+        self.assert_worker_selection(
+            "Traceback (most recent call last):\n"
+            '  File "job.py", line 7\n    path.open(mode="r+b")\n'
+            '  File "pathlib.py", line 33\n    return io.open(self, mode)\n'
+            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            recovery=False,
+        )
+
+    def test_combined_read_flags_keep_the_independent_repair(self) -> None:
+        self.assert_worker_selection(
+            "Updated write() tests\nos.open('src/a.py', os.O_RDONLY | os.O_CLOEXEC): EPERM",
+            recovery=True,
+        )
+
+    def test_read_flags_after_an_example_select_only_the_actual_denial(self) -> None:
+        self.assert_worker_selection(
+            "Example:\n    ls: src: EPERM\n    cat: src/b.py: EPERM\n"
+            "os.open('src/a.py', os.O_RDONLY | os.O_CLOEXEC): EPERM",
+            recovery=True,
+        )
+
     def test_unconfirmed_worker_error_keeps_the_ordinary_repair(self) -> None:
         self.worker_return(
             0, "IMPL-1: FAILED\nls: absent: EPERM\nTerminal state: complete"

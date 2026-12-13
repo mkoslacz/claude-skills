@@ -42,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 from io import BytesIO, TextIOWrapper
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -7213,18 +7213,35 @@ def _format_remaining_admissions_section(
 _READ_OPERATION = r"ls|cat|open|read|readdir|listdir|scandir|opendir"
 _EPERM = r"EPERM(?:: operation not permitted)?|Operation not permitted"
 _WRITE_OPERATION = re.compile(
-    r"""\b(?:write(?:_text|_bytes)?|mkdir|touch|unlink|chmod|rename|remove|truncate|ftruncate|rmdir|replace)\s*\(|\bopen\([^)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"""
+    r"\b(?:write(?:_text|_bytes)?|mkdir|makedirs|touch|unlink|[lf]?chmod|[lf]?chown|utime|"
+    r"link|symlink|(?:hardlink|link|symlink)_to|rename|remove|f?truncate|rmdir|replace|"
+    r"setxattr|removexattr|chflags|mkfifo|mknod)\s*\("
+    r"|(?:(?<!\bos)(?<!\bio)(?<!\bbuiltins)\.open\(\s*|\bopen\(.*,\s*)"
+    r"""(?:mode\s*=\s*)?['"][rbt]*[wax+][rbt+]*['"]"""
+    r"|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"
 )
+_READ_FLAGS = {
+    "O_RDONLY",
+    "O_DIRECTORY",
+    "O_CLOEXEC",
+    "O_NOFOLLOW",
+    "O_NONBLOCK",
+    "O_NOCTTY",
+    "O_LARGEFILE",
+    "O_NOATIME",
+    "O_BINARY",
+    "O_TEXT",
+}
 _READ_ERRORS = (
     re.compile(
-        r"""PermissionError: \[Errno 1\] Operation not permitted: (?P<quote>['"])(?P<path>.+)(?P=quote)"""
+        r"""PermissionError: \[Errno 1\] Operation not permitted: (?P<quote>['"])(?P<path>(?:(?!(?P=quote)).)+)(?P=quote)"""
     ),
     re.compile(
         rf"(?P<operation>{_READ_OPERATION}):?\s+(?:cannot open directory )?(?P<path>.+?): (?:{_EPERM})",
         re.I,
     ),
     re.compile(
-        rf"""(?:os\.)?(?P<operation>open)\((?P<path>[^,]+),\s*(?:mode\s*=\s*)?(?:['"]r[bt]?['"]|(?:os\.)?O_RDONLY)\): (?:{_EPERM})""",
+        rf"""(?:os\.)?(?P<operation>open)\((?P<path>[^,]+),\s*(?:mode\s*=\s*)?(?:['"](?:r[bt]?|[bt]r)['"]|(?P<flags>[^,)]+))\): (?:{_EPERM})""",
         re.I,
     ),
     re.compile(
@@ -7238,30 +7255,69 @@ _READ_ERRORS = (
 )
 
 
-def _read_denial(text: str) -> tuple[str, str] | None:
-    """Match diagnostic lines, never an occurrence inside a quoted instruction."""
+def _diagnostic_lines(text: str) -> Iterator[str]:
+    """Keep indented examples out of worker evidence until the text dedents."""
     fenced = False
-    previous = ""
-    for line in text.splitlines():
-        line = line.strip()
+    example: int | None = None
+    body: int | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
         if line.startswith(("```", "~~~")):
             fenced = not fenced
-            previous = ""
+            example = None
+            yield ""
             continue
-        if fenced or not line or re.fullmatch(r"[~^ ]+", line):
+        if fenced:
             continue
-        context, previous = previous, line
-        if re.fullmatch(r"(?:example|quoted?|sample):", context, re.I):
+        indent = len(raw) - len(raw.lstrip())
+        if re.fullmatch(r"(?:examples?|quoted?|samples?)(?: output)?:", line, re.I):
+            example, body = indent, None
+            yield ""
             continue
-        if line.startswith("PermissionError:") and _WRITE_OPERATION.search(context):
+        if example is not None:
+            if not line:
+                if body == example:
+                    example = None
+                continue
+            if body is None:
+                body = indent
+            if indent > example or (body == example and indent == example):
+                continue
+            example = None
+        yield line
+
+
+def _read_denial(text: str) -> tuple[str, str] | None:
+    """Associate a Python denial with its own operation, including library frames."""
+    traceback = writing = False
+    for line in _diagnostic_lines(text):
+        if not line or line == writer_checks._TRACEBACK_HEADER:
+            traceback, writing = bool(line), False
+            continue
+        if re.fullmatch(r"[~^ ]+", line):
+            continue
+        if line.startswith("PermissionError:") and writing:
+            writing = traceback = False
             continue
         for pattern in _READ_ERRORS:
             match = pattern.fullmatch(line)
             if match:
+                if flags := match.groupdict().get("flags"):
+                    names = {
+                        flag.strip().removeprefix("os.") for flag in flags.split("|")
+                    }
+                    if "O_RDONLY" not in names or not names <= _READ_FLAGS:
+                        continue
                 operation = match.groupdict().get("operation", "read")
                 path = match["path"].strip().strip("'\"")
                 if path and "\x00" not in path:
                     return operation, path
+        if not traceback or re.match(r"\w+(?:Error|Exception):", line):
+            writing = traceback = False
+        if re.match(
+            r"(?:(?:async )?with |return |await |[\w.]+\s*=\s*)?[\w.]+\s*\(", line
+        ):
+            writing |= bool(_WRITE_OPERATION.search(line))
     return None
 
 
@@ -7339,7 +7395,10 @@ def _worker_failures(
                 ):
                     current = None
                 elif current:
-                    blocks[current].append(line.removeprefix("Root cause/Fix: "))
+                    indent = raw[: len(raw) - len(raw.lstrip())]
+                    blocks[current].append(
+                        indent + line.removeprefix("Root cause/Fix: ")
+                    )
             if (
                 not blocks
                 and "Terminal state: blocked" in text

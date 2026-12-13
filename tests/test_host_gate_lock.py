@@ -340,6 +340,65 @@ class SerializationTests(HostGateCase):
         ):
             self.fail("unknown class accepted")
 
+    def test_interpreter_options_preserve_runner_identity_under_contention(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        with (
+            subject.hold("unrelated full gate"),
+            mock.patch.dict(os.environ, {subject.WAIT_ENVIRONMENT: "0"}),
+            redirect_stderr(io.StringIO()),
+        ):
+            del os.environ[subject.HOLDER_ENVIRONMENT]
+            for command in (
+                "python3 -B -m unittest",
+                "python3 -B -m pytest",
+                "python3.14 -IBu -W ignore -X dev -m unittest discover",
+                "python3 -u -Xutf8 -Werror -m pytest -q",
+                "python3 --check-hash-based-pycs never -Bm unittest",
+                "python3 -OO -B /bin/pytest",
+                "node --no-warnings --test",
+                "node --enable-source-maps --trace-warnings --test tests/",
+                "node --max-old-space-size=2048 --no-warnings --test",
+                "sh -c 'python3 -Bu -m unittest'",
+            ):
+                argv = shlex.split(command)
+                with self.subTest(command=command):
+                    self.assertEqual(subject.classify_gate_command(command), "light")
+                    self.assertEqual(subject.classify_gate_command(argv), "light")
+                    with round_evidence._host_gate("serial", argv):
+                        self.assertIn(subject.HOLDER_ENVIRONMENT + "_LIGHT", os.environ)
+            for command in (
+                "python -m echo",
+                "python -m test",
+                "python -m node --test",
+                "python -B -m shellcheck",
+                "python -I -m pytest -qn4",
+                "python -u -m mypy",
+                "python -B full.py -m unittest",
+                "python -W -m unittest",
+                "python -X -m pytest",
+                "python -c pass -m unittest",
+                "python --unknown -m pytest",
+                "node --no-warnings full.js --test",
+                "node --no-warnings -- --test",
+                "node --require --test",
+                "node --eval --test",
+                "node --unknown --test",
+                "sh -c 'python3 -m echo'",
+            ):
+                argv = shlex.split(command)
+                with self.subTest(command=command):
+                    self.assertEqual(subject.classify_gate_command(command), "heavy")
+                    self.assertEqual(subject.classify_gate_command(argv), "heavy")
+                    with (
+                        self.assertRaises(round_evidence.HostGateRefusal) as refusal,
+                        round_evidence._host_gate("opaque", argv),
+                    ):
+                        self.fail(command)
+                    self.assertEqual(refusal.exception.label, "HOST_GATE_BUSY")
+
     def assert_waited_then_ran_alone(
         self, process: subprocess.Popen[str], holder: subprocess.Popen[str], name: str
     ) -> tuple[str, str]:

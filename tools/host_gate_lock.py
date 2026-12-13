@@ -100,6 +100,37 @@ def lock_path() -> Path:
     return (Path(state) / "plumbrule" / "host-gate.lock").absolute()
 
 
+def _python_test_runner(args: list[str]) -> tuple[str, list[str]]:
+    """Stop at Python's entry point. Never reinterpret script arguments as options."""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if not arg.startswith("-"):
+            return Path(arg).name, args[i:]
+        if arg == "--check-hash-based-pycs" and args[i : i + 1] in (
+            ["default"],
+            ["always"],
+            ["never"],
+        ):
+            i += 1
+            continue
+        option = re.fullmatch(r"-[bBdEIOPqRsSuv]*(?:([mWX])(.*))?", arg)
+        if not option or arg == "-":
+            break
+        flag, value = option.groups()
+        if not flag:
+            continue
+        if not value:
+            if i == len(args) or args[i].startswith("-"):
+                break
+            value = args[i]
+            i += 1
+        if flag == "m":
+            return value, args[i:]
+    return "", []
+
+
 def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "light"]:
     """Only identified serial checks leave the heavy lane. Never evaluate shell text."""
     if os.environ.get(CLASS_ENVIRONMENT) == "heavy":
@@ -119,11 +150,8 @@ def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "lig
             return classify_gate_command(args[1])
         return "heavy"
     if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", name):
-        if args[:1] == ["-m"] and len(args) > 1:
-            name, args = args[1], args[2:]
-        elif args and Path(args[0]).name in {"pytest", "py.test", "unittest"}:
-            name, args = Path(args[0]).name, args[1:]
-        else:
+        name, args = _python_test_runner(args)
+        if name not in {"pytest", "py.test", "unittest"}:
             return "heavy"
     if name in {"pytest", "py.test"}:
         for arg in args:
@@ -134,7 +162,26 @@ def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "lig
             ):
                 return "heavy"
         return "light"
-    if (name == "node" and args[:1] == ["--test"]) or name in {
+    if name == "node":
+        for arg in args:
+            if arg == "--test":
+                return "light"
+            if arg not in {
+                "--no-warnings",
+                "--trace-warnings",
+                "--trace-uncaught",
+                "--no-deprecation",
+                "--trace-deprecation",
+                "--throw-deprecation",
+                "--enable-source-maps",
+                "--experimental-test-coverage",
+                "--experimental-strip-types",
+                "--experimental-vm-modules",
+                "--unhandled-rejections=strict",
+            } and not re.fullmatch(r"--max-old-space-size=\d+", arg):
+                break
+        return "heavy"
+    if name in {
         "unittest",
         "test",
         "[",
