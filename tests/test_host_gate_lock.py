@@ -399,6 +399,120 @@ class SerializationTests(HostGateCase):
                         self.fail(command)
                     self.assertEqual(refusal.exception.label, "HOST_GATE_BUSY")
 
+    def test_node_test_option_order_under_contention(self) -> None:
+        for option in (
+            "--test-reporter=spec",
+            "--test-reporter tap --test-reporter-destination out.tap",
+            "--test-reporter-destination=stdout",
+            "--test-concurrency=1",
+            "--test-concurrency 2",
+            "--test-name-pattern 'read (one|two)'",
+            "--test-name-pattern='^smoke$'",
+            '--test-name-pattern="^smoke$"',
+            "--test-global-setup setup.js",
+            "--test-skip-pattern flaky",
+            "--test-timeout 200",
+            "--test-timeout=200",
+            "--test-shard=1/2",
+            "--test-only --test-force-exit",
+            "--experimental-test-coverage --test-coverage-lines=75",
+            "--test-isolation=none --no-warnings",
+        ):
+            for options in (f"{option} --test", f"--test {option}"):
+                self.assert_lane(f"node {options} sample.test.js", "light")
+        for args in (
+            "--test-reporter=spec sample.test.js --test",
+            "--test-reporter --test sample.test.js",
+            "--test-reporter-destination=--test",
+            "--test-name-pattern '--test' sample.test.js",
+            "--test-timeout 1 -- --test",
+            "--test-only --test-concurrency=1 script.js",
+            "--test-unknown --test",
+            "--test --eval code",
+            "--test --require full.js",
+            "--import ./hooks.mjs --test",
+        ):
+            self.assert_lane(f"node {args}", "heavy")
+        for command in (
+            "node --test && swift test",
+            "node --test $(mypy .)",
+            'node --test "$(mypy .)"',
+        ):
+            self.assertEqual(subject.classify_gate_command(command), "heavy")
+
+    def test_shell_syntax_checks_under_contention(self) -> None:
+        for shell in ("sh", "/bin/bash", "dash", "zsh"):
+            for args in (
+                "-n check.sh",
+                "-en check.sh",
+                "-n -u -- check.sh",
+                "-neu check.sh",
+                "-x -ne check.sh",
+                "-o noexec check.sh",
+                "-nc 'true && swift test'",
+            ):
+                self.assert_lane(f"{shell} {args}", "light")
+            for args in (
+                "check.sh -n",
+                "-- -n check.sh",
+                "-n +n check.sh",
+                "-in check.sh",
+                "-c 'swift test' -n",
+                "-c 'true && swift test'",
+                "-c -n check.sh",
+                "-unknown check.sh",
+            ):
+                self.assert_lane(f"{shell} {args}", "heavy")
+
+    def test_python_runner_options_under_contention(self) -> None:
+        for command in (
+            "python3 -IB -X dev -W ignore -m pytest -q -- -n4",
+            "python3 -u -m unittest -v",
+            "python3 -B -m pytest -k name",
+            "py.test -q --maxfail=1",
+            "python3 -Xutf8 -mpytest -q",
+        ):
+            self.assert_lane(command, "light")
+        for command in (
+            "python -W ignore -m pytest -qsn 4",
+            "python -B -m pytest --numprocesses auto",
+            "python -X dev -m py.test -vn=logical",
+            "python3 -Impytest -qn4",
+            "python3 -B -- runner.py -m pytest",
+            "python3 -B -m node --test",
+            "python3 -W ignore -m mypy",
+            "python3 -B tools/concurrent_test_run.py",
+            "sh -c 'python3 tools/concurrent_test_run.py && sh quality.sh'",
+        ):
+            self.assert_lane(command, "heavy")
+
+    def assert_lane(self, command: str, expected: str) -> None:
+        from tools import round_evidence
+
+        with (
+            subject.hold("unrelated full gate"),
+            mock.patch.dict(os.environ, {subject.WAIT_ENVIRONMENT: "0"}),
+            redirect_stderr(io.StringIO()),
+        ):
+            del os.environ[subject.HOLDER_ENVIRONMENT]
+            for form in (command, shlex.split(command)):
+                with self.subTest(form=form):
+                    self.assertEqual(subject.classify_gate_command(form), expected)
+                    if expected == "light":
+                        with round_evidence._host_gate("serial", form):
+                            self.assertIn(
+                                subject.HOLDER_ENVIRONMENT + "_LIGHT", os.environ
+                            )
+                    else:
+                        with (
+                            self.assertRaises(
+                                round_evidence.HostGateRefusal
+                            ) as refusal,
+                            round_evidence._host_gate("opaque", form),
+                        ):
+                            self.fail(command)
+                        self.assertEqual(refusal.exception.label, "HOST_GATE_BUSY")
+
     def assert_waited_then_ran_alone(
         self, process: subprocess.Popen[str], holder: subprocess.Popen[str], name: str
     ) -> tuple[str, str]:

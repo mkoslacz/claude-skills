@@ -131,12 +131,109 @@ def _python_test_runner(args: list[str]) -> tuple[str, list[str]]:
     return "", []
 
 
+_NODE_FLAGS = {
+    "--no-warnings",
+    "--trace-warnings",
+    "--trace-uncaught",
+    "--no-deprecation",
+    "--trace-deprecation",
+    "--throw-deprecation",
+    "--enable-source-maps",
+    "--experimental-strip-types",
+    "--experimental-vm-modules",
+    "--experimental-test-coverage",
+    "--experimental-test-module-mocks",
+    "--test-only",
+    "--test-forbid-only",
+    "--test-force-exit",
+    "--test-randomize",
+    "--test-update-snapshots",
+    "--test-coverage-include-all",
+}
+_NODE_VALUE_OPTIONS = {
+    "--test-reporter",
+    "--test-reporter-destination",
+    "--test-concurrency",
+    "--test-name-pattern",
+    "--test-skip-pattern",
+    "--test-timeout",
+    "--test-shard",
+    "--test-global-setup",
+    "--test-isolation",
+    "--experimental-test-isolation",
+    "--test-random-seed",
+    "--test-rerun-failures",
+    "--experimental-test-tag-filter",
+    "--test-coverage-branches",
+    "--test-coverage-functions",
+    "--test-coverage-lines",
+    "--test-coverage-include",
+    "--test-coverage-exclude",
+}
+
+
+def _node_test_runner(args: list[str]) -> bool:
+    options = iter(args)
+    test = False
+    for arg in options:
+        if arg == "--" or not arg.startswith("-") or arg == "-":
+            break
+        if arg == "--test":
+            test = True
+            continue
+        if (
+            arg in _NODE_FLAGS
+            or arg == "--unhandled-rejections=strict"
+            or re.fullmatch(r"--max-old-space-size=\d+", arg)
+        ):
+            continue
+        name, joined, value = arg.partition("=")
+        if name not in _NODE_VALUE_OPTIONS:
+            return False
+        if not joined:
+            value = next(options, "")
+            if value.startswith("-"):
+                return False
+        if not value:
+            return False
+    return test
+
+
+def _shell_gate(args: list[str]) -> Literal["heavy", "light"]:
+    """Only non-interactive noexec mode can admit an opaque script."""
+    noexec = False
+    options = iter(args)
+    for arg in options:
+        if arg == "--" or not arg.startswith(("-", "+")) or arg == "-":
+            break
+        if not re.fullmatch(r"-[aeflnuvxc]*o?", arg):
+            return "heavy"
+        noexec |= "n" in arg
+        if arg.endswith("o"):
+            option = next(options, "")
+            if option == "noexec":
+                noexec = True
+            elif option not in {"errexit", "nounset", "pipefail", "xtrace"}:
+                return "heavy"
+        if "c" in arg:
+            script = next(options, "")
+            if not script or script.startswith(("-", "+")):
+                return "heavy"
+            if not noexec:
+                return classify_gate_command(script)
+            break
+    return "light" if noexec else "heavy"
+
+
 def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "light"]:
     """Only identified serial checks leave the heavy lane. Never evaluate shell text."""
     if os.environ.get(CLASS_ENVIRONMENT) == "heavy":
         return "heavy"
     if isinstance(command, str):
-        if any(c in command for c in ";&|\n`$()"):
+        if not re.fullmatch(
+            r"""(?:[^'";&|\n`$()\\]|'[^']*'|"(?:[^"\\`$]|\$(?=")|\\.)*"|\\.)*""",
+            command,
+        ):
             return "heavy"
         try:
             command = shlex.split(command)
@@ -146,9 +243,7 @@ def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "lig
         return "heavy"
     name, args = Path(command[0]).name, list(command[1:])
     if name in {"sh", "bash", "zsh", "dash"}:
-        if len(args) >= 2 and args[0] in {"-c", "-lc", "-ec"}:
-            return classify_gate_command(args[1])
-        return "heavy"
+        return _shell_gate(args)
     if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", name):
         name, args = _python_test_runner(args)
         if name not in {"pytest", "py.test", "unittest"}:
@@ -163,24 +258,7 @@ def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "lig
                 return "heavy"
         return "light"
     if name == "node":
-        for arg in args:
-            if arg == "--test":
-                return "light"
-            if arg not in {
-                "--no-warnings",
-                "--trace-warnings",
-                "--trace-uncaught",
-                "--no-deprecation",
-                "--trace-deprecation",
-                "--throw-deprecation",
-                "--enable-source-maps",
-                "--experimental-test-coverage",
-                "--experimental-strip-types",
-                "--experimental-vm-modules",
-                "--unhandled-rejections=strict",
-            } and not re.fullmatch(r"--max-old-space-size=\d+", arg):
-                break
-        return "heavy"
+        return "light" if _node_test_runner(args) else "heavy"
     if name in {
         "unittest",
         "test",

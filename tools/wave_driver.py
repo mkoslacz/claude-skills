@@ -31,6 +31,7 @@ the guide and the run's own launch input.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -7213,12 +7214,9 @@ def _format_remaining_admissions_section(
 _READ_OPERATION = r"ls|cat|open|read|readdir|listdir|scandir|opendir"
 _EPERM = r"EPERM(?:: operation not permitted)?|Operation not permitted"
 _WRITE_OPERATION = re.compile(
-    r"\b(?:write(?:_text|_bytes)?|mkdir|makedirs|touch|unlink|[lf]?chmod|[lf]?chown|utime|"
+    r"write(?:_text|_bytes)?|mkdir|makedirs|touch|unlink|[lf]?chmod|[lf]?chown|utime|"
     r"link|symlink|(?:hardlink|link|symlink)_to|rename|remove|f?truncate|rmdir|replace|"
-    r"setxattr|removexattr|chflags|mkfifo|mknod)\s*\("
-    r"|(?:(?<!\bos)(?<!\bio)(?<!\bbuiltins)\.open\(\s*|\bopen\(.*,\s*)"
-    r"""(?:mode\s*=\s*)?['"][rbt]*[wax+][rbt+]*['"]"""
-    r"|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b"
+    r"setxattr|removexattr|chflags|mkfifo|mknod"
 )
 _READ_FLAGS = {
     "O_RDONLY",
@@ -7255,24 +7253,29 @@ _READ_ERRORS = (
 )
 
 
-def _diagnostic_lines(text: str) -> Iterator[str]:
-    """Keep indented examples out of worker evidence until the text dedents."""
-    fenced = False
+def _diagnostic_lines(text: str) -> Iterator[tuple[str, str]]:
+    """Keep indented examples and fenced quotations out of worker evidence."""
+    fence = ""
     example: int | None = None
     body: int | None = None
-    for raw in text.splitlines():
+    lines = text.splitlines()
+    for number, raw in enumerate(lines):
         line = raw.strip()
-        if line.startswith(("```", "~~~")):
-            fenced = not fenced
-            example = None
-            yield ""
+        if re.fullmatch(r"[~^ ]*\^[~^ ]*", line):
             continue
-        if fenced:
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = ""
+            continue
+        if opening := re.match(r"`{3,}|~{3,}", line):
+            fence = opening[0]
+            example = None
+            yield "", ""
             continue
         indent = len(raw) - len(raw.lstrip())
         if re.fullmatch(r"(?:examples?|quoted?|samples?)(?: output)?:", line, re.I):
             example, body = indent, None
-            yield ""
+            yield "", ""
             continue
         if example is not None:
             if not line:
@@ -7284,21 +7287,107 @@ def _diagnostic_lines(text: str) -> Iterator[str]:
             if indent > example or (body == example and indent == example):
                 continue
             example = None
-        yield line
+        marked = ""
+        if number + 1 < len(lines) and "(" in line:
+            marker = lines[number + 1]
+            if "^" in marker and re.fullmatch(r"[ ~^]+", marker):
+                start = len(marker) - len(marker.lstrip())
+                marked = raw[start : len(marker.rstrip())]
+        yield line, marked
+
+
+def _python_writes(source: str, marked: str) -> bool:
+    """Inspect calls in a traceback source line without evaluating worker text."""
+    if "(" not in source:
+        return False
+    if source.endswith(":"):
+        source += " pass"
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    tree_node: ast.AST = tree
+    if marked:
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and ast.get_source_segment(source, node) == marked
+            ):
+                tree_node = node
+                break
+    for call in ast.walk(tree_node):
+        if not isinstance(call, ast.Call):
+            continue
+        if isinstance(call.func, ast.Attribute):
+            name = call.func.attr
+            receiver = call.func.value
+        elif isinstance(call.func, ast.Name):
+            name = call.func.id
+            receiver = None
+        else:
+            continue
+        if (
+            name == "replace"
+            and receiver is not None
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr in {"read", "read_bytes", "read_text", "readline"}
+                for child in ast.walk(receiver)
+            )
+        ):
+            continue
+        if _WRITE_OPERATION.fullmatch(name):
+            return True
+        if name != "open":
+            continue
+        module = receiver is None or (
+            isinstance(receiver, ast.Name)
+            and receiver.id in {"io", "builtins", "os", "Path"}
+        )
+        index = 1 if module else 0
+        modes = [arg.value for arg in call.keywords if arg.arg in {"mode", "flags"}]
+        if len(call.args) > index:
+            modes.append(call.args[index])
+        for mode in modes:
+            if (
+                isinstance(mode, ast.Constant)
+                and isinstance(mode.value, str)
+                and any(flag in mode.value for flag in "wax+")
+            ):
+                return True
+            for node in ast.walk(mode):
+                flag = (
+                    node.attr
+                    if isinstance(node, ast.Attribute)
+                    else node.id
+                    if isinstance(node, ast.Name)
+                    else ""
+                )
+                if flag.startswith("O_") and flag not in _READ_FLAGS:
+                    return True
+    return False
 
 
 def _read_denial(text: str) -> tuple[str, str] | None:
     """Associate a Python denial with its own operation, including library frames."""
     traceback = writing = False
-    for line in _diagnostic_lines(text):
+    frame: list[str] = []
+    location = ""
+    for line, marked in _diagnostic_lines(text):
         if not line or line == writer_checks._TRACEBACK_HEADER:
             traceback, writing = bool(line), False
+            frame.clear()
             continue
-        if re.fullmatch(r"[~^ ]+", line):
-            continue
-        if line.startswith("PermissionError:") and writing:
-            writing = traceback = False
-            continue
+        if line.startswith(('File "', "PermissionError:")):
+            if frame:
+                writing |= _python_writes("\n".join(frame), location)
+                frame.clear()
+            if line.startswith('File "'):
+                continue
+            if writing:
+                writing = traceback = False
+                continue
         for pattern in _READ_ERRORS:
             match = pattern.fullmatch(line)
             if match:
@@ -7313,11 +7402,12 @@ def _read_denial(text: str) -> tuple[str, str] | None:
                 if path and "\x00" not in path:
                     return operation, path
         if not traceback or re.match(r"\w+(?:Error|Exception):", line):
-            writing = traceback = False
-        if re.match(
-            r"(?:(?:async )?with |return |await |[\w.]+\s*=\s*)?[\w.]+\s*\(", line
-        ):
-            writing |= bool(_WRITE_OPERATION.search(line))
+            traceback = False
+            frame.clear()
+            writing = _python_writes(line, marked)
+        else:
+            frame.append(line)
+            location = marked
     return None
 
 
@@ -8905,8 +8995,16 @@ def close_round(
         next_note = f"Repair {failed_name} (see {failed.log if failed else ''}.out), then rerun this invocation; completed commits are detected and not repeated."
     elif environment_refusals:
         affected = ",".join(environment_refusals)
-        recovery_arguments = _worker_redispatch_arguments(
-            run_dir, launched, recovery=True
+        try:
+            _, confirmed = _worker_failures(
+                [(run_id, launched)], root, require_blocked=True
+            )
+        except ValueError:
+            confirmed = {}
+        recovery_arguments = (
+            _worker_redispatch_arguments(run_dir, launched, recovery=True)
+            if confirmed == environment_refusals
+            else None
         )
         next_command = shlex.join(
             [

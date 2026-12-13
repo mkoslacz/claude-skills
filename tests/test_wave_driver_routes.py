@@ -198,6 +198,102 @@ class WaveDriverRouteTests(unittest.TestCase):
                     ("cat", "src/a.py"),
                 )
 
+    def test_traceback_locations_and_chained_receivers(self) -> None:
+        header = 'Traceback (most recent call last):\n  File "job.py", line 7\n'
+        error = "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
+        library = '  File "pathlib.py", line 88\n    return io.open(self, mode)\n'
+        for read, operations in (
+            (
+                True,
+                (
+                    "data = open('src/a.py').read().replace('a', 'b')",
+                    "return files[0].read_text().strip().replace('a', 'b')",
+                    "files[0].open('rb').read()",
+                    "factories[0]().open('rb').read()",
+                    "paths['src'].open(mode='r')",
+                    "os.listdir('src/a.py')",
+                    "open('src/a.py', 'rb').read().replace(b'w', b'x')",
+                    "os.open('src/a.py', os.O_RDONLY | os.O_CLOEXEC)",
+                    "with open('src/a.py', encoding='utf-8') as src:",
+                ),
+            ),
+            (
+                False,
+                (
+                    "files[0].open('wb')",
+                    "paths['dst'].open(mode='r+b')",
+                    "self.files[0].write_text('done')",
+                    "files[0].write_bytes(data)",
+                    "files[0].replace('other')",
+                    "with files[i].open('a') as out:",
+                    "return get_file().open('x')",
+                    "self.files[i] = io.open('src/a.py', 'w+')",
+                    "os.open('src/a.py', flags=os.O_CREAT | os.O_RDONLY)",
+                ),
+            ),
+        ):
+            for operation in operations:
+                for marker in ("", "    ~~~~~~~~~~^^^^^^^\n"):
+                    trace = f"{header}    {operation}\n{marker}"
+                    with self.subTest(operation=operation, marker=marker):
+                        for frames in ("", library, library + marker):
+                            self.assertEqual(
+                                subject.classify_worker_sandbox_eperm(
+                                    trace + frames + error
+                                ),
+                                read,
+                            )
+                        self.assertTrue(
+                            subject.classify_worker_sandbox_eperm(
+                                trace + header + error
+                            )
+                        )
+
+    def test_multiline_mode_stays_bound_to_the_frame_across_markers(self) -> None:
+        for mode, read in (("wb", False), ("r+", False), ("rb", True)):
+            trace = (
+                'Traceback (most recent call last):\n  File "job.py", line 1, in run\n'
+                "    files[0].open(\n    ~~~~~~~~~~~~~^\n"
+                f'        "{mode}",\n        ^^^^^\n    )\n    ^\n'
+                '  File "pathlib.py", line 88\n    return io.open(self, mode)\n'
+                "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
+            )
+            with self.subTest(mode=mode):
+                self.assertEqual(subject.classify_worker_sandbox_eperm(trace), read)
+
+    def test_marker_identifies_the_failing_call_among_other_operations(self) -> None:
+        source = "    destination.write_text(files[0].read_text())"
+        marker = " " * source.index("files") + "~~~~~~~~^^^^^^^^^^^^"
+        error = "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
+        self.assertEqual(
+            subject._read_denial(f"{source}\n{marker}\n{error}"), ("read", "src/a.py")
+        )
+        self.assertIsNone(
+            subject._read_denial(f"{source}\n    ^{('^' * (len(source) - 5))}\n{error}")
+        )
+
+    def test_location_lines_do_not_open_or_close_example_fences(self) -> None:
+        trace = (
+            'Traceback (most recent call last):\n  File "worker.py", line 7\n'
+            "    os.listdir('src')\n    ~~~~~~~~~~^^^^^^^\n"
+            "PermissionError: [Errno 1] Operation not permitted: 'src'"
+        )
+        self.assertEqual(subject._read_denial(trace), ("read", "src"))
+        for example in (
+            f"~~~python\n{trace}\n~~~",
+            f"```text\n{trace}\n```",
+            f"~~~~\n~~~\n{trace}\n~~~~",
+            f"Sample output:\n{trace}",
+            "Quoted:\n    " + trace.replace("\n", "\n    "),
+            "> " + trace.replace("\n", "\n> "),
+        ):
+            with self.subTest(example=example):
+                self.assertIsNone(subject._read_denial(example))
+                self.assertEqual(
+                    subject._read_denial(example + "\n\ncat: src/a.py: EPERM"),
+                    ("cat", "src/a.py"),
+                )
+
     def test_explicit_filesystem_actions_do_not_inherit_the_bare_error_default(
         self,
     ) -> None:

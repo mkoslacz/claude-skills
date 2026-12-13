@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import unittest
 
 from collections.abc import Sequence
@@ -2296,28 +2297,124 @@ class CloseRoundTests(base.StubToolkitFixture):
                 reserve=False,
             )
 
-    def assert_worker_selection(self, diagnostic: str, *, recovery: bool) -> None:
-        self.worker_return(0, f"IMPL-1: FAILED\n{diagnostic}\nTerminal state: blocked")
+    def assert_worker_selection(
+        self,
+        diagnostic: str,
+        *,
+        recovery: bool,
+        path: str = "src/a.py",
+        operation: str = "open",
+        worker: int = 0,
+    ) -> None:
+        from tools import inner_redispatch
+
+        both = ["IMPL-1", "IMPL-2"]
+        affected, independent = both[worker], both[1 - worker]
         self.worker_return(
-            1, "IMPL-2: FAILED — AssertionError\nTerminal state: complete"
+            worker, f"{affected}: FAILED\n{diagnostic}\nTerminal state: blocked"
+        )
+        self.worker_return(
+            1 - worker,
+            f"{independent}: FAILED — AssertionError\nTerminal state: complete",
         )
         code, result, err = self.close_round()
         self.assertEqual(subject.NO_WRITER_COMMIT_EXIT if recovery else 0, code, err)
         self.assertEqual(
-            {"IMPL-1": {"operation": "open", "path": "src/a.py"}} if recovery else {},
+            {affected: {"operation": operation, "path": path}} if recovery else {},
             result["worker_environment_refusals"],
         )
-        both = ["IMPL-1", "IMPL-2"]
         self.assertEqual(
-            ["IMPL-2"] if recovery else both, result["failed_cards_redispatch"]
+            [independent] if recovery else both, result["failed_cards_redispatch"]
         )
         words = shlex.split(result["next_command"])[2:]
         self.assertEqual("prepare", words[0])
-        selected = ["IMPL-1"] if recovery else both
+        selected = [affected] if recovery else both
         self.assertEqual(",".join(selected), words[words.index("--cards") + 1])
         code, out, err = drive(*words)
         self.assertEqual(0, code, err)
         self.assertEqual(selected, json.loads(Path(out.strip()).read_text())["cards"])
+        rows = inner_redispatch._rows(git(self.root, "show", "HEAD:execution.md"))
+        self.assertEqual(
+            [("0", "planned"), ("0", "planned") if recovery else ("1", "repair")],
+            [row[3:5] for row in rows],
+        )
+
+    def test_formatted_listdir_traceback_reserves_only_the_second_worker(self) -> None:
+        with patch.object(
+            os,
+            "listdir",
+            side_effect=PermissionError(1, "Operation not permitted", "src"),
+        ):
+            try:
+                os.listdir("src")
+            except PermissionError as error:
+                trace = traceback.format_exception(error, limit=1)
+        self.assert_worker_selection(
+            "".join(trace), recovery=True, operation="read", path="src", worker=1
+        )
+
+    def test_formatted_chained_read_preserves_the_independent_repair(self) -> None:
+        with patch.object(
+            Path,
+            "open",
+            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
+        ):
+            try:
+                data = Path("src/a.py").read_text().replace("a", "b")
+            except PermissionError as error:
+                failure = error
+            else:
+                self.fail(data)
+        self.assert_worker_selection(
+            "".join(traceback.format_exception(failure)),
+            recovery=True,
+            operation="read",
+        )
+
+    def test_formatted_indexed_write_keeps_both_repairs(self) -> None:
+        files = [Path("src/a.py")]
+        with patch.object(
+            Path,
+            "open",
+            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
+        ):
+            try:
+                files[0].open("wb")
+            except PermissionError as error:
+                trace = traceback.format_exception(error)
+        self.assert_worker_selection("".join(trace), recovery=False, worker=1)
+
+    def test_contradictory_terminal_state_cannot_offer_unusable_recovery(self) -> None:
+        self.worker_return(
+            0, "IMPL-1: FAILED\nls: src: EPERM\nTerminal state: complete"
+        )
+        code, result, err = self.close_round()
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code, err)
+        self.assertEqual(
+            {"IMPL-1": {"operation": "ls", "path": "src"}},
+            result["worker_environment_refusals"],
+        )
+        self.assertEqual("none", result["next_command"])
+
+    def test_duplicate_terminal_keeps_the_denial_blocked_without_a_command(
+        self,
+    ) -> None:
+        self.worker_return(
+            0,
+            "IMPL-1: FAILED\nls: src: EPERM\nTerminal state: blocked\nTerminal state: complete",
+        )
+        code, result, err = self.close_round()
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code, err)
+        self.assertEqual("none", result["next_command"])
+        self.assertEqual([], result["failed_cards_redispatch"])
+
+    def test_quoted_traceback_keeps_both_repairs(self) -> None:
+        self.assert_worker_selection(
+            "~~~python\nTraceback (most recent call last):\n"
+            '  File "job.py", line 7\n    os.listdir("src")\n    ~~~~~~~~~~^^^^^^^\n'
+            "PermissionError: [Errno 1] Operation not permitted: 'src'\n~~~",
+            recovery=False,
+        )
 
     def test_path_write_traceback_keeps_both_repairs(self) -> None:
         self.assert_worker_selection(
