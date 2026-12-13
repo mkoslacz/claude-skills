@@ -759,7 +759,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
   the delegated-launch round (`IMPL-1`/`IMPL-2`/`IMPL-3` of
   `docs/impl-guides/operator-findings-20260905-1040-delegated-launch-impl-guide-20260905-1040.md`) last
-  re-recorded the maxima from a live re-derivation, so `review` is 193,679 B against
+  re-recorded the maxima from a live re-derivation, so `review` is 193,924 B against
   a 214,000 B ceiling and `delivery` is 236,260 B against a 266,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
