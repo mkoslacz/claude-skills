@@ -255,7 +255,9 @@ Mark as N/A if the project has no LLM/AI components.
 - **`cross-file-contradiction-matrix`:** Compare SKILL.md, runbooks, templates, reviewer briefs
   and external overrides. Exercise behavior with an absent reference, unavailable vault and
   unavailable MCP independently. Test framing and confirmation bias with inputs that change the
-  implied answer.
+  implied answer. Hold the underlying evidence fixed and flag verdicts that follow the framing.
+  For each conflicting instruction, record both locations, the triggering input, which rule
+  takes precedence and the observed behavior when a dependency is missing.
 - Prompt injection defense (user input isolated from instructions)
 - **Instruction footprint:** inspect the raw skill size with
   `<resolved-toolkit>/tools/skill_payload_budget.py` and the references the skill actually requires.
