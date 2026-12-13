@@ -21,7 +21,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 import unittest
 
 from collections.abc import Sequence
@@ -2124,7 +2123,7 @@ class CloseRoundTests(base.StubToolkitFixture):
     ) -> None:
         self.worker_return(
             0,
-            "IMPL-1: FAILED\nls: src: Operation not permitted\nTerminal state: blocked",
+            "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src\nTerminal state: blocked",
         )
         self.worker_return(
             1, "IMPL-2: FAILED — AssertionError: expected 1\nTerminal state: complete"
@@ -2135,7 +2134,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertEqual(["IMPL-2"], result["failed_cards_redispatch"])
         self.assertEqual(
-            {"IMPL-1": {"operation": "ls", "path": "src"}},
+            {"IMPL-1": ["src"]},
             result["worker_environment_refusals"],
         )
         _, note, words = self.handover()
@@ -2174,7 +2173,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")
         self.worker_return(
             0,
-            "IMPL-1: FAILED\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'\nTerminal state: blocked",
+            "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src/a.py\nTerminal state: blocked",
         )
         captured = self.directory / "capture-a.json"
         captured.write_text(json.dumps({"agent": "Agent 1", "produced_entries": {}}))
@@ -2184,7 +2183,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertEqual([], result["failed_cards_redispatch"])
         self.assertEqual(
-            {"IMPL-1": {"operation": "read", "path": "src/a.py"}},
+            {"IMPL-1": ["src/a.py"]},
             result["worker_environment_refusals"],
         )
         self.assertIn("No logic retry was spent", self.handover()[1])
@@ -2199,7 +2198,7 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         self.worker_return(
             0,
-            "IMPL-1: FAILED\nopen('src/a.py', O_RDONLY): EPERM\nTerminal state: blocked",
+            "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src/a.py\nTerminal state: blocked",
         )
         self.worker_return(
             1, "IMPL-2: FAILED — AssertionError\nTerminal state: complete"
@@ -2229,12 +2228,12 @@ class CloseRoundTests(base.StubToolkitFixture):
         declaration.write_bytes(retained)
         self.worker_return(
             0,
-            "IMPL-1: FAILED\nopen('src/a.py', O_RDONLY): EPERM\nTerminal state: complete",
+            "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src/a.py\nTerminal state: complete",
         )
         self.assertEqual(2, drive(*words)[0])
         self.worker_return(
             0,
-            "IMPL-1: FAILED\nopen('src/a.py', O_RDONLY): EPERM\nTerminal state: blocked",
+            "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src/a.py\nTerminal state: blocked",
         )
         self.assertEqual(before, git(self.root, "rev-parse", "HEAD"))
 
@@ -2302,8 +2301,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         diagnostic: str,
         *,
         recovery: bool,
-        path: str = "src/a.py",
-        operation: str = "open",
+        paths: Sequence[str] = ("src/a.py",),
         worker: int = 0,
     ) -> None:
         from tools import inner_redispatch
@@ -2320,7 +2318,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, err = self.close_round()
         self.assertEqual(subject.NO_WRITER_COMMIT_EXIT if recovery else 0, code, err)
         self.assertEqual(
-            {affected: {"operation": operation, "path": path}} if recovery else {},
+            {affected: list(paths)} if recovery else {},
             result["worker_environment_refusals"],
         )
         self.assertEqual(
@@ -2339,123 +2337,66 @@ class CloseRoundTests(base.StubToolkitFixture):
             [row[3:5] for row in rows],
         )
 
-    def test_formatted_listdir_traceback_reserves_only_the_second_worker(self) -> None:
-        with patch.object(
-            os,
-            "listdir",
-            side_effect=PermissionError(1, "Operation not permitted", "src"),
-        ):
-            try:
-                os.listdir("src")
-            except PermissionError as error:
-                trace = traceback.format_exception(error, limit=1)
-        self.assert_worker_selection(
-            "".join(trace), recovery=True, operation="read", path="src", worker=1
-        )
+    def test_sentinel_keeps_the_independent_repair(self) -> None:
+        self.assert_worker_selection("SANDBOX_READ_EPERM: src/a.py", recovery=True)
 
-    def test_formatted_chained_read_preserves_the_independent_repair(self) -> None:
-        with patch.object(
-            Path,
-            "open",
-            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
-        ):
-            try:
-                data = Path("src/a.py").read_text().replace("a", "b")
-            except PermissionError as error:
-                failure = error
-            else:
-                self.fail(data)
+    def test_sentinel_recovers_only_the_second_worker(self) -> None:
         self.assert_worker_selection(
-            "".join(traceback.format_exception(failure)),
+            "  Root cause/Fix: read preflight\nSANDBOX_READ_EPERM: src",
             recovery=True,
-            operation="read",
+            paths=("src",),
+            worker=1,
         )
 
-    def test_keyword_directory_read_preserves_the_independent_repair(self) -> None:
+    def test_two_sentinel_lines_are_both_confirmed(self) -> None:
         self.assert_worker_selection(
-            "os.scandir(path='src'): EPERM",
+            "SANDBOX_READ_EPERM: src\nSANDBOX_READ_EPERM: src/a.py",
             recovery=True,
-            operation="scandir",
-            path="src",
+            paths=("src", "src/a.py"),
         )
 
-    def test_custom_opener_keeps_both_repairs(self) -> None:
+    def test_one_unconfirmed_sentinel_line_keeps_both_repairs(self) -> None:
         self.assert_worker_selection(
-            "open('src/a.py', mode='r', opener=custom_open): EPERM", recovery=False
+            "SANDBOX_READ_EPERM: src/a.py\nSANDBOX_READ_EPERM: absent",
+            recovery=False,
         )
 
-    def test_named_read_flags_recover_only_the_second_worker(self) -> None:
+    def test_removed_coordinator_read_access_keeps_both_repairs(self) -> None:
+        with patch.object(subject, "_coordinator_can_read", return_value=False):
+            self.assert_worker_selection("SANDBOX_READ_EPERM: src/a.py", recovery=False)
+
+    def test_fenced_sentinel_keeps_both_repairs(self) -> None:
         self.assert_worker_selection(
-            "os.open('src/a.py', flags=os.O_RDONLY): EPERM", recovery=True, worker=1
+            "~~~text\nSANDBOX_READ_EPERM: src/a.py\n~~~", recovery=False
         )
 
-    def test_zero_read_flags_keep_the_independent_repair(self) -> None:
-        self.assert_worker_selection("os.open('src/a.py', 0): EPERM", recovery=True)
-
-    def test_encoded_default_read_keeps_the_independent_repair(self) -> None:
+    def test_sentinel_inside_a_sentence_keeps_both_repairs(self) -> None:
         self.assert_worker_selection(
-            "open('src/a.py', encoding='utf-8'): EPERM", recovery=True
+            "The brief asks for SANDBOX_READ_EPERM: src/a.py on a denial.",
+            recovery=False,
         )
 
-    def test_encoded_explicit_read_keeps_the_independent_repair(self) -> None:
+    def test_free_text_read_error_keeps_both_repairs(self) -> None:
         self.assert_worker_selection(
-            "open('src/a.py', mode='r', encoding='utf-8'): EPERM", recovery=True
+            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            recovery=False,
         )
 
-    def test_encoded_write_keeps_both_repairs(self) -> None:
+    def test_write_error_keeps_both_repairs(self) -> None:
         self.assert_worker_selection(
-            "open('src/a.py', mode='w', encoding='utf-8'): EPERM", recovery=False
+            "Path('src/a.py').open('w')\n"
+            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            recovery=False,
+            worker=1,
         )
-
-    def test_commented_write_context_keeps_both_repairs(self) -> None:
-        with patch(
-            "builtins.open",
-            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
-        ):
-            try:
-                with open("src/a.py", "wb") as out:  # output file
-                    self.fail(out.name)
-            except PermissionError as error:
-                failure = error
-        self.assert_worker_selection(
-            "".join(traceback.format_exception(failure, limit=1)), recovery=False
-        )
-
-    def test_numeric_write_flags_keep_both_repairs(self) -> None:
-        with patch.object(
-            os,
-            "open",
-            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
-        ):
-            try:
-                os.open("src/a.py", 1)
-            except PermissionError as error:
-                trace = traceback.format_exception(error, limit=1)
-        self.assert_worker_selection("".join(trace), recovery=False, worker=1)
-
-    def test_formatted_indexed_write_keeps_both_repairs(self) -> None:
-        files = [Path("src/a.py")]
-        with patch.object(
-            Path,
-            "open",
-            side_effect=PermissionError(1, "Operation not permitted", "src/a.py"),
-        ):
-            try:
-                files[0].open("wb")
-            except PermissionError as error:
-                trace = traceback.format_exception(error)
-        self.assert_worker_selection("".join(trace), recovery=False, worker=1)
 
     def test_contradictory_terminal_state_cannot_offer_unusable_recovery(self) -> None:
         self.worker_return(
-            0, "IMPL-1: FAILED\nls: src: EPERM\nTerminal state: complete"
+            0, "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src\nTerminal state: complete"
         )
         code, result, err = self.close_round()
         self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code, err)
-        self.assertEqual(
-            {"IMPL-1": {"operation": "ls", "path": "src"}},
-            result["worker_environment_refusals"],
-        )
+        self.assertEqual({"IMPL-1": ["src"]}, result["worker_environment_refusals"])
         self.assertEqual("none", result["next_command"])
 
     def test_duplicate_terminal_keeps_the_denial_blocked_without_a_command(
@@ -2463,70 +2404,20 @@ class CloseRoundTests(base.StubToolkitFixture):
     ) -> None:
         self.worker_return(
             0,
-            "IMPL-1: FAILED\nls: src: EPERM\nTerminal state: blocked\nTerminal state: complete",
+            "IMPL-1: FAILED\nSANDBOX_READ_EPERM: src\nTerminal state: blocked\nTerminal state: complete",
         )
         code, result, err = self.close_round()
         self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code, err)
         self.assertEqual("none", result["next_command"])
         self.assertEqual([], result["failed_cards_redispatch"])
 
-    def test_quoted_traceback_keeps_both_repairs(self) -> None:
-        self.assert_worker_selection(
-            "~~~python\nTraceback (most recent call last):\n"
-            '  File "job.py", line 7\n    os.listdir("src")\n    ~~~~~~~~~~^^^^^^^\n'
-            "PermissionError: [Errno 1] Operation not permitted: 'src'\n~~~",
-            recovery=False,
-        )
-
-    def test_path_write_traceback_keeps_both_repairs(self) -> None:
-        self.assert_worker_selection(
-            "Path('src/a.py').open('w')\n"
-            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            recovery=False,
-        )
-
-    def test_multiline_example_keeps_both_repairs(self) -> None:
-        self.assert_worker_selection(
-            "Example:\n    ls: src: EPERM\n    cat: src/a.py: EPERM",
-            recovery=False,
-        )
-
-    def test_link_denial_does_not_reserve_read_recovery(self) -> None:
-        self.assert_worker_selection(
-            "os.link('src/a.py', 'dest')\n"
-            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            recovery=False,
-        )
-
-    def test_update_mode_across_traceback_frames_keeps_both_repairs(self) -> None:
-        self.assert_worker_selection(
-            "Traceback (most recent call last):\n"
-            '  File "job.py", line 7\n    path.open(mode="r+b")\n'
-            '  File "pathlib.py", line 33\n    return io.open(self, mode)\n'
-            "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            recovery=False,
-        )
-
-    def test_combined_read_flags_keep_the_independent_repair(self) -> None:
-        self.assert_worker_selection(
-            "Updated write() tests\nos.open('src/a.py', os.O_RDONLY | os.O_CLOEXEC): EPERM",
-            recovery=True,
-        )
-
-    def test_read_flags_after_an_example_select_only_the_actual_denial(self) -> None:
-        self.assert_worker_selection(
-            "Example:\n    ls: src: EPERM\n    cat: src/b.py: EPERM\n"
-            "os.open('src/a.py', os.O_RDONLY | os.O_CLOEXEC): EPERM",
-            recovery=True,
-        )
-
     def test_unconfirmed_worker_error_keeps_the_ordinary_repair(self) -> None:
         self.worker_return(
-            0, "IMPL-1: FAILED\nls: absent: EPERM\nTerminal state: complete"
+            0, "IMPL-1: FAILED\nSANDBOX_READ_EPERM: absent\nTerminal state: complete"
         )
         self.worker_return(
             1,
-            "IMPL-2: OK\nPending integration checks:\ncat: src/b.py: EPERM\nTerminal state: complete",
+            "IMPL-2: OK\nPending integration checks:\nSANDBOX_READ_EPERM: src/b.py\nTerminal state: complete",
         )
         code, result, err = self.close_round()
         self.assertEqual((0, "ok"), (code, result["status"]), err)

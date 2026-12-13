@@ -31,7 +31,6 @@ the guide and the run's own launch input.
 from __future__ import annotations
 
 import argparse
-import ast
 import hashlib
 import json
 import math
@@ -43,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 from io import BytesIO, TextIOWrapper
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -1292,9 +1291,10 @@ def brief_instruction(path: str, digest: str, *, native: bool = False) -> str:
 WORKER_READ_PREFLIGHT = (
     "## Worker read preflight\n"
     "Before card work, list the owned source directories and open existing inputs for reading. "
-    "On EPERM, stop affected work. Report each affected card as FAILED with the exact "
-    "read error on its own line (operation and repository-relative path), and return "
-    "blocked. Keep sandbox controls unchanged.\n"
+    "On EPERM, stop affected work. Report each affected card as FAILED and, below its "
+    "status line, print one line per denied path: `SANDBOX_READ_EPERM: ` followed by the "
+    "repository-relative path, starting at the first column, outside any code fence and "
+    "with nothing else on the line. Return blocked. Keep sandbox controls unchanged.\n"
 )
 
 
@@ -7211,324 +7211,30 @@ def _format_remaining_admissions_section(
     )
 
 
-_READ_OPERATION = r"ls|cat|open|read|readdir|listdir|scandir|opendir"
-_EPERM = r"EPERM(?:: operation not permitted)?|Operation not permitted"
-_WRITE_OPERATION = re.compile(
-    r"write(?:_text|_bytes)?|mkdir|makedirs|touch|unlink|[lf]?chmod|[lf]?chown|utime|"
-    r"link|symlink|(?:hardlink|link|symlink)_to|rename|remove|f?truncate|rmdir|replace|"
-    r"setxattr|removexattr|chflags|mkfifo|mknod"
-)
-_READ_FLAGS = {
-    "O_RDONLY",
-    "O_DIRECTORY",
-    "O_CLOEXEC",
-    "O_NOFOLLOW",
-    "O_NONBLOCK",
-    "O_NOCTTY",
-    "O_LARGEFILE",
-    "O_NOATIME",
-    "O_BINARY",
-    "O_TEXT",
-}
-_READ_MASK = 0
-for _flag in _READ_FLAGS:
-    _READ_MASK |= getattr(os, _flag, 0)
-_CALL_ERROR = re.compile(rf"([\w.]+\s*\(.*\)):\s*(?:{_EPERM})", re.I)
-_READ_ERRORS = (
-    re.compile(
-        r"""PermissionError: \[Errno 1\] Operation not permitted: (?P<quote>['"])(?P<path>(?:(?!(?P=quote)).)+)(?P=quote)"""
-    ),
-    re.compile(
-        rf"(?P<operation>{_READ_OPERATION}):?\s+(?:cannot open directory )?(?P<path>.+?): (?:{_EPERM})",
-        re.I,
-    ),
-    re.compile(
-        rf"(?:Error: )?(?:{_EPERM}),? (?P<operation>{_READ_OPERATION}) ['\"](?P<path>.+)['\"]",
-        re.I,
-    ),
-)
+SANDBOX_READ_SENTINEL = "SANDBOX_READ_EPERM: "
 
 
-def _diagnostic_lines(text: str) -> Iterator[tuple[str, str]]:
-    """Keep indented examples and fenced quotations out of worker evidence."""
+def _sentinel_paths(text: str) -> dict[int, str]:
+    """Line number to path for each worker read-denial line outside a fenced block."""
+    found: dict[int, str] = {}
     fence = ""
-    example: int | None = None
-    body: int | None = None
-    lines = text.splitlines()
-    for number, raw in enumerate(lines):
+    for number, raw in enumerate(text.splitlines()):
         line = raw.strip()
-        if re.fullmatch(r"[~^ ]*\^[~^ ]*", line):
-            continue
         if fence:
             if line.startswith(fence) and not line.strip(fence[0]):
                 fence = ""
-            continue
-        if opening := re.match(r"`{3,}|~{3,}", line):
+        elif opening := re.match(r"`{3,}|~{3,}", line):
             fence = opening[0]
-            example = None
-            yield "", ""
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        if re.fullmatch(r"(?:examples?|quoted?|samples?)(?: output)?:", line, re.I):
-            example, body = indent, None
-            yield "", ""
-            continue
-        if example is not None:
-            if not line:
-                if body == example:
-                    example = None
-                continue
-            if body is None:
-                body = indent
-            if indent > example or (body == example and indent == example):
-                continue
-            example = None
-        marked = ""
-        if number + 1 < len(lines) and "(" in line:
-            marker = lines[number + 1]
-            if "^" in marker and re.fullmatch(r"[ ~^]+", marker):
-                start = len(marker) - len(marker.lstrip())
-                marked = raw[start : len(marker.rstrip())]
-        yield line, marked
-
-
-def _read_flags(flags: ast.expr) -> bool:
-    """O_RDONLY is zero. Every operand must be a known non-mutating flag."""
-    pending = [flags]
-    while pending:
-        match pending.pop():
-            case ast.BinOp(left, ast.BitOr(), right):
-                pending.extend((left, right))
-            case ast.Name(name) | ast.Attribute(ast.Name("os"), name):
-                if name not in _READ_FLAGS:
-                    return False
-            case ast.Constant(value) if type(value) is int:
-                if value & ~_READ_MASK:
-                    return False
-            case _:
-                return False
-    return True
-
-
-def _read_open_path(
-    call: ast.Call, *, diagnostic: bool = False, forwarding: bool = False
-) -> ast.expr | None:
-    """Return the path operand only for a statically identifiable read."""
-    receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
-    module = receiver.id if isinstance(receiver, ast.Name) else ""
-    args = list(call.args)
-    if (
-        receiver is not None
-        and module not in {"os", "io", "builtins", "Path"}
-        and not (isinstance(receiver, ast.Attribute) and receiver.attr == "Path")
-    ):
-        args.insert(0, receiver)
-    if any(isinstance(arg, ast.Starred) for arg in args):
-        return None
-
-    # A bare POSIX open diagnostic shares the spelling of Python's built-in.
-    posix = module == "os" or (
-        diagnostic
-        and receiver is None
-        and (
-            any(kw.arg == "flags" for kw in call.keywords)
-            or (len(args) > 1 and _read_flags(args[1]))
-        )
-    )
-    parameters: tuple[str, ...]
-    if posix:
-        parameters = ("path", "flags", "mode", "dir_fd")
-    elif isinstance(call.func, ast.Attribute) and call.func.attr == "read_text":
-        parameters = ("file", "encoding", "errors", "newline")
-    elif isinstance(call.func, ast.Attribute) and call.func.attr == "read_bytes":
-        parameters = ("file",)
-    else:
-        parameters = (
-            "file",
-            "mode",
-            "buffering",
-            "encoding",
-            "errors",
-            "newline",
-            "closefd",
-            "opener",
-        )
-    if len(args) > len(parameters):
-        return None
-    bound = dict(zip(parameters, args, strict=False))
-    for kw in call.keywords:
-        if kw.arg is None or kw.arg not in parameters or kw.arg in bound:
-            return None
-        bound[kw.arg] = kw.value
-    if posix:
-        flags = bound.get("flags")
-        return bound.get("path") if flags is not None and _read_flags(flags) else None
-    opener = bound.get("opener")
-    if opener is not None and not (
-        isinstance(opener, ast.Constant) and opener.value is None
-    ):
-        return None
-    mode = bound.get("mode")
-    if (
-        mode is None
-        or (forwarding and isinstance(mode, ast.Name))
-        or (
-            isinstance(mode, ast.Constant)
-            and mode.value in ("r", "rt", "tr", "rb", "br")
-        )
-    ):
-        return bound.get("file")
-    return None
-
-
-def _direct_read(source: str) -> tuple[str, str] | None:
-    # POSIX tools can print a bare pathname in the first argument slot.
-    bare = re.match(
-        rf"(?:os\.)?(?:{_READ_OPERATION})\s*\(\s*([\w./-]+)(?=\s*[,\)])",
-        source,
-    )
-    if bare and not bare[1].isdecimal() and bare[1] not in {"None", "True", "False"}:
-        source = source[: bare.start(1)] + repr(bare[1]) + source[bare.end(1) :]
-    try:
-        call = ast.parse(source, mode="eval").body
-    except (SyntaxError, ValueError, RecursionError):
-        return None
-    if not isinstance(call, ast.Call):
-        return None
-    match call.func:
-        case ast.Attribute(_, name) | ast.Name(name):
-            pass
-        case _:
-            return None
-    if name in {"open", "read_text", "read_bytes"}:
-        path = _read_open_path(call, diagnostic=True)
-    elif re.fullmatch(_READ_OPERATION, name):
-        if len(call.args) == 1 and not call.keywords:
-            path = call.args[0]
-        elif (
-            name in {"listdir", "scandir"}
-            and not call.args
-            and len(call.keywords) == 1
-            and call.keywords[0].arg == "path"
-        ):
-            path = call.keywords[0].value
-        else:
-            return None
-    else:
-        return None
-    match path:
-        case ast.Call(
-            ast.Name("Path") | ast.Attribute(ast.Name("pathlib"), "Path"), [arg], []
-        ):
-            path = arg
-    if (
-        isinstance(path, ast.Constant)
-        and isinstance(path.value, str)
-        and path.value
-        and "\x00" not in path.value
-    ):
-        return name, path.value
-    return None
-
-
-def _python_writes(source: str, marked: str, *, forwarding: bool = False) -> bool:
-    """Inspect calls in a traceback source line without evaluating worker text."""
-    if "(" not in source:
-        return False
-    try:
-        try:
-            tree = ast.parse(source)
-        except IndentationError:
-            tree = ast.parse(source + "\n    pass")
-    except (SyntaxError, ValueError, RecursionError):
-        return False
-    tree_node: ast.AST = tree
-    if marked:
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and ast.get_source_segment(source, node) == marked
-            ):
-                tree_node = node
-                break
-    for call in ast.walk(tree_node):
-        if not isinstance(call, ast.Call):
-            continue
-        if isinstance(call.func, ast.Attribute):
-            name = call.func.attr
-            receiver = call.func.value
-        elif isinstance(call.func, ast.Name):
-            name = call.func.id
-            receiver = None
-        else:
-            continue
-        if (
-            name == "replace"
-            and receiver is not None
-            and any(
-                isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Attribute)
-                and child.func.attr in {"read", "read_bytes", "read_text", "readline"}
-                for child in ast.walk(receiver)
-            )
-        ):
-            continue
-        if _WRITE_OPERATION.fullmatch(name):
-            return True
-        if (
-            name in {"open", "read_text", "read_bytes"}
-            and _read_open_path(call, forwarding=forwarding) is None
-        ):
-            return True
-    return False
-
-
-def _read_denial(text: str) -> tuple[str, str] | None:
-    """Associate a Python denial with its own operation, including library frames."""
-    traceback = writing = False
-    forwarding = False
-    frame: list[str] = []
-    location = ""
-    for line, marked in _diagnostic_lines(text):
-        if not line or line == writer_checks._TRACEBACK_HEADER:
-            traceback, writing, forwarding = bool(line), False, False
-            frame.clear()
-            continue
-        if line.startswith(('File "', "PermissionError:")):
-            if frame:
-                writing |= _python_writes(
-                    "\n".join(frame), location, forwarding=forwarding
-                )
-                frame.clear()
-            if line.startswith('File "'):
-                forwarding = bool(re.search(r'(?:/|")pathlib(?:/[^"]+)?\.py"', line))
-                continue
-            if writing:
-                writing = traceback = False
-                continue
-        if call := _CALL_ERROR.fullmatch(line):
-            if denial := _direct_read(call[1]):
-                return denial
-            continue
-        for pattern in _READ_ERRORS:
-            match = pattern.fullmatch(line)
-            if match:
-                operation = match.groupdict().get("operation", "read")
-                path = match["path"].strip().strip("'\"")
-                if path and "\x00" not in path:
-                    return operation, path
-        if not traceback or re.match(r"\w+(?:Error|Exception):", line):
-            traceback = False
-            frame.clear()
-            writing = _python_writes(line, marked)
-        else:
-            frame.append(line)
-            location = marked
-    return None
+        elif raw.startswith(SANDBOX_READ_SENTINEL):
+            path = raw.removeprefix(SANDBOX_READ_SENTINEL).strip()
+            relative = PurePosixPath(path)
+            if path and not relative.is_absolute() and ".." not in relative.parts:
+                found[number] = path
+    return found
 
 
 def classify_worker_sandbox_eperm(text: str) -> bool:
-    return _read_denial(text) is not None
+    return bool(_sentinel_paths(text))
 
 
 def _coordinator_can_read(root: Path, worktree: Path, path: str) -> bool:
@@ -7558,11 +7264,11 @@ def _worker_failures(
     root: Path | None,
     *,
     require_blocked: bool = False,
-) -> tuple[list[str], dict[str, dict[str, str]]]:
+) -> tuple[list[str], dict[str, list[str]]]:
     from tools import workflow_codex
 
     failed: list[str] = []
-    denied: dict[str, dict[str, str]] = {}
+    denied: dict[str, list[str]] = {}
     for _run, launch in runs:
         for agent in launch.get("agents", ()):
             if not isinstance(agent, Mapping) or not isinstance(
@@ -7583,15 +7289,17 @@ def _worker_failures(
                 )
                 if terminal != "blocked":
                     continue
+            sentinels = _sentinel_paths(text)
+            # Each FAILED card's denied paths, read from its own report block.
             blocks: dict[str, list[str]] = {}
             succeeded: set[str] = set()
             current = None
-            for raw in text.splitlines():
+            for number, raw in enumerate(text.splitlines()):
                 line = workflow_codex._report_line(raw)
                 if match := workflow_codex._CARD_STATUS.match(line):
                     current = tier.normalise_card(match[1])
                     if current in cards and match[2] == "FAILED":
-                        blocks[current] = [line[match.end() :].lstrip(" —-:")]
+                        blocks[current] = []
                     else:
                         if match[2] == "OK":
                             succeeded.add(current)
@@ -7600,30 +7308,22 @@ def _worker_failures(
                     ("Pending integration checks:", "Changed paths:", "Terminal state:")
                 ):
                     current = None
-                elif current:
-                    indent = raw[: len(raw) - len(raw.lstrip())]
-                    blocks[current].append(
-                        indent + line.removeprefix("Root cause/Fix: ")
-                    )
-            if (
-                not blocks
-                and "Terminal state: blocked" in text
-                and classify_worker_sandbox_eperm(text)
-            ):
-                blocks = {card: [text] for card in cards if card not in succeeded}
-            for card, lines in blocks.items():
+                elif current and number in sentinels:
+                    blocks[current].append(sentinels[number])
+            if not blocks and "Terminal state: blocked" in text and sentinels:
+                blocks = {
+                    card: list(sentinels.values())
+                    for card in cards
+                    if card not in succeeded
+                }
+            for card, paths in blocks.items():
                 if not agent.get("workflow_executor") and card not in failed:
                     failed.append(card)
-                diagnostic = "\n".join(lines)
-                if root is None or not classify_worker_sandbox_eperm(diagnostic):
+                if root is None or not paths:
                     continue
-                denial = _read_denial(diagnostic)
-                assert denial is not None
-                operation, path = denial
-                if _coordinator_can_read(
-                    root, Path(agent.get("worktree") or root), path
-                ):
-                    denied[card] = {"operation": operation, "path": path}
+                worktree = Path(agent.get("worktree") or root)
+                if all(_coordinator_can_read(root, worktree, path) for path in paths):
+                    denied[card] = list(dict.fromkeys(paths))
     return failed, denied
 
 
@@ -7835,7 +7535,7 @@ def _failed_cards_for_redispatch(
     guide_text: str,
     collections: Sequence[Path],
     root: Path | None = None,
-    environment_refusals: dict[str, dict[str, str]] | None = None,
+    environment_refusals: dict[str, list[str]] | None = None,
 ) -> list[str]:
     """Return wave cards whose writer returned FAILED and that still owe one repair redispatch (OP-06)."""
 
@@ -8933,7 +8633,7 @@ def close_round(
             )
     integrated = final_head or str(closed.get("integration_head") or "")
     close_guide_text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
-    environment_refusals: dict[str, dict[str, str]] = {}
+    environment_refusals: dict[str, list[str]] = {}
     failed_cards_redispatch = (
         _failed_cards_for_redispatch(
             root=root,
@@ -9140,8 +8840,8 @@ def close_round(
             ]
         )
         details = ", ".join(
-            f"{card} {issue['operation']} {issue['path']!r}"
-            for card, issue in environment_refusals.items()
+            f"{card} {', '.join(map(repr, paths))}"
+            for card, paths in environment_refusals.items()
         )
         next_note = (
             f"WORKER_SANDBOX_EPERM: {details}. Coordinator read succeeded. "

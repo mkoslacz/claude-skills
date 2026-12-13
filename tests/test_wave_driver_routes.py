@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -32,30 +31,46 @@ class WaveDriverRouteTests(unittest.TestCase):
         call = fixture.calls[0]
         child = fixture.fake_spawn(
             call,
-            final_message="IMPL-2: OK\ncat: f1.py: EPERM\nTerminal state: blocked",
+            final_message="IMPL-2: OK\nSANDBOX_READ_EPERM: f1.py\nTerminal state: blocked",
         )
         fixture.bind(call, child)
         failed, denied = subject._worker_failures([("one", launch)], fixture.root)
         self.assertEqual(["IMPL-1"], failed)
-        self.assertEqual({"IMPL-1": {"operation": "cat", "path": "f1.py"}}, denied)
+        self.assertEqual({"IMPL-1": ["f1.py"]}, denied)
         run = Path(launch["run_dir"])
         original = json.loads(Path(launch["launch_input"]).read_text())
-        subject._write_close_round_record(
-            run,
-            1,
-            {
-                "command": "close-round",
-                "status": "blocked",
-                "guide": original["guide"],
-                "wave": 1,
-                "run_id": run.name,
-                "base": original["base"],
-                "worker_environment_refusals": denied,
-            },
-            (),
-        )
         (run / subject.CLOSE_ROUND_DIRNAME).mkdir()
         args = subject._worker_redispatch_arguments(run, original, recovery=True)
+        # A close record retained from the traceback parser is refused by name.
+        for refusals in ({"IMPL-1": {"operation": "cat", "path": "f1.py"}}, denied):
+            subject._write_close_round_record(
+                run,
+                1,
+                {
+                    "command": "close-round",
+                    "status": "blocked",
+                    "guide": original["guide"],
+                    "wave": 1,
+                    "run_id": run.name,
+                    "base": original["base"],
+                    "worker_environment_refusals": refusals,
+                },
+                (),
+            )
+            if refusals is not denied:
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError, "^WORKER_SANDBOX_EPERM: .*Agent 1 has no"
+                ):
+                    subject.validate_worker_recovery(
+                        root=fixture.root,
+                        run=run,
+                        dispatch=fixture.calls[0]["execution_budget"]["dispatch"],
+                        record=fixture.calls[0]["execution_budget"]["record"],
+                        guide=original["guide"],
+                        feedback=fixture.calls[0]["execution_budget"]["feedback"],
+                        wave=1,
+                        agents=["Agent 1"],
+                    )
         command = [
             "prepare",
             original["guide"],
@@ -76,353 +91,68 @@ class WaveDriverRouteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CODEX_NATIVE_EVIDENCE"):
             subject._extract_native_return_text(Path(call["record"]))
 
-    def test_worker_read_denials_require_a_read_diagnostic_and_a_path(self) -> None:
-        for diagnostic in (
+    def test_only_the_sentinel_line_classifies_a_read_denial(self) -> None:
+        for path in ("src/app.py", "src/my folder", "2026"):
+            with self.subTest(path=path):
+                line = f"SANDBOX_READ_EPERM: {path}"
+                self.assertTrue(subject.classify_worker_sandbox_eperm(line))
+                self.assertEqual({1: path}, subject._sentinel_paths(f"note\n{line}"))
+        self.assertEqual(
+            {3: "src", 8: "src/a.py"},
+            subject._sentinel_paths(
+                "```\nSANDBOX_READ_EPERM: quoted\n```\nSANDBOX_READ_EPERM: src\n"
+                "~~~~\n~~~\nSANDBOX_READ_EPERM: nested\n~~~~\nSANDBOX_READ_EPERM: src/a.py"
+            ),
+        )
+        for message in (
+            "```\nSANDBOX_READ_EPERM: src/app.py\n```",
+            "~~~text\nSANDBOX_READ_EPERM: src/app.py\n~~~",
+            "````\n```\nSANDBOX_READ_EPERM: src/app.py\n````",
+            "```\nSANDBOX_READ_EPERM: src/app.py",
+            "The worker printed SANDBOX_READ_EPERM: src/app.py for it",
+            "IMPL-1: FAILED — SANDBOX_READ_EPERM: src/app.py",
+            "  SANDBOX_READ_EPERM: src/app.py",
+            "- SANDBOX_READ_EPERM: src/app.py",
+            "`SANDBOX_READ_EPERM: src/app.py`",
+            "SANDBOX_READ_EPERM: ",
+            "SANDBOX_READ_EPERM:",
+            "SANDBOX_READ_EPERM:src/app.py",
+            "SANDBOX_READ_EPERM: /etc/hosts",
+            "SANDBOX_READ_EPERM: ../outside.py",
+            "SANDBOX_READ_EPERM: src/../../outside.py",
             "PermissionError: [Errno 1] Operation not permitted: 'src'",
+            'Traceback (most recent call last):\n  File "job.py", line 7\n'
+            "    os.listdir('src')\n"
+            "PermissionError: [Errno 1] Operation not permitted: 'src'",
+            "opendir(src): Operation not permitted",
             "ls: src: Operation not permitted",
             "cat: src/a.py: EPERM",
-            "open 'src/a.py': Operation not permitted",
-            "open('src/a.py', 'r'): EPERM",
-            "open('src/a.py', O_RDONLY): Operation not permitted",
-            'os.open("src/a.py", os.O_RDONLY): EPERM',
-            "os.listdir('src'): EPERM",
-            "ls: cannot open directory 'src': Operation not permitted",
-            "Error: EPERM: operation not permitted, scandir 'src'",
-            "EPERM: operation not permitted, open 'src/a.py'",
-        ):
-            with self.subTest(diagnostic=diagnostic):
-                self.assertTrue(subject.classify_worker_sandbox_eperm(diagnostic))
-                self.assertFalse(
-                    subject.classify_worker_sandbox_eperm(f"quoted: {diagnostic}")
-                )
-        for message in (
-            "ls: src: OK",
-            "open 'src/a.py': OK",
-            "PermissionError: [Errno 13] Permission denied: 'src'",
+            "Errno 1",
             "AssertionError: expected 1",
-            "SyntaxError: invalid syntax",
             "FAILED tests/test_example.py",
-            "write: src/a.py: EPERM",
-            "open('src/a.py', 'w')\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            "os.truncate('src/a.py', 0)\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            "    os.truncate('src/a.py', 0)\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            "open('src/a.py', 'r+'): EPERM",
-            "open('src/a.py', O_WRONLY): Operation not permitted",
-            "Path('src/a.py').unlink()\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
-            "mkdir: src: Operation not permitted",
-            "EPERM: operation not permitted, unlink 'src'",
-            "Example: ls: src: EPERM",
-            "Example:\n    ls: src: EPERM",
-            "Example:\n\n    cat: src/a.py: EPERM",
-            "Example:\n```\nls: src: EPERM\n```",
-            "`ls: src: EPERM`",
-            "open: EPERM",
         ):
             with self.subTest(message=message):
                 self.assertFalse(subject.classify_worker_sandbox_eperm(message))
 
-    def test_worker_denial_is_local_to_the_failed_read(self) -> None:
-        for operation, line in (
-            ("cat", "cat: src/a.py: EPERM"),
-            ("open", "open('src/a.py', 'rb'): EPERM"),
-        ):
-            diagnostic = f"Updated write() tests\n{line}\nUnrelated write() note"
-            self.assertTrue(subject.classify_worker_sandbox_eperm(diagnostic))
-            self.assertEqual(subject._read_denial(diagnostic), (operation, "src/a.py"))
-
-    def test_worker_traceback_respects_the_failed_operation(self) -> None:
-        error = "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
-        header = 'Traceback (most recent call last):\n  File "worker.py", line 7\n'
-        for operation in (
-            "path.open(mode='w')",
-            "with Path('src/a.py').open('wb') as out:",
-            "path.open('ab')",
-            "path.open('xt')",
-            "path.open('rb+')",
-            "path.open(mode = 'r+b')",
-            "open('src/a.py', mode='a+')",
-            "self.fp = open(Path('src/a.py'), 'wb')",
-            "os.open('src/a.py', os.O_CLOEXEC | os.O_RDWR)",
-        ):
-            with self.subTest(operation=operation):
-                self.assertFalse(
-                    subject.classify_worker_sandbox_eperm(f"{operation}\n{error}")
-                )
-                trace = (
-                    f"{header}    {operation}\n    ^^^^^\n"
-                    '  File "pathlib.py", line 88\n    return io.open(self, mode)\n'
-                )
-                self.assertFalse(subject.classify_worker_sandbox_eperm(trace + error))
-                self.assertTrue(
-                    subject.classify_worker_sandbox_eperm(trace + header + error)
-                )
-        for context in (
-            "path.open(mode='rb')",
-            "with path.open('r') as src:",
-            "Updated write() tests",
-            "Note: path.open('w') succeeded",
-            "path.write_text('done')\n\n",
-        ):
-            with self.subTest(context=context):
-                self.assertTrue(
-                    subject.classify_worker_sandbox_eperm(f"{context}\n{error}")
-                )
-
-    def test_only_read_flags_and_unquoted_diagnostics_select_recovery(self) -> None:
-        for flags in (
-            "O_CLOEXEC | O_RDONLY",
-            "os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK",
-        ):
-            diagnostic = f"os.open('src/a.py', {flags}): Operation not permitted"
-            self.assertEqual(subject._read_denial(diagnostic), ("open", "src/a.py"))
-        for flags in (
-            "O_WRONLY",
-            "os.O_RDWR",
-            "O_CREAT",
-            "O_TRUNC",
-            "O_APPEND",
-            "UNKNOWN",
-        ):
-            self.assertIsNone(
-                subject._read_denial(f"open('src/a.py', O_RDONLY | {flags}): EPERM")
-            )
-        for example in (
-            "Example:\n    ls: src: EPERM\n\n    cat: src/b.py: EPERM",
-            "Sample:\nls: src: EPERM\ncat: src/b.py: EPERM",
-            "Quoted:\n    Traceback (most recent call last):\n"
-            "    PermissionError: [Errno 1] Operation not permitted: 'src'",
-        ):
-            with self.subTest(example=example):
-                self.assertIsNone(subject._read_denial(example))
-                self.assertEqual(
-                    subject._read_denial(example + "\n\ncat: src/a.py: EPERM"),
-                    ("cat", "src/a.py"),
-                )
-
-    def test_open_diagnostics_and_tracebacks_share_access_rules(self) -> None:
-        path = "src/a, b.py"
-        error = f"PermissionError: [Errno 1] Operation not permitted: {path!r}"
-        for read, operations in (
-            (
-                True,
-                (
-                    "open(PATH)",
-                    "open(PATH, opener=None)",
-                    "open(file=PATH, encoding='utf-8', newline='', errors='replace')",
-                    "open(PATH, 'r', -1, 'utf-8')",
-                    "io.open(mode='rt', file=PATH, buffering=1)",
-                    "builtins.open(PATH, mode='rb')",
-                    "Path(PATH).open(encoding='utf-8')",
-                    "Path.open(Path(PATH), 'br')",
-                    "pathlib.Path(PATH).read_text(encoding='utf-8')",
-                    "Path(PATH).read_bytes()",
-                    "os.open(PATH, 0)",
-                    "os.open(PATH, flags=os.O_RDONLY)",
-                    "os.open(path=PATH, flags=0 | os.O_CLOEXEC, mode=0o600)",
-                    "os.open(PATH, (os.O_RDONLY | os.O_NOFOLLOW) | 0, 0o644)",
-                    f"os.open(PATH, {os.O_CLOEXEC})",
-                    "os.open(PATH, os.O_DIRECTORY)",
-                ),
-            ),
-            (
-                False,
-                (
-                    "open(PATH, mode='w', encoding='utf-8')",
-                    "open(PATH, mode='r+')",
-                    "open(PATH, mode=0)",
-                    "open(PATH, mode=opaque)",
-                    "open(PATH, opener=custom_open)",
-                    "io.open(PATH, 'rb', -1, None, None, None, True, callback)",
-                    "open(PATH, **options)",
-                    "open(PATH, 'r', mode='w')",
-                    "io.open(PATH, os.O_RDONLY)",
-                    "Path(PATH).open(mode='x')",
-                    "Path(PATH).open(0)",
-                    "os.open(PATH, 'r')",
-                    "os.open(PATH)",
-                    "os.open(PATH, 1)",
-                    "os.open(PATH, flags=2)",
-                    "os.open(PATH, flags=0 | os.O_APPEND)",
-                    "os.open(PATH, flags=os.O_RDONLY | os.O_TRUNC)",
-                    "os.open(PATH, os.O_CREAT | 0, 0o600)",
-                    "os.open(PATH, os.O_CLOEXEC | 1)",
-                    f"os.open(PATH, {os.O_CLOEXEC | os.O_RDWR})",
-                    f"os.open(PATH, {os.O_CREAT | os.O_RDONLY})",
-                    "os.open(PATH, flags)",
-                    "os.open(PATH, flags=os.O_RDONLY | unknown())",
-                    "os.open(PATH, other.O_RDONLY)",
-                    "os.open(PATH, os.O_RDONLY & os.O_CLOEXEC)",
-                ),
-            ),
-        ):
-            for template in operations:
-                operation = template.replace("PATH", repr(path))
-                with self.subTest(operation=operation):
-                    direct = f"{operation}: EPERM"
-                    denied = subject._read_denial(direct)
+    def test_the_coordinator_confirms_a_read_inside_its_own_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "root"
+            (root / "src").mkdir(parents=True)
+            (root / "src" / "a.py").write_text("a\n", encoding="utf-8")
+            (root.parent / "outside.py").write_text("b\n", encoding="utf-8")
+            (root / "leaving").symlink_to(root.parent / "outside.py")
+            for path, readable in (
+                ("src", True),
+                ("src/a.py", True),
+                (str(root / "src" / "a.py"), True),
+                ("absent", False),
+                ("leaving", False),
+                (str(root.parent / "outside.py"), False),
+            ):
+                with self.subTest(path=path):
                     self.assertEqual(
-                        denied[1] if denied else None, path if read else None
+                        readable, subject._coordinator_can_read(root, root, path)
                     )
-                    self.assertFalse(
-                        subject.classify_worker_sandbox_eperm(f"quoted: {direct}")
-                    )
-                    self.assertFalse(
-                        subject.classify_worker_sandbox_eperm(f"{operation}: OK")
-                    )
-                    self.assertEqual(
-                        subject.classify_worker_sandbox_eperm(f"{operation}\n{error}"),
-                        read,
-                    )
-
-    def test_direct_open_and_directory_paths(self) -> None:
-        for name in ("listdir", "scandir"):
-            for argument in ("src", "'src'", "path='src'"):
-                self.assertEqual(
-                    subject._read_denial(f"os.{name}({argument}): EPERM"),
-                    (name, "src"),
-                )
-            self.assertIsNone(subject._read_denial(f"os.{name}(path=lookup()): EPERM"))
-            self.assertIsNone(
-                subject._read_denial(f"os.{name}('src', path='other'): EPERM")
-            )
-        for path in ("src/a.py", "./src/a.py", "/root/src/a.py"):
-            self.assertEqual(
-                subject._read_denial(f"open({path}, O_RDONLY): EPERM"), ("open", path)
-            )
-            self.assertIsNone(subject._read_denial(f"open({path}, O_WRONLY): EPERM"))
-
-    def test_traceback_locations_and_chained_receivers(self) -> None:
-        header = 'Traceback (most recent call last):\n  File "job.py", line 7\n'
-        error = "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
-        library = '  File "pathlib.py", line 88\n    return io.open(self, mode)\n'
-        for read, operations in (
-            (
-                True,
-                (
-                    "data = open('src/a.py').read().replace('a', 'b')",
-                    "return files[0].read_text().strip().replace('a', 'b')",
-                    "files[0].open('rb').read()",
-                    "factories[0]().open('rb').read()",
-                    "paths['src'].open(mode='r')",
-                    "os.listdir('src/a.py')",
-                    "open('src/a.py', 'rb').read().replace(b'w', b'x')",
-                    "os.open('src/a.py', os.O_RDONLY | os.O_CLOEXEC)",
-                    "with open('src/a.py', encoding='utf-8') as src:",
-                ),
-            ),
-            (
-                False,
-                (
-                    "files[0].open('wb')",
-                    "paths['dst'].open(mode='r+b')",
-                    "self.files[0].write_text('done')",
-                    "files[0].write_bytes(data)",
-                    "files[0].replace('other')",
-                    "with files[i].open('a') as out:",
-                    "return get_file().open('x')",
-                    "self.files[i] = io.open('src/a.py', 'w+')",
-                    "os.open('src/a.py', flags=os.O_CREAT | os.O_RDONLY)",
-                ),
-            ),
-        ):
-            for operation in operations:
-                for marker in ("", "    ~~~~~~~~~~^^^^^^^\n"):
-                    trace = f"{header}    {operation}\n{marker}"
-                    with self.subTest(operation=operation, marker=marker):
-                        for frames in ("", library, library + marker):
-                            self.assertEqual(
-                                subject.classify_worker_sandbox_eperm(
-                                    trace + frames + error
-                                ),
-                                read,
-                            )
-                        self.assertTrue(
-                            subject.classify_worker_sandbox_eperm(
-                                trace + header + error
-                            )
-                        )
-
-    def test_multiline_mode_stays_bound_to_the_frame_across_markers(self) -> None:
-        for mode, read in (("wb", False), ("r+", False), ("rb", True)):
-            trace = (
-                'Traceback (most recent call last):\n  File "job.py", line 1, in run\n'
-                "    files[0].open(\n    ~~~~~~~~~~~~~^\n"
-                f'        "{mode}",\n        ^^^^^\n    )\n    ^\n'
-                '  File "pathlib.py", line 88\n    return io.open(self, mode)\n'
-                "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
-            )
-            with self.subTest(mode=mode):
-                self.assertEqual(subject.classify_worker_sandbox_eperm(trace), read)
-
-    def test_marker_identifies_the_failing_call_among_other_operations(self) -> None:
-        source = "    destination.write_text(files[0].read_text())"
-        marker = " " * source.index("files") + "~~~~~~~~^^^^^^^^^^^^"
-        error = "PermissionError: [Errno 1] Operation not permitted: 'src/a.py'"
-        self.assertEqual(
-            subject._read_denial(f"{source}\n{marker}\n{error}"), ("read", "src/a.py")
-        )
-        self.assertIsNone(
-            subject._read_denial(f"{source}\n    ^{('^' * (len(source) - 5))}\n{error}")
-        )
-
-    def test_location_lines_do_not_open_or_close_example_fences(self) -> None:
-        trace = (
-            'Traceback (most recent call last):\n  File "worker.py", line 7\n'
-            "    os.listdir('src')\n    ~~~~~~~~~~^^^^^^^\n"
-            "PermissionError: [Errno 1] Operation not permitted: 'src'"
-        )
-        self.assertEqual(subject._read_denial(trace), ("read", "src"))
-        for example in (
-            f"~~~python\n{trace}\n~~~",
-            f"```text\n{trace}\n```",
-            f"~~~~\n~~~\n{trace}\n~~~~",
-            f"Sample output:\n{trace}",
-            "Quoted:\n    " + trace.replace("\n", "\n    "),
-            "> " + trace.replace("\n", "\n> "),
-        ):
-            with self.subTest(example=example):
-                self.assertIsNone(subject._read_denial(example))
-                self.assertEqual(
-                    subject._read_denial(example + "\n\ncat: src/a.py: EPERM"),
-                    ("cat", "src/a.py"),
-                )
-
-    def test_explicit_filesystem_actions_do_not_inherit_the_bare_error_default(
-        self,
-    ) -> None:
-        error = "PermissionError: [Errno 1] Operation not permitted: 'src'"
-        for action in (
-            "os.link('src', 'dest')",
-            "os.symlink('src', 'dest')",
-            "os.chown('src', 0, 0)",
-            "os.utime('src', None)",
-            "os.makedirs('src')",
-            "Path('src').hardlink_to('dest')",
-            "path.symlink_to('dest')",
-            "os.setxattr('src', key, value)",
-        ):
-            with self.subTest(action=action):
-                self.assertIsNone(subject._read_denial(f"{action}\n{error}"))
-        for action in (
-            "os.listdir('src')",
-            "os.scandir('src')",
-            "os.open('src', os.O_RDONLY)",
-        ):
-            with self.subTest(action=action):
-                self.assertEqual(
-                    subject._read_denial(f"{action}\n{error}"), ("read", "src")
-                )
-        self.assertIsNone(subject._read_denial(error + " -> 'dest'"))
-        for action in (
-            "os.open('a', os.O_RDONLY)",
-            "io.open('a', 'rb')",
-            "builtins.open('a')",
-        ):
-            with self.subTest(action=action):
-                denial = (
-                    f"{action}\nPermissionError: [Errno 1] Operation not permitted: 'a'"
-                )
-                self.assertEqual(subject._read_denial(denial), ("read", "a"))
 
     def fixture(
         self, fixture_type=wave_driver_tests.StubToolkitFixture, method="runTest"

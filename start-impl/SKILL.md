@@ -227,9 +227,11 @@ writes verifier inputs. Zero commits end `wave N: blocked — no writer commit` 
 card gets one same-wave `prepare --cards` repair redispatch (widen via `--decisions`) within the internal limit.
 
 **`worker-eperm-preflight`** Before card work, each writer lists its source directories and
-opens existing inputs for reading. Compare a reported EPERM with the coordinator's read of the
-same path. Keep the affected cards blocked for an authorized host-readable or sequential run,
-preserving sandbox controls and the logic retry. Keep independent failures on their own route.
+opens existing inputs for reading. On EPERM it marks each affected card `FAILED` and prints,
+unindented and outside any fence, one `SANDBOX_READ_EPERM` line per denied path: that token,
+a colon, a space, the repo-relative path. The coordinator reads only that line and repeats
+the read: a confirmed card stays blocked for an authorized host-readable or sequential run,
+keeping sandbox controls and its logic retry. Anything else takes the normal repair route.
 
 When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands.
 

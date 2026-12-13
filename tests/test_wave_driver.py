@@ -7475,7 +7475,8 @@ class SandboxPendingWriterPromptTests(GitFixture):
             "list the owned source directories and open existing inputs for reading",
             brief,
         )
-        self.assertIn("operation and repository-relative path", brief)
+        self.assertIn("`SANDBOX_READ_EPERM: ` followed by the", brief)
+        self.assertIn("SANDBOX_READ_EPERM", rules)
 
     def test_a_sandbox_refused_check_is_pending_with_its_verbatim_refusal(
         self,
