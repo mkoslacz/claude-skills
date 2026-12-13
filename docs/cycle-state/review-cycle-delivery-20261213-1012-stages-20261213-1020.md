@@ -13,3 +13,4 @@
 | `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1533.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1609.md` | **owed** |
 | `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1651.md` | **owed** | **owed** |
 | `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1651.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1724.md` | **owed** |
+| `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1804.md` | **owed** | **owed** |
