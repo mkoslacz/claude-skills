@@ -285,6 +285,10 @@ the relevant code/path is gone; otherwise use `partial` or `not checked`. Silenc
   the contract is low/advisory evidence only; by itself it cannot downgrade a passing card or start
   a repair round. Source-mandated and inherited shapes remain in scope even when a card lists them
   as out of scope.
+- **`repair-verify-focus`:** from selective-repair round 2, a new synthetic edge case outside the
+  repaired defect, its class and the declared shapes is capped `low` unless it shows a critical
+  failure, security vulnerability or data loss; a finding naming a downgraded card is never capped.
+  Rule: `references/review-lifecycle.md`.
 
 #### 2b. DoD checklist
 For each point in the Definition of Done:
@@ -661,22 +665,8 @@ product effects separately. No count or green probe alone determines the repair 
   stop with a complete handover.
 
 ## Suggested CLAUDE.md Updates
-[Use `references/suggested-updates-template.md`; Known Issues: ✅ → RESOLVED, ❌/regressions → ADD.]
-
-### Pattern Clarifications
-[For each ambiguity in CLAUDE.md:]
-- {Section}: {What to clarify — reference specific IMPL-N cards}
-
-### New Patterns to Document
-[For patterns introduced by start-impl:]
-- {Pattern}: {Where it lives, when to use it}
-
-[Omit if none.]
-
-## Suggested Memory Updates
-[Use the template; record implementation preferences or anti-patterns only.]
-
-[Omit if none.]
+[Use `references/suggested-updates-template.md`; Known Issues: ✅ → RESOLVED, ❌/regressions → ADD.
+Sub-sections and `## Suggested Memory Updates`: `references/impl-verify-templates.md` → `## Suggested updates`.]
 
 ## Handoff
 - Source: `{exact guide, implementation-report, and Previous verification-chain head path | none}`

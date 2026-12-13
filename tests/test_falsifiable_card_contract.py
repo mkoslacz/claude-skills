@@ -1574,6 +1574,138 @@ class FiniteShapeContractTests(unittest.TestCase):
                 self.assertIn(phrase, rule)
 
 
+CONVERGENCE_RULE_PHRASES = {
+    "structured-over-heuristics": (
+        "toolkit-controlled boundary",
+        "structured field",
+        "literal sentinel line",
+        "free-text, command-line or traceback parser",
+        "finite literal `supported shapes`",
+        "no open grammar category",
+    ),
+    "repair-verify-focus": (
+        "selective repair",
+        "round 2 or later",
+        "each repaired defect, its class and real regressions in full",
+        "synthetic edge case",
+        "the declared shapes",
+        "`low`",
+        "critical failure",
+        "security vulnerability",
+        "data loss",
+        "round 1 keeps full strength",
+    ),
+}
+CONVERGENCE_POINTERS = {
+    "operator-brief": "structured-over-heuristics",
+    "impl-guide": "structured-over-heuristics",
+    "impl-verify": "repair-verify-focus",
+}
+
+
+def code_spans(text: str) -> set[str]:
+    from markdown_it import MarkdownIt
+
+    return {
+        child.content
+        for token in MarkdownIt("commonmark").parse(text)
+        if token.type == "inline" and token.children
+        for child in token.children
+        if child.type == "code_inline"
+    }
+
+
+def cap_pointer(text: str) -> str:
+    """The `repair-verify-focus` bullet of impl-verify, up to its blank line."""
+    return text.partition("**`repair-verify-focus`:**")[2].split("\n\n", 1)[0]
+
+
+def convergence_rule_defects(lifecycle: str, skills: dict[str, str]) -> list[str]:
+    """Name each token, qualifier or `low`-cap exception the rule or a pointer lost."""
+    defects: list[str] = []
+    spans = code_spans(lifecycle)
+    for token, phrases in CONVERGENCE_RULE_PHRASES.items():
+        if token not in spans:
+            defects.append(f"review-lifecycle.md is missing `{token}`")
+        bullet = re.search(rf"^- `{token}`:.*$", lifecycle, re.MULTILINE)
+        rule = normalized(bullet.group(0)).casefold() if bullet else ""
+        defects.extend(
+            f"`{token}` lost {phrase!r}" for phrase in phrases if phrase not in rule
+        )
+    for skill, token in CONVERGENCE_POINTERS.items():
+        if token not in code_spans(skills[skill]):
+            defects.append(f"{skill}/SKILL.md is missing `{token}`")
+    cap = normalized(cap_pointer(skills["impl-verify"])).casefold()
+    defects.extend(
+        f"impl-verify pointer lost {exception!r}"
+        for exception in ("critical failure", "security vulnerability", "data loss")
+        if exception not in cap
+    )
+    return defects
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
+class ConvergenceRuleContractTests(unittest.TestCase):
+    """One two-part rule in the lifecycle reference and a pointer in each skill."""
+
+    @staticmethod
+    def live() -> tuple[str, dict[str, str]]:
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        return lifecycle, {skill: skill_text(skill) for skill in CONVERGENCE_POINTERS}
+
+    def test_live_files_carry_the_rule_and_every_pointer(self) -> None:
+        lifecycle, skills = self.live()
+        self.assertEqual(convergence_rule_defects(lifecycle, skills), [])
+
+    def test_removing_a_token_qualifier_or_exception_is_named(self) -> None:
+        lifecycle, skills = self.live()
+        for token, phrases in CONVERGENCE_RULE_PHRASES.items():
+            with self.subTest(token=token):
+                broken = lifecycle.replace(f"`{token}`", token)
+                self.assertIn(
+                    f"review-lifecycle.md is missing `{token}`",
+                    convergence_rule_defects(broken, skills),
+                )
+            bullet = re.search(rf"^- `{token}`:.*$", lifecycle, re.MULTILINE)
+            assert bullet is not None
+            for phrase in phrases:
+                with self.subTest(token=token, phrase=phrase):
+                    flat = " ".join(bullet.group(0).split())
+                    start = flat.casefold().index(phrase)
+                    cut = flat[:start] + flat[start + len(phrase) :]
+                    broken = lifecycle.replace(bullet.group(0), cut)
+                    self.assertIn(
+                        f"`{token}` lost {phrase!r}",
+                        convergence_rule_defects(broken, skills),
+                    )
+
+    def test_removing_a_pointer_token_or_cap_exception_is_named(self) -> None:
+        lifecycle, skills = self.live()
+        for skill, token in CONVERGENCE_POINTERS.items():
+            with self.subTest(skill=skill):
+                broken = dict(skills)
+                broken[skill] = skills[skill].replace(f"`{token}`", token)
+                self.assertIn(
+                    f"{skill}/SKILL.md is missing `{token}`",
+                    convergence_rule_defects(lifecycle, broken),
+                )
+        for exception in ("critical failure", "security vulnerability", "data loss"):
+            with self.subTest(exception=exception):
+                broken = dict(skills)
+                pointer = cap_pointer(skills["impl-verify"])
+                self.assertIn(exception, normalized(pointer))
+                broken["impl-verify"] = skills["impl-verify"].replace(
+                    pointer, normalized(pointer).replace(exception, "")
+                )
+                self.assertIn(
+                    f"impl-verify pointer lost {exception!r}",
+                    convergence_rule_defects(lifecycle, broken),
+                )
+
+
 @gate_scope(WHOLE_TREE_SCOPE)
 @assertion_subject(PROSE_CONTRACT_SUBJECT)
 class WaveWorktreeCleanupContractTests(unittest.TestCase):

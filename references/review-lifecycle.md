@@ -351,8 +351,7 @@ carries a worked findings row and its matching effects row.
   success as a failure: round 16's `IMPL-5` (F-80) read `False` *because* the repair worked. A
   reading whose key the card's own instruction **pins** cannot move at all: round 16's `IMPL-1`
   (F-81) counted a literal its own step ordered left in place, and read 1 before and 1 after. Such a
-  row is inadmissible for the same reason a whole-graph count is — no correct repair moves it — and
-  it adds no cell to the four-cell table either.
+  row is inadmissible, as a whole-graph count is: no correct repair moves it.
 - A `Value at emission` whose command exited non-zero or printed nothing is a **refusal**, not a
   value: the cell records what the reading returned, so `(exit 1, no stdout)` or an empty cell
   leaves `outcome-review` nothing to compare against, and every later reader re-derives the
@@ -500,13 +499,11 @@ re-record before the verdict run (`F-46`), and its outputs may not be granted to
 tool widens nothing and refuses. Any path outside the four sources is refused by name; add it to an
 agent line or declare it via `--integration-path`, never widen the constant. Every byte in an
 admitted diff must come from a writer whose agent line grants its path; no unnamed writer may be
-exempted under `orchestrator:integration`. Keep this paragraph aligned with the boundary: round 16
-added sources 3 and 4 while the text still named two.
+exempted under `orchestrator:integration`.
 
 Re-deriving a past round's declaration cannot replace its record: `tools/context_budget_rerecord.py`'s
-current `OUTPUTS` changes with the tool. Round 16 used `--integration-path tests/test_codex_wave.py`,
-though its retained collection contains `integration-path` zero times; today's derivation returns
-`['tests/test_codex_wave.py']`. This result moves with the tool, not the round.
+current `OUTPUTS` changes with the tool; round 16's retained collection contains `integration-path`
+zero times, yet today's derivation returns `['tests/test_codex_wave.py']`.
 
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes
@@ -530,8 +527,7 @@ tracked modules under `tests/`, so a gate reader is also an ordinary editable te
 card may change.
 Reddening a gate reader blocks every staged role `references/finding_guard.py`'s `_ROLE_GATES` runs
 it for. Measured: a corpus sweep reddened `markdown-runtime-reader`, and `guide-goal-plan`,
-`implementation`, `verification` and `documentation` all became uncommittable — including the round
-whose guide would have carried the repair.
+`implementation`, `verification` and `documentation` all became uncommittable.
 
 The route out is a park, not a closure. Remove **only** the reddening assertion by direct commit,
 cite the `IV-nn`/`OP-nn` ref in the message, leave a comment where the assertion was saying why it
@@ -593,3 +589,5 @@ rest consume it — a caller rule bound to that pass, never a stored result.
 - Prefer paths. Auto-select complete five-field artifacts with one unambiguous candidate; `latest` and file time are never authority.
 - Merge/open snapshots are presentation; cards reference original identities, not presentation rows.
 - Add no daemon, dependency, repo state, Git namespace, transaction protocol, or generated artifact; add machinery only after a measured failure this checker cannot expose.
+- `structured-over-heuristics`: state, status and errors crossing a toolkit-controlled boundary use a structured field or literal sentinel line, never a free-text, command-line or traceback parser; parsed external text needs finite literal `Supported shapes`, no open grammar category.
+- `repair-verify-focus`: round 2 or later of a selective repair verifies each repaired defect, its class and real regressions in full; a new synthetic edge case outside them and the declared shapes is `low` unless a critical failure, security vulnerability or data loss. Round 1 keeps full strength.

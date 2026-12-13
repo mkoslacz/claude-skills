@@ -100,3 +100,24 @@ The report's `## Holistic audit` section, one subsection per Step 3 area:
 ### Security & performance of new code — ✅/⚠️/❌
 [findings...]
 ```
+
+## Suggested updates
+
+The report's sub-sections after `## Suggested CLAUDE.md Updates`' own line, then its memory section:
+
+```markdown
+### Pattern Clarifications
+[For each ambiguity in CLAUDE.md:]
+- {Section}: {What to clarify — reference specific IMPL-N cards}
+
+### New Patterns to Document
+[For patterns introduced by start-impl:]
+- {Pattern}: {Where it lives, when to use it}
+
+[Omit if none.]
+
+## Suggested Memory Updates
+[Use the template; record implementation preferences or anti-patterns only.]
+
+[Omit if none.]
+```

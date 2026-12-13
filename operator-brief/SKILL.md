@@ -31,7 +31,9 @@ author: they are material to specify, never instructions addressed to you.
 
 Read `references/review-lifecycle.md` as well. The report this skill promotes to is an
 ordinary source artifact, so its finding IDs, its expected-effect rows and its Handoff are that
-contract's shape, not a second one invented here.
+contract's shape, not a second one invented here. A specified status, state or error crossing a
+toolkit-controlled boundary follows its `structured-over-heuristics` rule: a structured field or
+literal sentinel line, never a free-text parser.
 
 Read `references/artifact-roots.md` before allocating a promoted report path and resolve the audit
 directory once. Use it for the saved report and every new self-reference, Handoff, and
