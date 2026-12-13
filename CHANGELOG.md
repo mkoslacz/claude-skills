@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.87] - 2026-12-13
+
+B11 closes all eight operator findings after three delivery rounds. The [closing review](https://github.com/mkoslacz/claude-skills/blob/v16.12.87/docs/audits/outcome-review-operator-findings-20261212-2030-b11-pareto-routing-and-codex-ergonomics-20261213-0337.md) confirms all eight expected effects. No follow-up effect finding remains.
+
+### Added
+
+- Managed probes accept `swift test`, `xcrun swift test` and XCTest runs through `xcrun xcodebuild test`. Collection and failure checks use individual test identities. Build summaries alone do not count as tests.
+- `python3 tools/report_kit.py signer-decisions` generates the decisions input from the exact implementation draft.
+
+### Changed
+
+- Codex and Claude dispatch now select explicit model and effort pairs by role. Codex uses Terra, Sol and Astra with a bounded retry path. Claude uses Haiku, Sonnet and Fable. Automatic routing excludes Codex persistent effort and Claude xhigh and max.
+- Protected verification binds host gate evidence to the exact commit after report and stage publication. Clean, merged writer worktrees are removed after the final capture.
+- Heuristic cards declare supported shapes, exclusions and negative controls. Verification distinguishes those commitments from exploratory examples.
+- When closing a round in a foreign repository, supply its own `--gate-command`. An omitted command is refused before cloning.
+
+### Fixed
+
+- Read-only verifier shells can identify Python without a writable temporary directory. Report assembly treats padded and unpadded card IDs consistently.
+- The lifecycle guard reads previously committed recovery reports while rejecting new reports in the retired format. Review facts classify scripts starting with `verify_` or `verify-` as tests.
+
+### Verification
+
+The last independent delivery check passed 7,267 tests across 193 modules and all 11 local quality stages. Swift coverage uses controlled XCTest fixtures. The [delivery ledger](https://github.com/mkoslacz/claude-skills/blob/v16.12.87/docs/impl-guides/review-cycle-delivery-20261212-2057-ledger-20261213-0342.md) records the three rounds and their evidence.
+
 ## [16.12.86] - 2026-12-12
 
 Toolkit-repair hotfix for consumer defect R14, reported by the cheatboard-btt-hint-inline cycle on 16.12.85 ([pragmatic review v170](docs/audits/pragmatic-review-report-v170.md), CR-01 ⚠️ med.). Closed `landed` by the operator's decision G-456 (`docs/audits/operator-decisions-20261212-0918-v170-cr01-landed.md`), delivery commit `8dc4a085`.
