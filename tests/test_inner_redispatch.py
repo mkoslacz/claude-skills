@@ -15,6 +15,7 @@ from pathlib import Path
 from tests.claude_model_fixture import evidence as model_evidence, write_cache
 from unittest.mock import patch
 
+from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import inner_redispatch as budget
 from tools import round_evidence, wave_driver, codex_wave
@@ -231,6 +232,106 @@ REPAIR_CYCLE_ONE = f"{PREPARE} <request with kind repair and cycle 1>"
 
 
 class InnerRedispatchTests(RedispatchFixture):
+    def test_denial_preserves_cost_and_exactly_one_logic_repair(self) -> None:
+        first = self.request()
+        self.admit(first)
+        base = self.git("rev-parse", "HEAD")
+        run, _ = self.prepared_run(first)
+        recovery = self.request(
+            recovery={"dispatch": first["dispatch"], "run": str(run)}
+        )
+        with patch.object(
+            wave_driver,
+            "validate_worker_recovery",
+            return_value={"IMPL-1"},
+        ) as evidence:
+            self.assertEqual(self.admit(recovery, reserve=False)["used"], 0)
+            self.assertEqual(self.git("rev-parse", "HEAD"), base)
+            self.assertEqual(self.admit(recovery)["used"], 0)
+            evidence.assert_called_with(
+                root=self.root.resolve(),
+                run=run,
+                dispatch=first["dispatch"],
+                record="ledger.md",
+                guide="guide.md",
+                feedback="initial",
+                wave=1,
+                agents=("Agent 1",),
+            )
+            current = self.git("rev-parse", "HEAD")
+
+            def check(data: dict[str, object]) -> tuple[str, str]:
+                return budget.reserved_at(
+                    self.root,
+                    current,
+                    data,
+                    guide="guide.md",
+                    wave=1,
+                    agents=("Agent 1",),
+                )
+
+            self.assertEqual(check(recovery)[0], "ledger.md")
+            with self.assertRaisesRegex(
+                budget.InnerRedispatchError, "missing recovery proof"
+            ):
+                check(
+                    {key: value for key, value in recovery.items() if key != "recovery"}
+                )
+            with self.assertRaisesRegex(
+                budget.InnerRedispatchError, "one prior planned"
+            ):
+                self.admit(self.request(recovery=recovery["recovery"]))
+            evidence.return_value = set()
+            with self.assertRaisesRegex(
+                budget.InnerRedispatchError, "no eligible cards"
+            ):
+                check(recovery)
+        self.assertEqual(self.admit(self.request("repair", 1))["used"], 1)
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "repeated hunt/repair"
+        ):
+            self.admit(self.request("repair", 1))
+        text = self.ledger.read_text()
+        rows = budget._rows(text)
+        self.assertEqual(
+            [("planned", "0"), ("planned", "0"), ("repair", "1")],
+            [(row[4], row[3]) for row in rows],
+        )
+        self.assertEqual(len({row[8] for row in rows}), 3)
+        self.assertEqual(budget._abandonments(text), [])
+        self.assertIsNone(
+            budget.replay_cycle_identities(text, "guide.md", "initial", 1)
+        )
+        self.assertEqual(
+            budget._reservation_row(
+                self.root, base, "ledger.md", first, "guide.md", 1, ("Agent 1",)
+            ),
+            rows[0],
+        )
+        self.assert_committed()
+
+    def test_unproven_or_mismatched_recovery_cannot_reserve(self) -> None:
+        first = self.request()
+        self.admit(first)
+        run, _ = self.prepared_run(first)
+        proof = {"dispatch": first["dispatch"], "run": str(run)}
+        before = self.ledger.read_bytes()
+        for request in (
+            self.request(recovery=None),
+            self.request(recovery={**proof, "dispatch": "foreign"}),
+            self.request(recovery={**proof, "run": "relative"}),
+            self.request(recovery=proof, abandons=self.abandons(first, run)),
+            self.request("repair", 1, recovery=proof),
+            self.request(recovery=proof),
+        ):
+            with (
+                self.subTest(request=request),
+                self.assertRaises(budget.InnerRedispatchError),
+            ):
+                self.admit(request)
+            self.assertEqual(before, self.ledger.read_bytes())
+        self.assert_committed()
+
     def test_a_missing_execution_budget_names_its_contract(self) -> None:
         for where, check in (
             ("admit", lambda: self.admit(None)),
@@ -1945,8 +2046,10 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.protected_hunt(metadata, reserve=False)
 
     def test_closing_outcome_reads_its_sources_under_a_plumbrule_root(self) -> None:
-        source = "docs/audits/source-report-20261019-1200.md"
-        verification = "docs/impl-guides/fixture-verify-report-20261019-1200.md"
+        source = identity("docs/audits/source-report-20261019-1200.md")
+        verification = identity(
+            "docs/impl-guides/fixture-verify-report-20261019-1200.md"
+        )
         for path, text in (
             (
                 source,

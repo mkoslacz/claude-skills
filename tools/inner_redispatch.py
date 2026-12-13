@@ -3,8 +3,8 @@
 
 The ledger remains the only durable state. A reservation is a cost event even
 when its launch aborts; new session IDs and scratch directories buy no budget.
-The one exception is a planned reservation whose prepared run never launched:
-a relaunch request naming it in ``abandons`` replaces it at no cost.
+An unlaunched planned reservation may be replaced through ``abandons``.
+A confirmed sandbox read denial keeps both launches visible at planned cost.
 """
 
 from __future__ import annotations
@@ -735,9 +735,8 @@ def _repeated_batch(
 ) -> list[tuple[str, ...]]:
     """The planned and repair reservations that dispatched ``wave`` for one of ``agents``.
 
-    One reading of a repeated writer batch for both kinds: a repeated planned
-    wave/owner is a repair, never another free planned wave
-    (`references/execution-cost-controls.md`; pragmatic v162 CR-01).
+    Both kinds share the same owner boundary. Continuation eligibility is
+    checked separately against the original dispatch and retained evidence.
     """
     return [
         row
@@ -1384,6 +1383,55 @@ def _mutable_standalone_record(path: str, text: str) -> bool:
     return role == guard.StagedRole.UNKNOWN and TERMINAL_MARKER.search(text) is None
 
 
+def _require_worker_recovery(
+    root: Path,
+    request: Mapping[str, Any],
+    conflicts: Sequence[tuple[str, ...]],
+    agents: Sequence[str],
+) -> None:
+    """One retained read denial can fund one continuation for each affected owner."""
+    from tools import wave_driver
+
+    proof = request["recovery"]
+    if (
+        "abandons" in request
+        or request["kind"] != "planned"
+        or not isinstance(proof, Mapping)
+        or set(proof) != {"dispatch", "run"}
+        or len(conflicts) != 1
+        or proof["dispatch"] != conflicts[0][7]
+        or not set(agents) <= set(conflicts[0][6].split(","))
+        or not isinstance(proof["run"], str)
+        or not _safe_cell(proof["run"])
+        or not Path(proof["run"]).is_absolute()
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: recovery needs one prior planned dispatch and its absolute run path"
+            f"; {next_step(prepare_command())}"
+        )
+    guide, feedback, _, _, _, wave, _, dispatch, _ = conflicts[0]
+    try:
+        eligible = wave_driver.validate_worker_recovery(
+            root=root,
+            run=Path(proof["run"]),
+            dispatch=dispatch,
+            record=request["record"],
+            guide=guide,
+            feedback=feedback,
+            wave=int(wave),
+            agents=agents,
+        )
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        detail, route = untail(error, prepare_command())
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: worker recovery refused: {detail}; {next_step(route)}"
+        ) from error
+    if not eligible:
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: no eligible cards for recovery; {next_step(prepare_command())}"
+        )
+
+
 def admit(
     *,
     root: Path,
@@ -1406,7 +1454,7 @@ def admit(
         return {"required": False}
     if (
         not isinstance(request, Mapping)
-        or set(request) - {"abandons"} != REQUEST_FIELDS
+        or set(request) - {"abandons", "recovery"} != REQUEST_FIELDS
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
@@ -1424,6 +1472,10 @@ def admit(
 
     kind, cycle = request["kind"], request["cycle"]
     dispatch = attempt_identity.record_value(request, "dispatch")
+    if "recovery" in request and kind != "planned":
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: recovery requires a planned dispatch; {next_step(prepare_command())}"
+        )
     if kind not in KINDS or type(cycle) is not int or cycle < 0:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: invalid dispatch kind or cycle"
@@ -1713,7 +1765,9 @@ def admit(
                 for row in repeated
                 if row[4] == "planned" and row[7] not in abandoned
             ]
-            if conflicts and claim is None:
+            if "recovery" in request:
+                _require_worker_recovery(root, request, conflicts, agents)
+            elif conflicts and claim is None:
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle, "
                     f"or a relaunch whose abandons names {conflicts[0][7]} if it never launched"
@@ -1889,49 +1943,24 @@ def _commit_reservation(root: Path, record: str, updated: str, message: str) -> 
     return head
 
 
-def reserved_at(
+def _reservation_row(
     root: Path,
     base: str,
-    request: object,
-    *,
+    record: str,
+    request: Mapping[str, Any],
     guide: str,
     wave: int,
     agents: Sequence[str],
-) -> tuple[str, str]:
-    """``(record, event)`` of *request*'s reservation, which *base* itself committed.
-
-    A wave's base is its reservation commit: HEAD is *base*, the record holds no
-    uncommitted bytes, and *base* appended exactly one cost row to the record:
-    this guide, wave and writer batch under *request*'s dispatch, kind and cycle.
-    Anything else refuses; nothing is written.
-    """
-    root = root.resolve()
+) -> tuple[str, ...]:
+    """Bind the launch to the single appended reservation at this commit."""
     if (
-        not isinstance(request, Mapping)
-        or set(request) - {"abandons"} != REQUEST_FIELDS
+        not re.fullmatch(r"[a-f0-9]{40}", base)
+        or _relative(root, request["record"]) != record
     ):
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
-            + EXECUTION_BUDGET_ERROR_SUFFIX
-            + f"; {next_step(prepare_command())}"
-        )
-    record = _relative(root, request["record"])
-    if _git(root, "rev-parse", "HEAD").strip() != base:
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: the wave base is not HEAD; a wave starts at its own "
-            "reservation commit"
-            f"; {next_step(prepare_command())}"
+            f"INNER_REDISPATCH: invalid reservation identity; {next_step(prepare_command())}"
         )
     committed = _git(root, "show", f"{base}:{record}", optional=True)
-    if (
-        not committed
-        or _git(root, "show", f":{record}", optional=True) != committed
-        or (root / record).read_text(encoding="utf-8") != committed
-    ):
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: the execution record differs from its committed reservation"
-            f"; {next_step(RESTORE_RECORD_COMMAND)}"
-        )
     before = _rows(_git(root, "show", f"{base}^:{record}", optional=True))
     after = _rows(committed)
     if after[: len(before)] != before or len(after) != len(before) + 1:
@@ -1963,6 +1992,72 @@ def reserved_at(
             "INNER_REDISPATCH: the wave base reserved another dispatch"
             f"; {next_step(prepare_command())}"
         )
+    return row
+
+
+def reserved_at(
+    root: Path,
+    base: str,
+    request: object,
+    *,
+    guide: str,
+    wave: int,
+    agents: Sequence[str],
+) -> tuple[str, str]:
+    """``(record, event)`` of *request*'s reservation, which *base* itself committed.
+
+    A wave's base is its reservation commit: HEAD is *base*, the record holds no
+    uncommitted bytes, and *base* appended exactly one cost row to the record:
+    this guide, wave and writer batch under *request*'s dispatch, kind and cycle.
+    Anything else refuses; nothing is written.
+    """
+    root = root.resolve()
+    if (
+        not isinstance(request, Mapping)
+        or set(request) - {"abandons", "recovery"} != REQUEST_FIELDS
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
+            + EXECUTION_BUDGET_ERROR_SUFFIX
+            + f"; {next_step(prepare_command())}"
+        )
+    record = _relative(root, request["record"])
+    if _git(root, "rev-parse", "HEAD").strip() != base:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the wave base is not HEAD; a wave starts at its own "
+            "reservation commit"
+            f"; {next_step(prepare_command())}"
+        )
+    committed = _git(root, "show", f"{base}:{record}", optional=True)
+    if (
+        not committed
+        or _git(root, "show", f":{record}", optional=True) != committed
+        or (root / record).read_text(encoding="utf-8") != committed
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the execution record differs from its committed reservation"
+            f"; {next_step(RESTORE_RECORD_COMMAND)}"
+        )
+    row = _reservation_row(root, base, record, request, guide, wave, agents)
+    # An unspent reservation may be prepared again. Dropping its proof must
+    # never turn that retry into an unrestricted second planned launch.
+    if row[4] == "planned" or "recovery" in request:
+        abandoned = {entry[0] for entry in _abandonments(committed)}
+        conflicts = [
+            old
+            for old in _repeated_batch(_rows(committed)[:-1], wave, agents)
+            if old[4] == "planned"
+            and old[7] not in abandoned
+            and not attempt_identity.compare(
+                _pair_identity(*old[:2]), _pair_identity(*row[:2])
+            )
+        ]
+        if "recovery" in request:
+            _require_worker_recovery(root, request, conflicts, agents)
+        elif conflicts:
+            raise InnerRedispatchError(
+                f"INNER_REDISPATCH: missing recovery proof for repeated dispatch; {next_step(prepare_command())}"
+            )
     return record, row[8]
 
 

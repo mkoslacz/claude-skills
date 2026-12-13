@@ -10,9 +10,9 @@ hunt→repair cycle. The guide's final Execution plan may explicitly
 set `**Internal redispatch limit:** 0` through `9`; omission on an existing guide means 1.
 This counts additional whole-scope review/repair batches, including a repair without a hunt.
 It excludes each planned wave's first dispatch, its declared integration checkpoint, and a
-worker's ordinary local edit/test loop. A repeated planned wave/owner is a repair, never another
-free planned wave; the one exception replaces a prepared `planned` run that never launched
-(`#### Planned reservation relaunch`). A cycle admits one hunt, then one repair dispatch per
+worker's ordinary local edit/test loop. Repeated work for a planned wave and owner consumes a repair
+unless it replaces an unlaunched reservation or resumes a confirmed worker read denial
+(see below). A cycle admits one hunt, then one repair dispatch per
 planned wave/owner, and one integration checkpoint; another hunt or repeated repair starts the next
 cycle.
 
@@ -52,6 +52,15 @@ an expired launch script's model evidence and spends nothing. Keep this section 
 code-owned `## Planned dispatch abandonments` appendix
 may follow it). Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
+
+#### Worker read denial
+
+For a coordinator-confirmed sandbox read denial, follow the generated recovery command.
+The new planned dispatch at cycle 0 carries `recovery: {"dispatch": "<original dispatch>", "run": "<absolute run directory>"}`
+in its budget request. The evidence must identify the prior launch and affected cards for the
+same guide, feedback, wave and owners. Keep both cost events. Each affected owner gets at
+most one such continuation, limited to denied cards. An ordinary logic failure still uses
+the repair budget. Never combine recovery with `abandons`.
 
 #### Planned reservation relaunch
 
