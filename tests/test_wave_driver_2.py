@@ -26,6 +26,7 @@ import unittest
 from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import Path
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import (
     claude_models,
     context_packet,
@@ -2106,6 +2107,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             + "\n"
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_worker_eperm_and_a_logic_failure_have_separate_recovery_routes(
         self,
     ) -> None:
@@ -2155,6 +2157,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             )
         self.assertEqual(["IMPL-1"], failed)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_no_commit_worker_read_denial_blocks_without_a_logic_retry(self) -> None:
         for name in ("A", "B"):
             git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")

@@ -1404,6 +1404,7 @@ class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class SelectiveIVContractTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_advisory_omissions_do_not_downgrade_at_a_medium_floor(self) -> None:
         text = (ROOT / "impl-verify/SKILL.md").read_text(encoding="utf-8")
         defects = section_outside_fences(text, "#### 2a. Implementation status")
@@ -1418,6 +1419,7 @@ class SelectiveIVContractTests(unittest.TestCase):
         self.assertIn("cannot justify medium or partial at a medium floor", rule)
         self.assertIn("Actual defects retain their normal severity and outcome", rule)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_same_guide_closure_requires_fresh_complete_observable_evidence(
         self,
     ) -> None:

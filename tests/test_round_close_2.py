@@ -40,6 +40,7 @@ from tests.test_round_close import (
     succeeds,
     tail,
 )
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import context_packet, inner_redispatch, report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
@@ -1584,6 +1585,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             ),
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_amended_window_is_local_to_this_replay(self) -> None:
         paths = self.replayed_stall_history(self.helper)
         flags = self.budget_chain("**New stall window:** 4\n")

@@ -2772,6 +2772,7 @@ class RoundCloseReplayTests(unittest.TestCase):
         ):
             subject._resume_budget(root, package, [first])
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_unverified_observation_refuses_uncommitted_or_changed_decision_before_writes(
         self,
     ) -> None:

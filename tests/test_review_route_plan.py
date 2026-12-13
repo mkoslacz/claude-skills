@@ -22,12 +22,14 @@ import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import review_route_plan as planner
 
 
 class C5DispatchContractTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[1]
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_substantial_ai_review_splits_only_the_dispatch(self) -> None:
         areas = (self.ROOT / "references/review-areas.md").read_text(encoding="utf-8")
         split = areas.split("## Canonical cluster split", 1)[1].split("\n## ", 1)[0]
