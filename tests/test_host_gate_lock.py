@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -47,11 +48,11 @@ GATE = textwrap.dedent(
         log.write(f"{name} started beside {others}\\n")
     if seconds < 0:
         deadline = time.monotonic() + 300
-        while not (active.parent / "release").exists() and time.monotonic() < deadline:
+        while active.exists() and not (active.parent / "release").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
     else:
         time.sleep(seconds)
-    (active / name).unlink()
+    (active / name).unlink(missing_ok=True)
     """
 )
 
@@ -108,7 +109,11 @@ class HostGateCase(unittest.TestCase):
         )
         environment.start()
         self.addCleanup(environment.stop)
-        for name in (subject.HOLDER_ENVIRONMENT, subject.WAIT_ENVIRONMENT):
+        for name in (
+            subject.HOLDER_ENVIRONMENT,
+            subject.WAIT_ENVIRONMENT,
+            subject.CLASS_ENVIRONMENT,
+        ):
             os.environ.pop(name, None)
         self.processes: list[subprocess.Popen[str]] = []
 
@@ -204,6 +209,109 @@ class HostGateCase(unittest.TestCase):
 
 class SerializationTests(HostGateCase):
     """Every launch point waits for a holder in another checkout, then runs alone."""
+
+    def test_fifo_survives_cancelled_and_dead_waiters_and_an_independent_light_gate(
+        self,
+    ) -> None:
+        holder = self.holder(-1)
+
+        def enqueue(name: str) -> Watched:
+            waiter = Watched(
+                self.spawn(
+                    [sys.executable, str(TOOL), "run", "--", *self.gate_argv(name)]
+                )
+            )
+            waiter.await_line("waits up to")
+            self.assertIsNone(waiter.process.poll())
+            return waiter
+
+        interrupted, killed, earlier = (
+            enqueue("interrupt"),
+            enqueue("kill"),
+            enqueue("earlier"),
+        )
+        interrupted.process.send_signal(signal.SIGINT)
+        killed.process.kill()
+        self.assertEqual(interrupted.finish()[0], 128 + signal.SIGINT)
+        self.assertEqual(killed.finish()[0], -signal.SIGKILL)
+        self.assertEqual(
+            self.main("run", "--wait-seconds", "0", "--", "true")[0], subject.BUSY_EXIT
+        )
+        with subject.hold("light", lock_class="light", wait_seconds=0) as light:
+            self.assertEqual(light, "held")
+            with subject.hold(
+                "nested light", lock_class="light", wait_seconds=0
+            ) as nested:
+                self.assertEqual(nested, "nested")
+            with (
+                self.assertRaises(subject.HostGateBusy),
+                subject.hold("heavy", wait_seconds=0),
+            ):
+                self.fail("a light token cannot grant a heavy hold")
+        earlier.process.send_signal(signal.SIGSTOP)
+        os.waitpid(earlier.process.pid, os.WUNTRACED)
+        (self.scratch / "release").touch()
+        self.assertEqual(holder.wait(timeout=30), 0)
+        late = enqueue("late")
+        earlier.process.send_signal(signal.SIGCONT)
+        self.assertEqual(earlier.finish()[0], 0)
+        self.assertEqual(late.finish()[0], 0)
+        self.assertEqual(
+            self.log(),
+            [f"{name} started beside []" for name in ("holder", "earlier", "late")],
+        )
+        self.assertEqual(list(self.scratch.glob("*.wait-*")), [])
+
+    def test_command_class_depends_on_the_invoked_program_and_its_options(self) -> None:
+        for expected, commands in (
+            (
+                "heavy",
+                [
+                    "tools/concurrent_test_run.py",
+                    "python3 tools/concurrent_test_run.py",
+                    "mypy .",
+                    "/bin/python3.13 -m mypy",
+                    "python -m pytest -n auto",
+                    "pytest -n4",
+                    "pytest --numprocesses=3",
+                    "xcodebuild test",
+                    "swift test",
+                    "/bin/sh quality-gates.sh",
+                    "/bin/sh -c 'python3 -m mypy .'",
+                    "sh -c 'true && swift test'",
+                    "unknown-gate",
+                    "",
+                ],
+            ),
+            (
+                "light",
+                [
+                    "node --test tests/",
+                    "pytest tests/test_mypy.py",
+                    "python3 -m pytest",
+                    "python /bin/pytest",
+                    "python -m unittest discover",
+                    "unittest",
+                    "sh -c 'test -f mypy'",
+                    "echo xcodebuild",
+                    "pytest -- -n4",
+                    "node --test concurrent_test_run.py",
+                    "shellcheck x.sh",
+                ],
+            ),
+        ):
+            for command in commands:
+                for form in (command, shlex.split(command)):
+                    with self.subTest(form=form):
+                        self.assertEqual(subject.classify_gate_command(form), expected)
+        with mock.patch.dict(os.environ, {subject.CLASS_ENVIRONMENT: "heavy"}):
+            self.assertEqual(subject.classify_gate_command("node --test"), "heavy")
+        self.assertEqual(subject.classify_gate_command("echo 'unclosed"), "heavy")
+        with (
+            self.assertRaises(subject.HostGateUnavailable),
+            subject.hold("unknown", lock_class="other"),
+        ):
+            self.fail("unknown class accepted")
 
     def assert_waited_then_ran_alone(
         self, process: subprocess.Popen[str], holder: subprocess.Popen[str], name: str
@@ -346,6 +454,7 @@ class SerializationTests(HostGateCase):
         holder = self.holder(-1)
         waited = io.StringIO()
         with (
+            mock.patch.dict(os.environ, {subject.WAIT_ENVIRONMENT: "0"}),
             self.assertRaisesRegex(
                 ProtectedWorkspaceError, "the gate measurement did not run"
             ),

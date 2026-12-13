@@ -22,6 +22,61 @@ from tools import wave_driver as subject
 
 
 class WaveDriverRouteTests(unittest.TestCase):
+    def test_verified_native_binding_only_blocks_the_unfinished_card(self) -> None:
+        from tests.test_codex_native_flow import NativeFlowTests
+
+        fixture = self.fixture(NativeFlowTests)
+        fixture.setup_guide(["standard", "standard"], grouped=True)
+        launch = fixture.prepare()
+        call = fixture.calls[0]
+        child = fixture.fake_spawn(
+            call,
+            final_message="IMPL-2: OK\ncat: f1.py: EPERM\nTerminal state: blocked",
+        )
+        fixture.bind(call, child)
+        failed, denied = subject._worker_failures([("one", launch)], fixture.root)
+        self.assertEqual(["IMPL-1"], failed)
+        self.assertEqual({"IMPL-1": {"operation": "cat", "path": "f1.py"}}, denied)
+        child.unlink()
+        with self.assertRaisesRegex(ValueError, "CODEX_NATIVE_EVIDENCE"):
+            subject._extract_native_return_text(Path(call["record"]))
+
+    def test_worker_read_denials_require_a_read_diagnostic_and_a_path(self) -> None:
+        for diagnostic in (
+            "PermissionError: [Errno 1] Operation not permitted: 'src'",
+            "ls: src: Operation not permitted",
+            "cat: src/a.py: EPERM",
+            "open 'src/a.py': Operation not permitted",
+            "os.listdir('src'): EPERM",
+            "ls: cannot open directory 'src': Operation not permitted",
+            "Error: EPERM: operation not permitted, scandir 'src'",
+            "EPERM: operation not permitted, open 'src/a.py'",
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertTrue(subject.classify_worker_sandbox_eperm(diagnostic))
+                self.assertFalse(
+                    subject.classify_worker_sandbox_eperm(f"quoted: {diagnostic}")
+                )
+        for message in (
+            "ls: src: OK",
+            "open 'src/a.py': OK",
+            "PermissionError: [Errno 13] Permission denied: 'src'",
+            "AssertionError: expected 1",
+            "SyntaxError: invalid syntax",
+            "FAILED tests/test_example.py",
+            "write: src/a.py: EPERM",
+            "open('src/a.py', 'w')\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            "Path('src/a.py').unlink()\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'",
+            "mkdir: src: Operation not permitted",
+            "EPERM: operation not permitted, unlink 'src'",
+            "Example: ls: src: EPERM",
+            "Example:\n```\nls: src: EPERM\n```",
+            "`ls: src: EPERM`",
+            "open: EPERM",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(subject.classify_worker_sandbox_eperm(message))
+
     def fixture(
         self, fixture_type=wave_driver_tests.StubToolkitFixture, method="runTest"
     ):

@@ -7446,6 +7446,37 @@ class WriterWaitBoundaryTests(GitFixture):
 class SandboxPendingWriterPromptTests(GitFixture):
     """B-8 OP-01: a check refused only by the sandbox is pending, never `FAILED`."""
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_worker_read_preflight_is_in_the_live_skill_and_writer_brief(self) -> None:
+        from markdown_it import MarkdownIt
+
+        skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        rules = {
+            c.content
+            for t in MarkdownIt().parse(skill)
+            for c in t.children or []
+            if c.type == "code_inline"
+        }
+        self.assertIn("worker-eperm-preflight", rules)
+        self.assertLessEqual(len(skill.encode()), 48000)
+        brief = subject.render_brief(
+            guide_path=self.root / GUIDE_PATH,
+            guide=LAUNCHABLE_GUIDE,
+            wave=1,
+            base=self.base,
+            agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+            prefix="PREFIX\n",
+            brief=self.directory / "brief.txt",
+        )
+        self.assertLess(
+            brief.index("## Worker read preflight"), brief.index("## Your cards")
+        )
+        self.assertIn(
+            "list the owned source directories and open existing inputs for reading",
+            brief,
+        )
+        self.assertIn("operation and repository-relative path", brief)
+
     def test_a_sandbox_refused_check_is_pending_with_its_verbatim_refusal(
         self,
     ) -> None:

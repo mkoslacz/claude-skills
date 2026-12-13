@@ -225,6 +225,12 @@ retains transcripts, commits writers, runs `close` (with `--final` gates/reading
 failure, and writes `<run>/close-round/handover.md`; start next round fresh from it. `launch-verify`
 writes verifier inputs. Zero commits end `wave N: blocked — no writer commit` (no gate/report/verify). A `FAILED`
 card gets one same-wave `prepare --cards` repair redispatch (widen via `--decisions`) within the internal limit.
+
+**`worker-eperm-preflight`** Before card work, each writer lists its source directories and
+opens existing inputs for reading. Compare a reported EPERM with the coordinator's read of the
+same path. Keep the affected cards blocked for an authorized host-readable or sequential run,
+preserving sandbox controls and the logic retry. Keep independent failures on their own route.
+
 When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands.
 
 **`wave-worktree-cleanup`:** place every wave writer checkout under

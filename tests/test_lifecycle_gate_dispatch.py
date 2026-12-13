@@ -790,6 +790,30 @@ class CycleStateHookTests(unittest.TestCase):
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_targeted_commit_beside_heavy_holder_but_not_full_fallback(self) -> None:
+        root = self.inline_repository()
+        lock = dispatch.host_gate_lock
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    lock.LOCK_ENVIRONMENT: str(self.scratch() / "lock"),
+                    lock.WAIT_ENVIRONMENT: "0",
+                },
+            ),
+            lock.hold("another full gate"),
+            patch.dict(os.environ, {lock.HOLDER_ENVIRONMENT: "foreign"}),
+        ):
+            result = self.gated_route(root, "--targeted-gate", changed=range(1, 9))
+            self.assertEqual(0, result.returncode, result.stderr)
+            plan = SimpleNamespace(evidence=(SimpleNamespace(path="install.sh"),))
+            with (
+                patch.object(dispatch, "_reader_gates", return_value=()),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(lock.BUSY_EXIT, dispatch.targeted_gate(root, plan))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_targeted_gate_form_gates_without_a_bound_or_a_trailer(self) -> None:
         root = self.inline_repository()
         before = self.git(root, "rev-parse", "HEAD")

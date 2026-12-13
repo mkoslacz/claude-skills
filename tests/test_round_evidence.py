@@ -9118,6 +9118,19 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
     def setUp(self) -> None:
         self.build_gate_fixture()
 
+    def test_gate_run_passes_the_actual_shell_command_to_the_lock_classifier(
+        self,
+    ) -> None:
+        lock = evidence.host_gate_lock
+        for argv, lane in (
+            (("sh", "-c", "true"), "light"),
+            (("sh", "check.sh"), "heavy"),
+        ):
+            with patch.object(lock, "hold", wraps=lock.hold) as held:
+                status, _, error = self.run_gate(argv=argv)
+                self.assertEqual(status, 0, error)
+                self.assertEqual(held.call_args.kwargs["lock_class"], lane)
+
     def test_a_clean_run_records_its_real_identity(self) -> None:
         log = self.next_log()
         with patch.dict(
@@ -10748,14 +10761,16 @@ class RefusalRouteTests(unittest.TestCase):
         ):
 
             @contextlib.contextmanager
-            def refusing(purpose: str, error: Exception = raised) -> Iterator[None]:
+            def refusing(
+                purpose: str, *, lock_class: str, error: Exception = raised
+            ) -> Iterator[None]:
                 raise error
                 yield
 
             with (
                 patch.object(host_gate_lock, "hold", refusing),
                 self.assertRaises(evidence.HostGateRefusal) as caught,
-                evidence._host_gate("fixture gate"),
+                evidence._host_gate("fixture gate", ["mypy"]),
             ):
                 pass
             refusals.append(

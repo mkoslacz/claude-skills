@@ -2092,6 +2092,103 @@ class CloseRoundTests(base.StubToolkitFixture):
             ],
         )
 
+    def worker_return(self, index: int, text: str) -> None:
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        record = Path(launch["agents"][index]["record"])
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(
+            json.dumps(
+                {
+                    "type": "event_msg",
+                    "payload": {"type": "agent_message", "message": text},
+                }
+            )
+            + "\n"
+        )
+
+    def test_worker_eperm_and_a_logic_failure_have_separate_recovery_routes(
+        self,
+    ) -> None:
+        self.worker_return(
+            0,
+            "IMPL-1: FAILED\nls: src: Operation not permitted\nTerminal state: blocked",
+        )
+        self.worker_return(
+            1, "IMPL-2: FAILED — AssertionError: expected 1\nTerminal state: complete"
+        )
+        code, result, err = self.close_round()
+        self.assertEqual(
+            (subject.NO_WRITER_COMMIT_EXIT, "blocked"), (code, result["status"]), err
+        )
+        self.assertEqual(["IMPL-2"], result["failed_cards_redispatch"])
+        self.assertEqual(
+            {"IMPL-1": {"operation": "ls", "path": "src"}},
+            result["worker_environment_refusals"],
+        )
+        _, note, words = self.handover()
+        self.assertIn("WORKER_SANDBOX_EPERM", note)
+        self.assertIn("host-readable or sequential", note)
+        self.assertIn("Independent repair still due for IMPL-2", note)
+        self.assertEqual("IMPL-1", words[words.index("--cards") + 1])
+
+        previous = json.loads((self.run_dir / "launch-input.json").read_text())
+        next_records = []
+        for number in (1, 2):
+            record = self.run_dir / f"next-{number}"
+            record.write_text(f"IMPL-{number}: FAILED — AssertionError: expected 1")
+            next_records.append({"cards": [f"IMPL-{number}"], "record": str(record)})
+        with patch.object(
+            subject,
+            "_attempt_earlier_runs",
+            return_value=[("run-1", previous, self.run_dir / "collect.json")],
+        ):
+            failed = subject._failed_cards_for_redispatch(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-2",
+                wave=1,
+                declared=previous,
+                runs=[("run-2", {"agents": next_records})],
+                closed={},
+                guide_text=(self.root / GUIDE_PATH).read_text(),
+                collections=[],
+            )
+        self.assertEqual(["IMPL-1"], failed)
+
+    def test_no_commit_worker_read_denial_blocks_without_a_logic_retry(self) -> None:
+        for name in ("A", "B"):
+            git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")
+        self.worker_return(
+            0,
+            "IMPL-1: FAILED\nPermissionError: [Errno 1] Operation not permitted: 'src/a.py'\nTerminal state: blocked",
+        )
+        captured = self.directory / "capture-a.json"
+        captured.write_text(json.dumps({"agent": "Agent 1", "produced_entries": {}}))
+        code, result, err = self.close_round("--final", "--capture", str(captured))
+        self.assertEqual(
+            (subject.NO_WRITER_COMMIT_EXIT, "blocked"), (code, result["status"]), err
+        )
+        self.assertEqual([], result["failed_cards_redispatch"])
+        self.assertEqual(
+            {"IMPL-1": {"operation": "read", "path": "src/a.py"}},
+            result["worker_environment_refusals"],
+        )
+        self.assertIn("No logic retry was spent", self.handover()[1])
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
+
+    def test_unconfirmed_worker_error_keeps_the_ordinary_repair(self) -> None:
+        self.worker_return(
+            0, "IMPL-1: FAILED\nls: absent: EPERM\nTerminal state: complete"
+        )
+        self.worker_return(
+            1,
+            "IMPL-2: OK\nPending integration checks:\ncat: src/b.py: EPERM\nTerminal state: complete",
+        )
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), err)
+        self.assertEqual(["IMPL-1"], result["failed_cards_redispatch"])
+        self.assertEqual({}, result["worker_environment_refusals"])
+
     def test_a_failed_card_is_handed_its_in_round_redispatch(self) -> None:
         # Mark Agent 1's writer record as returning IMPL-1: FAILED.
         launch = json.loads((self.run_dir / "launch-input.json").read_text())

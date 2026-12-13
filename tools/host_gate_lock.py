@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serialize whole-tree gate blocks on one host.
+"""Serialize gate blocks within each host workload class.
 
 `references/runtime-execution.md` `## Cross-invocation concurrency` rules that
 two full gate blocks never run at once, whatever checkout each sits in, because
@@ -25,10 +25,8 @@ then one SIGTERM, then SIGKILL — a stopped holder never keeps the lock without
 a bound — and the stop then ends the holder too. Processes that gate started
 itself, and a gate whose holder got SIGKILL, can outlive the lock.
 
-What it does not do: it schedules nothing, queues nothing, kills nothing but a
-gate the holder itself started and was told to stop, and serializes only the
-launchers that call it. A light test or a single module run outside those
-launchers takes no lock.
+Heavy and light gates queue independently. A targeted module run outside
+these launchers takes no lock.
 """
 
 from __future__ import annotations
@@ -38,17 +36,19 @@ import contextlib
 import json
 import math
 import os
+import re
 import secrets
 import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Literal, TextIO
 
 #: Overrides the lock file. Two gates serialize only when they name one file.
 LOCK_ENVIRONMENT = "PLUMBRULE_HOST_GATE_LOCK"
@@ -56,6 +56,7 @@ LOCK_ENVIRONMENT = "PLUMBRULE_HOST_GATE_LOCK"
 HOLDER_ENVIRONMENT = "PLUMBRULE_HOST_GATE_HOLDER"
 #: Overrides how long a waiter waits before refusing.
 WAIT_ENVIRONMENT = "PLUMBRULE_HOST_GATE_WAIT_SECONDS"
+CLASS_ENVIRONMENT = "PLUMBRULE_HOST_GATE_CLASS"
 
 #: One hour: longer than the toolkit's own whole block measured on a quiet host
 #: (1,116 s in a fresh clone), shorter than a consumer's whole-set acceptance
@@ -96,6 +97,54 @@ def lock_path() -> Path:
         return Path(configured).absolute()
     state = os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")
     return (Path(state) / "plumbrule" / "host-gate.lock").absolute()
+
+
+def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "light"]:
+    """Only identified serial checks leave the heavy lane. Never evaluate shell text."""
+    if os.environ.get(CLASS_ENVIRONMENT) == "heavy":
+        return "heavy"
+    if isinstance(command, str):
+        if any(c in command for c in ";&|\n`$()"):
+            return "heavy"
+        try:
+            command = shlex.split(command)
+        except ValueError:
+            return "heavy"
+    if not command:
+        return "heavy"
+    name, args = Path(command[0]).name, list(command[1:])
+    if name in {"sh", "bash", "zsh", "dash"}:
+        if len(args) >= 2 and args[0] in {"-c", "-lc", "-ec"}:
+            return classify_gate_command(args[1])
+        return "heavy"
+    if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", name):
+        if args[:1] == ["-m"] and len(args) > 1:
+            name, args = args[1], args[2:]
+        elif args and Path(args[0]).name in {"pytest", "py.test", "unittest"}:
+            name, args = Path(args[0]).name, args[1:]
+        else:
+            return "heavy"
+    if name in {"pytest", "py.test"}:
+        for arg in args:
+            if arg == "--":
+                break
+            if re.fullmatch(
+                r"-n(?:=?(?:auto|logical|\d+))?|--numprocesses(?:=.*)?", arg
+            ):
+                return "heavy"
+        return "light"
+    if (name == "node" and "--test" in args) or name in {
+        "unittest",
+        "test",
+        "[",
+        "true",
+        "false",
+        "echo",
+        "printf",
+        "shellcheck",
+    }:
+        return "light"
+    return "heavy"
 
 
 def wait_bound(explicit: float | None = None) -> float:
@@ -276,8 +325,62 @@ def _stops_raise() -> Iterator[None]:
 
 
 @contextlib.contextmanager
+def _queued(path: Path) -> Iterator[Callable[[], bool]]:
+    """Publish a locked ticket. An unlocked earlier ticket belongs to a dead waiter."""
+    prefix = f"{path.name}.wait-"
+    try:
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent)
+    except OSError as error:
+        raise HostGateUnavailable(f"cannot queue for {path}: {error}") from error
+    ticket = Path(temporary)
+    try:
+        try:
+            if not _try_lock(descriptor):
+                raise HostGateUnavailable(f"cannot lock ticket for {path}")
+            published = path.with_name(
+                f"{prefix}{time.monotonic_ns():020}-{ticket.name}"
+            )
+            ticket.rename(published)
+            ticket = published
+        except OSError as error:
+            raise HostGateUnavailable(f"cannot queue for {path}: {error}") from error
+
+        def first() -> bool:
+            try:
+                for prior in path.parent.iterdir():
+                    if prior.name >= ticket.name or not prior.name.startswith(prefix):
+                        continue
+                    if not re.fullmatch(r"\d{20}-tmp[\w-]+", prior.name[len(prefix) :]):
+                        continue
+                    try:
+                        other = os.open(prior, os.O_RDONLY | os.O_NOFOLLOW)
+                    except FileNotFoundError:
+                        continue
+                    try:
+                        if not _try_lock(other):
+                            return False
+                        prior.unlink(missing_ok=True)
+                    finally:
+                        os.close(other)
+            except OSError as error:
+                raise HostGateUnavailable(
+                    f"cannot inspect queue for {path}: {error}"
+                ) from error
+            return True
+
+        yield first
+    finally:
+        os.close(descriptor)
+        ticket.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
 def hold(
-    purpose: str, *, wait_seconds: float | None = None, stream: TextIO | None = None
+    purpose: str,
+    *,
+    wait_seconds: float | None = None,
+    stream: TextIO | None = None,
+    lock_class: str = "heavy",
 ) -> Iterator[str]:
     """Hold the host gate lock around one whole block; yield ``held`` or ``nested``.
 
@@ -289,16 +392,23 @@ def hold(
 
     out = sys.stderr if stream is None else stream
     bound = wait_bound(wait_seconds)
-    path = lock_path()
-    token = os.environ.get(HOLDER_ENVIRONMENT)
+    if lock_class not in ("heavy", "light"):
+        raise HostGateUnavailable(f"unknown host gate class: {lock_class}")
+    base = lock_path()
+    path = base if lock_class == "heavy" else base.with_name(base.name + ".light")
+    holder_key = (
+        HOLDER_ENVIRONMENT if lock_class == "heavy" else HOLDER_ENVIRONMENT + "_LIGHT"
+    )
+    token = os.environ.get(holder_key)
     if token and _held_by_ancestor(path, token):
         with _stops_raise():
             yield "nested"
         return
     descriptor = _open(path)
     try:
-        if not _try_lock(descriptor):
-            _wait(descriptor, path, purpose, bound, _read_holder(descriptor), out)
+        with _queued(path) as first:
+            if not (first() and _try_lock(descriptor)):
+                _wait(descriptor, path, purpose, bound, first, out)
         token = secrets.token_hex(16)
         record = {
             "pid": os.getpid(),
@@ -311,7 +421,7 @@ def hold(
         os.pwrite(descriptor, json.dumps(record, sort_keys=True).encode("utf-8"), 0)
         # Exported for every gate this holder starts: the token proves the hold,
         # and the path keeps a child whose HOME was redirected on the same file.
-        exported = {HOLDER_ENVIRONMENT: token, LOCK_ENVIRONMENT: str(path)}
+        exported = {holder_key: token, LOCK_ENVIRONMENT: str(base)}
         previous = {name: os.environ.get(name) for name in exported}
         os.environ.update(exported)
         try:
@@ -335,7 +445,7 @@ def _wait(
     path: Path,
     purpose: str,
     bound: float,
-    holder: dict[str, Any] | None,
+    first: Callable[[], bool],
     out: TextIO,
 ) -> None:
     started = time.monotonic()
@@ -344,7 +454,7 @@ def _wait(
         # Announced inside the `try`: a stop that lands while the line is still
         # being written, just after a watcher read it, is this wait's interrupt.
         print(
-            f"host gate lock {path} is held by {describe(holder)}; {purpose} waits "
+            f"host gate lock {path} is held by {describe(_read_holder(descriptor))}; {purpose} waits "
             f"up to {bound:g}s",
             file=out,
             flush=True,
@@ -357,7 +467,7 @@ def _wait(
                     f"{describe(_read_holder(descriptor))}; {purpose} did not run"
                 )
             time.sleep(min(POLL_SECONDS, bound - waited))
-            if _try_lock(descriptor):
+            if first() and _try_lock(descriptor):
                 print(
                     f"host gate lock acquired after {time.monotonic() - started:.0f}s "
                     f"for {purpose}",

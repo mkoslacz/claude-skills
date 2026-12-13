@@ -1936,7 +1936,7 @@ _CAPTURE_EXECUTION = False
 
 
 def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
-    """Run the targeted gate of a staged plan under the host gate lock.
+    """Run the targeted gate of a staged plan, locking only the whole-suite fallback.
 
     The selected test modules run whole through `tools/concurrent_test_run.py
     --module`: every test module of the target once a staged path is not a
@@ -1972,11 +1972,8 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
                 f"TARGETED_GATE_SELECTS_NOTHING: {', '.join(unreached)} reaches no "
                 "test module; take the full route"
             )
-    modules = (
-        tests
-        if runs_every_test_module(staged)
-        else gate_depth.test_reach(root, staged)["default"]
-    )
+    full_suite = runs_every_test_module(staged)
+    modules = tests if full_suite else gate_depth.test_reach(root, staged)["default"]
     readers = _reader_gates(plan)
     print(
         f"targeted gate: modules {', '.join(modules) or 'none'}; readers "
@@ -1985,8 +1982,16 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     )
     if not modules and not readers:
         return 0
+    if full_suite and modules:
+        return _full_targeted_gate(root, staged, modules, readers)
+    return _targeted_gate_status(root, staged, modules, readers)
+
+
+def _full_targeted_gate(
+    root: Path, staged: Sequence[str], modules: Sequence[str], readers: Sequence[Any]
+) -> int:
     return host_gate_lock.call(
-        f"the targeted gate in {root}",
+        f"the full test suite in {root}",
         lambda: _targeted_gate_status(root, staged, modules, readers),
     )
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -288,6 +289,56 @@ class ProtectedWorkspaceTests(unittest.TestCase):
             ),
         ):
             self.workspace.capacity_readiness(full_reserve)
+
+    def test_gate_wait_and_class_are_independent_of_the_command_timeout(self) -> None:
+        lock = protected_workspace.host_gate_lock
+        self.workspace.mark_admitted()
+        request = {
+            "action": "run-measurement",
+            "kind": "gate",
+            "command": ["node", "--test"],
+            **self.workspace.capacity_limits.as_dict(),
+            "timeout": 180,
+            "max_output_bytes": 1024,
+        }
+        with (
+            mock.patch.dict(os.environ, {lock.WAIT_ENVIRONMENT: ""}),
+            mock.patch.object(lock, "hold") as held,
+            mock.patch(
+                "tools.managed_measurement.run_measurement",
+                return_value={
+                    "measurement_result": {"stdout": "", "stderr": "", "returncode": 0},
+                    "measurement_valid": True,
+                },
+            ) as run,
+        ):
+            for kind, command, timeout, lane in (
+                ("gate", ["node", "--test"], 180, "light"),
+                ("acceptance", ["python3", "-m", "mypy"], 300, "heavy"),
+                ("gate", ["python3", "-m", "unittest"], 7200, "light"),
+            ):
+                self.workspace.handle(
+                    TOOL_NAME,
+                    {**request, "kind": kind, "command": command, "timeout": timeout},
+                )
+                self.assertEqual(
+                    held.call_args.kwargs,
+                    {
+                        "wait_seconds": max(timeout, lock.DEFAULT_WAIT_SECONDS),
+                        "lock_class": lane,
+                    },
+                )
+                self.assertEqual(run.call_args.kwargs["timeout"], timeout)
+            os.environ[lock.WAIT_ENVIRONMENT] = "2.5"
+            self.workspace.handle(TOOL_NAME, request)
+            self.assertEqual(held.call_args.kwargs["wait_seconds"], 2.5)
+            for invalid in ("-1", "nan", "forever"):
+                os.environ[lock.WAIT_ENVIRONMENT] = invalid
+                with self.assertRaisesRegex(
+                    ProtectedWorkspaceError, "measurement did not run"
+                ):
+                    self.workspace.handle(TOOL_NAME, request)
+            self.assertEqual(run.call_count, 4)
 
     def test_workspace_accepts_host_pinned_capacity_limits(self) -> None:
         limits = scratch.CapacityLimits(2, 2_000_000_000, 250_000_000)

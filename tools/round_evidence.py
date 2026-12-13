@@ -984,9 +984,11 @@ class HostGateRefusal(RoundEvidenceError):
 
 
 @contextlib.contextmanager
-def _host_gate(purpose: str) -> Iterator[None]:
+def _host_gate(purpose: str, command: Sequence[str]) -> Iterator[None]:
     try:
-        with host_gate_lock.hold(purpose):
+        with host_gate_lock.hold(
+            purpose, lock_class=host_gate_lock.classify_gate_command(command)
+        ):
             yield
     except host_gate_lock.HostGateInterrupted as error:
         raise HostGateRefusal("HOST_GATE_INTERRUPTED", 130, str(error)) from error
@@ -1053,10 +1055,8 @@ def full_gate_run(
         # A gate started by an interpreter records that interpreter's
         # distributions too, or a changed virtual environment would pass.
         interpreters.append(command[0])
-    # Held from the clean-tree reading through the post-run one: another whole
-    # block on this host waits for this one (`tools/host_gate_lock.py`).
     with _host_gate(
-        f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}"
+        f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}", command
     ):
         measured = _clean_head(root)
         log = Path(log)

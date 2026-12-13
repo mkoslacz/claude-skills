@@ -23,7 +23,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from tools import evidence_retention
+from tools import evidence_retention, host_gate_lock
 
 scratch = importlib.import_module("references.scratch_workspace")
 DEFAULT_CAPACITY_LIMITS = scratch.CapacityLimits(
@@ -133,6 +133,12 @@ publication still requires the ordinary report preflight and lifecycle gates.
 The tool cannot edit source files, run arbitrary host commands, overwrite evidence,
 choose another base, or authorize another implementation attempt.
 """
+
+
+def _gate_lock_wait_seconds(timeout: float) -> float:
+    if os.environ.get(host_gate_lock.WAIT_ENVIRONMENT):
+        return host_gate_lock.wait_bound()
+    return max(float(timeout), host_gate_lock.DEFAULT_WAIT_SECONDS)
 
 
 class ProtectedWorkspaceError(ValueError):
@@ -615,7 +621,6 @@ class ProtectedWorkspace:
         return tuple(admitted)
 
     def _measure(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        from tools import host_gate_lock
         from tools.managed_measurement import InterruptedMeasurement, run_measurement
 
         kind, command = arguments.get("kind"), arguments.get("command")
@@ -680,17 +685,16 @@ class ProtectedWorkspace:
                 "measurement max_output_bytes must be explicit, positive and at most 64 MiB"
             )
         interruption: InterruptedMeasurement | None = None
-        # A gate or acceptance measurement is a whole block on this host
-        # (`tools/host_gate_lock.py`); its own timeout also bounds the wait.
-        serialized: contextlib.AbstractContextManager[object] = (
-            host_gate_lock.hold(
-                f"protected {kind} measurement for {self.owner}",
-                wait_seconds=float(timeout),
-            )
-            if kind in ("acceptance", "gate")
-            else contextlib.nullcontext()
-        )
         try:
+            serialized: contextlib.AbstractContextManager[object] = (
+                host_gate_lock.hold(
+                    f"protected {kind} measurement for {self.owner}",
+                    wait_seconds=_gate_lock_wait_seconds(timeout),
+                    lock_class=host_gate_lock.classify_gate_command(command),
+                )
+                if kind in ("acceptance", "gate")
+                else contextlib.nullcontext()
+            )
             with serialized:
                 evidence = run_measurement(
                     root=self.root,
