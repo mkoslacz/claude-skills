@@ -6812,8 +6812,12 @@ def _budget_amendment(
         refuse("expected an operator decision or cycle decisions path")
     try:
         physical, text = _committed_text(root, path)
+        visible = "\n".join(
+            re.sub(r"^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+", "", line.lstrip(" \t"))
+            for line in report_preflight._visible(text)
+        )
         fields = {
-            label: _package_field(text, label)
+            label: _metadata_field(visible, label)
             for label in (
                 "Status",
                 "Goal doc",
@@ -6839,15 +6843,25 @@ def _budget_amendment(
             value = value[1:-1]
         if canonical_ref(value) != package[key]:
             refuse(f"{field} must name the active package's {key}")
-    new_bound = fields["New round bound"] or ""
-    if not re.fullmatch(r"[1-9][0-9]*", new_bound) or int(new_bound) <= bound:
+
+    def positive_integer(label: str) -> int:
+        raw = fields[label] or ""
+        if not re.fullmatch(r"[1-9][0-9]*", raw):
+            refuse(f"{label} must be a positive integer")
+        try:
+            return int(raw)
+        except ValueError:
+            refuse(f"{label} exceeds the integer conversion limit")
+
+    new_bound = positive_integer("New round bound")
+    if new_bound <= bound:
         refuse(f"New round bound must be an integer greater than {bound}")
-    new_window = fields["New stall window"]
-    if new_window is not None:
-        if not re.fullmatch(r"[1-9][0-9]*", new_window) or int(new_window) < window:
+    if fields["New stall window"] is not None:
+        new_window = positive_integer("New stall window")
+        if new_window < window:
             refuse(f"New stall window must be an integer of at least {window}")
-        window = int(new_window)
-    return int(new_bound), window
+        window = new_window
+    return new_bound, window
 
 
 def _resume_budget(

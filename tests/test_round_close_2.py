@@ -1196,21 +1196,16 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual(digest, hashlib.sha256(goal.read_bytes()).digest())
         self.assertEqual(ledger, self.helper.ledger.read_bytes())
 
-    def test_observe_then_resume_amended_sixth_round_preserves_historical_denominators(
-        self,
-    ) -> None:
-        flags = self.budget_chain("**New stall window:** 3\n")
-        paths = build_replan_history(self.helper, bound=5, sixth_bound=10)
-        ledger = self.helper.ledger
+    def sixth_observation(self, paths: Mapping[str, str]) -> tuple[str, ...]:
         previous = self.root / ".git" / "previous.json"
         iv = identity(paths["v4"]) + "#IV-01"
         previous.write_text(json.dumps({"refs": [iv]}))
-        observe = (
+        return (
             "observe",
             "--root",
             str(self.root),
             "--ledger",
-            str(ledger),
+            str(self.helper.ledger),
             "--guide",
             paths["g1"],
             "--iter",
@@ -1232,6 +1227,64 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             "--previous",
             str(previous),
         )
+
+    def test_ambiguous_second_amendment_refuses_both_commands_before_writes(
+        self,
+    ) -> None:
+        flags = self.budget_chain()
+        paths = build_replan_history(self.helper, bound=5, sixth_bound=10)
+        observe = self.sixth_observation(paths)
+        before = self.helper.ledger.read_bytes()
+        approved = base.budget_decision(15)
+        cases = [
+            (approved + "  **Status:** denied\n", "Status"),
+            (approved + " **New round bound:** 7\n", "New round bound"),
+            (approved + "  **New stall window:** 1\n", "New stall window"),
+            (
+                approved + "**New stall window:** 3\n  **New stall window:** 4\n",
+                "New stall window",
+            ),
+            (approved + "   - **Goal doc:** other.md\n", "Goal doc"),
+            (approved + "* **First guide:** other.md\n", "First guide"),
+            (approved + "1. **Cycle plan:** other.md\n", "Cycle plan"),
+        ]
+        if limit := sys.get_int_max_str_digits():
+            oversized = "9" * (limit + 1)
+            cases.extend(
+                [
+                    (approved.replace("15", oversized), "New round bound"),
+                    (
+                        approved + f"**New stall window:** {oversized}\n",
+                        "New stall window",
+                    ),
+                ]
+            )
+        for text, label in cases:
+            with (
+                self.subTest(label=label),
+                patch.object(subject, "validate_record_bytes", return_value=[]),
+            ):
+                (self.root / flags[-1]).write_text(text)
+                self.helper.commit()
+                code, _, error = self.public(paths["g1"], paths["v6"], *flags)
+                self.assertEqual(1, code, error)
+                for refusal in (error, base.refuses(self, *observe, *flags)):
+                    self.assertIn(flags[-1], refusal)
+                    self.assertIn(label, refusal)
+                    self.assertEqual(1, refusal.count("Next:"))
+                self.assertEqual(before, self.helper.ledger.read_bytes())
+                self.assertFalse((self.root / subject.EVIDENCE_ROOT).exists())
+
+    def test_observe_then_resume_amended_sixth_round_preserves_historical_denominators(
+        self,
+    ) -> None:
+        flags = self.budget_chain(
+            "  **New stall window:** 3\n\n> **Status:** denied\n\n"
+            "    **Status:** denied\n\n```\n  **New round bound:** 7\n```\n"
+        )
+        paths = build_replan_history(self.helper, bound=5, sixth_bound=10)
+        ledger = self.helper.ledger
+        observe = self.sixth_observation(paths)
         before = ledger.read_bytes()
         with patch.object(subject, "validate_record_bytes", return_value=[]):
             for chain, cause in (
@@ -1588,7 +1641,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_amended_window_is_local_to_this_replay(self) -> None:
         paths = self.replayed_stall_history(self.helper)
-        flags = self.budget_chain("**New stall window:** 4\n")
+        flags = self.budget_chain("  **New stall window:** 4\n")
         for chain, expected in ((flags[:2], 3), (flags, 4)):
             code, out, err = self.public(paths["g0"], paths["v5"], *chain)
             self.assertEqual(code, 0, err)
