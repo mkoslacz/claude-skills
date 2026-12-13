@@ -248,12 +248,11 @@ behind it, not restated here.
 
 A hard maximum of executable **implementation → fresh-independent-verification attempts**: the
 initial `/start-impl` → verify is round 1, every dirty exact repair → fresh verify another, and an
-IV/EFF guide spends one only when its first `/start-impl` starts. Clean outcome, guides, workstreams,
-guide execution waves, phases, and `O(n)` observations consume none. The plan-selected positive
-integer `N` is cycle-wide, default 5; only an operator budget amendment
-(`references/package-intake.md`) changes it. The `N`th verification and outcome are
-legal; `BOUND` fires in `begin_implementation_attempt` before `/start-impl` attempt `N + 1`, agents,
-or a report.
+IV/EFF guide spends one only when its first `/start-impl` starts. Outcomes, guides, waves,
+phases, and `O(n)` observations consume none. The plan-selected positive integer `N` is cycle-wide,
+default 5; only an operator budget amendment (`references/package-intake.md`) changes it. The
+`N`th verification and outcome are legal; `BOUND` fires in `begin_implementation_attempt` before
+`/start-impl` attempt `N + 1`, agents, or a report.
 
 For immutable packages repeat `--budget-amendment` on both commands, one path per committed
 operator decision in approval order. After two increases use
@@ -263,8 +262,8 @@ python3 <resolved-toolkit>/tools/round_close.py resume --root <repo> --guide <gu
 python3 <resolved-toolkit>/tools/round_close.py observe --root <repo> --guide <guide> --ledger <ledger> --iter <n> --delivery-round <i> --phase <phase> --previous <snapshot> --target-subset <ref> --round-cost <cost> --progress <status> --gate <gate> --terminator <stop> --budget-amendment <first> --budget-amendment <second>
 ```
 
-Check `budget_amendments`, `round_bound`, `stall_window` and `next_attempt` in resume JSON.
-The decisions preserve spent rounds and grant no launch.
+`repair-preflight` takes them too. `pre-verify-global-gate-resumption`, a gate stop before
+verification, binds the `Blocked terminal ledger`: `references/review-cycle-scheduling.md`.
 
 ### 4. Severity floor
 

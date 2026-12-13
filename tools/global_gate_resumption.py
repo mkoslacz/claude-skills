@@ -8,6 +8,10 @@ verdict, or mutable lifecycle report is added, and discovery (`binding_acts`)
 only names an act in a refusal's route, never admits one. The one exception is
 ``SCOPE_KEPT``: a `quality gates` NOT RUN whose gate file the act's exact
 commit first adds keeps the blocked report's verdicts.
+
+A stop before any verification of the attempt (`pre-verify-global-gate-resumption`)
+has no blocked report: the same act binds the committed terminal ledger that
+recorded the stop instead, and its record carries ``report: None``.
 """
 
 from __future__ import annotations
@@ -31,6 +35,9 @@ KINDS = (
 SCOPE = "same guide; all unverified cards; no imported verdicts"
 SCOPE_KEPT = "same guide; dirty cards; verdicts kept for a gate declared after the stop"
 GLOBAL_CHECKS = ("full regression", "quality gates", "holistic audit")
+BLOCKED_LABEL = "Blocked verification"
+LEDGER_LABEL = "Blocked terminal ledger"
+PRE_VERIFY = "none — pre-verify stop"
 
 
 def reference(text: str) -> str | None:
@@ -102,6 +109,11 @@ def read(root: Path, ref: str) -> dict[str, Any]:
             value = value[1:-1]
         return value
 
+    def stated(label: str) -> bool:
+        return (
+            re.search(rf"^\*\*{re.escape(label)}:\*\* ", sections[0], re.M) is not None
+        )
+
     kind = field("Kind")
     if kind not in KINDS:
         refuse("unsupported Global-gate resumption act kind")
@@ -128,9 +140,21 @@ def read(root: Path, ref: str) -> dict[str, Any]:
         "failed_global_checks": tuple(c for c in GLOBAL_CHECKS if c in named),
         "kept_verdicts": kept,
     }
+    # A pre-verify stop names no blocked report, or exactly `PRE_VERIFY`.
+    pre_verify = not stated(BLOCKED_LABEL) or field(BLOCKED_LABEL).strip("`") == (
+        PRE_VERIFY
+    )
+    if pre_verify != stated(LEDGER_LABEL):
+        refuse(
+            f"an act binds a {BLOCKED_LABEL} report or, for a pre-verify stop "
+            f"alone, its {LEDGER_LABEL}"
+        )
+    if pre_verify and kept:
+        refuse("a pre-verify stop has no verdicts to keep")
+    texts: dict[str, str] = {}
     report_text = blocked_commit = ""
     for label, key in (
-        ("Blocked verification", "report"),
+        (LEDGER_LABEL, "ledger") if pre_verify else (BLOCKED_LABEL, "report"),
         ("Latest implementation", "implementation_report"),
     ):
         physical, current = close._committed_text(root, field(label, quoted=True))
@@ -161,8 +185,15 @@ def read(root: Path, ref: str) -> dict[str, Any]:
         if hashlib.sha256(blob).hexdigest() != digest or blob != current.encode():
             refuse(label + " committed bytes differ")
         record[key] = close.canonical_ref(physical)
+        texts[key] = current
         if key == "report":
             report_text, blocked_commit = current, commit
+    if pre_verify:
+        record["report"] = None
+        _check_terminal_ledger(
+            root, texts["ledger"], texts["implementation_report"], record
+        )
+        return record
     source = close.source_field(report_text)
     if len(source) != 3 or tuple(map(close.canonical_ref, source[:2])) != (
         record["guide"],
@@ -178,6 +209,71 @@ def read(root: Path, ref: str) -> dict[str, Any]:
             root, sections[0], report_text, blocked_commit, first_write
         )
     return record
+
+
+def _check_terminal_ledger(
+    root: Path, ledger: str, implementation: str, record: dict[str, Any]
+) -> None:
+    """A pre-verify stop is read from the frozen handover its terminal ledger keeps.
+
+    The ledger must record the global-gate stop of exactly this attempt, awaiting
+    its verification, and no verification of the attempt may be committed. The
+    blocked implementation's own feedback and round are added to ``record``.
+    """
+    from tools import round_close as close
+
+    def refuse(reason: str) -> NoReturn:
+        raise close.RoundCloseError(f"global-gate resumption: {LEDGER_LABEL} {reason}")
+
+    def recorded(label: str) -> str | None:
+        values = [
+            line.partition(": ")[2]
+            for line in ledger.splitlines()
+            if line.startswith(label + ": ")
+        ]
+        return values[0] if len(values) == 1 else None
+
+    for label, expected in (
+        ("stop_reason", "global gate"),
+        ("phase_at_stop", "verify"),
+    ):
+        if recorded(label) != expected:
+            refuse(f"must record `{label}: {expected}` exactly once")
+    source = close.source_field(implementation)
+    order = close.DELIVERY_ROUND_FIELD.search(implementation)
+    if (
+        len(source) != 2
+        or close.canonical_ref(source[0]) != record["guide"]
+        or "-verify-report-" not in source[1]
+        or order is None
+    ):
+        refuse(
+            "binds an implementation that names no guide, verification-chain "
+            "head and delivery round"
+        )
+    record["feedback"] = close.canonical_ref(source[1])
+    record["implementation_order"] = int(order[1])
+    if (
+        close.canonical_ref(recorded("latest_impl_report") or "")
+        != record["implementation_report"]
+        or close.canonical_ref(recorded("verification_chain_head") or "")
+        != record["feedback"]
+        or recorded("failed_global_checks") != ", ".join(record["failed_global_checks"])
+    ):
+        refuse("records another attempt, chain head or failed global checks")
+    for candidate in close._tracked(root, *close.VERIFICATION_REPORT_PATTERNS):
+        verified = close.source_field(
+            lifecycle_paths.read_artifact(
+                root, lifecycle_paths.physical_path(root, candidate), encoding="utf-8"
+            )
+        )
+        if (
+            len(verified) == 3
+            and close.canonical_ref(verified[1]) == record["implementation_report"]
+        ):
+            refuse(
+                f"follows a verification verdict for the blocked attempt: {candidate}"
+            )
 
 
 ACT_PATTERNS = (
@@ -289,7 +385,7 @@ def report_errors(text: str, root: Path) -> list[str]:
         if (
             len(source) not in (2, 3)
             or close.canonical_ref(source[0]) != act["guide"]
-            or close.canonical_ref(source[-1]) != act["report"]
+            or close.canonical_ref(source[-1]) != (act["report"] or act["feedback"])
         ):
             raise close.RoundCloseError(
                 "global-gate resumption: report must name the exact guide and blocked feedback"

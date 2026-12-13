@@ -3220,6 +3220,38 @@ class RoundEvidenceTests(unittest.TestCase):
                                 context_path,
                             )
 
+    def test_repair_dispatch_rederives_the_approvals_named_by_its_context(self) -> None:
+        guide = "docs/impl-guides/guide.md"
+        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        context_path = Path(self.directory.name) / "attempt-context.json"
+        approvals = ["docs/audits/operator-decisions-budget.md"]
+        inputs: dict[str, Any] = {
+            "guide": guide,
+            "verification": verification,
+            "ledger": "ledger.md",
+            "supplement": None,
+            "budget_amendments": approvals,
+        }
+        value = {
+            "launch_admitted": True,
+            "attempted_cards": [f"{guide}#IMPL-1"],
+            "inputs": inputs,
+        }
+        dispatch = (self.root, guide, verification, None, ["IMPL-1"], context_path)
+        with (
+            patch.object(evidence, "repair_preflight", return_value=value) as fresh,
+            patch.object(evidence, "repair_feasibility", return_value=()),
+        ):
+            context_path.write_text(evidence.canonical_json(value))
+            self.assertEqual((), evidence.repair_dispatch_context(*dispatch))
+            self.assertEqual(approvals, fresh.call_args.kwargs["budget_amendments"])
+            inputs["budget_amendments"] = [""]
+            context_path.write_text(evidence.canonical_json(value))
+            with self.assertRaisesRegex(
+                evidence.RoundEvidenceError, "invalid budget amendments"
+            ):
+                evidence.repair_dispatch_context(*dispatch)
+
     def test_repair_preflight_returns_one_identity_at_a_later_head(self) -> None:
         # OP-01: the attempt's identity is its guide, verification, supplement and
         # cards, never the HEAD or the order its cards were named in.

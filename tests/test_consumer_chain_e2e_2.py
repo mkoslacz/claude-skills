@@ -32,3 +32,10 @@ class NewBaseChainTests(base.DeliveryFlowFixture):
             ("ok", "launch-outcome"), (launched["status"], launched["command"])
         )
         self.finish_closing_outcome("new_base", verification, collections, observed)
+
+
+class NewPreVerifyResumptionTests(chain.PreVerifyResumptionCell):
+    artifact_root = base.LAYOUT_NEW_ROOT
+
+    def test_pre_verify_resumption(self) -> None:
+        self.exercise_pre_verify_resumption("new_pre_verify_resumption")

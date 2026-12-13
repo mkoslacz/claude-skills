@@ -33,6 +33,21 @@ IMPL2, VERIFY2 = REPORT.format("impl", "1300"), REPORT.format("verify", "1400")
 IMPL3, VERIFY3 = REPORT.format("impl", "1600"), REPORT.format("verify", "1700")
 REPORTS = {1: (IMPL1, VERIFY1), 2: (IMPL2, VERIFY2), 3: (IMPL3, VERIFY3)}
 O0 = "docs/cycle-state/evidence/round-0/o0.json"
+TERMINAL = "docs/impl-guides/dix-guide-ledger-20260101-1330.md"
+PRE_VERIFY_CHECKS = "quality gates, holistic audit"
+TERMINAL_TEXT = """# Terminal ledger — BLOCKED
+
+## Blocked handover
+
+```text
+state: BLOCKED
+stop_reason: {stop}
+phase_at_stop: {phase}
+failed_global_checks: {failed}
+latest_impl_report: {impl}
+verification_chain_head: {head}
+```
+"""
 ACT = "docs/audits/operator-decisions-20260101-{}-resume.md#RESUME-{:02d}"
 LEGACY = (
     "resource-global-gate-resumption-v1",
@@ -203,14 +218,19 @@ class Chain:
             **self.fields(number, feedback, act), results=results
         ) + (HANDOFF.format(GUIDE, scope, "implemented"))
 
-    def round(self, number, *, failed, outcomes, iv=False, act=None, ivs=None) -> str:
+    def round(
+        self, number, *, failed, outcomes, iv=False, act=None, ivs=None, **fed
+    ) -> str:
         """Commit one round's implementation and verification; return that commit.
 
         ``ivs`` maps each holistic IV row to its Severity cell; ``iv`` is IV-01 at
-        ``medium``, the package floor.
+        ``medium``, the package floor. ``feedback`` names another chain head than
+        the previous round's verification, ``cards`` the attempted set and
+        ``tail`` any sections after the findings.
         """
         ivs = ({"IV-01": "medium"} if iv else {}) if ivs is None else ivs
-        (impl, verify), feedback = REPORTS[number], REPORTS.get(number - 1, [None])[-1]
+        impl, verify = REPORTS[number]
+        feedback = fed.get("feedback", REPORTS.get(number - 1, [None])[-1])
         rows = "".join(
             f"| {name} | FAIL | {row.format(1, 1)} |\n"
             if name in failed
@@ -242,11 +262,32 @@ class Chain:
         )
         self.write(
             {
-                impl: self.impl_text(number, feedback, act),
-                verify: verification + HANDOFF.format(GUIDE, scope, "partial"),
+                impl: self.impl_text(number, feedback, act, fed.get("cards")),
+                verify: verification
+                + fed.get("tail", "")
+                + HANDOFF.format(GUIDE, scope, "partial"),
             }
         )
         return self.commit()
+
+    def pre_verify_stop(self, cards=None, *, commit=True, **recorded) -> None:
+        """Round 2 is implemented, then the global gate stops it before verification."""
+        recorded = {
+            "stop": "global gate",
+            "phase": "verify",
+            "failed": PRE_VERIFY_CHECKS,
+            "impl": IMPL2,
+            "head": VERIFY1,
+            **recorded,
+        }
+        self.write(
+            {
+                IMPL2: self.impl_text(2, VERIFY1, None, cards),
+                TERMINAL: TERMINAL_TEXT.format(**recorded),
+            }
+        )
+        if commit:
+            self.commit()
 
     def act(self, stamp, number, *, verify=VERIFY1, impl=IMPL1, commit=True, **values):
         """Write one act: `failed`, `kind`, `status` and legacy `extra` fields vary."""
@@ -257,14 +298,18 @@ class Chain:
             "extra": "",
             **values,
         }
+        # ``ledger`` binds a pre-verify stop: the terminal ledger, no blocked report.
+        ledger = values.get("ledger")
+        blocked = (
+            ("Blocked verification", verify)
+            if ledger is None
+            else (global_gate_resumption.LEDGER_LABEL, ledger)
+        )
         bound = "".join(
             f"**{label}:** `{path}`\n**{label} commit:** "
             f"{git(self.root, 'log', '-1', '--format=%H', '--', path)}\n"
             f"**{label} SHA256:** {self.sha(path)}\n"
-            for label, path in (
-                ("Blocked verification", verify),
-                ("Latest implementation", impl),
-            )
+            for label, path in (blocked, ("Latest implementation", impl))
         )
         ref = ACT.format(stamp, number)
         self.write(
@@ -274,7 +319,8 @@ class Chain:
                 f"**Guide:** `{GUIDE}`\n{bound}"
                 f"**Failed global checks:** `{values['failed']}`\n{values['extra']}"
                 "**Operator message:** msg_0123-abcd — 2026-01-01T12:00:00Z — continue\n"
-                f"**Scope:** {global_gate_resumption.SCOPE}\n**Round bound:** {self.bound}\n"
+                f"**Scope:** {values.get('scope', global_gate_resumption.SCOPE)}\n"
+                f"**Round bound:** {values.get('bound', self.bound)}\n"
             }
         )
         if commit:
@@ -1004,6 +1050,366 @@ class FloorClassifiedResumptionTests(TestCase):
         self.assertEqual(
             frozenset(phase.CARDS), resumed.required_implementation_cards()
         )
+
+
+def observe_round(chain: Chain, iteration: int, previous: Path, *flags: object):
+    """Observe one verify-phase round over the still-open source refs."""
+    return cli(
+        round_close,
+        f"observe --iter {iteration} --delivery-round {iteration} --phase verify "
+        f"--guide {GUIDE} --round-cost 1 --progress dirty --gate none --terminator none",
+        *("--root", chain.root, "--ledger", chain.ledger, "--previous", previous),
+        *[part for ref in chain.ops[1:] for part in ("--target-subset", ref)],
+        *flags,
+    )
+
+
+def snapshot(observed: str) -> Path:
+    return Path(json.loads(observed)["snapshot"])
+
+
+def pre_verify_evidence(**changes):
+    """The oracle's form of a pre-verify act for round 2 of the phase fixture."""
+    return evidence(
+        **{
+            "report": None,
+            "ledger": TERMINAL,
+            "implementation_report": phase.IMPL_2,
+            "implementation_order": 2,
+            "failed_global_checks": ("quality gates", "holistic audit"),
+            **changes,
+        }
+    )
+
+
+class PreVerifyResumptionTests(TestCase):
+    """`pre-verify-global-gate-resumption`: the gate stops round 2 before its verification."""
+
+    def stopped(self, *, bound: int = 5, **recorded) -> tuple[Chain, Path]:
+        """Round 1 is verified dirty and observed; round 2 stops before verification."""
+        chain = Chain(self, cards=3, bound=bound)
+        chain.round(1, failed=(), outcomes={chain.cards[0]: "verified"})
+        code, out, err = observe_round(chain, 1, chain.snapshot0)
+        self.assertEqual((0, ""), (code, err))
+        chain.commit()
+        chain.pre_verify_stop(chain.cards[1:], **recorded)
+        return chain, snapshot(out)
+
+    def act(self, chain: Chain, stamp: str = "1340", **values) -> str:
+        values = {"failed": PRE_VERIFY_CHECKS, "ledger": TERMINAL, **values}
+        return chain.act(stamp, 1, impl=IMPL2, **values)
+
+    def test_the_act_reader_returns_the_pre_verify_record(self) -> None:
+        chain, _ = self.stopped()
+        stated = f"**{global_gate_resumption.BLOCKED_LABEL}:** "
+        stated += f"{global_gate_resumption.PRE_VERIFY}\n"
+        for stamp, extra in (("1340", ""), ("1341", stated)):
+            with self.subTest(extra=extra):
+                ref = self.act(chain, stamp, extra=extra)
+                record = global_gate_resumption.read(chain.root, ref)
+                self.assertEqual(
+                    {
+                        "kind": global_gate_resumption.KIND,
+                        "decision": ref,
+                        "guide": identity(GUIDE),
+                        "round_bound": 5,
+                        "failed_global_checks": ("quality gates", "holistic audit"),
+                        "kept_verdicts": False,
+                        "report": None,
+                        "ledger": identity(TERMINAL),
+                        "implementation_report": identity(IMPL2),
+                        "implementation_order": 2,
+                        "feedback": identity(VERIFY1),
+                    },
+                    record,
+                )
+                self.assertEqual(
+                    [], global_gate_resumption.binding_acts(chain.root, VERIFY1)
+                )
+        self.assertEqual(3, len(global_gate_resumption.KINDS))
+
+    def test_each_malformed_ledger_is_refused_by_name(self) -> None:
+        label = global_gate_resumption.LEDGER_LABEL
+
+        def mutated(chain: Chain) -> str:
+            ref = self.act(chain)
+            chain.write({TERMINAL: (chain.root / TERMINAL).read_text() + "edited\n"})
+            chain.commit()
+            return ref
+
+        def uncommitted(chain: Chain) -> str:
+            ref = self.act(chain)
+            chain.write({TERMINAL: (chain.root / TERMINAL).read_text() + "edited\n"})
+            return ref
+
+        def verified(chain: Chain) -> str:
+            unknown = dict.fromkeys(chain.cards, "not checked")
+            chain.round(2, failed=(), outcomes=unknown, cards=chain.cards[1:])
+            return self.act(chain)
+
+        cases = {
+            "another stop reason": (
+                {"stop": "bound"},
+                self.act,
+                f"{label} must record `stop_reason: global gate` exactly once",
+            ),
+            "another phase": (
+                {"phase": "verify dirty"},
+                self.act,
+                f"{label} must record `phase_at_stop: verify` exactly once",
+            ),
+            "a verification verdict for the attempt": (
+                {},
+                verified,
+                f"{label} follows a verification verdict for the blocked attempt: "
+                + VERIFY2,
+            ),
+            "a wrong digest": ({}, mutated, f"{label} committed bytes differ"),
+            "an uncommitted path": (
+                {},
+                uncommitted,
+                f"resume: {TERMINAL} has uncommitted changes",
+            ),
+            "another attempt": (
+                {"impl": IMPL1},
+                self.act,
+                f"{label} records another attempt, chain head or failed global checks",
+            ),
+        }
+        for name, (recorded, write_act, refusal) in cases.items():
+            with self.subTest(name):
+                chain, previous = self.stopped(**recorded)
+                ref = write_act(chain)
+                before = chain.ledger.read_bytes()
+                with self.assertRaises(round_close.RoundCloseError) as refused:
+                    global_gate_resumption.read(chain.root, ref)
+                self.assertEqual(
+                    refusal,
+                    str(refused.exception)
+                    .removeprefix("global-gate resumption: ")
+                    .partition("; Next:")[0],
+                )
+                # The replay refuses it too, before any state changes.
+                code, out, _ = observe_round(
+                    chain, 2, previous, "--global-gate-resumption", ref
+                )
+                self.assertEqual(
+                    (1, "", before), (code, out, chain.ledger.read_bytes())
+                )
+
+    def test_an_act_binds_a_blocked_report_or_a_ledger_never_neither(self) -> None:
+        chain, _ = self.stopped()
+        binds = "an act binds a Blocked verification report or"
+        # `verify` names no committed report here, so only the labels are judged.
+        text = (chain.root / self.act(chain).partition("#")[0]).read_text()
+        start = text.index(f"**{global_gate_resumption.LEDGER_LABEL}:**")
+        unbound = text[:start] + text[text.index("**Latest implementation:**") :]
+        both = text.replace(
+            "**Latest implementation:**",
+            f"**Blocked verification:** `{VERIFY1}`\n**Latest implementation:**",
+            1,
+        )
+        for stamp, body, refusal in (
+            ("1350", unbound, binds),
+            ("1351", both, binds),
+            (
+                "1352",
+                text.replace(
+                    global_gate_resumption.SCOPE, global_gate_resumption.SCOPE_KEPT
+                ),
+                "a pre-verify stop has no verdicts to keep",
+            ),
+        ):
+            with self.subTest(stamp=stamp):
+                ref = ACT.format(stamp, 1)
+                chain.write({ref.partition("#")[0]: body})
+                chain.commit()
+                with self.assertRaisesRegex(round_close.RoundCloseError, refusal):
+                    chain.resume(ref)
+
+    def test_a_ledger_committed_after_the_acts_first_write_is_refused(self) -> None:
+        chain, _ = self.stopped()
+        stop = git(chain.root, "rev-parse", "HEAD")
+        late = self.act(chain, commit=False)
+        act_file = chain.root / late.partition("#")[0]
+        text = act_file.read_text()
+        act_file.unlink()
+        git(chain.root, "checkout", "-q", "-b", "early", f"{stop}~1")
+        act_file.parent.mkdir(parents=True, exist_ok=True)
+        act_file.write_text(text)
+        chain.commit()
+        git(chain.root, "checkout", "-q", "main")
+        git(chain.root, "merge", "-q", "--no-edit", "early")
+        with self.assertRaisesRegex(ValueError, "resumption/act-order"):
+            chain.resume(late)
+
+    def test_the_stopped_round_resumes_with_no_imported_verdict(self) -> None:
+        chain, previous = self.stopped()
+        ref = self.act(chain)
+        act = ("--global-gate-resumption", ref)
+        code, out, err = observe_round(chain, 2, previous, *act)
+        self.assertEqual((0, ""), (code, err))
+        previous = snapshot(out)
+        chain.commit()
+        machine, state = chain.resume(ref)
+        cards = [identity(card) for card in chain.cards]
+        self.assertEqual(
+            ("verify dirty", None, 2, 3, cards[:1], cards[1:]),
+            (
+                state["phase"],
+                state["stop_reason"],
+                state["spent_rounds"],
+                state["next_attempt"],
+                state["verified"],
+                state["repair_selection"],
+            ),
+        )
+        self.assertEqual(
+            [
+                {
+                    "kind": global_gate_resumption.KIND,
+                    "decision": ref,
+                    "blocked_report": None,
+                    "blocked_implementation": identity(IMPL2),
+                    "terminal_ledger": identity(TERMINAL),
+                }
+            ],
+            state["global_gate_resumptions"],
+        )
+        # Round 1's verdicts are the only ones: the stopped attempt added none.
+        self.assertEqual(
+            {cards[0]: "verified", **dict.fromkeys(cards[1:], "partial")},
+            {card: str(value) for card, value in machine.cumulative_outcomes.items()},
+        )
+        self.assertEqual(identity(VERIFY1), machine.pointers.verification_chain_head)
+        paths = ("--root", chain.root, "--ledger", chain.ledger)
+        common = (*paths, "--guide", GUIDE, "--verification", VERIFY1)
+        pre = ("repair-preflight", *common, "--cards", "IMPL-2,IMPL-3")
+        for tool in (round_evidence, round_close):
+            code, out, err = cli(tool, *pre, *act)
+            self.assertEqual((0, ""), (code, err))
+            self.assertEqual(ref, json.loads(out)["inputs"]["global_gate_resumption"])
+        draft = chain.impl_text(3, VERIFY1, ref, chain.cards[1:])
+        self.assertEqual([], global_gate_resumption.report_errors(draft, chain.root))
+        outcomes = {chain.cards[0]: "not checked"}
+        outcomes.update(dict.fromkeys(chain.cards[1:], "verified"))
+        chain.round(
+            3,
+            failed=(),
+            outcomes=outcomes,
+            act=ref,
+            feedback=VERIFY1,
+            cards=chain.cards[1:],
+        )
+        code, out, err = observe_round(chain, 3, previous)
+        self.assertEqual((1, ""), (code, out), err)  # every source ref has left
+        code, out, err = cli(
+            round_close,
+            "observe --iter 3 --delivery-round 3 --phase verify --round-cost 1 "
+            f"--guide {GUIDE} --progress clean --gate none --terminator none",
+            *(*paths, "--previous", previous),
+        )
+        self.assertEqual((0, ""), (code, err))
+        chain.commit()
+        machine, state = chain.resume(None, VERIFY3)
+        self.assertEqual(
+            ("verify clean", 3, sorted(cards), []),
+            (state["phase"], state["spent_rounds"], state["verified"], state["dirty"]),
+        )
+        self.assertEqual(
+            [ref], [r["decision"] for r in state["global_gate_resumptions"]]
+        )
+
+    def test_a_spent_bound_needs_a_committed_approval(self) -> None:
+        chain, previous = self.stopped(bound=2)
+        spent = self.act(chain)
+        code, _, err = observe_round(
+            chain, 2, previous, "--global-gate-resumption", spent
+        )
+        self.assertEqual(1, code)
+        self.assertIn("the round bound is exhausted", err)
+        approval = "docs/audits/operator-decisions-20260101-1345-budget.md"
+        chain.write(
+            {
+                approval: "**Status:** approved\n"
+                f"**Goal doc:** `{GOAL}`\n**First guide:** `{GUIDE}`\n"
+                "**Cycle plan:** `none — standalone goal`\n**New round bound:** 3\n"
+            }
+        )
+        chain.commit()
+        raised = self.act(chain, "1350", bound=3)
+        flags = ("--global-gate-resumption", raised)
+        before = chain.ledger.read_bytes()
+        code, _, err = observe_round(chain, 2, previous, *flags)
+        self.assertEqual((1, before), (code, chain.ledger.read_bytes()))
+        self.assertIn("the round bound is exhausted", err)
+        flags += ("--budget-amendment", approval)
+        code, _, err = observe_round(chain, 2, previous, *flags)
+        self.assertEqual((0, ""), (code, err))
+        chain.commit()
+        common = ("--root", chain.root, "--ledger", chain.ledger)
+        common += ("--guide", GUIDE, "--verification", VERIFY1)
+        code, out, err = cli(round_close, "resume", *common, *flags)
+        self.assertEqual((0, ""), (code, err))
+        state = json.loads(out)
+        self.assertEqual(
+            (3, 2, 3),
+            (state["round_bound"], state["spent_rounds"], state["next_attempt"]),
+        )
+        pre = ("repair-preflight", *common, "--cards", "IMPL-2,IMPL-3")
+        code, out, err = cli(round_evidence, *pre, *flags)
+        self.assertEqual((0, "", True), (code, err, json.loads(out)["launch_admitted"]))
+
+    def test_the_oracle_continues_only_the_attempt_awaiting_verification(self) -> None:
+        machine = phase.machine(round_bound=5)
+        self.assertIsNone(verify(machine, 1, (True, True, True), "partial"))
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            machine.resume_global_gate(pre_verify_evidence())
+        phase.admit_and_accept_implementation(
+            machine,
+            phase.implementation(
+                phase.IMPL_2, 2, frozenset({phase.CARD_B}), phase.VERIFY_1
+            ),
+        )
+        for changes in (
+            {"implementation_order": 1},
+            {"round_bound": 6},
+            {"implementation_report": phase.IMPL_1},
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, "stale or differs"),
+            ):
+                machine.resume_global_gate(pre_verify_evidence(**changes))
+        resumed = machine.resume_global_gate(pre_verify_evidence())
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY, CONTRACT.Phase.VERIFY_DIRTY),
+            (machine.phase, resumed.phase),
+        )
+        self.assertEqual(
+            (phase.VERIFY_1, 2, frozenset({phase.CARD_B})),
+            (
+                resumed.pointers.verification_chain_head,
+                resumed.pointers.delivery_round,
+                resumed.required_implementation_cards(),
+            ),
+        )
+        self.assertEqual(machine.cumulative_outcomes, resumed.cumulative_outcomes)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            resumed.resume_global_gate(pre_verify_evidence())
+        for changes, refusal in (
+            ({"ledger": None}, "binds a blocked report or"),
+            ({"report": phase.VERIFY_2}, "binds a blocked report or"),
+            (
+                {"kept_verdicts": True, "failed_global_checks": ("quality gates",)},
+                "keeps verdicts only",
+            ),
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, refusal),
+            ):
+                pre_verify_evidence(**changes)
 
 
 NOT_RUN = "| quality gates | NOT RUN | The target declares no quality-gate block |\n"

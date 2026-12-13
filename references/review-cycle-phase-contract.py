@@ -2687,18 +2687,21 @@ def _normalise_implementation_evidence(
 class GlobalGateResumption:
     """Committed operator permission to continue one GLOBAL_GATE-blocked attempt.
 
-    This is repair feedback, never an accepted semantic verification.
+    This is repair feedback, never an accepted semantic verification. A stop
+    before any verification of the attempt names no ``report``: it binds the
+    terminal ``ledger`` that recorded the stop instead.
     """
 
     decision: str
     guide: str
-    report: str
+    report: str | None
     implementation_report: str
     implementation_order: int
     round_bound: int
     failed_global_checks: tuple[str, ...]
     # Only a `quality gates` NOT RUN for a gate the act declares after the stop.
     kept_verdicts: bool = False
+    ledger: str | None = None
 
     def __post_init__(self) -> None:
         _exact_terminal_label(self.decision, label="global-gate resumption decision")
@@ -2709,9 +2712,17 @@ class GlobalGateResumption:
                 "global-gate resumption needs an exact RESUME reference"
             )
         _exact_markdown_path(self.guide, kind="global-gate resumption guide")
-        _exact_markdown_path(
-            self.report, kind="global-gate blocked report", marker="-verify-report-"
-        )
+        if (self.report is None) == (self.ledger is None):
+            raise EvidenceViolation(
+                "global-gate resumption binds a blocked report or, for a "
+                "pre-verify stop alone, its terminal ledger"
+            )
+        if self.report is None:
+            _exact_markdown_path(self.ledger or "", kind="global-gate terminal ledger")
+        else:
+            _exact_markdown_path(
+                self.report, kind="global-gate blocked report", marker="-verify-report-"
+            )
         _exact_markdown_path(
             self.implementation_report,
             kind="global-gate blocked implementation",
@@ -2737,7 +2748,8 @@ class GlobalGateResumption:
                 "global-gate resumption must name the failed global checks"
             )
         if type(self.kept_verdicts) is not bool or (
-            self.kept_verdicts and self.failed_global_checks != ("quality gates",)
+            self.kept_verdicts
+            and (self.failed_global_checks != ("quality gates",) or self.report is None)
         ):
             raise EvidenceViolation(
                 "global-gate resumption keeps verdicts only for quality gates alone"
@@ -6088,6 +6100,8 @@ class DeliveryPhaseMachine:
                 "global-gate resumption requires exact GlobalGateResumption"
             )
         evidence = GlobalGateResumption(**vars(evidence))
+        if evidence.report is None:
+            return self._resume_pre_verify_global_gate(evidence)
         blocked = self._blocked_global_verification
         handover = self.blocked_handover
         implementation = self._latest_implementation
@@ -6121,16 +6135,7 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "global-gate resumption is stale or differs from the exact blocked attempt"
             )
-        resumed = copy.copy(self)
-        for name, value in vars(self).items():
-            if isinstance(value, (dict, list, set)):
-                setattr(resumed, name, value.copy())
-        resumed.outcomes = replace(
-            self.outcomes,
-            root_pending=list(self.outcomes.root_pending),
-            effect_pending=list(self.outcomes.effect_pending),
-        )
-        resumed.phase = Phase.VERIFY_DIRTY
+        resumed = self._repair_driver_copy()
         resumed.terminal_reason = None
         resumed.blocked_handover = None
         resumed._terminal_owner = None
@@ -6172,16 +6177,71 @@ class DeliveryPhaseMachine:
         resumed._cycle_target_lineage = frozenset(
             resumed._cycle_target_lineage | frozenset(target_ivs)
         )
-        resumed._global_gate_recovery_cards = frozenset(
+        resumed._recover_unverified_cards(verification_chain_head=blocked.report)
+        return resumed
+
+    def _repair_driver_copy(self) -> DeliveryPhaseMachine:
+        """An independent VERIFY_DIRTY copy; this object keeps its own state."""
+        resumed = copy.copy(self)
+        for name, value in vars(self).items():
+            if isinstance(value, (dict, list, set)):
+                setattr(resumed, name, value.copy())
+        resumed.outcomes = replace(
+            self.outcomes,
+            root_pending=list(self.outcomes.root_pending),
+            effect_pending=list(self.outcomes.effect_pending),
+        )
+        resumed.phase = Phase.VERIFY_DIRTY
+        return resumed
+
+    def _recover_unverified_cards(self, **pointers: Any) -> None:
+        """Make every unverified, unclosed card the act's repair selection."""
+        self._global_gate_recovery_cards = frozenset(
             card
-            for card in resumed.target_cards
-            if resumed.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
-            and card not in resumed._card_closures
+            for card in self.target_cards
+            if self.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
+            and card not in self._card_closures
         )
-        resumed._replace_pointers(
-            verification_chain_head=blocked.report,
-            repair_cards=resumed._global_gate_recovery_cards,
+        self._replace_pointers(
+            repair_cards=self._global_gate_recovery_cards, **pointers
         )
+
+    def _resume_pre_verify_global_gate(
+        self, evidence: GlobalGateResumption
+    ) -> DeliveryPhaseMachine:
+        """Continue an attempt the global gate stopped before its verification.
+
+        No verification of the attempt was accepted, so there is no verdict to
+        import and none to wipe: every earlier verdict and the chain head stay,
+        and the next existing delivery round re-evidences each unverified card.
+        """
+        implementation = self._latest_implementation
+        if self.phase is not Phase.VERIFY or implementation is None:
+            raise TransitionViolation(
+                "pre-verify global-gate resumption requires an accepted "
+                "implementation awaiting its verification"
+            )
+        if self._spent_delivery_round >= self._round_bound:
+            raise EvidenceViolation(
+                "global-gate resumption: the round bound is exhausted"
+            )
+        if (
+            evidence.guide != self.pointers.current_guide
+            or evidence.implementation_report != implementation.report
+            or evidence.implementation_order != implementation.order
+            or evidence.round_bound != self._round_bound
+            or implementation.report in self._global_gate_resumptions
+            or any(
+                evidence.decision == prior.decision
+                for prior in self._global_gate_resumptions.values()
+            )
+        ):
+            raise EvidenceViolation(
+                "global-gate resumption is stale or differs from the exact blocked attempt"
+            )
+        resumed = self._repair_driver_copy()
+        resumed._global_gate_resumptions[implementation.report] = evidence
+        resumed._recover_unverified_cards()
         return resumed
 
     def recover_pre_admission_block(
@@ -6430,18 +6490,21 @@ class DeliveryPhaseMachine:
         entry_target_ivs = frozenset(self.open_target_ivs)
         resolved = evidence.resolved_target_ivs
         for ref in sorted(resolved):
+            # An IV held below the floor resolves on the same proof as target
+            # work: its exact admitted binding, every card freshly verified.
+            bound = self._admitted_iv_cards(ref)
             failed = (
                 "it is not open on entry"
-                if ref not in entry_target_ivs
+                if ref not in entry_target_ivs | held_below_floor
                 else "a holistic IV closes only through its own replan card"
-                if not self.open_target_ivs[ref]
+                if not bound
                 else "it is also carried in target_open_ivs"
                 if ref in target_open_ivs
                 else "a bound card is not freshly verified in this report"
                 if any(
                     card not in measured_scope
                     or outcomes[card] is not CardOutcome.VERIFIED
-                    for card in self.open_target_ivs[ref]
+                    for card in bound
                 )
                 else None
             )
@@ -6522,7 +6585,8 @@ class DeliveryPhaseMachine:
                 self.cumulative_outcomes[card] = outcome
         self.open_target_ivs = dict(target_open_ivs)
         self._below_floor_ivs.update(below_floor)
-        for ref in target_open_ivs:  # a downgrade made a held row target work
+        # A downgrade made a held row target work; a resolved one is closed.
+        for ref in (*target_open_ivs, *resolved):
             self._below_floor_ivs.pop(ref, None)
         self._cycle_target_lineage = frozenset(
             self._cycle_target_lineage | frozenset(target_open_ivs)

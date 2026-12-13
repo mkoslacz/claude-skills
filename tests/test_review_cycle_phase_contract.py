@@ -14238,6 +14238,111 @@ class BelowFloorIvTests(unittest.TestCase):
         )
         self.assertNotIn(self.IV, subject.terminal_target_lineage)
 
+    def held_low(self, cards: frozenset[str] = frozenset({CARD_B})) -> object:
+        """V1 holds this class's low IV below the floor; round 2 attempts CARD_B."""
+        subject = self.subject()
+        self.verify(
+            subject,
+            CONTRACT.FindingSeverity.LOW,
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+            cards=cards,
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        return subject
+
+    def repair(self, **changes: object) -> object:
+        fields: dict[str, object] = {
+            "report": VERIFY_2,
+            "guide": GUIDE,
+            "implementation_report": IMPL_2,
+            "implementation_order": 2,
+            "previous_verification_report": VERIFY_1,
+            "outcomes": {CARD_A: "not checked", CARD_B: "verified"},
+            "target_open_ivs": {},
+            "resolved_target_ivs": frozenset({self.IV}),
+            "global_checks": CHECKS,
+        }
+        return CONTRACT.VerificationEvidence(**{**fields, **changes})
+
+    def test_a_verified_bound_card_resolves_its_below_floor_iv(self) -> None:
+        subject = self.held_low()
+        targets = subject.pointers.target_open_refs
+
+        self.assertIsNone(subject.accept_verification(self.repair()))
+
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_CLEAN, {}, frozenset(), targets),
+            (
+                subject.phase,
+                subject.open_target_ivs,
+                subject.below_floor_ivs,
+                subject.pointers.target_open_refs,
+            ),
+        )
+        self.assertNotIn(self.IV, subject.terminal_target_lineage)
+
+    def test_an_inadmissible_below_floor_resolution_is_refused(self) -> None:
+        both = frozenset({CARD_A, CARD_B})
+        downgrade = {CARD_A: "partial", CARD_B: "verified"}
+        cases: dict[str, tuple[frozenset[str], dict[str, object], str]] = {
+            "unknown IV": (
+                frozenset({CARD_B}),
+                {"resolved_target_ivs": frozenset({f"{VERIFY_1}#IV-09"})},
+                "not open on entry",
+            ),
+            "unverified bound card": (
+                frozenset({CARD_B}),
+                {"outcomes": {CARD_A: "not checked", CARD_B: "partial"}},
+                "not freshly verified",
+            ),
+            "holistic IV": (
+                frozenset(),
+                {"holistic_ivs": frozenset()},
+                "holistic IV closes only through its own replan card",
+            ),
+            "carried and resolved": (
+                frozenset({CARD_B}),
+                {"target_open_ivs": {self.IV: frozenset({CARD_B})}},
+                "also carried",
+            ),
+            "named by a downgrade": (
+                both,
+                {
+                    "outcomes": downgrade,
+                    "remeasured_cards": frozenset({CARD_A}),
+                    "target_open_ivs": {self.IV: both},
+                },
+                "also carried",
+            ),
+        }
+        for name, (cards, changes, message) in cases.items():
+            with self.subTest(name):
+                subject = self.held_low(cards)
+
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_verification(self.repair(**changes))
+
+                self.assertEqual(
+                    (CONTRACT.Phase.VERIFY, {}, frozenset({self.IV})),
+                    (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+                )
+        # The same downgrade without the resolution makes the held row target work.
+        subject = self.held_low(both)
+        subject.accept_verification(
+            self.repair(
+                outcomes=downgrade,
+                remeasured_cards=frozenset({CARD_A}),
+                target_open_ivs={self.IV: both},
+                resolved_target_ivs=frozenset(),
+            )
+        )
+        self.assertEqual(
+            ({self.IV: both}, frozenset()),
+            (subject.open_target_ivs, subject.below_floor_ivs),
+        )
+
     def carry_low_beside(self, *at_floor: str) -> object:
         """V1 holds this class's IV below the floor beside medium ``at_floor`` IVs.
 

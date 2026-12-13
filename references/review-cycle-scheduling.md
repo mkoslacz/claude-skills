@@ -94,3 +94,27 @@ flight, one clean:
   is invalid, whatever its rank would have been.
 - **A candidate whose guide declares no card scopes.** Treat it as conflicting with everything until
   its guide declares them; an unread scope is not a disjoint one.
+
+## Budget amendments and gate resumption
+
+Read this section when a round continues under an operator budget amendment or a Global-gate
+resumption act.
+
+- **Budget amendment.** `observe`, `resume` and `repair-preflight` each take the same repeated
+  `--budget-amendment` paths; `round_close.py repair-preflight` is `round_evidence.py
+  repair-preflight` under one argument declaration. Check `budget_amendments`, `round_bound`,
+  `stall_window` and `next_attempt` in resume JSON. The decisions preserve spent rounds and grant
+  no launch.
+- **`pre-verify-global-gate-resumption`.** When the same-head host gate stops a round before any
+  verification of the attempt exists, there is no blocked report to bind. The operator's
+  `global-gate-resumption-v1` act then omits `Blocked verification`, or writes
+  `none — pre-verify stop`, and binds the committed `Blocked terminal ledger` with its commit and
+  SHA-256 beside `Latest implementation`. The ledger's frozen handover must record
+  `stop_reason: global gate`, `phase_at_stop: verify`, that implementation, its
+  verification-chain head and the act's failed global checks, and no verification of the attempt
+  may be committed. Pass the act as `--global-gate-resumption` to `observe` for the stopped
+  round's own row, then to `resume` and `repair-preflight`. No verdict is imported, every earlier
+  verified card is kept, and the next round re-evidences each unverified card; its reports name
+  the unchanged chain head and the act. A spent bound still needs a committed budget amendment
+  first, and the act then names the raised bound. An attempt with no verification-chain head on
+  its guide has no such act.

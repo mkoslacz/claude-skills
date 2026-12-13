@@ -7003,12 +7003,14 @@ def resume_machine(
                 )
     for ref in sorted(act_refs):
         act = resumption.read(root, ref)
-        if act["report"] in acts:
+        # A pre-verify stop has no blocked report: its attempt keys the act.
+        blocked_attempt = act["report"] or act["implementation_report"]
+        if blocked_attempt in acts:
             raise RoundCloseError(
                 "Global-gate resumption: duplicate acts for one blocked report"
                 f"; {next_step()}"
             )
-        acts[act["report"]] = act
+        acts[blocked_attempt] = act
     acts_by_ref = {act["decision"]: act for act in acts.values()}
     for ref, verify_text, implementation, impl_text in resumption_links:
         act = acts_by_ref[ref]
@@ -7019,10 +7021,11 @@ def resume_machine(
                 source_field(verify_text),
             )
         )
-        if impl_source != (act["guide"], act["report"]) or verify_source != (
+        feedback = act["report"] or act["feedback"]
+        if impl_source != (act["guide"], feedback) or verify_source != (
             act["guide"],
             canonical_ref(implementation),
-            act["report"],
+            feedback,
         ):
             raise RoundCloseError(
                 "Global-gate resumption: successor reports do not follow the exact blocked attempt"
@@ -7040,7 +7043,7 @@ def resume_machine(
                 "Global-gate resumption: successor reports must spend the next existing delivery round"
                 f"; {next_step()}"
             )
-    recovered_terminals: list[dict[str, str]] = []
+    recovered_terminals: list[dict[str, Any]] = []
     _refuse_verification_successor(root, verification)
     # observe's own chain tip: a fork it refuses is no head here either.
     _observation_verification_head(root, guide, guide_text, where="resume")
@@ -7087,12 +7090,33 @@ def resume_machine(
     spent = _ledger_spent_rounds(ledger, rows[-1][1])
     # Every link's round is its attempt's position after the ledger's baseline;
     # a report's `Delivery round` ordinal never places an attempt.
-    numbers = iter(
-        attempt_rounds(
-            [link[2] for segment in segments for link in segment.links],
-            first=baseline + 1,
+    # A pre-verify stop spent its round without a verification: its attempt is
+    # placed after the link its implementation was fed by, and numbered there.
+    pre_verify = {
+        (act["guide"], act["feedback"]): act
+        for act in acts.values()
+        if act["report"] is None
+    }
+    attempts: list[tuple[str, Any]] = []
+    for segment in segments:
+        for link in segment.links:
+            attempts.append((link[2], None))
+            blocked_act = pre_verify.get((segment.guide_id, canonical_ref(link[0])))
+            if blocked_act is not None:
+                attempts.append((blocked_act["implementation_report"], blocked_act))
+    numbered = list(
+        zip(
+            (blocked_act for _, blocked_act in attempts),
+            attempt_rounds([path for path, _ in attempts], first=baseline + 1),
+            strict=True,
         )
     )
+    pre_verify_rounds = {
+        blocked_act["decision"]: number
+        for blocked_act, number in numbered
+        if blocked_act is not None
+    }
+    numbers = iter(number for blocked_act, number in numbered if blocked_act is None)
     segments = [
         replace(
             segment,
@@ -7230,12 +7254,17 @@ def resume_machine(
                         )
                     outcome_history.used_owners.add(owner)
     # A re-measurement reuses its predecessor's implementation: no new round.
-    rounds = [
-        link[4]
-        for segment in segments
-        for earlier, link in zip((None, *segment.links), segment.links, strict=False)
-        if earlier is None or canonical_ref(earlier[2]) != canonical_ref(link[2])
-    ]
+    rounds = sorted(
+        [
+            link[4]
+            for segment in segments
+            for earlier, link in zip(
+                (None, *segment.links), segment.links, strict=False
+            )
+            if earlier is None or canonical_ref(earlier[2]) != canonical_ref(link[2])
+        ]
+        + list(pre_verify_rounds.values())
+    )
     completed = rounds[-1] if rounds else baseline
     prospective = _prospective_observation is not None
     ledger_spent = spent
@@ -7917,6 +7946,81 @@ def resume_machine(
                 )
             replay_observations(where, number, remeasurement)
             spent_before = number
+            blocked_act = pre_verify.get((segment.guide_id, canonical_ref(report)))
+            if blocked_act is None:
+                continue
+            # The stopped attempt is replayed as it ran: admitted, implemented,
+            # then continued by its act before any verification of it exists.
+            stopped_round = pre_verify_rounds[blocked_act["decision"]]
+            refuse_after_stop(f"delivery round {stopped_round}")
+            stopped_path, stopped_text = _committed_text(
+                root, blocked_act["implementation_report"]
+            )
+            attempt, _ = guard._artifact_from_text(stopped_path, stopped_text)
+            if attempt.errors:
+                raise RoundCloseError(
+                    "resume: " + "; ".join(attempt.errors) + f"; {next_step()}"
+                )
+            selection = guard.effective_attempted_cards(attempt, committed=True)
+            blocked = machine.begin_implementation_attempt(
+                guide=segment.guide_id,
+                attempted_cards=selection,
+                measurement_corrections=attempt_measurement_corrections(
+                    root,
+                    segment.physical,
+                    machine.pointers.verification_chain_head or "none",
+                    stopped_text,
+                ),
+            )
+            if blocked is not None:
+                route = _handover_route(contract, blocked, caller_command, root=root)
+                raise RoundCloseError(
+                    "resume: " + blocked.render() + "\n" + handover_step(blocked, route)
+                )
+            machine.accept_implementation(
+                contract.ImplementationEvidence(
+                    report=canonical_ref(stopped_path),
+                    guide=segment.guide_id,
+                    order=stopped_round,
+                    attempted_cards=selection,
+                    feedback_verification=machine.pointers.verification_chain_head,
+                    report_role=(
+                        "implementation"
+                        if _is_implementation_report(stopped_path, stopped_text)
+                        else "other"
+                    ),
+                )
+            )
+            machine = machine.resume_global_gate(
+                contract.GlobalGateResumption(
+                    **{
+                        key: blocked_act[key]
+                        for key in (
+                            "decision",
+                            "guide",
+                            "report",
+                            "implementation_report",
+                            "implementation_order",
+                            "round_bound",
+                            "failed_global_checks",
+                            "kept_verdicts",
+                            "ledger",
+                        )
+                    }
+                )
+            )
+            del acts[blocked_act["implementation_report"]]
+            recovered_terminals.append(
+                {
+                    "kind": blocked_act["kind"],
+                    "decision": blocked_act["decision"],
+                    "blocked_report": None,
+                    "blocked_implementation": blocked_act["implementation_report"],
+                    "terminal_ledger": blocked_act["ledger"],
+                }
+            )
+            replay_observations(where, stopped_round)
+            spent_before = stopped_round
     if acts:
         raise RoundCloseError(
             "Global-gate resumption: stale act does not match a GLOBAL_GATE in this chain"
@@ -9935,6 +10039,17 @@ PROTECTED_RUNTIME_CHOICES = ("claude-code", "codex", "antigravity")
 AGY_MODELS_HELP = "a saved `agy models` listing; required with --runtime antigravity"
 
 
+def add_budget_amendment_argument(command: argparse.ArgumentParser) -> None:
+    """The one `--budget-amendment` declaration of observe, resume and repair-preflight."""
+    command.add_argument(
+        "--budget-amendment",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="committed operator budget decision, repeat in approval order",
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -10224,14 +10339,16 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="provenance-bound entering-ref accounting JSON",
     )
-    for command in (observation, continuation):
-        command.add_argument(
-            "--budget-amendment",
-            action="append",
-            default=[],
-            metavar="PATH",
-            help="committed operator budget decision, repeat in approval order",
+    from tools.round_evidence import add_repair_preflight_arguments
+
+    add_repair_preflight_arguments(
+        commands.add_parser(
+            "repair-preflight",
+            help="admit the next attempt; round_evidence.py repair-preflight's own act",
         )
+    )
+    for command in (observation, continuation):
+        add_budget_amendment_argument(command)
         command.add_argument(
             "--global-gate-resumption",
             help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
@@ -10550,6 +10667,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 global_gate_resumption=args.global_gate_resumption,
                 budget_amendments=args.budget_amendment,
             )
+        elif args.command == "repair-preflight":
+            from tools.round_evidence import run_repair_preflight
+
+            result = run_repair_preflight(args)
+            if not result["launch_admitted"]:
+                print(canonical_json(result), end="")
+                return 1
         elif args.command == "correct-head":
             result = correct_head(
                 root=args.root, report=args.report, output=args.output

@@ -10,6 +10,7 @@ The fixture is reached through `tests.test_delivery_flow_e2e` by attribute.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import os
@@ -21,9 +22,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from unittest.mock import patch
 
+from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
-from tools import inner_redispatch
+from tools import global_gate_resumption, inner_redispatch
 
 CHAIN_STEPS = (
     "package",
@@ -178,6 +180,19 @@ EFFECT_ATTEMPT_CONTEXT_STEPS = (
     "observe-outcome",
     "resume-cycle-complete",
     "terminal",
+)
+#: The combined B-13 replay: no `launch-outcome` or `terminal`, whose owners take
+#: no budget amendment, so the cycle ends at `resume`'s own `cycle_complete`.
+PRE_VERIFY_RESUMPTION_STEPS = (
+    *THROUGH_TERMINAL[:8],
+    "outcome-publication",
+    "observe-outcome",
+    "resume-cycle-complete",
+)
+B13_SOURCE = "docs/audits/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost.md"
+PRE_VERIFY_PROVENANCE = (
+    identity(f"{B13_SOURCE}#OP-01"),
+    identity(f"{B13_SOURCE}#OP-02"),
 )
 
 CHAIN_MATRIX = (
@@ -474,6 +489,22 @@ CHAIN_MATRIX = (
         "NewSameWaveRedispatchChainTests.test_same_wave_redispatch",
         (identity("docs/audits/pragmatic-review-report-v166.md#CR-05"),),
     ),
+    ChainCell(
+        "legacy",
+        "pre-verify-resumption",
+        PRE_VERIFY_RESUMPTION_STEPS,
+        "tests.test_consumer_chain_e2e",
+        "LegacyPreVerifyResumptionTests.test_pre_verify_resumption",
+        PRE_VERIFY_PROVENANCE,
+    ),
+    ChainCell(
+        "new",
+        "pre-verify-resumption",
+        PRE_VERIFY_RESUMPTION_STEPS,
+        "tests.test_consumer_chain_e2e_2",
+        "NewPreVerifyResumptionTests.test_pre_verify_resumption",
+        PRE_VERIFY_PROVENANCE,
+    ),
 )
 
 
@@ -710,7 +741,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_twenty_eight_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_thirty_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -731,11 +762,18 @@ class ChainCensusTests(unittest.TestCase):
                 "effect-attempt-context",
                 "wave-close-reach",
                 "same-wave-redispatch",
+                "pre-verify-resumption",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
+        # The amended-budget replay ends at `resume`'s own `cycle_complete`.
         self.assertEqual(
-            [], [cell for cell in CHAIN_MATRIX if cell.steps[-1] != "terminal"]
+            {"pre-verify-resumption": "resume-cycle-complete"},
+            {
+                cell.shape: cell.steps[-1]
+                for cell in CHAIN_MATRIX
+                if cell.steps[-1] != "terminal"
+            },
         )
         self.assertTrue(
             all(
@@ -1246,6 +1284,314 @@ Value at emission: stale
         )
 
 
+class PreVerifyResumptionCell(cells.AdmissionParityFixture):
+    """The anonymized consumer replay of the B-13 source's `OP-01` and `OP-02`.
+
+    Round 1 leaves one card dirty beside an IV held below the floor; round 2 is
+    implemented and the host gate stops it before any verification; a pre-verify
+    act and a budget approval admit round 3, whose verification resolves that IV.
+    """
+
+    act: str | None = None
+    FAILED = "quality gates, holistic audit"
+
+    def _report_facts(self, report: str, **kwargs: Any) -> dict[str, Any]:
+        facts = super()._report_facts(report, **kwargs)
+        if self.act is not None:
+            facts["global_gate_resumption"] = self.act
+        return facts
+
+    def committed(self, legacy: str, text: str) -> str:
+        """Commit one fixture document under this cell's artifact root."""
+        path = base.rooted(self.artifact_root, legacy)
+        base._write(self.root / path, text)
+        base.git(self.root, "add", "--", path)
+        base.git(self.root, "commit", "--quiet", "--message", "docs: fixture record")
+        return path
+
+    def bound(self, label: str, artifact: str) -> str:
+        commit = base.git(self.root, "log", "-1", "--format=%H", "--", artifact)
+        digest = hashlib.sha256((self.root / artifact).read_bytes()).hexdigest()
+        return (
+            f"**{label}:** `{artifact}`\n**{label} commit:** {commit}\n"
+            f"**{label} SHA256:** {digest}\n"
+        )
+
+    def write_act(self, name: str, implementation: str, ledger: str | None) -> str:
+        """The operator's act; ``ledger`` None leaves the stop unbound."""
+        blocked = (
+            ""
+            if ledger is None
+            else self.bound(global_gate_resumption.LEDGER_LABEL, ledger)
+        )
+        act = self.committed(
+            f"docs/audits/operator-decisions-{name}-resume.md",
+            "# Global-gate resumption\n\n## RESUME-01\n\n**Status:** approved\n"
+            f"**Kind:** {global_gate_resumption.KIND}\n**Guide:** `{self.guide}`\n"
+            + blocked
+            + self.bound("Latest implementation", implementation)
+            + f"**Failed global checks:** `{self.FAILED}`\n"
+            "**Operator message:** msg_0123-abcd — 2026-12-04T12:00:00Z — continue\n"
+            f"**Scope:** {global_gate_resumption.SCOPE}\n**Round bound:** 3\n",
+        )
+        return f"{act}#RESUME-01"
+
+    def observation(
+        self, iteration: int, previous: str, *extra: str, phase: str = "verify"
+    ) -> list[str]:
+        return [
+            "observe",
+            *("--root", str(self.root), "--ledger", str(self.root / self.ledger)),
+            *("--iter", str(iteration), "--delivery-round", str(min(iteration, 3))),
+            *("--phase", phase, "--guide", self.guide, "--round-cost", "1"),
+            *("--progress-render", "--gate", "none", "--terminator", "none"),
+            *("--previous", previous, *extra),
+        ]
+
+    def resumption(self, verification: str, *extra: str) -> list[str]:
+        return [
+            "resume",
+            *("--root", str(self.root), "--guide", self.guide),
+            *("--verification", verification),
+            *("--ledger", str(self.root / self.ledger), *extra),
+        ]
+
+    def attempt_report(
+        self,
+        path: str,
+        name: str,
+        stamp: str,
+        delivery_round: str,
+        feedback: str,
+        previous_implementation: str,
+    ) -> str:
+        """An implementation report of `IMPL-1` over the stopped round's one run."""
+        return self.stub_implementation_report(
+            f"{path}_{name}",
+            (f"{path}-stopped-run",),
+            cards=("IMPL-1",),
+            wave_status="wave 1: 0 (marker present, log 13B); wave 2: blocked — "
+            "the fixture repair selects only this card's wave",
+            report=base.rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-{name}-impl-report-20261204-{stamp}.md",
+            ),
+            delivery_round=delivery_round,
+            summary={
+                "Invocation mode": "same-guide selective repair",
+                "Verification feedback": f"`{feedback}`",
+                "Previous verification-chain head": f"`{feedback}`",
+                "Newest prior implementation evidence": f"`{previous_implementation}`",
+            },
+        )
+
+    def exercise_pre_verify_resumption(self, path: str) -> None:
+        verification = base.rooted(self.artifact_root, base.VERIFICATION_REPORT)
+        low = {
+            "Findings": {
+                "columns": [
+                    "ID",
+                    "Type",
+                    "Severity",
+                    "Source",
+                    "Location",
+                    "Problem",
+                    "Recommendation",
+                ],
+                "rows": [
+                    [
+                        "IV-01",
+                        "Regression",
+                        "💡 low",
+                        "IMPL-1",
+                        "`src/a.py`",
+                        "A cosmetic message reads oddly. First found by: review —"
+                        " verifier. Class: singular — one named line; Reach:"
+                        " pipeline; trigger: fixture reading; evidence: fixture",
+                        "Reword the message; no acceptance reading changes.",
+                    ]
+                ],
+            },
+            "Expected effects": {
+                "columns": ["Finding", "Observable", "Read how", "Value at emission"],
+                "rows": [
+                    [
+                        f"{verification}#IV-01",
+                        "fixture message",
+                        '`python3 -c "print(1)"`',
+                        "reads oddly",
+                    ]
+                ],
+            },
+        }
+        first, verification, _collections, observed, resumed = self.first_chain_round(
+            path,
+            card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
+            findings=low,
+        )
+        assert observed is not None and resumed is not None
+        op_01 = f"{base.alias(self.artifact_root, self.source)}#OP-01"
+        iv = identity(base.alias(self.artifact_root, f"{verification}#IV-01"))
+        self.assertEqual([iv], resumed["open_below_floor_ivs"])
+
+        run_id = f"{path}-stopped-run"
+        self.prepare(path, run_id, cards="IMPL-1", verification=verification)
+        self.writer_commits(run_id, suffix="-repair")
+        closed = self.close_round(path, run_id, 1, final=True)
+        self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(run_id)
+        collections = (self.records / run_id / "collect.json",)
+        stopped = self.attempt_report(
+            path, "stopped", "1300", "2 of 2", verification, first
+        )
+        ledger = self.committed(
+            f"docs/impl-guides/{path}-ledger-20261204-1310.md",
+            "# Terminal ledger — BLOCKED\n\n## Blocked handover\n\n```text\n"
+            "state: BLOCKED\nstop_reason: global gate\nphase_at_stop: verify\n"
+            f"failed_global_checks: {self.FAILED}\n"
+            f"latest_impl_report: {base.alias(self.artifact_root, stopped)}\n"
+            "verification_chain_head: "
+            f"{base.alias(self.artifact_root, verification)}\n```\n",
+        )
+        approval = self.committed(
+            f"docs/audits/operator-decisions-{path}-budget.md",
+            f"**Status:** approved\n**Goal doc:** `{self.goal}`\n"
+            f"**First guide:** `{self.guide}`\n**Cycle plan:** `{self.plan}`\n"
+            "**New round bound:** 3\n",
+        )
+        budget = ("--budget-amendment", approval)
+        unbound = self.write_act(f"{path}-unbound", stopped, None)
+        act = self.write_act(path, stopped, ledger)
+        second = self.observation(2, observed["snapshot"], "--target-subset", op_01)
+
+        # Without its ledger binding the act stops the replay at its first step.
+        before = (self.root / self.ledger).read_bytes()
+        refused = self.tool(
+            "round_close.py", *second, *budget, "--global-gate-resumption", unbound
+        )
+        self.assertEqual(1, refused.returncode, refused.stdout)
+        self.assertIn(global_gate_resumption.LEDGER_LABEL, refused.stderr)
+        self.assertEqual(before, (self.root / self.ledger).read_bytes())
+
+        under = (*budget, "--global-gate-resumption", act)
+        observed = self.step(path, "observe", "round_close.py", *second, *under)
+        self.commit_observation(observed)
+        continued = self.step(
+            path, "resume", "round_close.py", *self.resumption(verification, *under)
+        )
+        self.assertEqual(
+            ("verify dirty", 2, 3, 3, [iv]),
+            (
+                continued["phase"],
+                continued["spent_rounds"],
+                continued["next_attempt"],
+                continued["round_bound"],
+                continued["open_below_floor_ivs"],
+            ),
+        )
+        self.assertEqual(
+            [identity(f"{base.alias(self.artifact_root, self.guide)}#IMPL-2")],
+            continued["verified"],
+        )
+        preflight = self.oracle(self.guide, verification, "IMPL-1", *under)
+        self.assertEqual(0, preflight.returncode, preflight.stderr)
+        self.assertEqual(1, self.oracle(self.guide, verification, "IMPL-1").returncode)
+        context = self.directory / f"{path}-resumed-context.json"
+        context.write_text(preflight.stdout, encoding="utf-8")
+
+        # `wave_driver.py prepare` admits no second dispatch on the stopped
+        # attempt's feedback, so the resumed round re-evidences that run's work.
+        self.act = act
+        repair = self.attempt_report(
+            path, "resumed", "1400", "3 of 3", verification, stopped
+        )
+        launched = self.launch_verify(
+            path,
+            repair,
+            collections=collections,
+            cards=("IMPL-1",),
+            wave=1,
+            suffix="-resumed",
+            verification=verification,
+            attempt_context=context,
+        )
+        self.assertEqual(
+            ("ok", "launch-verify"), (launched["status"], launched["command"])
+        )
+        repaired = self._verification_report(
+            repair,
+            card_outcomes={"IMPL-1": "verified", "IMPL-2": "not checked"},
+            path=base.rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-resumed-verify-report-20261204-1410.md",
+            ),
+            log_path=path,
+            delivery_round="3 of 3",
+            previous_verification=verification,
+            findings={
+                "Global-gate resumption": f"**Global-gate resumption:** `{act}`",
+                "Resolved prior IVs": {
+                    "columns": ["Finding", "Cards", "Evidence"],
+                    "rows": [
+                        [
+                            f"`{verification}#IV-01`",
+                            f"`{self.guide}#IMPL-1`",
+                            "the repaired card is freshly verified in this report",
+                        ]
+                    ],
+                },
+            },
+        )
+        third = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            *self.observation(3, observed["snapshot"], *budget),
+        )
+        self.commit_observation(third)
+        clean = self.step(
+            path, "resume", "round_close.py", *self.resumption(repaired, *budget)
+        )
+        self.assertEqual(
+            ("verify clean", [], [], 3),
+            (
+                clean["phase"],
+                clean["dirty"],
+                clean["open_below_floor_ivs"],
+                clean["spent_rounds"],
+            ),
+        )
+        outcome = self.publish_outcome(path, repaired)
+        closing = ("--outcome", outcome, *budget)
+        fourth = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            *self.observation(4, third["snapshot"], *closing, phase="verify-complete"),
+        )
+        self.commit_observation(fourth)
+        completed = self.step(
+            path, "resume", "round_close.py", *self.resumption(repaired, *closing)
+        )
+        self.assertEqual(
+            (True, 3, []),
+            (
+                completed["cycle_complete"],
+                completed["spent_rounds"],
+                completed["open_below_floor_ivs"],
+            ),
+        )
+        records = base._step_records(self.class_step_log) + base._step_records(
+            self.test_step_log
+        )
+        self.assertEqual(list(PRE_VERIFY_RESUMPTION_STEPS), logged_chain_steps(records))
+
+
+class LegacyPreVerifyResumptionTests(PreVerifyResumptionCell):
+    def test_pre_verify_resumption(self) -> None:
+        self.exercise_pre_verify_resumption("legacy_pre_verify_resumption")
+
+
 class UnshapedConsumerReportTests(unittest.TestCase):
     def assert_report_paths(self, expected: list[str], actual: list[str]) -> None:
         self.assertEqual(
@@ -1278,7 +1624,8 @@ class UnshapedConsumerReportTests(unittest.TestCase):
 
     def test_bare_report_path_provenance_cites_it_for_every_matrix_cell(self) -> None:
         report = "docs/audits/pragmatic-review-report-v149.md"
-        for cell in CHAIN_MATRIX:
+        # Only a cell that reaches `terminal` shapes a consumer report.
+        for cell in (cell for cell in CHAIN_MATRIX if cell.steps[-1] == "terminal"):
             with self.subTest(layout=cell.layout, shape=cell.shape):
                 partner = next(
                     candidate

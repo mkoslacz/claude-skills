@@ -3296,6 +3296,7 @@ def repair_preflight(
     outcome_accounting: Mapping[str, Any] | None = None,
     parked: Sequence[str] = (),
     global_gate_resumption: str | None = None,
+    budget_amendments: Sequence[str] = (),
     evidence_only: bool = False,
     pending_attempt: attempt_identity.AttemptIdentity | None = None,
 ) -> dict[str, Any]:
@@ -3317,6 +3318,7 @@ def repair_preflight(
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
         global_gate_resumption=global_gate_resumption,
+        budget_amendments=budget_amendments,
         _pending_attempt=pending_attempt,
     )
     if state["stop_reason"] is not None:
@@ -3418,6 +3420,11 @@ def repair_preflight(
             **(
                 {"global_gate_resumption": global_gate_resumption}
                 if global_gate_resumption is not None
+                else {}
+            ),
+            **(
+                {"budget_amendments": list(budget_amendments)}
+                if budget_amendments
                 else {}
             ),
             **({"evidence_only": True} if evidence_only else {}),
@@ -3681,6 +3688,11 @@ def repair_dispatch_context(
             ):
                 raise ValueError("attempt context has invalid resumption references")
             global_gate_resumption = resumption_inputs.get("global_gate_resumption")
+            budget_amendments = inputs.get("budget_amendments", [])
+            if not isinstance(budget_amendments, list) or any(
+                not isinstance(path, str) or not path for path in budget_amendments
+            ):
+                raise ValueError("attempt context has invalid budget amendments")
             evidence_inputs = {k: inputs[k] for k in ("evidence_only",) if k in inputs}
             if any(value is not True for value in evidence_inputs.values()):
                 raise ValueError("attempt context has an invalid evidence-only entry")
@@ -3709,6 +3721,7 @@ def repair_dispatch_context(
                     *outcome_inputs,
                     *(("parked",) if "parked" in inputs else ()),
                     *resumption_inputs,
+                    *(("budget_amendments",) if "budget_amendments" in inputs else ()),
                     *evidence_inputs,
                 }
                 or not value["launch_admitted"]
@@ -3742,6 +3755,7 @@ def repair_dispatch_context(
                 outcome_accounting=accounting,
                 parked=parked,
                 global_gate_resumption=global_gate_resumption,
+                budget_amendments=budget_amendments,
                 evidence_only=bool(evidence_inputs),
                 pending_attempt=pending_attempt,
             )
@@ -7385,6 +7399,69 @@ def admitted_state(
     }
 
 
+def add_repair_preflight_arguments(preflight: argparse.ArgumentParser) -> None:
+    """Declare `repair-preflight` once, for this tool and `round_close.py`."""
+    from tools.round_close import add_budget_amendment_argument
+
+    preflight.add_argument("--root", type=Path, required=True)
+    preflight.add_argument("--guide", required=True)
+    preflight.add_argument("--verification", required=True)
+    preflight.add_argument("--ledger", type=Path, required=True)
+    preflight.add_argument("--supplement")
+    preflight.add_argument("--cards", required=True)
+    preflight.add_argument(
+        "--outcome",
+        action="append",
+        default=[],
+        help="exact committed closing report, in queue order",
+    )
+    preflight.add_argument(
+        "--outcome-accounting",
+        type=Path,
+        help="provenance-bound entering-ref accounting JSON",
+    )
+    add_budget_amendment_argument(preflight)
+    preflight.add_argument(
+        "--global-gate-resumption",
+        help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
+    )
+    preflight.add_argument(
+        "--parked",
+        action="append",
+        default=[],
+        metavar="REGISTER#D-NN",
+        help=(
+            "a committed decision-register entry parking one dirty card (R6); "
+            "the attempt omits exactly the parked cards (repeatable)"
+        ),
+    )
+    preflight.add_argument(
+        "--evidence-only",
+        action="store_true",
+        help="admit an evidence-only repair: its final close needs no writer commit",
+    )
+
+
+def run_repair_preflight(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the `repair-preflight` either tool parsed with the declaration above."""
+    return repair_preflight(
+        args.root.resolve(),
+        args.guide,
+        args.verification,
+        args.ledger,
+        args.supplement,
+        [card.strip() for card in args.cards.split(",") if card.strip()],
+        outcomes=args.outcome,
+        outcome_accounting=json.loads(args.outcome_accounting.read_text())
+        if args.outcome_accounting
+        else None,
+        parked=args.parked,
+        global_gate_resumption=args.global_gate_resumption,
+        budget_amendments=args.budget_amendment,
+        evidence_only=args.evidence_only,
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -7529,43 +7606,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     correction.add_argument("--guide", required=True)
     correction.add_argument("--verification", required=True)
     correction.add_argument("--supplement", required=True)
-    preflight = commands.add_parser("repair-preflight")
-    preflight.add_argument("--root", type=Path, required=True)
-    preflight.add_argument("--guide", required=True)
-    preflight.add_argument("--verification", required=True)
-    preflight.add_argument("--ledger", type=Path, required=True)
-    preflight.add_argument("--supplement")
-    preflight.add_argument("--cards", required=True)
-    preflight.add_argument(
-        "--outcome",
-        action="append",
-        default=[],
-        help="exact committed closing report, in queue order",
-    )
-    preflight.add_argument(
-        "--outcome-accounting",
-        type=Path,
-        help="provenance-bound entering-ref accounting JSON",
-    )
-    preflight.add_argument(
-        "--global-gate-resumption",
-        help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
-    )
-    preflight.add_argument(
-        "--parked",
-        action="append",
-        default=[],
-        metavar="REGISTER#D-NN",
-        help=(
-            "a committed decision-register entry parking one dirty card (R6); "
-            "the attempt omits exactly the parked cards (repeatable)"
-        ),
-    )
-    preflight.add_argument(
-        "--evidence-only",
-        action="store_true",
-        help="admit an evidence-only repair: its final close needs no writer commit",
-    )
+    add_repair_preflight_arguments(commands.add_parser("repair-preflight"))
     for command in (declaration, collection, dry_run):
         command.add_argument(
             "--attempt-context",
@@ -7882,21 +7923,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 **({"immutable_readers": readers} if readers else {}),
             }
         elif args.command == "repair-preflight":
-            result = repair_preflight(
-                args.root.resolve(),
-                args.guide,
-                args.verification,
-                args.ledger,
-                args.supplement,
-                cards or [],
-                outcomes=args.outcome,
-                outcome_accounting=json.loads(args.outcome_accounting.read_text())
-                if args.outcome_accounting
-                else None,
-                parked=args.parked,
-                global_gate_resumption=args.global_gate_resumption,
-                evidence_only=args.evidence_only,
-            )
+            result = run_repair_preflight(args)
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")
                 return 1

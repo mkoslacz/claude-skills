@@ -41,7 +41,7 @@ from tests.test_round_close import (
     tail,
 )
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import context_packet, inner_redispatch, report_preflight
+from tools import context_packet, inner_redispatch, report_preflight, round_evidence
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
@@ -1195,6 +1195,68 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual(original, replay())
         self.assertEqual(digest, hashlib.sha256(goal.read_bytes()).digest())
         self.assertEqual(ledger, self.helper.ledger.read_bytes())
+
+    def test_an_approved_amendment_admits_round_six_through_repair_preflight(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, bound=5, through_round_six=False)
+        flags = self.budget_chain()
+        common = ("--root", self.root, "--guide", paths["g1"])
+        common += ("--verification", paths["v5"], "--ledger", self.helper.ledger)
+        call = ("repair-preflight", *common, "--cards", "IMPL-3,IMPL-4")
+
+        def both(*chain: str) -> tuple[int, str, str]:
+            """One call through each entry point; they must agree byte for byte."""
+            by_tool = [
+                gate.cli(tool, *call, *chain) for tool in (round_evidence, subject)
+            ]
+            self.assertEqual(by_tool[0][:2], by_tool[1][:2])
+            self.assertEqual(
+                by_tool[0][2].partition("blocked: ")[2],
+                by_tool[1][2].partition("blocked: ")[2],
+            )
+            return by_tool[0]
+
+        code, out, err = both()
+        bound = json.loads(out)
+        self.assertEqual(
+            (1, "", "BOUND", 5, False),
+            (
+                code,
+                err,
+                bound["reason"],
+                bound["state"]["round_bound"],
+                bound["launch_admitted"],
+            ),
+        )
+        code, out, err = both(*flags[:2])
+        admitted = json.loads(out)
+        self.assertEqual(
+            (0, "", True, 10, 6, [flags[1]]),
+            (
+                code,
+                err,
+                admitted["launch_admitted"],
+                admitted["state"]["round_bound"],
+                admitted["state"]["next_attempt"],
+                admitted["inputs"]["budget_amendments"],
+            ),
+        )
+        # A lowering or uncommitted approval is refused exactly as resume refuses it.
+        lowering = self.root / flags[3]
+        lowering.write_text(base.budget_decision(7))
+        self.helper.commit()
+        for label in ("New round bound", "uncommitted"):
+            with self.subTest(label=label):
+                _, _, resumed = gate.cli(subject, "resume", *common, *flags)
+                code, out, refused = both(*flags)
+                self.assertEqual((1, ""), (code, out))
+                self.assertIn(label, refused)
+                self.assertEqual(
+                    resumed.partition("blocked: ")[2],
+                    refused.partition("blocked: ")[2],
+                )
+            lowering.write_text(base.budget_decision(15) + "edited\n")
 
     def sixth_observation(self, paths: Mapping[str, str]) -> tuple[str, ...]:
         previous = self.root / ".git" / "previous.json"
@@ -5356,6 +5418,57 @@ class TargetIVReplanRouteTests(unittest.TestCase):
 
     def test_a_clean_guide_names_the_replan_at_the_package_floor(self) -> None:
         self.assertEqual(f"/impl-guide {self.HEAD} low --goal", self.route())
+
+
+class BudgetAmendmentPreflightTests(unittest.TestCase):
+    """One committed approval is read by observe, resume and repair-preflight."""
+
+    def test_observe_resume_and_repair_preflight_read_one_approval(self) -> None:
+        chain = gate.Chain(self, cards=2, bound=1)
+        chain.round(1, failed=(), outcomes={chain.cards[0]: "verified"})
+        approval = "docs/audits/operator-decisions-20260101-1200-budget.md"
+        chain.write(
+            {
+                approval: "**Status:** approved\n"
+                f"**Goal doc:** `{gate.GOAL}`\n**First guide:** `{gate.GUIDE}`\n"
+                "**Cycle plan:** `none — standalone goal`\n**New round bound:** 2\n"
+            }
+        )
+        chain.commit()
+        flag = ("--budget-amendment", approval)
+        paths = ("--root", chain.root, "--ledger", chain.ledger)
+        code, _, err = gate.cli(
+            subject,
+            f"observe --iter 1 --delivery-round 1 --phase verify --guide {gate.GUIDE} "
+            "--round-cost 1 --progress dirty --gate none --terminator none",
+            *paths,
+            *("--previous", chain.snapshot0, "--target-subset", chain.ops[1]),
+            *flag,
+        )
+        self.assertEqual((0, ""), (code, err))
+        chain.commit()
+        common = (*paths, "--guide", gate.GUIDE, "--verification", gate.VERIFY1)
+        code, out, err = gate.cli(subject, "resume", *common, *flag)
+        self.assertEqual((0, ""), (code, err))
+        resumed = json.loads(out)
+        self.assertEqual((2, 2), (resumed["round_bound"], resumed["next_attempt"]))
+        for tool in (round_evidence, subject):
+            with self.subTest(tool=tool.__name__):
+                call = ("repair-preflight", *common, "--cards", "IMPL-2")
+                code, out, err = gate.cli(tool, *call, *flag)
+                self.assertEqual((0, ""), (code, err))
+                priced = json.loads(out)
+                self.assertEqual(
+                    (True, 2, [approval]),
+                    (
+                        priced["launch_admitted"],
+                        priced["state"]["round_bound"],
+                        priced["inputs"]["budget_amendments"],
+                    ),
+                )
+                code, out, err = gate.cli(tool, *call)
+                self.assertEqual((1, ""), (code, err))
+                self.assertEqual("BOUND", json.loads(out)["reason"])
 
 
 if __name__ == "__main__":
