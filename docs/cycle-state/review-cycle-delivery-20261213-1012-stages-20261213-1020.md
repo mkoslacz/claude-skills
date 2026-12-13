@@ -7,3 +7,4 @@
 | `docs/impl-guides/b12-impl-guide-20261213-1012.md` | **owed** | **owed** | **owed** |
 | `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1120.md` | **owed** | **owed** |
 | `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1120.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1211.md` | **owed** |
+| `docs/impl-guides/b12-impl-guide-20261213-1012.md` | done — `docs/impl-guides/b12-impl-guide-20261213-1012-impl-report-20261213-1357.md` | **owed** | **owed** |
