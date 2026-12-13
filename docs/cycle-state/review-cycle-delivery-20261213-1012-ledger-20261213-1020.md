@@ -13,3 +13,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b12-impl-guide-20261213-1012.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | b12-r1-w1 | launch:92347289385f3c488521746684c492e3913bec66b77b401e71f5c832f9a88b41 |
 | docs/impl-guides/b12-impl-guide-20261213-1012.md | docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1211.md | 1 | 0 | planned | 1 | Agent 2,Agent 3 | b12-r2-w1 | launch:aa657bb86d763aa146970d9c5ac2c36365054787961dbf37b091e4832f0a0264 |
+| docs/impl-guides/b12-impl-guide-20261213-1012.md | docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1211.md | 1 | 1 | repair | 1 | Agent 2,Agent 3 | b12-r2-w1-retry1 | launch:65b5ce8abb9129cbb5c46c35e887be2fa2228333010066f0eeee28898a474c7c |
