@@ -35,6 +35,7 @@ refuses an effort-bearing model on an interface without an explicit effort selec
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import itertools
@@ -1901,6 +1902,20 @@ def codex_home() -> Path:
 
 
 CODEX_BINARY_ENVIRONMENT = "PLUMBRULE_CODEX_BINARY"
+_CODEX_PROBE_ENV = "_PLUMBRULE_CODEX_VERSION_PROBE"
+
+
+def _codex_wrapper_paths() -> set[Path]:
+    """Every path that resolves to this Plumbrule Codex wrapper, never a real CLI."""
+    resolved_file = Path(__file__).resolve()
+    wrappers = {
+        resolved_file.with_name("codex").resolve(),
+        (resolved_file.parents[1] / "bin" / "codex").resolve(),
+    }
+    if sys.argv and sys.argv[0]:
+        with contextlib.suppress(OSError, RuntimeError):
+            wrappers.add(Path(sys.argv[0]).expanduser().resolve())
+    return wrappers
 
 
 def resolved_codex_path() -> Path:
@@ -1920,7 +1935,7 @@ def resolved_codex_path() -> Path:
                 f"CODEX_RUNTIME_UNAVAILABLE: configured binary absent: {path}"
             )
         return path
-    wrapper = Path(__file__).with_name("codex").resolve()
+    wrappers = _codex_wrapper_paths()
     paths = [
         Path(directory) / "codex"
         for directory in os.environ.get("PATH", "").split(os.pathsep)
@@ -1931,7 +1946,7 @@ def resolved_codex_path() -> Path:
     unreadable: list[str] = []
     for path in paths:
         path = path.expanduser().resolve()
-        if path == wrapper or path in candidates or not path.is_file():
+        if path in wrappers or path in candidates or not path.is_file():
             continue
         if not os.access(path, os.X_OK):
             continue
@@ -1964,6 +1979,7 @@ def installed_codex_version(
         )
     timeouts = (probe_timeout, probe_timeout * CODEX_VERSION_PROBE_RETRY_FACTOR)
     result: subprocess.CompletedProcess[str] | None = None
+    probe_env = {**os.environ, _CODEX_PROBE_ENV: "1"}
     for attempt, timeout in enumerate(timeouts, start=1):
         try:
             result = subprocess.run(
@@ -1972,6 +1988,7 @@ def installed_codex_version(
                 text=True,
                 check=False,
                 timeout=timeout,
+                env=probe_env,
             )
             break
         except subprocess.TimeoutExpired as error:
@@ -2310,6 +2327,12 @@ def record_launch(
 
 
 def codex_launcher_main(argv: list[str] | None = None) -> int:
+    if os.environ.get(_CODEX_PROBE_ENV) == "1":
+        print(
+            "delegated launch blocked: CODEX_LAUNCHER_RECURSION: wrapper cannot probe itself",
+            file=sys.stderr,
+        )
+        return 1
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--launch-context", type=Path)

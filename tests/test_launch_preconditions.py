@@ -3115,6 +3115,52 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             str(self.binary), [str(self.binary), "--version"]
         )
 
+    def test_installed_bin_wrapper_on_path_never_recurses(self) -> None:
+        install = self.directory / "installed"
+        bin_dir = install / "bin"
+        tools_dir = install / "tools"
+        bin_dir.mkdir(parents=True)
+        tools_dir.mkdir(parents=True)
+        wrapper = bin_dir / "codex"
+        wrapper.write_bytes((ROOT / "tools/codex").read_bytes())
+        wrapper.chmod(0o755)
+        (tools_dir / "__init__.py").write_bytes(
+            (ROOT / "tools/__init__.py").read_bytes()
+        )
+        (tools_dir / "launch_preconditions.py").write_bytes(
+            (ROOT / "tools/launch_preconditions.py").read_bytes()
+        )
+        env = {
+            **os.environ,
+            "PATH": os.pathsep.join(
+                [
+                    str(bin_dir),
+                    str(self.binary.parent),
+                    str(Path(sys.executable).parent),
+                    "/usr/bin",
+                    "/bin",
+                ]
+            ),
+        }
+        env.pop(launch_preconditions.CODEX_BINARY_ENVIRONMENT, None)
+        result = subprocess.run(
+            [str(wrapper), "--version"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "codex-cli 0.153.4")
+
+    def test_launcher_refuses_recursive_version_probe(self) -> None:
+        with (
+            patch.dict(os.environ, {launch_preconditions._CODEX_PROBE_ENV: "1"}),
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            self.assertEqual(launch_preconditions.codex_launcher_main(["--version"]), 1)
+        self.assertIn("CODEX_LAUNCHER_RECURSION", stderr.getvalue())
+
     def test_home_default_and_codex_home_override(self) -> None:
         with (
             patch.dict(os.environ, {"CODEX_HOME": ""}),
