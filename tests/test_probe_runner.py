@@ -5419,8 +5419,14 @@ for key in ('TMPDIR', 'CLANG_MODULE_CACHE_PATH', 'SWIFTPM_MODULECACHE_OVERRIDE',
     if key in os.environ:
         (Path(os.environ[key]) / 'written').write_text(key)
 if 'build' in sys.argv:
+    scratch = Path(sys.argv[sys.argv.index('--scratch-path') + 1])
+    scratch.mkdir()
+    (scratch / 'output-file-map.json').write_text('{}')
     print("Test Case '-[Example.FooTests testNotARealCase]' failed (0.001 seconds).")
     sys.exit(7 if '-broken-build' in sys.argv else 0)
+if '--skip-build' in sys.argv:
+    scratch = Path(sys.argv[sys.argv.index('--scratch-path') + 1])
+    assert (scratch / 'output-file-map.json').is_file(), scratch
 print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
 """
             )
@@ -5434,8 +5440,8 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
                 ("./swift test --scratch-path=kept", "kept", False),
                 ("./xcrun swift test --disable-sandbox", None, False),
                 ("./swift test --build-system=swiftbuild", None, False),
-                ("./xcrun swift build && ./swift test", None, False),
-                ("./swift build && ./xcrun swift test", None, False),
+                ("./xcrun swift build && ./swift test --skip-build", None, False),
+                ("./swift build && ./xcrun swift test --skip-build", None, False),
                 ("./xcrun xcodebuild test -scheme Demo", None, True),
                 ("./xcrun xcodebuild test -derivedDataPath kept", "kept", True),
             )
@@ -5447,6 +5453,15 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
                         self.assertFalse(run.error, run)
                         self.assertEqual(probe_runner.reported_test_count(run), 1)
                         self.assertNotIn("testNotARealCase", run.test_output)
+                        self.assertEqual(
+                            len(
+                                {
+                                    (step.managed_environment or {})["TMPDIR"]
+                                    for step in run.steps
+                                }
+                            ),
+                            len(run.steps),
+                        )
                         for step in run.steps:
                             self.assertIsNotNone(step.managed_environment)
                             paths = list((step.managed_environment or {}).values())
@@ -5534,29 +5549,27 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
             self.assertEqual(run.steps[0].argv, ("./swift", "test"))
             self.assertIsNone(run.steps[0].managed_environment)
 
-    def test_swift_write_refusal_requires_failed_exit_and_an_actual_diagnostic(
-        self,
-    ) -> None:
+    def test_swift_write_refusal_distinguishes_denial_from_cache_notice(self) -> None:
         notice = "xcrun: note: xcrun_db = '/outside/xcrun_db'"
         for argv in (("xcrun", "--no-cache", "swift", "test"), ("swift", "test")):
             with self.subTest(tool=argv[0]):
                 failure = f"{argv[0]}: error: couldn't create cache file '/outside/xcrun_db-random' (errno=Operation not permitted)"
+                self.assertEqual(
+                    probe_runner._managed_swift_failure(
+                        probe_runner._RunStep(argv, notice, 1)
+                    ),
+                    "",
+                )
                 for output, status in (
-                    (notice, 1),
                     (failure, 0),
                     (f"{failure}\nTest Case '-[Example.FooTests testReal]' failed.", 1),
+                    (failure, 1),
                 ):
-                    self.assertEqual(
-                        probe_runner._managed_swift_failure(
-                            probe_runner._RunStep(argv, output, status)
-                        ),
-                        "",
+                    refusal = probe_runner._managed_swift_failure(
+                        probe_runner._RunStep(argv, output, status)
                     )
-                refusal = probe_runner._managed_swift_failure(
-                    probe_runner._RunStep(argv, failure, 1)
-                )
-                self.assertIn("swift-tool-write-refused:", refusal)
-                self.assertIn(failure, refusal)
+                    self.assertIn("swift-tool-write-refused:", refusal)
+                    self.assertIn(failure, refusal)
 
     def test_partial_xctest_output_does_not_hide_a_managed_tool_failure(self) -> None:
         fixtures = (

@@ -196,7 +196,8 @@ import sys
 from pathlib import Path
 
 args = sys.argv[1:]
-if Path(sys.argv[0]).name == 'xcrun':
+xcode = Path(sys.argv[0]).name == 'xcrun'
+if xcode:
     assert args[:3] == ['--no-cache', 'xcodebuild', 'test']
     assert '--disable-sandbox' not in args and '--scratch-path' not in args
     scratch = Path(args[args.index('-derivedDataPath') + 1])
@@ -205,9 +206,13 @@ else:
     scratch = Path(args[args.index('--scratch-path') + 1])
 temp = Path(os.environ['TMPDIR'])
 assert os.environ['DIRHELPER_USER_DIR_SUFFIX'] == str(temp)
-assert scratch.is_relative_to(temp)
-scratch.mkdir()
-(scratch / 'output-file-map.json').write_text('{}')
+assert scratch.is_relative_to(temp if xcode else temp.parent)
+output_map = scratch / 'output-file-map.json'
+if '--skip-build' in args:
+    assert output_map.read_text() == '{"from": "build"}'
+else:
+    scratch.mkdir()
+    output_map.write_text('{"from": "build"}' if 'build' in args else '{}')
 (temp / 'xcrun_db').write_text('fixture cache')
 for selector in 'CLANG_MODULE_CACHE_PATH SWIFTPM_MODULECACHE_OVERRIDE XDG_CACHE_HOME'.split():
     cache = Path(os.environ[selector])
@@ -222,8 +227,11 @@ for forbidden in (Path(os.environ['FOREIGN_TARGET']), Path('.git'), Path(os.envi
         raise AssertionError(forbidden)
 mode = os.environ.get('FOREIGN_SWIFT_MODE', '')
 mutated = 'guardIsPresent = false' in Path('Tests/SampleTests.swift').read_text()
+if 'build' in args:
+    sys.exit(0)
 status = 'failed' if mutated else 'passed'
-print(f"Test Case '-[Example.SampleTests testKeepsGuard]' {status} (0.001 seconds).")
+test_type = 'SampleUITests' if mode == 'ui-terminal' else 'SampleTests'
+print(f"Test Case '-[Example.{test_type} testKeepsGuard]' {status} (0.001 seconds).")
 if mode == 'sdk':
     print('xcrun: error: SDK "Missing" cannot be located.', file=sys.stderr)
     sys.exit(1)
@@ -233,6 +241,8 @@ if mode == ('ui-mutation' if mutated else 'ui-baseline'):
 if mode == 'write' and mutated:
     print("error: unable to open output file '/outside/output-file-map.json': Permission denied", file=sys.stderr)
     sys.exit(1)
+if mode == ('cache-mutation' if mutated else 'cache-baseline'):
+    print("swift: error: couldn't create cache file '/outside/xcrun_db-random' (errno=Operation not permitted)", file=sys.stderr)
 sys.exit(int(mutated))
 """,
         )
@@ -262,14 +272,18 @@ sys.exit(int(mutated))
             ("sdk", "swift-sdk-unavailable"),
             ("ui-baseline", "swift-ui-harness-unavailable"),
             ("ui-mutation", "swift-ui-harness-unavailable"),
+            ("ui-terminal", "swift-ui-harness-unavailable"),
             ("write", "swift-tool-write-refused"),
+            ("cache-baseline", "swift-tool-write-refused"),
+            ("cache-mutation", "swift-tool-write-refused"),
         ):
             with self.subTest(mode=mode):
-                spec["probes"][0]["command"] = (
-                    "./xcrun xcodebuild test -scheme Fixture"
-                    if mode.startswith("ui-")
-                    else "./swift test"
-                )
+                command = "./swift test"
+                if mode.startswith("ui-"):
+                    command = "./xcrun xcodebuild test -scheme Fixture"
+                elif not mode:
+                    command = "./swift build --build-tests && ./swift test --skip-build"
+                spec["probes"][0]["command"] = command
                 generated.write_text(json.dumps({"probe.json": json.dumps(spec)}))
                 completed = subprocess.run(
                     [
@@ -317,10 +331,21 @@ sys.exit(int(mutated))
                     self.assertEqual(result["reddened"], [])
                     self.assertIn(expected, result["reasons"][0])
                     phase = (
-                        "mutation" if mode in {"ui-mutation", "write"} else "baseline"
+                        "mutation"
+                        if mode.endswith("-mutation") or mode == "write"
+                        else "baseline"
                     )
-                    self.assertEqual(result[f"{phase}_steps"][0]["exit_status"], 1)
+                    self.assertEqual(
+                        result[f"{phase}_steps"][0]["exit_status"],
+                        int(mode not in {"cache-baseline", "ui-terminal"}),
+                    )
                     self.assertIn(f"{phase} run", result["reasons"][0])
+                    if mode.startswith("cache-"):
+                        self.assertIn("xcrun_db-random", result["reasons"][0])
+                        self.assertIn("rerun the managed probe", result["reasons"][0])
+                    if mode == "ui-terminal":
+                        self.assertIn("Example.SampleUITests", result["reasons"][0])
+                        self.assertIn("supported UI test harness", result["reasons"][0])
                     if phase == "mutation":
                         self.assertTrue(result["restore_verified"])
                 else:
@@ -329,15 +354,29 @@ sys.exit(int(mutated))
                         result["reddened"], ["Example.SampleTests.testKeepsGuard"]
                     )
                     self.assertTrue(result["restore_verified"])
-                    before = result["baseline_steps"][0]["managed_environment"]
-                    after = result["mutation_steps"][0]["managed_environment"]
-                    self.assertNotEqual(before["TMPDIR"], after["TMPDIR"])
-                    for environment in (before, after):
+                    phase_directories = set()
+                    for phase, exit_status in (("baseline", 0), ("mutation", 1)):
+                        steps = result[f"{phase}_steps"]
+                        self.assertEqual(
+                            [step["exit_status"] for step in steps], [0, exit_status]
+                        )
+                        scratch_paths = {
+                            Path(step["argv"][step["argv"].index("--scratch-path") + 1])
+                            for step in steps
+                        }
+                        self.assertEqual(len(scratch_paths), 1)
+                        phase_directories.update(scratch_paths)
                         self.assertTrue(
                             all(
-                                not Path(path).exists() for path in environment.values()
+                                not Path(path).exists()
+                                for step in steps
+                                for path in step["managed_environment"].values()
                             )
                         )
+                    self.assertEqual(len(phase_directories), 2)
+                    self.assertTrue(
+                        all(not path.exists() for path in phase_directories)
+                    )
                 self.assertEqual(target.read_bytes(), source.encode())
                 self.assertEqual(config.read_bytes(), config_bytes)
                 self.assertFalse((self.repo / "probe.json").exists())

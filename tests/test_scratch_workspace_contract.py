@@ -1719,6 +1719,8 @@ print(json.dumps({'publication': 'PASS', 'protected_attempts': len(attempts)}))
                 "CLANG_MODULE_CACHE_PATH",
                 "SWIFTPM_MODULECACHE_OVERRIDE",
                 "DIRHELPER_USER_DIR_SUFFIX",
+                "xcrun_verbose",
+                "xcrun_nocache",
             ):
                 with self.subTest(selector=selector):
                     with mock.patch.dict(os.environ, {selector: "/outside-cache"}):

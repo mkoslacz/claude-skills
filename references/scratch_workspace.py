@@ -4614,6 +4614,8 @@ class ScratchWorkspace:
         env.pop("CLANG_MODULE_CACHE_PATH", None)
         env.pop("SWIFTPM_MODULECACHE_OVERRIDE", None)
         env.pop("DIRHELPER_USER_DIR_SUFFIX", None)
+        env.pop("xcrun_verbose", None)
+        env.pop("xcrun_nocache", None)
         child_home = worktree / ".scratch-child-home"
         child_temp = self.external_temp_path or worktree / ".scratch-child-tmp"
         child_cache = worktree / ".scratch-child-cache"
@@ -4671,6 +4673,8 @@ class ScratchWorkspace:
                     "CLANG_MODULE_CACHE_PATH",
                     "SWIFTPM_MODULECACHE_OVERRIDE",
                     "DIRHELPER_USER_DIR_SUFFIX",
+                    "xcrun_verbose",
+                    "xcrun_nocache",
                 }:
                     raise ScratchWorkspaceSafetyError(
                         f"child environment may not restore Git routing or write paths: {key}"

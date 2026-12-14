@@ -235,6 +235,7 @@ class _SwiftTestReading:
     identities: frozenset[str] = frozenset()
     failures: frozenset[str] = frozenset()
     error: str = ""
+    unsupported_ui_case: str = ""
 
 
 COMMAND_PUNCTUATION = "();<>|&"
@@ -260,6 +261,7 @@ _SWIFT_TEMP_SELECTORS = (
 _XCRUN_NO_CACHE = "--no-cache"
 _SWIFT_SCRATCH = "--scratch-path"
 _SWIFT_DISABLE_SANDBOX = "--disable-sandbox"
+_SWIFT_DIAGNOSTIC_LIMIT = 512
 ALLOWED_COMMAND_NAMES = (
     frozenset({"python", "node", "npm", "npx", "pytest"}) | SWIFT_COMMAND_NAMES
 )
@@ -1551,7 +1553,9 @@ def _swift_test_reading(output: str) -> _SwiftTestReading:
             )
         if SWIFT_UI_TEST_NAME.search(match.group("type")):
             return _SwiftTestReading(
-                True, error="Xcode UI test orchestration is outside the supported shape"
+                True,
+                error="Xcode UI test orchestration is outside the supported shape",
+                unsupported_ui_case=line,
             )
         identity = f"{match.group('type')}.{match.group('test')}"
         if identity in identities:
@@ -3134,13 +3138,17 @@ def _managed_output_option(
 
 
 def _managed_swift_command(
-    argv: tuple[str, ...], root: Path, temp: Path, segment_temp: Path
+    argv: tuple[str, ...],
+    root: Path,
+    temp: Path,
+    segment_temp: Path,
+    swift_scratch: Path,
 ) -> tuple[tuple[str, ...], dict[str, str]]:
     action = _swift_action(argv)
     delimiter = argv.index("--") if "--" in argv else len(argv)
     argv, trailing = argv[:delimiter], argv[delimiter:]
     option = "-derivedDataPath" if action == "xcode-test" else _SWIFT_SCRATCH
-    output = segment_temp / ("derived" if action == "xcode-test" else "scratch")
+    output = segment_temp / "derived" if action == "xcode-test" else swift_scratch
     if not _managed_output_option(argv, option, root, temp):
         argv = (*argv, option, os.fspath(output))
     if action != "xcode-test":
@@ -3176,8 +3184,6 @@ def _managed_swift_command(
 
 
 def _managed_swift_failure(step: _RunStep) -> str:
-    if not step.returncode:
-        return ""
     action = _swift_action(step.argv)
     tool = "xcodebuild" if action == "xcode-test" else "SwiftPM"
     lines = step.output.splitlines()
@@ -3185,24 +3191,17 @@ def _managed_swift_failure(step: _RunStep) -> str:
         if re.fullmatch(
             r'(?:xcrun|xcodebuild): error: SDK "[^"]+" cannot be located\.?', line
         ):
-            return f"swift-sdk-unavailable: {line[:512]}; select an installed SDK and rerun the managed probe"
+            return f"swift-sdk-unavailable: {line[:_SWIFT_DIAGNOSTIC_LIMIT]}; select an installed SDK and rerun the managed probe"
         if action == "xcode-test" and re.fullmatch(
             r"(?:xcodebuild: error: )?(?:UI testing is not supported on .+|Failed to authorize for UI automation\..*)",
             line,
         ):
-            return f"swift-ui-harness-unavailable: {line[:512]}; provide a supported UI test destination and rerun the managed probe"
+            return f"swift-ui-harness-unavailable: {line[:_SWIFT_DIAGNOSTIC_LIMIT]}; provide a supported UI test destination and rerun the managed probe"
     if "error: permissionDenied" in lines and any(
         line.startswith("error: Ld ") for line in lines
     ):
         return "swift-tool-write-refused: SwiftPM linker: error: permissionDenied; select the native SwiftPM build system and rerun the managed probe"
-    has_failed_case = bool(_swift_test_reading(step.output).failures)
     for line in reversed(lines):
-        # Apple's shim can fail to refresh its cache and still run the tests.
-        if has_failed_case and re.fullmatch(
-            r"(?:xcrun|swift): error: couldn't create cache file '[^']+/xcrun_db-[^']+' \(errno=Operation not permitted\)",
-            line,
-        ):
-            continue
         if re.fullmatch(
             r"error: encountered an I/O error \(code: 1\) while reading .+/output-file-map\.json",
             line,
@@ -3213,7 +3212,11 @@ def _managed_swift_failure(step: _RunStep) -> str:
             reporter = line.partition(":")[0]
             if reporter != "error":
                 tool = reporter
-            return f"swift-tool-write-refused: {tool}: {line[:512]}; verify the tool uses the lease-local output and cache paths"
+            return f"swift-tool-write-refused: {tool}: {line[:_SWIFT_DIAGNOSTIC_LIMIT]}; select a toolchain that uses the lease-local output and cache paths and rerun the managed probe"
+    if action != "build":
+        ui_case = _swift_test_reading(step.output).unsupported_ui_case
+        if ui_case:
+            return f"swift-ui-harness-unavailable: {tool}: {ui_case[:_SWIFT_DIAGNOSTIC_LIMIT]}; select ordinary XCTest cases or use a supported UI test harness"
     return ""
 
 
@@ -3261,8 +3264,9 @@ def _run(
 
     deadline = time.monotonic() + timeout
     outputs: list[str] = []
-    for argv in segments:
-        with contextlib.ExitStack() as cleanup:
+    command_temp: Path | None = None
+    with contextlib.ExitStack() as cleanup:
+        for argv in segments:
             if probe is not None:
                 refusal = _runtime_command_refusal(argv, root, probe)
                 if refusal:
@@ -3274,17 +3278,25 @@ def _run(
                 and _runner_name(argv[0]) in SWIFT_COMMAND_NAMES
             ):
                 try:
-                    segment = tempfile.TemporaryDirectory(
-                        prefix="swift-probe-", dir=managed_temp
-                    )
-                    if window is not None:
-                        cleanup.callback(
-                            setattr, window, "command_temporary_cleanup", None
+                    if command_temp is None:
+                        command_directory = tempfile.TemporaryDirectory(
+                            prefix="swift-probe-", dir=managed_temp
                         )
-                        window.command_temporary_cleanup = segment.cleanup
-                    segment_temp = Path(cleanup.enter_context(segment))
+                        if window is not None:
+                            cleanup.callback(
+                                setattr, window, "command_temporary_cleanup", None
+                            )
+                            window.command_temporary_cleanup = command_directory.cleanup
+                        command_temp = Path(cleanup.enter_context(command_directory))
+                    segment_temp = Path(
+                        tempfile.mkdtemp(prefix="step-", dir=command_temp)
+                    )
                     argv, managed_environment = _managed_swift_command(
-                        argv, root.resolve(), managed_temp, segment_temp
+                        argv,
+                        root.resolve(),
+                        managed_temp,
+                        segment_temp,
+                        swift_scratch=command_temp / "scratch",
                     )
                     child_env = {
                         **os.environ,
@@ -3388,11 +3400,11 @@ def _run(
                     managed_environment,
                 )
             )
-            if managed_environment is not None and returncode > 0:
+            if managed_environment is not None and returncode >= 0:
                 diagnostic = _managed_swift_failure(steps[-1])
                 if diagnostic:
                     return finished("\n".join(outputs), diagnostic)
-                if _swift_action(argv) == "build":
+                if returncode and _swift_action(argv) == "build":
                     return finished(
                         "\n".join(outputs),
                         f"command-refused: {argv[0]} build exited {returncode}; inspect the recorded tool output",

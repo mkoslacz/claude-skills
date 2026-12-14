@@ -147,12 +147,14 @@ lease-local temporary and module-cache directories. The Darwin temp selector mak
 Foundation fall back to the supplied temporary directory on toolchains that honor
 it. Managed SwiftPM defaults to its native build system, which writes build output
 and generated output maps under the scratch path without an Xcode build service.
-An explicit build-system selection is preserved. Xcode receives lease-local
-derived data. Apple's xcrun shim may still attempt a
-refresh of its Darwin cache. The boundary denies that write, and a collected XCTest
-result can remain valid. A failed command with a missing SDK, an unsupported UI
-test destination or a denied required tool write carries the diagnostic and next
-step in the affected probe phase, even if it printed some terminal XCTest cases.
+The default scratch directory lasts for the whole command chain, so a build can
+feed a later test. Baseline and mutation get separate default directories. An
+explicit build-system selection is preserved. Xcode receives lease-local derived
+data. Apple's xcrun shim can attempt to refresh its Darwin cache despite the
+lease-local selectors and cache bypass. The native boundary denies that write.
+An observed denial blocks the phase even if the command exits successfully or
+prints terminal XCTest cases. A missing SDK, unsupported UI harness or denied
+tool write carries the actual diagnostic and next step in the affected phase.
 
 `same-head-gate-before-verify` evidence can cover the full regression and quality gates
 when the record proves those gates ran in full on the verifier's exact measured HEAD
