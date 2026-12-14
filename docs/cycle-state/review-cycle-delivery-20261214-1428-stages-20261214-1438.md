@@ -6,3 +6,4 @@
 |---|---|---|---|
 | `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md` | **owed** | **owed** | **owed** |
 | `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md` | done — `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428-impl-report-20261214-1618.md` | **owed** | **owed** |
+| `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md` | done — `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428-impl-report-20261214-1618.md` | done — `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428-verify-report-20261214-1653.md` | **owed** |
