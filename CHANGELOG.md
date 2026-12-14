@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.90] - 2026-12-14
+
+Package B-14 delivers all 3 operator findings (`OP-01`–`OP-03`), independently verified across five delivery rounds and confirmed with 3/3 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261214-1315-b14-swiftpm-guardian-and-gitlink.md`, terminal ledger `c7f5f3ee`). Full local gate passes 7,434 tests across 195 modules (`SKILL.md` max `47,484 B / 48,000 B`; orchestration code `4,414,199 B / 4,420,000 B`).
+
+### Added
+
+- Lease-local SwiftPM/Xcode managed probe environment (`TMPDIR`, `CLANG_MODULE_CACHE_PATH`, `SWIFTPM_MODULECACHE_OVERRIDE`, `XDG_CACHE_HOME`), `--disable-sandbox` / `--scratch-path` / `-derivedDataPath` wiring, and explicit `swift-tool-write-refused` / SDK / UI harness diagnostics in `tools/probe_runner.py`, `references/scratch_workspace.py`, and `references/managed-probe-worktrees.md` (`#OP-01`).
+- Single host guardian (`single-host-guardian`, session `plumbrule-guardian`) serving both Claude Code and Codex through an isolated local inbox (`dir_fd`, `O_NOFOLLOW`, `0o600`, `flock`, atomic `os.replace`, inode seal) plus attach-only `report` mode for `danger-full-access` Codex sessions in `tools/guardian_host.py`, `tools/guardian_register.py`, and `references/guardian-mode.md` (`#OP-02`).
+- Tracked mode-`160000` gitlink materialization (with or without `.gitmodules`) via `--gate-overlay` across both `tools/wave_driver.py` and `tools/codex_wave.py` (`GateGitlink`, `gate_gitlink_dirt`, detached integration) plus `--check-gitlink` in `tools/round_evidence.py` (`git --literal-pathspecs status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none`) so exit-zero gate writes inside materialized gitlinks are refused regardless of `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT`, or `GIT_CONFIG_PARAMETERS` (`#OP-03`).
+
 ## [16.12.89] - 2026-12-14
 
 Package B-13 delivers all 7 operator findings (`OP-01`–`OP-07`) plus closes `B-12#OP-08`, independently verified across five delivery rounds and confirmed with 7/7 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost.md`, terminal ledger `16cd9b46`), merged with the P0 installed `bin/codex` fork-bomb recursion guard (`bf571fe7`). Net production diff is subtractive (`-19` lines across 38 files; orchestration code `4,365,701 B / 4,420,000 B`).
