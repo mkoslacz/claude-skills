@@ -2254,6 +2254,9 @@ def prepare(
         ) from error
     from tools import inner_redispatch, round_evidence
 
+    if verification == "none":
+        # A guide's first attempt has no verification head, as `resume` reads it.
+        verification = None
     if round_evidence.effect_first_pass_admission(
         root.resolve(),
         guide_path.resolve().relative_to(root.resolve()).as_posix(),
@@ -2672,6 +2675,14 @@ def prepare(
             ),
         )
         raise WaveDriverError(detail + "; " + next_step(route)) from error
+    # A round a pre-verify act resumes is its own attempt, apart from the stopped one.
+    resumes = (execution_budget or {}).get("feedback")
+    if not inner_redispatch.resumed_act(
+        root.resolve(),
+        guide_path.resolve().relative_to(root.resolve()).as_posix(),
+        resumes,
+    ):
+        resumes = None
 
     reserved = _unspent_reservation(
         root,
@@ -3228,6 +3239,7 @@ def prepare(
             if attempt_context is not None
             else None,
             "install_command": install_command or "none",
+            **({"resumes": resumes} if resumes else {}),
             **(
                 {"session_effort_override": session_effort_override}
                 if session_effort_override is not None

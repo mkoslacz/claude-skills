@@ -25,7 +25,7 @@ from unittest.mock import patch
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
-from tools import global_gate_resumption, inner_redispatch
+from tools import evidence_retention, global_gate_resumption, inner_redispatch
 
 CHAIN_STEPS = (
     "package",
@@ -1327,7 +1327,9 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
             f"**{label} SHA256:** {digest}\n"
         )
 
-    def write_act(self, name: str, implementation: str, ledger: str | None) -> str:
+    def write_act(
+        self, name: str, implementation: str, ledger: str | None, bound: int = 3
+    ) -> str:
         """The operator's act; ``ledger`` None leaves the stop unbound."""
         blocked = (
             ""
@@ -1342,7 +1344,7 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
             + self.bound("Latest implementation", implementation)
             + f"**Failed global checks:** `{self.FAILED}`\n"
             "**Operator message:** msg_0123-abcd — 2026-12-04T12:00:00Z — continue\n"
-            f"**Scope:** {global_gate_resumption.SCOPE}\n**Round bound:** 3\n",
+            f"**Scope:** {global_gate_resumption.SCOPE}\n**Round bound:** {bound}\n",
         )
         return f"{act}#RESUME-01"
 
@@ -1612,6 +1614,131 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
 class LegacyPreVerifyResumptionTests(PreVerifyResumptionCell):
     def test_pre_verify_resumption(self) -> None:
         self.exercise_pre_verify_resumption("legacy_pre_verify_resumption")
+
+
+class FirstAttemptPreVerifyResumptionTests(PreVerifyResumptionCell):
+    def test_a_first_attempts_resumed_round_closes_under_the_default_records_root(
+        self,
+    ) -> None:
+        path = "first_attempt_resumption"
+        # Every run of both rounds lands where a `prepare` without --records-root puts it.
+        self.records = evidence_retention.provision_kind(self.root, "waves")
+        cards = tuple(card.card for card in self.package_cards)
+        waves = sorted({card.wave for card in self.package_cards})
+        status = (
+            "wave 1: blocked — the fixture closes this wave before final integration"
+            "; wave 2: 0 (marker present, log 13B)"
+        )
+        stopped_runs = tuple(f"{path}-run-{wave}" for wave in waves)
+        for wave, run_id in zip(waves, stopped_runs, strict=True):
+            self.prepare(path, run_id, wave=wave)
+            self.writer_commits(run_id)
+            closed = self.close_round(path, run_id, wave, final=wave == waves[-1])
+            self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(stopped_runs[-1])
+        stopped = self.stub_implementation_report(
+            path, stopped_runs, cards=cards, wave_status=status
+        )
+        ledger = self.committed(
+            f"docs/impl-guides/{path}-ledger-20261204-1310.md",
+            "# Terminal ledger — BLOCKED\n\n## Blocked handover\n\n```text\n"
+            "state: BLOCKED\nstop_reason: global gate\nphase_at_stop: verify\n"
+            f"failed_global_checks: {self.FAILED}\n"
+            f"latest_impl_report: {base.alias(self.artifact_root, stopped)}\n"
+            "verification_chain_head: none\n```\n",
+        )
+        act = self.write_act(path, stopped, ledger, bound=2)
+        under = ("--global-gate-resumption", act)
+        targets = [
+            part
+            for card in self.package_cards
+            for part in (
+                "--target-subset",
+                f"{base.alias(self.artifact_root, self.source)}#{card.finding}",
+            )
+        ]
+        observed = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            *self.observation(1, str(self.initial_snapshot_path), *targets, *under),
+        )
+        self.commit_observation(observed)
+        resumed = self.step(
+            path, "resume", "round_close.py", *self.resumption("none", *under)
+        )
+        self.assertEqual(
+            (1, 2, []),
+            (resumed["spent_rounds"], resumed["next_attempt"], resumed["verified"]),
+        )
+
+        # The resumed round is keyed by the act; `--verification none` reads as absent.
+        self.resumed = ({"feedback": act, "kind": "planned", "cycle": 0}, None)
+        resumed_runs = tuple(f"{path}-resumed-{wave}" for wave in waves)
+        for wave, run_id in zip(waves, resumed_runs, strict=True):
+            options = {"verification": "none"} if wave == waves[0] else {}
+            self.prepare(path, run_id, wave=wave, **options)
+            self.writer_commits(run_id, suffix="-resumed")
+            closed = self.close_round(path, run_id, wave, final=wave == waves[-1])
+            self.assertEqual("ok", closed["status"])
+        self.resumed = None
+        self.retain_final_writer_captures(resumed_runs[-1])
+        self.act = act
+        repair = self.stub_implementation_report(
+            f"{path}_resumed",
+            resumed_runs,
+            cards=cards,
+            wave_status=status,
+            report=base.rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-impl-report-20261204-1400.md",
+            ),
+            delivery_round="2 of 2",
+            summary={"Newest prior implementation evidence": f"`{stopped}`"},
+        )
+        launched = self.launch_verify(
+            path,
+            repair,
+            collections=tuple(
+                self.records / run / "collect.json" for run in resumed_runs
+            ),
+            cards=cards,
+            wave=waves[-1],
+            suffix="-resumed",
+        )
+        self.assertEqual(
+            ("ok", "launch-verify"), (launched["status"], launched["command"])
+        )
+        verified = self._verification_report(
+            repair,
+            card_outcomes=dict.fromkeys(cards, "verified"),
+            path=base.rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-verify-report-20261204-1410.md",
+            ),
+            log_path=path,
+            delivery_round="2 of 2",
+            findings={"Global-gate resumption": f"**Global-gate resumption:** `{act}`"},
+        )
+        second = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            *self.observation(2, observed["snapshot"]),
+        )
+        self.commit_observation(second)
+        clean = self.step(path, "resume", "round_close.py", *self.resumption(verified))
+        self.assertEqual(
+            ("verify clean", 2, []),
+            (clean["phase"], clean["spent_rounds"], clean["dirty"]),
+        )
+        self.assertEqual(
+            sorted(
+                identity(f"{base.alias(self.artifact_root, self.guide)}#{card}")
+                for card in cards
+            ),
+            sorted(clean["verified"]),
+        )
 
 
 class UnshapedConsumerReportTests(unittest.TestCase):

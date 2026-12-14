@@ -322,12 +322,23 @@ class DispatchTests(unittest.TestCase):
             ("verification", "docs/impl-guides/w.md"),
             ("measurement_repairs", []),
             ("attempt_context", "missing.json"),
+            ("resumes", "docs/audits/operator-decisions-a.md#RESUME-01"),
         ):
             with self.subTest(key=key):
                 other = {**self.BASE, key: value}
                 self.assertEqual(
                     attempt_identity.same_dispatch(other, self.BASE), False
                 )
+
+    def test_a_resumed_first_attempt_is_not_the_stopped_one(self) -> None:
+        stopped = {**self.BASE, "verification": None, "measurement_repairs": None}
+        act = "docs/audits/operator-decisions-a.md#RESUME-01"
+        resumed = {**stopped, "resumes": act}
+        self.assertEqual(attempt_identity.same_dispatch(resumed, stopped), False)
+        self.assertEqual(attempt_identity.dispatch_identity(resumed).feedback, act)
+        self.assertEqual(
+            attempt_identity.same_dispatch(resumed, {**resumed, "run_id": "w2"}), True
+        )
 
     def test_wave_driver_returns_the_owners_value(self) -> None:
         pairs = [

@@ -82,11 +82,13 @@ def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
 
     The context is its content, never its path; an unreadable one keeps its value.
     A launch input names no attempted cards, so a dispatch identity carries none.
+    A round a pre-verify act resumes is fed by that act (`resumes`), not the
+    stopped attempt's verification.
     """
     value = record_value(launch, "attempt_context")
     return AttemptIdentity(
         guide=launch.get("guide"),
-        feedback=launch.get("verification"),
+        feedback=launch.get("resumes") or launch.get("verification"),
         supplement=launch.get("measurement_repairs"),
         context=attempt_context_digest(value) or value,
         cards=(),

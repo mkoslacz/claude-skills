@@ -119,3 +119,5 @@ resumption act.
   `none`: `resume` and `repair-preflight` then take `--verification none`, or a replan's source
   head. The resumed round's writers reserve with the act as execution-budget `feedback`, a fresh
   attempt under the guide's limit, beside the stopped attempt's own `--verification`, if any.
+  `prepare` records the act as the run's `resumes`, so `close-round --final` reads only the
+  resumed round's runs; `prepare --verification none` reads as no `--verification`.
