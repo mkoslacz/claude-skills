@@ -299,10 +299,10 @@ def isolate_host_gate_lock() -> str | None:
 
     Several modules drive gate launchers in this process — the runner, `gate-run`,
     the dispatcher's integration gates — and each takes `tools/host_gate_lock.py`'s
-    host-wide lock. Run alone, as a writer's targeted check or any light run, such
+    host-wide slot pool. Run alone, as a writer's targeted check or any light run, such
     a module must neither wait behind another session's full gate nor delay one,
     nor fail where the host's state directory is not writable. A process a live
-    holder started inherits the holder's token and keeps the real lock, so the
+    holder started inherits the holder's token and keeps the real pool, so the
     whole-tree gate still nests into its own hold; a token no live holder issued
     is dropped. Fails soft: with no writable temporary directory the ambient
     lock stays.
@@ -311,9 +311,9 @@ def isolate_host_gate_lock() -> str | None:
     token = os.environ.get("PLUMBRULE_HOST_GATE_HOLDER")
     if token:
         try:
-            from tools.host_gate_lock import _held_by_ancestor, lock_path
+            from tools.host_gate_lock import _held_by_ancestor, slot_paths
 
-            if _held_by_ancestor(lock_path(), token):
+            if any(_held_by_ancestor(path, token) for path in slot_paths()):
                 return None
         except Exception:
             return None

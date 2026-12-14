@@ -9150,16 +9150,17 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
     def setUp(self) -> None:
         self.build_gate_fixture()
 
-    def test_gate_run_passes_the_actual_shell_command_to_the_lock_classifier(
+    def test_gate_run_holds_its_explicit_lock_class_and_heavy_without_one(
         self,
     ) -> None:
         lock = evidence.host_gate_lock
-        for argv, lane in (
-            (("sh", "-c", "true"), "light"),
-            (("sh", "check.sh"), "heavy"),
+        for extra, lane in (
+            (("--lock-class", "medium"), "medium"),
+            (("--lock-class", "light"), "light"),
+            ((), "heavy"),
         ):
             with patch.object(lock, "hold", wraps=lock.hold) as held:
-                status, _, error = self.run_gate(argv=argv)
+                status, _, error = self.run_gate(*extra, argv=("sh", "-c", "true"))
                 self.assertEqual(status, 0, error)
                 self.assertEqual(held.call_args.kwargs["lock_class"], lane)
 
@@ -10802,7 +10803,7 @@ class RefusalRouteTests(unittest.TestCase):
             with (
                 patch.object(host_gate_lock, "hold", refusing),
                 self.assertRaises(evidence.HostGateRefusal) as caught,
-                evidence._host_gate("fixture gate", ["mypy"]),
+                evidence._host_gate("fixture gate", "medium"),
             ):
                 pass
             refusals.append(

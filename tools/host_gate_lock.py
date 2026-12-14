@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
-"""Serialize gate blocks within each host workload class.
+"""Share the host's cores between gate blocks through a pool of slots.
 
 `references/runtime-execution.md` `## Cross-invocation concurrency` rules that
 two full gate blocks never run at once, whatever checkout each sits in, because
-the cause is the host and not the tree. This module is how that serialization
-executes: one advisory `flock` on a host-wide file, held by the process that
-runs a whole block for exactly as long as that process lives.
+the cause is the host and not the tree. This module is how that executes: a
+pool of `slot_count()` advisory `flock` slot files beside `lock_path()`, held by
+the process that runs a whole block for exactly as long as that process lives.
+A `light` gate takes 1 slot, a `medium` gate 2 and a `heavy` gate all of them,
+so two heavy gates never overlap. Waiters queue in arrival order across classes.
 
-The kernel owns the lock, so a normal exit, an exception, SIGINT, SIGTERM and
+The kernel owns each slot, so a normal exit, an exception, SIGINT, SIGTERM and
 SIGKILL all release it with the process; nothing here can be left behind as a
-durable lock, and the holder record written into the file is diagnostic text
+durable lock, and the holder record written into a slot is diagnostic text
 for a waiter, never state anything reads back to decide a lifecycle question.
 A holder exports `HOLDER_ENVIRONMENT`; a gate the holder starts inherits it and
-passes through instead of waiting for its own ancestor, even from a sandbox
-that may only read the lock file. A waiter polls the lock itself, never a
-model, and gives up after a bound with a named refusal that says the gate did
-not run — a busy host is never a gate result.
+counts the holder's slots as its own instead of waiting for its own ancestor,
+even from a sandbox that may only read the slot files. A waiter polls the slots
+itself, never a model, and gives up after a bound with a named refusal that
+says the gate did not run — a busy host is never a gate result.
 
 A gate stays in its holder's process group, so a terminal's Ctrl-C, Ctrl-Backslash and
 Ctrl-Z reach it exactly as before, and a pager still works. A stop that reaches
-the holder ends the gate it started before the lock goes (`spawn`): the gate
+the holder ends the gate it started before the slots go (`spawn`): the gate
 first gets half of `STOP_GRACE_SECONDS` to end on a stop it received itself,
-then one SIGTERM, then SIGKILL — a stopped holder never keeps the lock without
+then one SIGTERM, then SIGKILL — a stopped holder never keeps a slot without
 a bound — and the stop then ends the holder too. Processes that gate started
-itself, and a gate whose holder got SIGKILL, can outlive the lock.
+itself, and a gate whose holder got SIGKILL, can outlive the slots.
 
-Heavy and light gates queue independently. A targeted module run outside
-these launchers takes no lock.
+A targeted module run outside these launchers takes no slot.
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import Any, TextIO
 
 #: Overrides the lock file. Two gates serialize only when they name one file.
 LOCK_ENVIRONMENT = "PLUMBRULE_HOST_GATE_LOCK"
@@ -57,7 +58,10 @@ LOCK_ENVIRONMENT = "PLUMBRULE_HOST_GATE_LOCK"
 HOLDER_ENVIRONMENT = "PLUMBRULE_HOST_GATE_HOLDER"
 #: Overrides how long a waiter waits before refusing.
 WAIT_ENVIRONMENT = "PLUMBRULE_HOST_GATE_WAIT_SECONDS"
+#: Names a gate's class when no `--lock-class` does: light, medium or heavy.
 CLASS_ENVIRONMENT = "PLUMBRULE_HOST_GATE_CLASS"
+#: Overrides the pool size; a holder exports it so its gates share one pool.
+SLOTS_ENVIRONMENT = "PLUMBRULE_HOST_GATE_SLOTS"
 
 #: One hour: longer than the toolkit's own whole block measured on a quiet host
 #: (1,116 s in a fresh clone), shorter than a consumer's whole-set acceptance
@@ -100,177 +104,64 @@ def lock_path() -> Path:
     return (Path(state) / "plumbrule" / "host-gate.lock").absolute()
 
 
-def _python_test_runner(args: list[str]) -> tuple[str, list[str]]:
-    """Stop at Python's entry point. Never reinterpret script arguments as options."""
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        i += 1
-        if not arg.startswith("-"):
-            return Path(arg).name, args[i:]
-        if arg == "--check-hash-based-pycs" and args[i : i + 1] in (
-            ["default"],
-            ["always"],
-            ["never"],
-        ):
-            i += 1
-            continue
-        option = re.fullmatch(r"-[bBdEIOPqRsSuv]*(?:([mWX])(.*))?", arg)
-        if not option or arg == "-":
-            break
-        flag, value = option.groups()
-        if not flag:
-            continue
-        if not value:
-            if i == len(args) or args[i].startswith("-"):
-                break
-            value = args[i]
-            i += 1
-        if flag == "m":
-            return value, args[i:]
-    return "", []
+LOCK_CLASSES = ("light", "medium", "heavy")
+#: Slots a class takes; ``heavy`` takes the whole pool.
+_CLASS_WEIGHTS = {"light": 1, "medium": 2}
+#: Runners that saturate the host, or use about a third of it, by token alone.
+_HEAVY_RUNNER = "concurrent_test_run.py"
+_PYTEST = ("pytest", "py.test")
+_HEAVY_WORKERS = 8
+_MEDIUM_TEST_RUNNERS = ("swift", "cargo", "go")
+_MEDIUM_RUNNERS = ("xcodebuild", "mypy")
 
 
-_NODE_FLAGS = {
-    "--no-warnings",
-    "--trace-warnings",
-    "--trace-uncaught",
-    "--no-deprecation",
-    "--trace-deprecation",
-    "--throw-deprecation",
-    "--enable-source-maps",
-    "--experimental-strip-types",
-    "--experimental-vm-modules",
-    "--experimental-test-coverage",
-    "--experimental-test-module-mocks",
-    "--test-only",
-    "--test-forbid-only",
-    "--test-force-exit",
-    "--test-randomize",
-    "--test-update-snapshots",
-    "--test-coverage-include-all",
-}
-_NODE_VALUE_OPTIONS = {
-    "--test-reporter",
-    "--test-reporter-destination",
-    "--test-concurrency",
-    "--test-name-pattern",
-    "--test-skip-pattern",
-    "--test-timeout",
-    "--test-shard",
-    "--test-global-setup",
-    "--test-isolation",
-    "--experimental-test-isolation",
-    "--test-random-seed",
-    "--test-rerun-failures",
-    "--experimental-test-tag-filter",
-    "--test-coverage-branches",
-    "--test-coverage-functions",
-    "--test-coverage-lines",
-    "--test-coverage-include",
-    "--test-coverage-exclude",
-}
+def slot_count() -> int:
+    """The pool size: `SLOTS_ENVIRONMENT` clamped to 1..8, else a third of the cores."""
+    try:
+        return min(max(int(os.environ.get(SLOTS_ENVIRONMENT, "")), 1), 8)
+    except ValueError:
+        return min(max(2, (os.cpu_count() or 4) // 3), 6)
 
 
-def _node_test_runner(args: list[str]) -> bool:
-    options = iter(args)
-    test = False
-    for arg in options:
-        if arg == "--" or not arg.startswith("-") or arg == "-":
-            break
-        if arg == "--test":
-            test = True
-            continue
-        if (
-            arg in _NODE_FLAGS
-            or arg == "--unhandled-rejections=strict"
-            or re.fullmatch(r"--max-old-space-size=\d+", arg)
-        ):
-            continue
-        name, joined, value = arg.partition("=")
-        if name not in _NODE_VALUE_OPTIONS:
-            return False
-        if not joined:
-            value = next(options, "")
-            if value.startswith("-"):
-                return False
-        if not value:
-            return False
-    return test
+def slot_paths() -> list[Path]:
+    """The pool's slot files beside `lock_path()`, slot 0 first."""
+    base = lock_path()
+    return [
+        base.with_name(f"{base.stem}.slot-{index}{base.suffix}")
+        for index in range(slot_count())
+    ]
 
 
-def _shell_gate(args: list[str]) -> Literal["heavy", "light"]:
-    """Only non-interactive noexec mode can admit an opaque script."""
-    noexec = False
-    options = iter(args)
-    for arg in options:
-        if arg == "--" or not arg.startswith(("-", "+")) or arg == "-":
-            break
-        if not re.fullmatch(r"-[aeflnuvxc]*o?", arg):
-            return "heavy"
-        noexec |= "n" in arg
-        if arg.endswith("o"):
-            option = next(options, "")
-            if option == "noexec":
-                noexec = True
-            elif option not in {"errexit", "nounset", "pipefail", "xtrace"}:
-                return "heavy"
-        if "c" in arg:
-            script = next(options, "")
-            if not script or script.startswith(("-", "+")):
-                return "heavy"
-            if not noexec:
-                return classify_gate_command(script)
-            break
-    return "light" if noexec else "heavy"
+def classify_gate_command(command: Sequence[str], explicit: str | None = None) -> str:
+    """An explicit class, then `CLASS_ENVIRONMENT`, then a closed token list; else light.
 
-
-def classify_gate_command(command: Sequence[str] | str) -> Literal["heavy", "light"]:
-    """Only identified serial checks leave the heavy lane. Never evaluate shell text."""
-    if os.environ.get(CLASS_ENVIRONMENT) == "heavy":
+    Reads argv tokens only: never shell text, a script or a flag table.
+    """
+    for chosen in (explicit, os.environ.get(CLASS_ENVIRONMENT)):
+        if chosen in LOCK_CLASSES:
+            return chosen
+    tokens = list(command)
+    names = [Path(token).name for token in tokens]
+    if _HEAVY_RUNNER in names:
         return "heavy"
-    if isinstance(command, str):
-        if not re.fullmatch(
-            r"""(?:[^'";&|\n`$()\\]|'[^']*'|"(?:[^"\\`$]|\$(?=")|\\.)*"|\\.)*""",
-            command,
-        ):
-            return "heavy"
-        try:
-            command = shlex.split(command)
-        except ValueError:
-            return "heavy"
-    if not command:
-        return "heavy"
-    name, args = Path(command[0]).name, list(command[1:])
-    if name in {"sh", "bash", "zsh", "dash"}:
-        return _shell_gate(args)
-    if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", name):
-        name, args = _python_test_runner(args)
-        if name not in {"pytest", "py.test", "unittest"}:
-            return "heavy"
-    if name in {"pytest", "py.test"}:
-        for arg in args:
-            if arg == "--":
-                break
-            if re.fullmatch(
-                r"-[qvsxlf]*n(?:=?(?:auto|logical|\d+))?|--numprocesses(?:=.*)?", arg
+    for at, name in enumerate(names):
+        if name not in _PYTEST:
+            continue
+        for flag, value in zip(tokens[at + 1 :], tokens[at + 2 :], strict=False):
+            if flag != "-n":
+                continue
+            if value in ("auto", "logical") or (
+                value.isdecimal() and int(value) >= _HEAVY_WORKERS
             ):
                 return "heavy"
-        return "light"
-    if name == "node":
-        return "light" if _node_test_runner(args) else "heavy"
-    if name in {
-        "unittest",
-        "test",
-        "[",
-        "true",
-        "false",
-        "echo",
-        "printf",
-        "shellcheck",
-    }:
-        return "light"
-    return "heavy"
+            if value.isdecimal() and int(value) >= 2:
+                return "medium"
+    if names[:1] and (
+        names[0] in _MEDIUM_RUNNERS
+        or (names[0] in _MEDIUM_TEST_RUNNERS and tokens[1:2] == ["test"])
+    ):
+        return "medium"
+    return "light"
 
 
 def wait_bound(explicit: float | None = None) -> float:
@@ -330,13 +221,14 @@ def _alive(pid: object) -> bool:
 
 
 def describe(holder: dict[str, Any] | None) -> str:
-    """One line naming who holds the lock, or an explicit non-claim."""
+    """One line naming who holds a slot, or an explicit non-claim."""
 
     if holder is None:
         return "an unrecorded holder"
     return (
         f"pid {holder.get('pid')} since {holder.get('started_at')} "
-        f"({holder.get('purpose')}; cwd {holder.get('cwd')})"
+        f"({holder.get('purpose')}; cwd {holder.get('cwd')}; "
+        f"{holder.get('class')} x{holder.get('slots')})"
     )
 
 
@@ -521,6 +413,48 @@ def _queued(path: Path) -> Iterator[Callable[[], bool]]:
             os.close(descriptor)
 
 
+def _take(descriptors: Sequence[int], weight: int, held: list[int]) -> bool:
+    """Lock the first ``weight`` free slots in ascending order, or none of them.
+
+    Never keeping a part while waiting is what lets a gate started under a
+    holder take the slots it still misses without deadlocking on a waiter.
+    """
+    import fcntl
+
+    for index, descriptor in enumerate(descriptors):
+        if len(held) == weight or len(held) + len(descriptors) - index < weight:
+            break
+        if _try_lock(descriptor):
+            held.append(descriptor)
+    if len(held) < weight:
+        for descriptor in held:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        held.clear()
+    return bool(held)
+
+
+def _survey(paths: Sequence[Path]) -> tuple[int, list[dict[str, Any] | None]]:
+    """How many of ``paths`` are held, and each distinct holder record."""
+    used, holders = 0, []
+    for path in paths:
+        descriptor = _open(path)
+        try:
+            if _try_lock(descriptor):
+                continue
+            used += 1
+            record = _read_holder(descriptor)
+            if record not in holders:
+                holders.append(record)
+        finally:
+            os.close(descriptor)
+    return used, holders
+
+
+def _describe_all(paths: Sequence[Path]) -> str:
+    holders = _survey(paths)[1] or [None]
+    return "; ".join(describe(holder) for holder in holders)
+
+
 @contextlib.contextmanager
 def hold(
     purpose: str,
@@ -529,46 +463,66 @@ def hold(
     stream: TextIO | None = None,
     lock_class: str = "heavy",
 ) -> Iterator[str]:
-    """Hold the host gate lock around one whole block; yield ``held`` or ``nested``.
+    """Hold ``lock_class``'s slots around one whole block; yield ``held`` or ``nested``.
 
-    ``nested`` means an ancestor started this block while holding the lock:
+    ``nested`` means an ancestor started this block while holding enough slots:
     its token is inherited and names the live holder, so waiting would be
-    waiting for oneself. A stale token — a dead holder, or a lock now held by
-    someone else — never counts.
+    waiting for oneself. An ancestor holding fewer slots than this class needs
+    is extended by the missing ones, outside the queue. A stale token — a dead
+    holder, or a slot now held by someone else — never counts.
     """
 
     out = sys.stderr if stream is None else stream
     bound = wait_bound(wait_seconds)
-    if lock_class not in ("heavy", "light"):
+    if lock_class not in LOCK_CLASSES:
         raise HostGateUnavailable(f"unknown host gate class: {lock_class}")
     base = lock_path()
-    path = base if lock_class == "heavy" else base.with_name(base.name + ".light")
-    holder_key = (
-        HOLDER_ENVIRONMENT if lock_class == "heavy" else HOLDER_ENVIRONMENT + "_LIGHT"
-    )
-    token = os.environ.get(holder_key)
-    if token and _held_by_ancestor(path, token):
+    paths = slot_paths()
+    weight = min(_CLASS_WEIGHTS.get(lock_class, len(paths)), len(paths))
+    token = os.environ.get(HOLDER_ENVIRONMENT) or ""
+    inherited = [path for path in paths if token and _held_by_ancestor(path, token)]
+    if len(inherited) >= weight:
         with _stops_raise():
             yield "nested"
         return
-    descriptor = _open(path)
-    try:
-        with _queued(path) as first:
-            if not (first() and _try_lock(descriptor)):
-                _wait(descriptor, path, purpose, bound, first, out)
+    if not inherited:
         token = secrets.token_hex(16)
+    free = [path for path in paths if path not in inherited]
+    missing = weight - len(inherited)
+    descriptors: list[int] = []
+    held: list[int] = []
+    try:
+        descriptors.extend(_open(path) for path in free)
+
+        def take() -> bool:
+            return _take(descriptors, missing, held)
+
+        if inherited:
+            if not take():
+                _wait(free, base, purpose, bound, take, out)
+        else:
+            with _queued(base) as first:
+                if not (first() and take()):
+                    _wait(free, base, purpose, bound, lambda: first() and take(), out)
         record = {
             "pid": os.getpid(),
             "token": token,
             "purpose": purpose[:_PURPOSE_LIMIT],
             "cwd": os.getcwd(),
             "started_at": _now(),
+            "class": lock_class,
+            "slots": weight,
         }
-        os.ftruncate(descriptor, 0)
-        os.pwrite(descriptor, json.dumps(record, sort_keys=True).encode("utf-8"), 0)
+        for descriptor in held:
+            os.ftruncate(descriptor, 0)
+            os.pwrite(descriptor, json.dumps(record, sort_keys=True).encode("utf-8"), 0)
         # Exported for every gate this holder starts: the token proves the hold,
-        # and the path keeps a child whose HOME was redirected on the same file.
-        exported = {holder_key: token, LOCK_ENVIRONMENT: str(base)}
+        # and the path and size keep a child whose HOME was redirected on one pool.
+        exported = {
+            HOLDER_ENVIRONMENT: token,
+            LOCK_ENVIRONMENT: str(base),
+            SLOTS_ENVIRONMENT: str(len(paths)),
+        }
         previous = {name: os.environ.get(name) for name in exported}
         os.environ.update(exported)
         try:
@@ -580,19 +534,21 @@ def hold(
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
-            with contextlib.suppress(OSError):
-                os.ftruncate(descriptor, 0)
+            for descriptor in held:
+                with contextlib.suppress(OSError):
+                    os.ftruncate(descriptor, 0)
     finally:
-        # Closing the descriptor is what releases the lock, here and on any crash.
-        os.close(descriptor)
+        # Closing the descriptors is what releases the slots, here and on any crash.
+        for descriptor in descriptors:
+            os.close(descriptor)
 
 
 def _wait(
-    descriptor: int,
-    path: Path,
+    paths: Sequence[Path],
+    base: Path,
     purpose: str,
     bound: float,
-    first: Callable[[], bool],
+    ready: Callable[[], bool],
     out: TextIO,
 ) -> None:
     started = time.monotonic()
@@ -601,7 +557,7 @@ def _wait(
         # Announced inside the `try`: a stop that lands while the line is still
         # being written, just after a watcher read it, is this wait's interrupt.
         print(
-            f"host gate lock {path} is held by {describe(_read_holder(descriptor))}; {purpose} waits "
+            f"host gate lock {base} is held by {_describe_all(paths)}; {purpose} waits "
             f"up to {bound:g}s",
             file=out,
             flush=True,
@@ -610,11 +566,11 @@ def _wait(
             waited = time.monotonic() - started
             if waited >= bound:
                 raise HostGateBusy(
-                    f"host gate lock {path} is still held after {waited:.0f}s by "
-                    f"{describe(_read_holder(descriptor))}; {purpose} did not run"
+                    f"host gate lock {base} is still held after {waited:.0f}s by "
+                    f"{_describe_all(paths)}; {purpose} did not run"
                 )
             time.sleep(min(POLL_SECONDS, bound - waited))
-            if first() and _try_lock(descriptor):
+            if ready():
                 print(
                     f"host gate lock acquired after {time.monotonic() - started:.0f}s "
                     f"for {purpose}",
@@ -626,7 +582,7 @@ def _wait(
                 reported = time.monotonic()
                 print(
                     "host gate lock still held by "
-                    f"{describe(_read_holder(descriptor))} after "
+                    f"{_describe_all(paths)} after "
                     f"{reported - started:.0f}s",
                     file=out,
                     flush=True,
@@ -634,24 +590,26 @@ def _wait(
     except KeyboardInterrupt as error:
         raise HostGateInterrupted(
             f"interrupted after {time.monotonic() - started:.0f}s waiting for the "
-            f"host gate lock {path}; {purpose} did not run"
+            f"host gate lock {base}; {purpose} did not run"
         ) from error
 
 
 def status() -> str:
-    """``free``, or the current holder; never waits and never takes the lock for long."""
+    """Used and total slots with each live holder; never waits or holds for long."""
 
-    descriptor = _open(lock_path())
-    try:
-        if _try_lock(descriptor):
-            return "free"
-        return f"held by {describe(_read_holder(descriptor))}"
-    finally:
-        os.close(descriptor)
+    paths = slot_paths()
+    used, holders = _survey(paths)
+    return f"{used}/{len(paths)} slots used" + "".join(
+        f"; held by {describe(holder)}" for holder in holders
+    )
 
 
 def call(
-    purpose: str, block: Callable[[], int], *, wait_seconds: float | None = None
+    purpose: str,
+    block: Callable[[], int],
+    *,
+    wait_seconds: float | None = None,
+    lock_class: str = "heavy",
 ) -> int:
     """Run ``block`` as the holder, or inside its own holder; return its status.
 
@@ -661,7 +619,7 @@ def call(
     """
 
     try:
-        with hold(purpose, wait_seconds=wait_seconds):
+        with hold(purpose, wait_seconds=wait_seconds, lock_class=lock_class):
             return block()
     except HostGateInterrupted as error:
         print(f"HOST_GATE_INTERRUPTED: {error}", file=sys.stderr)
@@ -713,12 +671,13 @@ def spawn(argv: Sequence[str], *, grace: float | None = None, **popen: Any) -> i
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("status", help="print free or the current holder")
+    commands.add_parser("status", help="print used and total slots and the holders")
     runner = commands.add_parser(
         "run", help="run one whole gate block under the host gate lock"
     )
     runner.add_argument("--wait-seconds", type=float)
     runner.add_argument("--purpose")
+    runner.add_argument("--lock-class", choices=LOCK_CLASSES)
     runner.add_argument("gate", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.command == "status":
@@ -747,7 +706,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     purpose = args.purpose or shlex.join(gate)
     try:
-        return call(purpose, block, wait_seconds=args.wait_seconds)
+        return call(
+            purpose,
+            block,
+            wait_seconds=args.wait_seconds,
+            lock_class=classify_gate_command(gate, args.lock_class),
+        )
     except KeyboardInterrupt:
         print(f"host gate lock: {purpose} was interrupted", file=sys.stderr)
         return 128 + signal.SIGINT

@@ -51,6 +51,7 @@ DYNAMIC_TOOLS: list[dict[str, Any]] = [
                     "enum": ["run-probes", "run-measurement", "audit", "save-report"]
                 },
                 "kind": {"enum": ["reading", "acceptance", "gate"]},
+                "lock_class": {"enum": list(host_gate_lock.LOCK_CLASSES)},
                 "command": {
                     "type": "array",
                     "minItems": 1,
@@ -101,7 +102,8 @@ Copy its report_envelope verbatim into the Verification moment Protected admissi
 For ordinary Read how readings, acceptance sweeps and required non-reusable gates,
 call plumbrule_workspace action run-measurement, kind reading/acceptance/gate,
 command as the exact argv (including an existing sh -c gate block), explicit timeout,
-max_output_bytes (at most 64 MiB) and the three capacity limits below. Capabilities
+max_output_bytes (at most 64 MiB) and the three capacity limits below. A gate or
+acceptance holds the whole host gate pool unless lock_class names light or medium. Capabilities
 are omitted by default. Request `external-temporary-storage` only for a documented
 prerequisite that must observe a temp directory outside Git; request
 `process-inspection` only for the documented native `/bin/ps` own-PID check. Those
@@ -436,6 +438,7 @@ class ProtectedWorkspace:
                 "timeout",
                 "max_output_bytes",
                 "capabilities",
+                "lock_class",
                 "max_live_owners",
                 "max_managed_bytes",
                 "min_free_bytes",
@@ -638,6 +641,11 @@ class ProtectedWorkspace:
             raise ProtectedWorkspaceError(
                 "measurement kind must be reading, acceptance or gate"
             )
+        lock_class = arguments.get("lock_class", "heavy")
+        if lock_class not in host_gate_lock.LOCK_CLASSES:
+            raise ProtectedWorkspaceError(
+                "measurement lock_class must be light, medium or heavy"
+            )
         if (
             not isinstance(command, list)
             or not command
@@ -690,7 +698,7 @@ class ProtectedWorkspace:
                 host_gate_lock.hold(
                     f"protected {kind} measurement for {self.owner}",
                     wait_seconds=_gate_lock_wait_seconds(timeout),
-                    lock_class=host_gate_lock.classify_gate_command(command),
+                    lock_class=lock_class,
                 )
                 if kind in ("acceptance", "gate")
                 else contextlib.nullcontext()

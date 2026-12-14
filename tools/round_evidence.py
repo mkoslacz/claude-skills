@@ -984,11 +984,9 @@ class HostGateRefusal(RoundEvidenceError):
 
 
 @contextlib.contextmanager
-def _host_gate(purpose: str, command: Sequence[str]) -> Iterator[None]:
+def _host_gate(purpose: str, lock_class: str) -> Iterator[None]:
     try:
-        with host_gate_lock.hold(
-            purpose, lock_class=host_gate_lock.classify_gate_command(command)
-        ):
+        with host_gate_lock.hold(purpose, lock_class=lock_class):
             yield
     except host_gate_lock.HostGateInterrupted as error:
         raise HostGateRefusal("HOST_GATE_INTERRUPTED", 130, str(error)) from error
@@ -1011,6 +1009,7 @@ def full_gate_run(
     pythons: Sequence[str] = (),
     environment: Sequence[str] = (),
     log: Path,
+    lock_class: str = "heavy",
 ) -> dict[str, Any]:
     """Run one whole-tree gate over a clean checkout and record its identity.
 
@@ -1056,7 +1055,8 @@ def full_gate_run(
         # distributions too, or a changed virtual environment would pass.
         interpreters.append(command[0])
     with _host_gate(
-        f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}", command
+        f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}",
+        lock_class,
     ):
         measured = _clean_head(root)
         log = Path(log)
@@ -7694,6 +7694,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--python", action="append", default=[])
     run.add_argument("--env", action="append", default=[])
     run.add_argument("--log", type=Path, required=True)
+    run.add_argument(
+        "--lock-class", choices=host_gate_lock.LOCK_CLASSES, default="heavy"
+    )
     run.add_argument("gate_argv", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     cards = (
@@ -7894,6 +7897,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     pythons=args.python,
                     environment=args.env,
                     log=args.log,
+                    lock_class=args.lock_class,
                 )
             except HostGateRefusal as refusal:
                 print(f"{refusal.label}: {refusal}", file=sys.stderr)

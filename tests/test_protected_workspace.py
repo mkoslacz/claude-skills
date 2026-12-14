@@ -314,12 +314,19 @@ class ProtectedWorkspaceTests(unittest.TestCase):
         ):
             for kind, command, timeout, lane in (
                 ("gate", ["node", "--test"], 180, "light"),
-                ("acceptance", ["python3", "-m", "mypy"], 300, "heavy"),
-                ("gate", ["python3", "-m", "unittest"], 7200, "light"),
+                ("acceptance", ["swift", "test"], 300, "heavy"),
+                ("gate", ["python3", "-m", "unittest"], 7200, "medium"),
             ):
+                explicit = {} if lane == "heavy" else {"lock_class": lane}
                 self.workspace.handle(
                     TOOL_NAME,
-                    {**request, "kind": kind, "command": command, "timeout": timeout},
+                    {
+                        **request,
+                        "kind": kind,
+                        "command": command,
+                        "timeout": timeout,
+                        **explicit,
+                    },
                 )
                 self.assertEqual(
                     held.call_args.kwargs,
@@ -338,7 +345,15 @@ class ProtectedWorkspaceTests(unittest.TestCase):
                     ProtectedWorkspaceError, "measurement did not run"
                 ):
                     self.workspace.handle(TOOL_NAME, request)
+            with self.assertRaisesRegex(
+                ProtectedWorkspaceError, "lock_class must be light, medium or heavy"
+            ):
+                self.workspace.handle(TOOL_NAME, {**request, "lock_class": "auto"})
             self.assertEqual(run.call_count, 4)
+        self.assertEqual(
+            DYNAMIC_TOOLS[0]["inputSchema"]["properties"]["lock_class"],
+            {"enum": ["light", "medium", "heavy"]},
+        )
 
     def test_workspace_accepts_host_pinned_capacity_limits(self) -> None:
         limits = scratch.CapacityLimits(2, 2_000_000_000, 250_000_000)

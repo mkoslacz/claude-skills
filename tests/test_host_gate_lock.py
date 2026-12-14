@@ -104,15 +104,21 @@ class HostGateCase(unittest.TestCase):
         self.gate = self.scratch / "gate.py"
         self.gate.write_text(GATE, encoding="utf-8")
         self.active = self.scratch / "active"
+        # Every launch here is heavy unless a case names its class: these cases
+        # measure serialization, and `PoolTests` measures the classes.
         environment = mock.patch.dict(
-            os.environ, {subject.LOCK_ENVIRONMENT: str(self.lock)}
+            os.environ,
+            {
+                subject.LOCK_ENVIRONMENT: str(self.lock),
+                subject.CLASS_ENVIRONMENT: "heavy",
+            },
         )
         environment.start()
         self.addCleanup(environment.stop)
         for name in (
             subject.HOLDER_ENVIRONMENT,
             subject.WAIT_ENVIRONMENT,
-            subject.CLASS_ENVIRONMENT,
+            subject.SLOTS_ENVIRONMENT,
         ):
             os.environ.pop(name, None)
         self.processes: list[subprocess.Popen[str]] = []
@@ -193,7 +199,12 @@ class HostGateCase(unittest.TestCase):
         ]
 
     def status(self) -> str:
-        return subject.status()
+        """``free``, or ``held by`` the first live holder, from the pool's status."""
+        used, _, holder = subject.status().partition("; held by ")
+        if holder:
+            return f"held by {holder}"
+        self.assertEqual(used, f"0/{subject.slot_count()} slots used")
+        return "free"
 
     def main(self, *arguments: str, **environment: str) -> tuple[int, str]:
         """The wrapper's command line in this process; returns its status and stderr."""
@@ -237,17 +248,12 @@ class SerializationTests(HostGateCase):
         self.assertEqual(
             self.main("run", "--wait-seconds", "0", "--", "true")[0], subject.BUSY_EXIT
         )
-        with subject.hold("light", lock_class="light", wait_seconds=0) as light:
-            self.assertEqual(light, "held")
-            with subject.hold(
-                "nested light", lock_class="light", wait_seconds=0
-            ) as nested:
-                self.assertEqual(nested, "nested")
-            with (
-                self.assertRaises(subject.HostGateBusy),
-                subject.hold("heavy", wait_seconds=0),
-            ):
-                self.fail("a light token cannot grant a heavy hold")
+        with (
+            self.assertRaises(subject.HostGateBusy),
+            redirect_stderr(io.StringIO()),
+            subject.hold("light", lock_class="light", wait_seconds=0),
+        ):
+            self.fail("a light gate ran beside a heavy holder")
         earlier.process.send_signal(signal.SIGSTOP)
         os.waitpid(earlier.process.pid, os.WUNTRACED)
         (self.scratch / "release").touch()
@@ -282,236 +288,6 @@ class SerializationTests(HostGateCase):
         self.assertTrue(pipe.is_fifo())
         self.assertTrue(link.is_symlink())
         self.assertTrue(empty.is_file())
-
-    def test_command_class_depends_on_the_invoked_program_and_its_options(self) -> None:
-        for expected, commands in (
-            (
-                "heavy",
-                [
-                    "tools/concurrent_test_run.py",
-                    "python3 tools/concurrent_test_run.py",
-                    "mypy .",
-                    "/bin/python3.13 -m mypy",
-                    "python -m pytest -n auto",
-                    "pytest -n4",
-                    "pytest -qn4",
-                    "python3 -m pytest -vvn auto",
-                    "node run-full.js --test",
-                    "node ./tools/concurrent_test_run.js -- --test",
-                    "sh -c 'node -- run-full.js --test'",
-                    "pytest --numprocesses=3",
-                    "xcodebuild test",
-                    "swift test",
-                    "/bin/sh quality-gates.sh",
-                    "/bin/sh -c 'python3 -m mypy .'",
-                    "sh -c 'true && swift test'",
-                    "unknown-gate",
-                    "",
-                ],
-            ),
-            (
-                "light",
-                [
-                    "node --test tests/",
-                    "pytest tests/test_mypy.py",
-                    "python3 -m pytest",
-                    "python /bin/pytest",
-                    "python -m unittest discover",
-                    "unittest",
-                    "sh -c 'test -f mypy'",
-                    "echo xcodebuild",
-                    "pytest -- -n4",
-                    "pytest -q -- -qn4",
-                    "node --test concurrent_test_run.py",
-                    "shellcheck x.sh",
-                ],
-            ),
-        ):
-            for command in commands:
-                for form in (command, shlex.split(command)):
-                    with self.subTest(form=form):
-                        self.assertEqual(subject.classify_gate_command(form), expected)
-        with mock.patch.dict(os.environ, {subject.CLASS_ENVIRONMENT: "heavy"}):
-            self.assertEqual(subject.classify_gate_command("node --test"), "heavy")
-        self.assertEqual(subject.classify_gate_command("echo 'unclosed"), "heavy")
-        with (
-            self.assertRaises(subject.HostGateUnavailable),
-            subject.hold("unknown", lock_class="other"),
-        ):
-            self.fail("unknown class accepted")
-
-    def test_interpreter_options_preserve_runner_identity_under_contention(
-        self,
-    ) -> None:
-        from tools import round_evidence
-
-        with (
-            subject.hold("unrelated full gate"),
-            mock.patch.dict(os.environ, {subject.WAIT_ENVIRONMENT: "0"}),
-            redirect_stderr(io.StringIO()),
-        ):
-            del os.environ[subject.HOLDER_ENVIRONMENT]
-            for command in (
-                "python3 -B -m unittest",
-                "python3 -B -m pytest",
-                "python3.14 -IBu -W ignore -X dev -m unittest discover",
-                "python3 -u -Xutf8 -Werror -m pytest -q",
-                "python3 --check-hash-based-pycs never -Bm unittest",
-                "python3 -OO -B /bin/pytest",
-                "node --no-warnings --test",
-                "node --enable-source-maps --trace-warnings --test tests/",
-                "node --max-old-space-size=2048 --no-warnings --test",
-                "sh -c 'python3 -Bu -m unittest'",
-            ):
-                argv = shlex.split(command)
-                with self.subTest(command=command):
-                    self.assertEqual(subject.classify_gate_command(command), "light")
-                    self.assertEqual(subject.classify_gate_command(argv), "light")
-                    with round_evidence._host_gate("serial", argv):
-                        self.assertIn(subject.HOLDER_ENVIRONMENT + "_LIGHT", os.environ)
-            for command in (
-                "python -m echo",
-                "python -m test",
-                "python -m node --test",
-                "python -B -m shellcheck",
-                "python -I -m pytest -qn4",
-                "python -u -m mypy",
-                "python -B full.py -m unittest",
-                "python -W -m unittest",
-                "python -X -m pytest",
-                "python -c pass -m unittest",
-                "python --unknown -m pytest",
-                "node --no-warnings full.js --test",
-                "node --no-warnings -- --test",
-                "node --require --test",
-                "node --eval --test",
-                "node --unknown --test",
-                "sh -c 'python3 -m echo'",
-            ):
-                argv = shlex.split(command)
-                with self.subTest(command=command):
-                    self.assertEqual(subject.classify_gate_command(command), "heavy")
-                    self.assertEqual(subject.classify_gate_command(argv), "heavy")
-                    with (
-                        self.assertRaises(round_evidence.HostGateRefusal) as refusal,
-                        round_evidence._host_gate("opaque", argv),
-                    ):
-                        self.fail(command)
-                    self.assertEqual(refusal.exception.label, "HOST_GATE_BUSY")
-
-    def test_node_test_option_order_under_contention(self) -> None:
-        for option in (
-            "--test-reporter=spec",
-            "--test-reporter tap --test-reporter-destination out.tap",
-            "--test-reporter-destination=stdout",
-            "--test-concurrency=1",
-            "--test-concurrency 2",
-            "--test-name-pattern 'read (one|two)'",
-            "--test-name-pattern='^smoke$'",
-            '--test-name-pattern="^smoke$"',
-            "--test-global-setup setup.js",
-            "--test-skip-pattern flaky",
-            "--test-timeout 200",
-            "--test-timeout=200",
-            "--test-shard=1/2",
-            "--test-only --test-force-exit",
-            "--experimental-test-coverage --test-coverage-lines=75",
-            "--test-isolation=none --no-warnings",
-        ):
-            for options in (f"{option} --test", f"--test {option}"):
-                self.assert_lane(f"node {options} sample.test.js", "light")
-        for args in (
-            "--test-reporter=spec sample.test.js --test",
-            "--test-reporter --test sample.test.js",
-            "--test-reporter-destination=--test",
-            "--test-name-pattern '--test' sample.test.js",
-            "--test-timeout 1 -- --test",
-            "--test-only --test-concurrency=1 script.js",
-            "--test-unknown --test",
-            "--test --eval code",
-            "--test --require full.js",
-            "--import ./hooks.mjs --test",
-        ):
-            self.assert_lane(f"node {args}", "heavy")
-        for command in (
-            "node --test && swift test",
-            "node --test $(mypy .)",
-            'node --test "$(mypy .)"',
-        ):
-            self.assertEqual(subject.classify_gate_command(command), "heavy")
-
-    def test_shell_syntax_checks_under_contention(self) -> None:
-        for shell in ("sh", "/bin/bash", "dash", "zsh"):
-            for args in (
-                "-n check.sh",
-                "-en check.sh",
-                "-n -u -- check.sh",
-                "-neu check.sh",
-                "-x -ne check.sh",
-                "-o noexec check.sh",
-                "-nc 'true && swift test'",
-            ):
-                self.assert_lane(f"{shell} {args}", "light")
-            for args in (
-                "check.sh -n",
-                "-- -n check.sh",
-                "-n +n check.sh",
-                "-in check.sh",
-                "-c 'swift test' -n",
-                "-c 'true && swift test'",
-                "-c -n check.sh",
-                "-unknown check.sh",
-            ):
-                self.assert_lane(f"{shell} {args}", "heavy")
-
-    def test_python_runner_options_under_contention(self) -> None:
-        for command in (
-            "python3 -IB -X dev -W ignore -m pytest -q -- -n4",
-            "python3 -u -m unittest -v",
-            "python3 -B -m pytest -k name",
-            "py.test -q --maxfail=1",
-            "python3 -Xutf8 -mpytest -q",
-        ):
-            self.assert_lane(command, "light")
-        for command in (
-            "python -W ignore -m pytest -qsn 4",
-            "python -B -m pytest --numprocesses auto",
-            "python -X dev -m py.test -vn=logical",
-            "python3 -Impytest -qn4",
-            "python3 -B -- runner.py -m pytest",
-            "python3 -B -m node --test",
-            "python3 -W ignore -m mypy",
-            "python3 -B tools/concurrent_test_run.py",
-            "sh -c 'python3 tools/concurrent_test_run.py && sh quality.sh'",
-        ):
-            self.assert_lane(command, "heavy")
-
-    def assert_lane(self, command: str, expected: str) -> None:
-        from tools import round_evidence
-
-        with (
-            subject.hold("unrelated full gate"),
-            mock.patch.dict(os.environ, {subject.WAIT_ENVIRONMENT: "0"}),
-            redirect_stderr(io.StringIO()),
-        ):
-            del os.environ[subject.HOLDER_ENVIRONMENT]
-            for form in (command, shlex.split(command)):
-                with self.subTest(form=form):
-                    self.assertEqual(subject.classify_gate_command(form), expected)
-                    if expected == "light":
-                        with round_evidence._host_gate("serial", form):
-                            self.assertIn(
-                                subject.HOLDER_ENVIRONMENT + "_LIGHT", os.environ
-                            )
-                    else:
-                        with (
-                            self.assertRaises(
-                                round_evidence.HostGateRefusal
-                            ) as refusal,
-                            round_evidence._host_gate("opaque", form),
-                        ):
-                            self.fail(command)
-                        self.assertEqual(refusal.exception.label, "HOST_GATE_BUSY")
 
     def assert_waited_then_ran_alone(
         self, process: subprocess.Popen[str], holder: subprocess.Popen[str], name: str
@@ -698,6 +474,230 @@ class SerializationTests(HostGateCase):
         result = nested["evidence"]["measurement_result"]
         self.assertEqual(nested["exit_code"], 0, result["stderr"])
         self.assertEqual(result["stdout"], "nested gate ran\n")
+
+
+class PoolTests(HostGateCase):
+    """Classes take weighted slots of one pool, in arrival order."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ.pop(subject.CLASS_ENVIRONMENT)
+
+    def pool(self, slots: int | str) -> None:
+        os.environ[subject.SLOTS_ENVIRONMENT] = str(slots)
+
+    def run_argv(self, lock_class: str, name: str, seconds: float) -> list[str]:
+        return [
+            sys.executable,
+            str(TOOL),
+            "run",
+            "--lock-class",
+            lock_class,
+            "--",
+            *self.gate_argv(name, seconds),
+        ]
+
+    def started(self, name: str, process: subprocess.Popen[str]) -> None:
+        deadline = time.monotonic() + 30
+        while not (self.active / name).exists():
+            if process.poll() is not None:
+                self.fail(f"{name} exited early: {process.communicate()}")
+            self.assertLess(time.monotonic(), deadline, f"{name} never started")
+            time.sleep(0.02)
+
+    def test_the_classifier_reads_a_closed_token_list(self) -> None:
+        for expected, commands in (
+            (
+                "heavy",
+                [
+                    "python3 tools/concurrent_test_run.py --depth full",
+                    "/x/tools/concurrent_test_run.py",
+                    "pytest -n auto",
+                    "python3 -m pytest -q -n logical",
+                    "py.test -n 8",
+                ],
+            ),
+            (
+                "medium",
+                [
+                    "pytest -n 2",
+                    "python -m pytest -n 7",
+                    "swift test",
+                    "/usr/bin/cargo test --all",
+                    "go test ./...",
+                    "xcodebuild -scheme App test",
+                    "mypy .",
+                ],
+            ),
+            (
+                "light",
+                [
+                    "python3 tools/concurrent_test_runner.py",
+                    "pytest -n 1",
+                    "-n auto pytest",
+                    "pytest -nauto",
+                    "pytest -n=8",
+                    "pytest --numprocesses 8",
+                    "swift build",
+                    "make test",
+                    "python3 -m mypy",
+                    "node --test",
+                    "python3 -m unittest tests.test_x",
+                    "sh quality-gates.sh",
+                    "sh -c 'python3 -m pytest -n auto'",
+                    "",
+                ],
+            ),
+        ):
+            for command in commands:
+                with self.subTest(command=command):
+                    argv = shlex.split(command)
+                    self.assertEqual(subject.classify_gate_command(argv), expected)
+        self.assertEqual(
+            subject.classify_gate_command(["swift", "test"], "light"), "light"
+        )
+        for value, expected in (("medium", "medium"), ("auto", "heavy")):
+            with mock.patch.dict(os.environ, {subject.CLASS_ENVIRONMENT: value}):
+                self.assertEqual(
+                    subject.classify_gate_command(["mypy", "."], "heavy"), "heavy"
+                )
+                self.assertEqual(
+                    subject.classify_gate_command(["pytest", "-n", "8"]), expected
+                )
+        with (
+            self.assertRaises(subject.HostGateUnavailable),
+            subject.hold("unknown", lock_class="other"),
+        ):
+            self.fail("unknown class accepted")
+
+    def test_the_pool_size_follows_the_cores_and_a_clamped_override(self) -> None:
+        for cores, expected in ((18, 6), (4, 2), (None, 2), (30, 6), (9, 3)):
+            with (
+                self.subTest(cores=cores),
+                mock.patch.object(subject.os, "cpu_count", return_value=cores),
+            ):
+                self.assertEqual(subject.slot_count(), expected)
+        with mock.patch.object(subject.os, "cpu_count", return_value=18):
+            for value, expected in (("1", 1), ("3", 3), ("0", 1), ("9", 8), ("x", 6)):
+                with self.subTest(override=value):
+                    self.pool(value)
+                    self.assertEqual(subject.slot_count(), expected)
+        self.pool(3)
+        self.assertEqual(
+            [path.name for path in subject.slot_paths()],
+            [f"host-gate.slot-{index}.lock" for index in range(3)],
+        )
+        self.assertEqual(subject.status(), "0/3 slots used")
+
+    def test_medium_and_light_share_the_pool_and_a_queued_heavy_is_never_overtaken(
+        self,
+    ) -> None:
+        self.pool(4)
+        medium = self.spawn(self.run_argv("medium", "medium", -1))
+        self.started("medium", medium)
+        light = self.spawn(self.run_argv("light", "light", -1))
+        self.started("light", light)
+        self.assertEqual(subject.status().split(";")[0], "3/4 slots used")
+        heavy = Watched(self.spawn(self.run_argv("heavy", "heavy", 0)))
+        heavy.await_line("waits up to")
+        # One slot is free, but the light gate arrived after the waiting heavy one.
+        later = Watched(self.spawn(self.run_argv("light", "later", 0)))
+        later.await_line("waits up to")
+        (self.scratch / "release").touch()
+        for process in (heavy, later):
+            self.assertEqual(process.finish()[0], 0)
+        self.assertEqual((medium.wait(timeout=30), light.wait(timeout=30)), (0, 0))
+        self.assertEqual(
+            self.log(),
+            [
+                "medium started beside []",
+                "light started beside ['medium']",
+                "heavy started beside []",
+                "later started beside []",
+            ],
+        )
+        self.assertEqual(self.status(), "free")
+
+    def test_a_killed_holder_frees_its_slots_for_the_next_waiter(self) -> None:
+        self.pool(2)
+        holder = self.spawn(self.run_argv("medium", "killed", 60))
+        self.started("killed", holder)
+        waiter = Watched(self.spawn(self.run_argv("light", "next", 0)))
+        waiter.await_line("waits up to")
+        holder.kill()
+        holder.wait(timeout=30)
+        self.assertEqual(waiter.finish()[0], 0)
+        # SIGKILL cannot reach the gate the holder started; it is this case's own.
+        self.assertEqual(
+            self.log(), ["killed started beside []", "next started beside ['killed']"]
+        )
+        for pid in self.gate_pids("killed"):
+            os.kill(pid, signal.SIGKILL)
+
+    def test_a_medium_gate_on_two_slots_is_exclusive(self) -> None:
+        self.pool(2)
+        with subject.hold("medium", lock_class="medium", wait_seconds=0):
+            self.assertEqual(subject.status().split(";")[0], "2/2 slots used")
+            del os.environ[subject.HOLDER_ENVIRONMENT]
+            for lock_class in subject.LOCK_CLASSES:
+                with (
+                    self.subTest(lock_class=lock_class),
+                    self.assertRaises(subject.HostGateBusy),
+                    redirect_stderr(io.StringIO()),
+                    subject.hold("second", lock_class=lock_class, wait_seconds=0),
+                ):
+                    self.fail(f"a {lock_class} gate ran beside a two-slot medium")
+        self.pool(1)
+        with subject.hold("light", lock_class="light", wait_seconds=0):
+            del os.environ[subject.HOLDER_ENVIRONMENT]
+            with (
+                self.assertRaises(subject.HostGateBusy),
+                redirect_stderr(io.StringIO()),
+                subject.hold("light", lock_class="light", wait_seconds=0),
+            ):
+                self.fail("one slot admitted two light gates")
+
+    def test_a_gate_under_a_holder_never_waits_for_its_ancestor(self) -> None:
+        self.pool(3)
+        for outer in subject.LOCK_CLASSES:
+            for inner in subject.LOCK_CLASSES:
+                with (
+                    self.subTest(outer=outer, inner=inner),
+                    subject.hold("outer", lock_class=outer, wait_seconds=0),
+                    subject.hold("inner", lock_class=inner, wait_seconds=0) as held,
+                ):
+                    covered = subject._CLASS_WEIGHTS.get(outer, 3)
+                    self.assertEqual(
+                        held,
+                        "nested"
+                        if covered >= subject._CLASS_WEIGHTS.get(inner, 3)
+                        else "held",
+                    )
+                    used = subject.status().split(";")[0]
+                    self.assertEqual(
+                        used,
+                        f"{max(covered, subject._CLASS_WEIGHTS.get(inner, 3))}/3 slots used",
+                    )
+        # A light wrapper whose child is the full runner, with a foreign heavy
+        # gate queued between them: the child takes the missing slots.
+        with subject.hold("light wrapper", lock_class="light", wait_seconds=0):
+            token = os.environ.pop(subject.HOLDER_ENVIRONMENT)
+            foreign = Watched(self.spawn(self.run_argv("heavy", "foreign", 0)))
+            foreign.await_line("waits up to")
+            os.environ[subject.HOLDER_ENVIRONMENT] = token
+            checkout = self.fake_checkout("child", "pass")
+            child = subprocess.run(
+                [sys.executable, str(TOOL), "run", "--wait-seconds", "5", "--"]
+                + self.runner_argv(checkout),
+                env={**os.environ, "COVERAGE_FILE": str(checkout / ".coverage")},
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(foreign.finish()[0], 0)
+        self.assertEqual(self.log(), ["foreign started beside []"])
 
 
 class BoundAndReleaseTests(HostGateCase):
