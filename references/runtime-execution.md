@@ -924,9 +924,8 @@ research and drafting, probe, mechanical evidence, and report signer use the sam
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet `medium`: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
 **Default orchestrator** (`subfloor-orchestrator-delegation`): a session starts on its runtime's pair
-below, never on a judgment-floor model. It delegates planning, verification, outcome review and
-synthesis to fresh judgment children resolved at the independent judgment floor, which this pair
-never lowers. A newer release of either family edits this table and `handover/SKILL.md` only.
+below and delegates planning, verification, outcome review and synthesis to fresh children at the
+independent judgment floor.
 
 | Runtime | Default orchestrator |
 |---|---|
