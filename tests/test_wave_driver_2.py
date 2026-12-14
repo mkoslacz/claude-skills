@@ -224,10 +224,13 @@ class CloseRoundTests(base.StubToolkitFixture):
                 encoding="utf-8",
             )
             (self.root / "check.sh").chmod(0o755)
-        if self._testMethodName in {
-            "test_close_round_final_gate_uses_pinned_gitlink",
-            "test_close_round_final_gate_refuses_dirty_gitlink",
-        }:
+        if self._testMethodName.startswith("test_close_round_final_gitlink_") or (
+            self._testMethodName
+            in {
+                "test_close_round_final_gate_uses_pinned_gitlink",
+                "test_close_round_final_gate_refuses_dirty_gitlink",
+            }
+        ):
             self.gitlink = "gitlink with spaces"
             self.gitlink_revision = base.stage_gate_gitlink(self.root, self.gitlink)
         reading = self.READING
@@ -1458,7 +1461,51 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         return patch.object(subject.StepLog, "command", new=command)
 
-    def _exercise_final_gitlink_gate(self, *, dirty: bool) -> None:
+    def _exercise_final_gitlink_gate(
+        self,
+        *,
+        dirty: bool = False,
+        host: str = "clean",
+        integrated: bool = False,
+        unrelated: str = "",
+    ) -> None:
+        delegate = self.toolkit / "tools" / "round_close.py"
+        self.assertEqual(STUB, delegate.read_text())
+        delegate.unlink()
+        delegate.symlink_to(ROOT / "tools" / "round_close.py")
+        if integrated:
+            for name in ("A", "B"):
+                worktree = self.run_dir / "worktrees" / name
+                git(worktree, "commit", "--quiet", "-am", f"writer {name}")
+                git(self.root, "cherry-pick", git(worktree, "rev-parse", "HEAD"))
+        previous_head = git(self.root, "rev-parse", "HEAD")
+        nested = self.root / self.gitlink
+        value = nested / "value"
+        if host != "clean":
+            value.write_text("later", encoding="utf-8")
+        if host == "advanced":
+            git(nested, "commit", "--quiet", "-am", "new nested revision")
+        if unrelated == "staged":
+            git(self.root, "add", "--", self.gitlink)
+        elif unrelated == "untracked":
+            (self.root / "unrelated.txt").write_text("leave this alone")
+        elif unrelated == "writer-pin":
+            worktree = self.run_dir / "worktrees" / "A"
+            new_pin = git(nested, "rev-parse", "HEAD")
+            git(worktree, "add", "src/a.py")
+            git(
+                worktree,
+                "update-index",
+                "--cacheinfo",
+                f"160000,{new_pin},{self.gitlink}",
+            )
+            git(
+                worktree, "commit", "--quiet", "-m", "writer attempts to change the pin"
+            )
+        original_pin = git(self.root, "ls-files", "-s", "--", self.gitlink)
+        original_index = (self.root / ".git" / "index").read_bytes()
+        nested_head = git(nested, "rev-parse", "HEAD")
+        nested_status = git(nested, "status", "--porcelain")
         original = subject.StepLog.command
 
         def command(log, name, argv, *, cwd, artifact=None, parse=False):
@@ -1482,6 +1529,24 @@ class CloseRoundTests(base.StubToolkitFixture):
                 shlex.join([sys.executable, "-c", script]),
             )
         directory = self.run_dir / "close-round"
+        if unrelated:
+            self.assertEqual((1, "close:integrate"), (code, result["failed_step"]))
+            detail = (
+                "changed its recorded entry"
+                if unrelated == "writer-pin"
+                else "staged or unrelated checkout changes"
+            )
+            self.assertIn(detail, str(result["steps"]))
+            self.assertFalse((directory / "target-gate.log").exists())
+            self.assertFalse((self.run_dir / "capture-integration.json").exists())
+            self.assertEqual(previous_head, git(self.root, "rev-parse", "HEAD"))
+            self.assertEqual(
+                original_index, (self.root / ".git" / "index").read_bytes()
+            )
+            self.assertEqual(
+                original_pin, git(self.root, "ls-files", "-s", "--", self.gitlink)
+            )
+            return
         self.assertIn(
             "observed pinned overlay", (directory / "target-gate.log").read_text()
         )
@@ -1495,12 +1560,32 @@ class CloseRoundTests(base.StubToolkitFixture):
         else:
             self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
             self.assertEqual([self.gitlink], result["gate_overlays"])
+        head = git(self.root, "rev-parse", "HEAD")
+        if integrated:
+            self.assertEqual(previous_head, head)
+            self.assertEqual(
+                original_index, (self.root / ".git" / "index").read_bytes()
+            )
+        else:
+            self.assertEqual(
+                "2", git(self.root, "rev-list", "--count", f"{previous_head}..{head}")
+            )
+        capture = json.loads((self.run_dir / "capture-integration.json").read_text())
+        self.assertEqual(f"orchestrator:integration-w1-{head[:12]}", capture["owner"])
+        self.assertEqual(head, capture["observed_head"])
         self.assertEqual(
-            self.gitlink_revision, git(self.root / self.gitlink, "rev-parse", "HEAD")
+            (True, "retained-clean"),
+            (capture["committed"], capture["workspace_closeout"]),
         )
-        self.assertEqual("pinned", (self.root / self.gitlink / "value").read_text())
+        self.assertEqual(["src/a.py", "src/b.py"], sorted(capture["produced_entries"]))
+        self.assertNotIn(
+            "gitlink-integration-", git(self.root, "worktree", "list", "--porcelain")
+        )
+        self.assertEqual(nested_head, git(nested, "rev-parse", "HEAD"))
+        self.assertEqual(nested_status, git(nested, "status", "--porcelain"))
+        self.assertEqual("pinned" if host == "clean" else "later", value.read_text())
         self.assertEqual(
-            f"160000 {self.gitlink_revision} 0\t{self.gitlink}",
+            original_pin,
             git(self.root, "ls-files", "-s", "--", self.gitlink),
         )
 
@@ -1508,7 +1593,26 @@ class CloseRoundTests(base.StubToolkitFixture):
         self._exercise_final_gitlink_gate(dirty=False)
 
     def test_close_round_final_gate_refuses_dirty_gitlink(self) -> None:
-        self._exercise_final_gitlink_gate(dirty=True)
+        self._exercise_final_gitlink_gate(dirty=True, host="advanced")
+
+    def test_close_round_final_gitlink_integrates_pending_writers_with_dirty_host(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(host="dirty")
+
+    def test_close_round_final_gitlink_recaptures_integrated_writers_with_advanced_host(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(host="advanced", integrated=True)
+
+    def test_close_round_final_gitlink_refuses_staged_pin(self) -> None:
+        self._exercise_final_gitlink_gate(host="advanced", unrelated="staged")
+
+    def test_close_round_final_gitlink_refuses_unrelated_dirt(self) -> None:
+        self._exercise_final_gitlink_gate(host="dirty", unrelated="untracked")
+
+    def test_close_round_final_gitlink_refuses_a_writer_changing_the_pin(self) -> None:
+        self._exercise_final_gitlink_gate(host="advanced", unrelated="writer-pin")
 
     def test_close_round_final_gate_overlay_supplies_ignored_environment(self) -> None:
         self._install_overlay_gate()

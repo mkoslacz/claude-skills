@@ -40,6 +40,14 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "live",
         "repairs local Git access to the index or required nested commit before retrying",
     ),
+    "_integrate_with_gate_gitlinks": (
+        "live",
+        "finishes staged or unrelated primary checkout changes before retrying",
+    ),
+    "_integrate_in_detached_checkout": (
+        "live",
+        "restores the recorded pin or repairs the integration delegate and primary checkout before retrying",
+    ),
     "_gate_overlay_pin": (
         "live",
         "chooses an ignored path or restores the exact local stage-zero gitlink",

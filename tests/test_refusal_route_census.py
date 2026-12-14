@@ -1285,6 +1285,8 @@ class RefusalRouteCensusTests(unittest.TestCase):
         sites = raise_sites(ROOT)[path]
         for function in (
             "_gate_overlay_git",
+            "_integrate_with_gate_gitlinks",
+            "_integrate_in_detached_checkout",
             "_gate_overlay_pin",
             "_require_gitlink_source",
             "validate_gate_overlays",

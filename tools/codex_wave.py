@@ -1372,31 +1372,17 @@ def close_wave(
 
 
 def _integration_checkout_needs_clone(root: Path, gate_overlays: Sequence[str]) -> bool:
-    gitlinks = {
-        os.fsencode(path)
-        for path in gate_overlays
-        if isinstance(path, wave_driver.GateGitlink)
-    }
+    gitlinks = [
+        path for path in gate_overlays if isinstance(path, wave_driver.GateGitlink)
+    ]
     if not gitlinks:
         if _git(root, "status", "--porcelain"):
             raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
         return False
-    status = round_evidence.git(
-        root,
-        "--no-optional-locks",
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--no-renames",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-    )
-    # Porcelain puts index changes in column one. Only the nested worktree may
-    # differ, and only at an exact gitlink that the final close already admitted.
-    for entry in status.split(b"\0"):
-        if entry and (not entry.startswith(b" M ") or entry[3:] not in gitlinks):
-            raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
-    return bool(status)
+    nested_changes, other_changes = wave_driver.gate_gitlink_dirt(root, gitlinks)
+    if other_changes:
+        raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+    return nested_changes
 
 
 def close_integration(

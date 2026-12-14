@@ -114,6 +114,9 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
 
         self.prepare(path, second_run, wave=2)
         self.writer_commits(second_run)
+        nested_value = self.root / GITLINK / "value"
+        pinned_value = nested_value.read_bytes()
+        nested_value.write_text("edited host bytes", encoding="utf-8")
         final = self.step(
             path,
             "close-round-final",
@@ -146,6 +149,8 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
         target_log = self.records / second_run / "close-round" / "target-gate.log"
         self.assertIn("observed pinned overlay", target_log.read_text())
         self.assertEqual("ok", final["status"])
+        self.assertEqual("edited host bytes", nested_value.read_text())
+        nested_value.write_bytes(pinned_value)
         self.retain_final_writer_captures(second_run)
         collections = tuple(
             self.records / run / "collect.json" for run in (first_run, second_run)

@@ -5114,7 +5114,13 @@ def close(
         arguments += ["--capture-base", capture_base]
         if inputs.message_file is not None:
             arguments += ["--message-file", str(inputs.message_file)]
-        step = python_tool(name, "round_close.py", *arguments)
+        argv = [sys.executable, str(toolkit / "tools" / "round_close.py"), *arguments]
+        try:
+            step = _integrate_with_gate_gitlinks(
+                root, inputs.gate_overlays, name, argv, capture_output
+            )
+        except (OSError, WaveDriverError) as error:
+            return StepResult(name, "failed", 1, str(error), tuple(argv))
         if step.status == "ok" and replacing_capture:
             if not next_capture.is_file():
                 step.status = "failed"
@@ -6154,6 +6160,8 @@ def _gate_overlay_git(
                 f"core.hooksPath={os.devnull}",
                 "-c",
                 "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
                 *arguments,
             ],
             cwd=root,
@@ -6177,6 +6185,147 @@ def _gate_overlay_git(
             )
         )
     return done.stdout
+
+
+def gate_gitlink_dirt(
+    root: Path, links: Sequence[GateGitlink]
+) -> tuple[bool, list[str]]:
+    """Separate unstaged nested changes from all other porcelain rows."""
+
+    link = links[0]
+    admitted = {os.fsencode(path) for path in links}
+    status = _gate_overlay_git(
+        root,
+        link,
+        link.revision,
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    )
+    nested_changes = False
+    other_changes = []
+    for entry in status.split(b"\0"):
+        if entry.startswith(b" M ") and entry[3:] in admitted:
+            nested_changes = True
+        elif entry:
+            other_changes.append(os.fsdecode(entry[3:]))
+    return nested_changes, other_changes
+
+
+def _integrate_with_gate_gitlinks(
+    root: Path, overlays: Sequence[str], name: str, argv: list[str], capture: Path
+) -> StepResult:
+    links = [path for path in overlays if isinstance(path, GateGitlink)]
+    if links:
+        nested_changes, other_changes = gate_gitlink_dirt(root, links)
+        if other_changes:
+            raise WaveDriverError(
+                _gate_overlay_message(
+                    links[0],
+                    "cannot isolate integration with staged or unrelated checkout changes: "
+                    + ", ".join(other_changes),
+                    "finish the primary checkout changes",
+                )
+            )
+        if nested_changes:
+            return _integrate_in_detached_checkout(root, links, name, argv, capture)
+    code, detail = _run(argv, cwd=root)
+    return StepResult(name, "ok" if code == 0 else "failed", code, detail, tuple(argv))
+
+
+def _integrate_in_detached_checkout(
+    root: Path,
+    links: Sequence[GateGitlink],
+    name: str,
+    argv: list[str],
+    capture: Path,
+) -> StepResult:
+    link = links[0]
+    source_head = _git(root, "rev-parse", "HEAD")
+    # Keep the real integrator and capture on a clean index and worktree. Only
+    # promote their result after checking that each source pin still agrees.
+    with tempfile.TemporaryDirectory(
+        prefix="gitlink-integration-", dir=capture.parent
+    ) as tmp:
+        directory = Path(tmp).resolve()
+        checkout = directory / "checkout"
+        staged_capture = directory / "capture.json"
+        isolated = list(argv)
+        isolated[isolated.index("--root") + 1] = str(checkout)
+        isolated[isolated.index("--capture-output") + 1] = str(staged_capture)
+        _gate_overlay_git(
+            root,
+            link,
+            link.revision,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(checkout),
+            source_head,
+        )
+        try:
+            code, detail = _run(isolated, cwd=root)
+            for path in links:
+                if (
+                    _gate_overlay_pin(root, path) != path.revision
+                    or _gate_overlay_pin(checkout, path) != path.revision
+                ):
+                    raise WaveDriverError(
+                        _gate_overlay_message(
+                            f"{path} at {path.revision}",
+                            "changed its recorded entry during integration",
+                            "restore the recorded gitlink before closing the wave",
+                        )
+                    )
+            if code:
+                return StepResult(name, "failed", code, detail, tuple(isolated))
+            if not staged_capture.is_file():
+                raise WaveDriverError(
+                    _gate_overlay_message(
+                        link,
+                        "integration did not write a committed capture",
+                        "check the integration delegate and capture output",
+                    )
+                )
+            if (
+                _git(root, "rev-parse", "HEAD") != source_head
+                or gate_gitlink_dirt(root, links)[1]
+            ):
+                raise WaveDriverError(
+                    _gate_overlay_message(
+                        link,
+                        "the primary checkout changed during integration",
+                        "finish the primary checkout changes",
+                    )
+                )
+            integrated_head = _git(checkout, "rev-parse", "HEAD")
+            if integrated_head != source_head:
+                _gate_overlay_git(
+                    root,
+                    link,
+                    link.revision,
+                    "merge",
+                    "--ff-only",
+                    "--no-autostash",
+                    integrated_head,
+                )
+        finally:
+            _gate_overlay_git(
+                root,
+                link,
+                link.revision,
+                "worktree",
+                "remove",
+                "--force",
+                str(checkout),
+            )
+        os.link(staged_capture, capture)
+    return StepResult(name, "ok", 0, detail, tuple(isolated))
 
 
 def _gate_overlay_pin(root: Path, relative: str) -> str | None:
@@ -8168,6 +8317,7 @@ def close_round(
                         writers=(*heads, *inputs.writers),
                         captures=(*inputs.captures, *captures),
                         skip_declarations=close_skips,
+                        gate_overlays=gate_overlays,
                     ),
                     toolkit=toolkit,
                 )
