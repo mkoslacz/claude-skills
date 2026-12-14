@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from tests import test_wave_driver as wave_tests
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_launch_preconditions import (
     FIXTURE_GUIDE as ADMISSION_GUIDE,
@@ -1916,6 +1917,59 @@ class CodexWaveCloseTests(unittest.TestCase):
         self.assertTrue((final_dir / "target-gate.record.json").is_file())
         self.assertTrue((final_dir / "target-gate.log").is_file())
         self.assertTrue((final_dir / "target-gate.log.environment.json").is_file())
+
+    def test_cli_final_close_measures_pinned_gitlinks_and_refuses_dirty_gates(
+        self,
+    ) -> None:
+        for dirty in (False, True):
+            with self.subTest(dirty=dirty):
+                fixture = CloseFixture(self, cards=("IMPL-1",), manual_reading=True)
+                relative = "vendor/quoted [link]"
+                revision = wave_tests.stage_gate_gitlink(fixture.root, relative)
+                git(fixture.root, "commit", "--quiet", "-m", "gate fixture gitlink")
+                before = git(fixture.root, "ls-files", "-s")
+                arguments = fixture.arguments(
+                    "--integration",
+                    "--integration-base",
+                    fixture.base,
+                    "--final",
+                    "--gate-overlay",
+                    relative,
+                    "--gate-command",
+                    sys.executable,
+                    "-c",
+                    wave_tests.pinned_gate_script(relative, revision, dirty=dirty),
+                )
+                output, errors = io.StringIO(), io.StringIO()
+                with (
+                    patch.object(
+                        subject, "close_integration", return_value={"status": "ok"}
+                    ),
+                    redirect_stdout(output),
+                    redirect_stderr(errors),
+                ):
+                    status = subject.main(arguments)
+                directory = fixture.wave.records / "close-final-wave-1"
+                self.assertIn(
+                    "observed pinned overlay",
+                    (directory / "target-gate.log").read_text(),
+                )
+                if dirty:
+                    self.assertEqual(1, status)
+                    self.assertIn(
+                        "the gate (exit 0) changed the checkout", errors.getvalue()
+                    )
+                else:
+                    self.assertEqual(0, status, errors.getvalue())
+                    self.assertEqual(
+                        [relative],
+                        json.loads(output.getvalue())["final"]["gate_overlays"],
+                    )
+                self.assertEqual(before, git(fixture.root, "ls-files", "-s"))
+                self.assertEqual("", git(fixture.root, "status", "--porcelain"))
+                self.assertEqual(
+                    "pinned", (fixture.root / relative / "value").read_text()
+                )
 
     def test_cli_final_close_uses_gate_overlay_for_ignored_environment(self) -> None:
         fixture = CloseFixture(self, cards=("IMPL-1",), manual_reading=True)

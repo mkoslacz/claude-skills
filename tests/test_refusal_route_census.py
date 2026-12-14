@@ -1279,6 +1279,22 @@ class RefusalRouteCensusTests(unittest.TestCase):
         reports = {hit.report for hits in CONSUMER_HITS.values() for hit in hits}
         self.assertEqual((missing, absent, reports), ([], [], set(LISTED_REPORTS)))
 
+    def test_final_gate_overlay_refusals_have_local_recovery_routes(self) -> None:
+        path = "tools/wave_driver.py"
+        routes, _complete = load_route_tables()[path]
+        sites = raise_sites(ROOT)[path]
+        for function in (
+            "_gate_overlay_git",
+            "_gate_overlay_pin",
+            "_require_gitlink_source",
+            "validate_gate_overlays",
+            "apply_gate_overlays",
+        ):
+            with self.subTest(function=function):
+                matches = [site for site in sites if site.function == function]
+                self.assertTrue(matches)
+                self.assertTrue(all(_classified(site, routes) for site in matches))
+
     def test_hard_refusal_invariants_are_closed_and_advisory_warnings_do_not_block(
         self,
     ) -> None:

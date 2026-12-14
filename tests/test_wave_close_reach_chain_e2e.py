@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import shlex
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
+from tests.test_wave_driver import make_gate_gitlink, pinned_gate_script
 from tools import wave_driver
 
 PROVENANCE = identity("docs/audits/pragmatic-review-report-v166.md#CR-03")
+GITLINK_PROVENANCE = identity(
+    "docs/audits/operator-findings-20261214-1315-b14-swiftpm-guardian-and-gitlink.md#OP-03"
+)
+GITLINK = "vendor/gate input"
 CARDS = ("IMPL-1", "IMPL-2")
 
 
@@ -26,6 +33,7 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
             root: Path, artifact_root: str, cards: tuple[base.FixtureCard, ...]
         ) -> None:
             original(root, artifact_root, cards)
+            cls.gitlink_revision = make_gate_gitlink(root / GITLINK)
             (root / "mypy.ini").write_text("[mypy]\nfiles = tools\n", encoding="utf-8")
             (root / "tools").mkdir(exist_ok=True)
             (root / "tests").mkdir(exist_ok=True)
@@ -47,6 +55,13 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
             super().setUpClass()
 
     def exercise_wave_close_reach(self, path: str) -> None:
+        base.git(
+            self.root,
+            "clone",
+            "--shared",
+            str(self.base_repository / GITLINK),
+            str(self.root / GITLINK),
+        )
         first_run, second_run = f"{path}-wave-1", f"{path}-wave-2"
         self.prepare(path, first_run, wave=1)
         self.writer_commits(first_run)
@@ -99,7 +114,37 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
 
         self.prepare(path, second_run, wave=2)
         self.writer_commits(second_run)
-        final = self.close_round(path, second_run, 2, final=True)
+        final = self.step(
+            path,
+            "close-round-final",
+            "wave_driver.py",
+            "close-round",
+            "2",
+            second_run,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records),
+            "--toolkit",
+            str(base.ROOT),
+            "--skip",
+            "retain=fixture writer did not launch a Workflow",
+            "--final",
+            "--no-context-budget",
+            "--gate-overlay",
+            GITLINK,
+            "--gate-command",
+            shlex.join(
+                [
+                    sys.executable,
+                    "-c",
+                    pinned_gate_script(GITLINK, self.gitlink_revision),
+                ]
+            ),
+        )
+        self.assertEqual([GITLINK], final["gate_overlays"])
+        target_log = self.records / second_run / "close-round" / "target-gate.log"
+        self.assertIn("observed pinned overlay", target_log.read_text())
         self.assertEqual("ok", final["status"])
         self.retain_final_writer_captures(second_run)
         collections = tuple(
@@ -150,5 +195,5 @@ class LegacyWaveCloseReachChainTests(WaveCloseReachCell):
             for item in chain.CHAIN_MATRIX
             if (item.layout, item.shape) == ("legacy", "wave-close-reach")
         )
-        self.assertEqual((PROVENANCE,), cell.provenance)
+        self.assertEqual((PROVENANCE, GITLINK_PROVENANCE), cell.provenance)
         self.exercise_wave_close_reach("legacy_wave_close_reach")

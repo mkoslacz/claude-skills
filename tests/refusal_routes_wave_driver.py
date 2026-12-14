@@ -36,6 +36,26 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
     ): ("correctable", _SUCCESSOR_GUIDE),
     "plan_section": ("correctable", _SUCCESSOR_GUIDE),
     "_card_key": ("correctable", _SUCCESSOR_GUIDE),
+    "_gate_overlay_git": (
+        "live",
+        "repairs local Git access to the index or required nested commit before retrying",
+    ),
+    "_gate_overlay_pin": (
+        "live",
+        "chooses an ignored path or restores the exact local stage-zero gitlink",
+    ),
+    "_require_gitlink_source": (
+        "live",
+        "restores a readable local nested worktree containing the recorded commit",
+    ),
+    "validate_gate_overlays": (
+        "live",
+        "supplies a valid existing path or restores the source index pin",
+    ),
+    "apply_gate_overlays": (
+        "live",
+        "rebuilds the final clone at the pinned entry or removes a conflicting overlay",
+    ),
     ("render_brief", "WAVE_DRIVER_CARDS:"): ("correctable", _SUCCESSOR_GUIDE),
     ("prepare", "WAVE_DRIVER_HEADINGS:"): ("correctable", _SUCCESSOR_GUIDE),
     ("prepare", "WAVE_DRIVER_TIER: {agent.label} has no tier"): (

@@ -224,6 +224,12 @@ class CloseRoundTests(base.StubToolkitFixture):
                 encoding="utf-8",
             )
             (self.root / "check.sh").chmod(0o755)
+        if self._testMethodName in {
+            "test_close_round_final_gate_uses_pinned_gitlink",
+            "test_close_round_final_gate_refuses_dirty_gitlink",
+        }:
+            self.gitlink = "gitlink with spaces"
+            self.gitlink_revision = base.stage_gate_gitlink(self.root, self.gitlink)
         reading = self.READING
         if (
             self._testMethodName
@@ -1451,6 +1457,58 @@ class CloseRoundTests(base.StubToolkitFixture):
             return step, {}
 
         return patch.object(subject.StepLog, "command", new=command)
+
+    def _exercise_final_gitlink_gate(self, *, dirty: bool) -> None:
+        original = subject.StepLog.command
+
+        def command(log, name, argv, *, cwd, artifact=None, parse=False):
+            if name == "target-gate":
+                argv = [
+                    sys.executable,
+                    str(ROOT / "tools" / "round_evidence.py"),
+                    *argv[2:],
+                ]
+            return original(log, name, argv, cwd=cwd, artifact=artifact, parse=parse)
+
+        script = base.pinned_gate_script(
+            self.gitlink, self.gitlink_revision, dirty=dirty
+        )
+        with patch.object(subject.StepLog, "command", new=command):
+            code, result, err = self.close_round(
+                "--final",
+                "--gate-overlay",
+                self.gitlink,
+                "--gate-command",
+                shlex.join([sys.executable, "-c", script]),
+            )
+        directory = self.run_dir / "close-round"
+        self.assertIn(
+            "observed pinned overlay", (directory / "target-gate.log").read_text()
+        )
+        if dirty:
+            self.assertEqual((1, "target-gate"), (code, result["failed_step"]))
+            step = next(
+                step for step in result["steps"] if step["step"] == "target-gate"
+            )
+            error = Path(f"{step['log']}.err").read_text()
+            self.assertIn("the gate (exit 0) changed the checkout", error)
+        else:
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            self.assertEqual([self.gitlink], result["gate_overlays"])
+        self.assertEqual(
+            self.gitlink_revision, git(self.root / self.gitlink, "rev-parse", "HEAD")
+        )
+        self.assertEqual("pinned", (self.root / self.gitlink / "value").read_text())
+        self.assertEqual(
+            f"160000 {self.gitlink_revision} 0\t{self.gitlink}",
+            git(self.root, "ls-files", "-s", "--", self.gitlink),
+        )
+
+    def test_close_round_final_gate_uses_pinned_gitlink(self) -> None:
+        self._exercise_final_gitlink_gate(dirty=False)
+
+    def test_close_round_final_gate_refuses_dirty_gitlink(self) -> None:
+        self._exercise_final_gitlink_gate(dirty=True)
 
     def test_close_round_final_gate_overlay_supplies_ignored_environment(self) -> None:
         self._install_overlay_gate()

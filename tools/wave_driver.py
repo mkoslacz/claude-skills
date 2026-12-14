@@ -6105,14 +6105,162 @@ def target_gate_arguments(clone: Path, log: Path, gate: Sequence[str]) -> list[s
     ]
 
 
+GATE_OVERLAY_GIT_TIMEOUT = 60
+
+
+class GateGitlink(str):
+    """An admitted path that retains its pin and serializes as a path string."""
+
+    revision: str
+
+    def __new__(cls, path: str, revision: str) -> GateGitlink:
+        instance = super().__new__(cls, path)
+        instance.revision = revision
+        return instance
+
+
+def _gate_overlay_message(path: str, detail: str, recovery: str) -> str:
+    return f"WAVE_DRIVER_GATE_OVERLAY: {path} {detail}; " + next_step(
+        f"{recovery}, then "
+        + _driver("close-round", "<wave>", "<run-id>", "--final --gate-overlay <path>")
+    )
+
+
+def _gate_overlay_git(
+    root: Path, path: str, revision: str | None, *arguments: str
+) -> bytes:
+    recovery = (
+        f"restore the readable local gitlink {path!r} with commit {revision}"
+        if revision
+        else f"check the repository index and overlay path {path!r}"
+    )
+    subject = f"{path} at {revision}" if revision else path
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
+    environment.update(
+        GIT_ALLOW_PROTOCOL="file" if arguments[0] == "clone" else "",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_NO_LAZY_FETCH="1",
+    )
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                "-c",
+                f"core.hooksPath={os.devnull}",
+                "-c",
+                "core.fsmonitor=false",
+                *arguments,
+            ],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            check=False,
+            timeout=GATE_OVERLAY_GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise WaveDriverError(
+            _gate_overlay_message(
+                subject, f"could not run git {arguments[0]}: {error}", recovery
+            )
+        ) from error
+    if done.returncode:
+        raise WaveDriverError(
+            _gate_overlay_message(
+                subject,
+                f"git {arguments[0]} failed: {os.fsdecode(done.stderr).strip()}",
+                recovery,
+            )
+        )
+    return done.stdout
+
+
+def _gate_overlay_pin(root: Path, relative: str) -> str | None:
+    path = Path(relative)
+    # Taking the first component also finds a gitlink ancestor of a requested child.
+    records = _gate_overlay_git(
+        root, relative, None, "ls-files", "-s", "-z", "--", path.parts[0]
+    )
+    exact: list[list[bytes]] = []
+    other_tracked = False
+    for record in records.split(b"\0"):
+        if not record:
+            continue
+        metadata, _, raw_name = record.partition(b"\t")
+        name = Path(os.fsdecode(raw_name))
+        if name == path:
+            exact.append(metadata.split())
+        elif path in name.parents or name in path.parents:
+            other_tracked = True
+    if len(exact) == 1 and not other_tracked:
+        mode, revision, stage = exact[0]
+        if mode == b"160000" and stage == b"0":
+            return revision.decode("ascii")
+    if exact or other_tracked:
+        raise WaveDriverError(
+            _gate_overlay_message(
+                relative,
+                "is tracked in the root",
+                "choose an ignored path or restore an exact stage-zero gitlink",
+            )
+        )
+    return None
+
+
+def _gate_overlay_unsafe_path(root: Path, path: Path) -> bool:
+    return path.is_symlink() or any(
+        parent.is_symlink() or (parent.exists() and not parent.is_dir())
+        for parent in path.parents
+        if root in parent.parents
+    )
+
+
+def _require_gitlink_source(root: Path, relative: str, revision: str) -> None:
+    source = root / relative
+    if (
+        _gate_overlay_unsafe_path(root, source)
+        or not source.is_dir()
+        or not os.access(source, os.R_OK | os.X_OK)
+        or (source / ".git").is_symlink()
+    ):
+        raise WaveDriverError(
+            _gate_overlay_message(
+                f"{relative} at {revision}",
+                "needs a real nested worktree",
+                f"restore the local nested worktree and commit {revision}",
+            )
+        )
+    top = _gate_overlay_git(source, relative, revision, "rev-parse", "--show-toplevel")
+    if os.fsdecode(top.removesuffix(b"\n")) != str(source) or (
+        _gate_overlay_git(source, relative, revision, "cat-file", "-t", revision)
+        != b"commit\n"
+    ):
+        raise WaveDriverError(
+            _gate_overlay_message(
+                f"{relative} at {revision}",
+                "needs a nested worktree rooted here with the recorded commit",
+                f"restore the local nested worktree and commit {revision}",
+            )
+        )
+
+
 def validate_gate_overlays(root: Path, overlays: Sequence[str]) -> tuple[str, ...]:
-    """Admit only existing, untracked repository paths as final-gate overlays."""
+    """Admit local ignored paths and exact tracked gitlinks for the final gate."""
 
     root = root.resolve()
     admitted: list[str] = []
     for value in overlays:
         path = Path(value)
-        if path.is_absolute() or ".." in path.parts or not value:
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or ".git" in path.parts
+            or not path.parts
+        ):
             raise WaveDriverError(
                 f"WAVE_DRIVER_GATE_OVERLAY: invalid repository-relative path {value!r}"
                 + "; "
@@ -6126,8 +6274,22 @@ def validate_gate_overlays(root: Path, overlays: Sequence[str]) -> tuple[str, ..
                 )
             )
         relative = path.as_posix()
-        source = root / relative
-        if not source.exists():
+        if relative in admitted:
+            continue
+        revision = _gate_overlay_pin(root, relative)
+        if isinstance(value, GateGitlink) and revision != value.revision:
+            raise WaveDriverError(
+                _gate_overlay_message(
+                    f"{relative} at {value.revision}",
+                    "no longer matches the source index",
+                    "restore the pinned index entry",
+                )
+            )
+        if revision:
+            _require_gitlink_source(root, relative, revision)
+            admitted.append(GateGitlink(relative, revision))
+            continue
+        if not (root / relative).exists():
             raise WaveDriverError(
                 f"WAVE_DRIVER_GATE_OVERLAY: {relative} does not exist in the root"
                 + "; "
@@ -6140,46 +6302,125 @@ def validate_gate_overlays(root: Path, overlays: Sequence[str]) -> tuple[str, ..
                     )
                 )
             )
-        if _git(root, "ls-files", "-z", "--", relative):
-            raise WaveDriverError(
-                f"WAVE_DRIVER_GATE_OVERLAY: {relative} is tracked in the root"
-                + "; "
-                + next_step(
-                    _driver(
-                        "close-round",
-                        "<wave>",
-                        "<run-id>",
-                        "--final --gate-overlay <an ignored path>",
-                    )
-                )
-            )
-        if relative not in admitted:
-            admitted.append(relative)
+        admitted.append(relative)
     return tuple(admitted)
 
 
+def _track_gitlink_dirtiness(clone: Path, relative: str, revision: str) -> None:
+    if not (clone / ".gitmodules").is_file():
+        return
+    entries = _gate_overlay_git(
+        clone,
+        relative,
+        revision,
+        "config",
+        "--no-includes",
+        "--null",
+        "--blob",
+        "HEAD:.gitmodules",
+        "--list",
+    )
+    for entry in entries.split(b"\0"):
+        key, _, value = entry.partition(b"\n")
+        if (
+            key.startswith(b"submodule.")
+            and key.endswith(b".path")
+            and value == os.fsencode(relative)
+        ):
+            _gate_overlay_git(
+                clone,
+                relative,
+                revision,
+                "config",
+                "--local",
+                "--replace-all",
+                os.fsdecode(key.removesuffix(b".path")) + ".ignore",
+                "none",
+            )
+
+
 def apply_gate_overlays(root: Path, clone: Path, overlays: Sequence[str]) -> None:
-    """Expose admitted local paths in a final clone and exclude them there."""
+    """Materialize pinned gitlinks and expose other admitted paths by symlink."""
 
     root, clone = root.resolve(), clone.resolve()
     exclude = clone / ".git" / "info" / "exclude"
-    existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-    for relative in overlays:
-        source = root / relative
+    ignored_rules: list[str] = []
+    for relative in validate_gate_overlays(root, overlays):
         destination = clone / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists() or destination.is_symlink():
+        revision = relative.revision if isinstance(relative, GateGitlink) else None
+        recorded = _gate_overlay_pin(clone, relative)
+        if revision != recorded:
             raise WaveDriverError(
-                f"WAVE_DRIVER_GATE_OVERLAY: clone already contains {relative}"
-                + "; "
-                + next_step()
+                _gate_overlay_message(
+                    f"{relative} at {revision or recorded}",
+                    "does not match the final clone's index",
+                    "rebuild the final clone from the commit with the pinned entry",
+                )
             )
-        destination.symlink_to(source, target_is_directory=source.is_dir())
-        rule = f"/{relative}"
-        if rule not in existing.splitlines():
-            existing += "" if not existing or existing.endswith("\n") else "\n"
-            existing += rule + "\n"
-    if overlays:
+        if _gate_overlay_unsafe_path(clone, destination) or (
+            destination.exists()
+            and (not revision or not destination.is_dir() or any(destination.iterdir()))
+        ):
+            raise WaveDriverError(
+                _gate_overlay_message(
+                    f"{relative} at {revision}" if revision else relative,
+                    "conflicts with a path in the final clone",
+                    "remove the conflicting overlay or use a clean final clone",
+                )
+            )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if revision:
+            _gate_overlay_git(
+                clone,
+                relative,
+                revision,
+                "clone",
+                "--shared",
+                "--no-checkout",
+                "--template=",
+                "--",
+                str(root / relative),
+                str(destination),
+            )
+            _gate_overlay_git(
+                destination,
+                relative,
+                revision,
+                "checkout",
+                "--detach",
+                "--no-recurse-submodules",
+                revision,
+            )
+            head = _gate_overlay_git(
+                destination, relative, revision, "rev-parse", "HEAD"
+            )
+            symbolic = _gate_overlay_git(
+                destination,
+                relative,
+                revision,
+                "rev-parse",
+                "--symbolic-full-name",
+                "HEAD",
+            )
+            if head != revision.encode("ascii") + b"\n" or symbolic != b"HEAD\n":
+                raise WaveDriverError(
+                    _gate_overlay_message(
+                        f"{relative} at {revision}",
+                        "did not check out the pinned detached HEAD",
+                        "rebuild the final clone with a readable local gitlink",
+                    )
+                )
+            _track_gitlink_dirtiness(clone, relative, revision)
+        else:
+            source = root / relative
+            destination.symlink_to(source, target_is_directory=source.is_dir())
+            ignored_rules.append(f"/{relative}")
+    if ignored_rules:
+        existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        for rule in ignored_rules:
+            if rule not in existing.splitlines():
+                existing += "" if not existing or existing.endswith("\n") else "\n"
+                existing += rule + "\n"
         exclude.parent.mkdir(parents=True, exist_ok=True)
         exclude.write_text(existing, encoding="utf-8")
 
@@ -11915,7 +12156,7 @@ def _parser() -> argparse.ArgumentParser:
         "--gate-overlay",
         action="append",
         default=[],
-        help="ignored root path exposed to the final gate; repeat for more paths",
+        help="ignored root path or tracked gitlink at its recorded commit for the final gate; repeatable",
     )
     closing_round.add_argument(
         "--gate-command",

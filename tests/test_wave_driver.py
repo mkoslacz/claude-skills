@@ -347,6 +347,199 @@ def git(root: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
+def make_gate_gitlink(nested: Path, content: str = "pinned") -> str:
+    nested.mkdir(parents=True)
+    git(nested, "init", "--quiet")
+    git(nested, "config", "user.email", "gitlink@example.com")
+    git(nested, "config", "user.name", "Gitlink fixture")
+    (nested / "value").write_text(content, encoding="utf-8")
+    git(nested, "add", "value")
+    git(nested, "commit", "--quiet", "-m", "recorded nested revision")
+    return git(nested, "rev-parse", "HEAD")
+
+
+def stage_gate_gitlink(root: Path, relative: str, content: str = "pinned") -> str:
+    revision = make_gate_gitlink(root / relative, content)
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{revision},{relative}")
+    return revision
+
+
+def pinned_gate_script(relative: str, revision: str, *, dirty: bool = False) -> str:
+    return (
+        "import pathlib, subprocess; "
+        f"nested = pathlib.Path({relative!r}); value = nested / 'value'; "
+        "assert value.read_text() == 'pinned'; "
+        "expected = subprocess.check_output(['git', 'rev-parse', 'HEAD:' + str(nested)], text=True).strip(); "
+        f"assert expected == {revision!r}; "
+        "assert subprocess.check_output(['git', '-C', str(nested), 'rev-parse', 'HEAD'], text=True).strip() == expected; "
+        "assert subprocess.check_output(['git', '-C', str(nested), 'rev-parse', '--symbolic-full-name', 'HEAD'], text=True).strip() == 'HEAD'; "
+        + ("value.write_text('gate changed the gitlink'); " if dirty else "")
+        + "print('observed pinned overlay')"
+    )
+
+
+class GitlinkGateOverlayTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name).resolve()
+        self.root = self.directory / "root"
+        self.root.mkdir()
+        git(self.root, "init", "--quiet")
+        git(self.root, "config", "user.email", "gitlink@example.com")
+        git(self.root, "config", "user.name", "Gitlink fixture")
+        (self.root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+        (self.root / "tracked").mkdir()
+        (self.root / "tracked" / "file").write_text("tracked", encoding="utf-8")
+        git(self.root, "add", ".gitignore", "tracked")
+
+    def test_exact_pins_with_optional_gitmodules_and_literal_nested_names(self) -> None:
+        links = {
+            "bare-link": stage_gate_gitlink(self.root, "bare-link"),
+            "nested/a [link]": stage_gate_gitlink(
+                self.root, "nested/a [link]", "second"
+            ),
+        }
+        (self.root / ".gitmodules").write_text(
+            '[submodule "elsewhere"]\n'
+            "  path = nested/a [link]\n"
+            "  url = file:///not-a-source-for-this-gate\n"
+            "  ignore = all\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", ".gitmodules")
+        git(self.root, "commit", "--quiet", "-m", "tracked gitlinks")
+        for relative in links:
+            nested = self.root / relative
+            (nested / "value").write_text("newer", encoding="utf-8")
+            git(nested, "add", "value")
+            git(nested, "commit", "--quiet", "-m", "advance host HEAD")
+            (nested / "value").write_text("dirty", encoding="utf-8")
+        (self.root / ".venv").mkdir()
+        clone = self.directory / "clone"
+        git(self.root, "clone", "--shared", ".", str(clone))
+        admitted = subject.validate_gate_overlays(
+            self.root, [*links, "./bare-link", ".venv"]
+        )
+        self.assertEqual([*links, ".venv"], json.loads(json.dumps(admitted)))
+        subject.apply_gate_overlays(self.root, clone, admitted)
+        for (relative, revision), value in zip(
+            links.items(), ("pinned", "second"), strict=True
+        ):
+            with self.subTest(relative=relative):
+                nested = clone / relative
+                self.assertEqual(value, (nested / "value").read_text())
+                self.assertEqual(revision, git(nested, "rev-parse", "HEAD"))
+                self.assertEqual(
+                    "HEAD", git(nested, "rev-parse", "--symbolic-full-name", "HEAD")
+                )
+                self.assertEqual("dirty", (self.root / relative / "value").read_text())
+        self.assertTrue((clone / ".venv").is_symlink())
+        self.assertEqual(
+            "", git(clone, "status", "--porcelain=v1", "--untracked-files=all")
+        )
+        (clone / "nested/a [link]/value").write_text("dirty", encoding="utf-8")
+        self.assertIn("nested/a [link]", git(clone, "status", "--porcelain=v1"))
+        for path in ("tracked", "tracked/file", "nested", "bare-link/value"):
+            with (
+                self.subTest(path=path),
+                self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    f"WAVE_DRIVER_GATE_OVERLAY: {path} is tracked in the root",
+                ),
+            ):
+                subject.validate_gate_overlays(self.root, [path])
+
+    def test_gitlink_refusals_for_wrong_root_symlink_unmerged_missing_and_blob(
+        self,
+    ) -> None:
+        relative = "nested link"
+        revision = stage_gate_gitlink(self.root, relative)
+        nested = self.root / relative
+        valid = f"160000,{revision},{relative}"
+        blob = git(nested, "rev-parse", "HEAD:value")
+        missing = "f" * len(revision)
+        for object_id in (missing, blob):
+            with self.subTest(object_id=object_id):
+                git(
+                    self.root,
+                    "update-index",
+                    "--cacheinfo",
+                    f"160000,{object_id},{relative}",
+                )
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    f"WAVE_DRIVER_GATE_OVERLAY: {relative} at {object_id}",
+                ):
+                    subject.validate_gate_overlays(self.root, [relative])
+        git(self.root, "update-index", "--force-remove", relative)
+        subprocess.run(
+            ["git", "-C", str(self.root), "update-index", "--index-info"],
+            input=f"160000 {revision} 1\t{relative}\n160000 {revision} 2\t{relative}\n",
+            text=True,
+            check=True,
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "is tracked in the root"):
+            subject.validate_gate_overlays(self.root, [relative])
+        git(self.root, "update-index", "--add", "--cacheinfo", valid)
+        elsewhere = self.directory / "elsewhere"
+        nested.rename(elsewhere)
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, f"at {revision}.*real nested worktree"
+        ):
+            subject.validate_gate_overlays(self.root, [relative])
+        nested.mkdir()
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, f"at {revision}.*rooted here"
+        ):
+            subject.validate_gate_overlays(self.root, [relative])
+        nested.rmdir()
+        nested.symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, f"at {revision}.*real nested worktree"
+        ):
+            subject.validate_gate_overlays(self.root, [relative])
+
+    def test_application_refuses_changed_pin_and_unsafe_destination(self) -> None:
+        relative = "nest/gitlink"
+        revision = stage_gate_gitlink(self.root, relative)
+        git(self.root, "commit", "--quiet", "-m", "tracked gitlink")
+        admitted = subject.validate_gate_overlays(self.root, [relative])
+        clone = self.directory / "clone"
+        git(self.root, "clone", "--shared", ".", str(clone))
+        destination = clone / relative
+        git(
+            clone,
+            "update-index",
+            "--cacheinfo",
+            f"160000,{'f' * len(revision)},{relative}",
+        )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "does not match the final clone"
+        ):
+            subject.apply_gate_overlays(self.root, clone, admitted)
+        git(clone, "update-index", "--cacheinfo", f"160000,{revision},{relative}")
+        (destination / "planted").write_text("keep", encoding="utf-8")
+        with self.assertRaisesRegex(subject.WaveDriverError, "conflicts with a path"):
+            subject.apply_gate_overlays(self.root, clone, admitted)
+        self.assertEqual("keep", (destination / "planted").read_text())
+        shutil.rmtree(destination.parent)
+        destination.parent.symlink_to(self.directory, target_is_directory=True)
+        with self.assertRaisesRegex(subject.WaveDriverError, "conflicts with a path"):
+            subject.apply_gate_overlays(self.root, clone, admitted)
+        self.assertFalse((self.directory / "gitlink").exists())
+        git(
+            self.root,
+            "update-index",
+            "--cacheinfo",
+            f"160000,{'f' * len(revision)},{relative}",
+        )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "no longer matches the source index"
+        ):
+            subject.apply_gate_overlays(self.root, clone, admitted)
+
+
 def run_judgment_script(script: Path, returned: Any) -> dict[str, Any]:
     """Run a one-agent Workflow script on Node with stub `phase` and `agent` globals.
 

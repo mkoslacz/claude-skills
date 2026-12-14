@@ -1893,7 +1893,7 @@ def _close_parser() -> argparse.ArgumentParser:
         "--gate-overlay",
         action="append",
         default=[],
-        help="ignored root path exposed to the final gate; repeat for more paths",
+        help="ignored root path or tracked gitlink at its recorded commit for the final gate; repeatable",
     )
     close.add_argument(
         "--gate-command",
@@ -1999,8 +1999,9 @@ def _close_final(
     try:
         gate_record = json.loads(gate.stdout)
     except (TypeError, json.JSONDecodeError) as error:
+        detail = gate.stderr.decode("utf-8", "replace").strip() or str(error)
         raise CodexWaveError(
-            f"CODEX_WAVE_TARGET_GATE: gate-run did not return its evidence record: {error}"
+            f"CODEX_WAVE_TARGET_GATE: gate-run did not return its evidence record: {detail}"
         ) from error
     if (
         not isinstance(gate_record, dict)

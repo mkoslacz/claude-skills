@@ -458,7 +458,12 @@ CHAIN_MATRIX = (
         THROUGH_TERMINAL,
         "tests.test_wave_close_reach_chain_e2e",
         "LegacyWaveCloseReachChainTests.test_wave_close_reach",
-        (identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),),
+        (
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),
+            identity(
+                "docs/audits/operator-findings-20261214-1315-b14-swiftpm-guardian-and-gitlink.md#OP-03"
+            ),
+        ),
     ),
     ChainCell(
         "new",
@@ -466,7 +471,12 @@ CHAIN_MATRIX = (
         THROUGH_TERMINAL,
         "tests.test_wave_close_reach_chain_e2e_2",
         "NewWaveCloseReachChainTests.test_wave_close_reach",
-        (identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),),
+        (
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),
+            identity(
+                "docs/audits/operator-findings-20261214-1315-b14-swiftpm-guardian-and-gitlink.md#OP-03"
+            ),
+        ),
     ),
     ChainCell(
         "legacy",
