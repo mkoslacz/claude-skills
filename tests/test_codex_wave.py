@@ -1506,10 +1506,15 @@ class CloseFixture:
         cards: Sequence[str] | None = None,
         *,
         manual_reading: bool = False,
+        gitlinks: Sequence[str] = (),
     ) -> None:
         self.case = case
         self.cards = cards
         self.wave = WaveFixture(case)
+        self.gitlink_pins = {
+            path: wave_tests.stage_gate_gitlink(self.wave.root, path)
+            for path in gitlinks
+        }
         if manual_reading:
             text = self.wave.guide.read_text(encoding="utf-8")
             self.wave.guide.write_text(
@@ -1528,7 +1533,8 @@ class CloseFixture:
                 "--",
                 str(self.wave.guide.relative_to(self.wave.root)),
             )
-            git(self.wave.root, "commit", "--quiet", "-m", "fixture manual reading")
+        if manual_reading or gitlinks:
+            git(self.wave.root, "commit", "--quiet", "-m", "fixture close inputs")
             self.wave.base = git(self.wave.root, "rev-parse", "HEAD")
             self.wave.refresh_prompts()
         text = self.wave.guide.read_text(encoding="utf-8")
@@ -1921,17 +1927,38 @@ class CodexWaveCloseTests(unittest.TestCase):
     def test_cli_final_close_measures_pinned_gitlinks_and_refuses_dirty_gates(
         self,
     ) -> None:
-        for dirty in (False, True):
-            with self.subTest(dirty=dirty):
-                fixture = CloseFixture(self, cards=("IMPL-1",), manual_reading=True)
-                relative = "vendor/quoted [link]"
-                revision = wave_tests.stage_gate_gitlink(fixture.root, relative)
-                git(fixture.root, "commit", "--quiet", "-m", "gate fixture gitlink")
-                before = git(fixture.root, "ls-files", "-s")
+        relative = "vendor/quoted [link]"
+        for source, dirty in (
+            ("clean", False),
+            ("dirty", False),
+            ("advanced", False),
+            ("advanced", True),
+        ):
+            with self.subTest(source=source, dirty=dirty):
+                fixture = CloseFixture(
+                    self, cards=("IMPL-1",), manual_reading=True, gitlinks=(relative,)
+                )
+                producing = fixture.producing_commits()
+                integrated_file = fixture.root / "a.py"
+                integrated_file.write_text(
+                    integrated_file.read_text() + "# integration edit\n",
+                    encoding="utf-8",
+                )
+                git(fixture.root, "commit", "--quiet", "-am", "integration edit")
+                nested = fixture.root / relative
+                revision = fixture.gitlink_pins[relative]
+                if source != "clean":
+                    (nested / "value").write_text("later", encoding="utf-8")
+                if source == "advanced":
+                    git(nested, "commit", "--quiet", "-am", "advanced gitlink")
+                nested_head = git(nested, "rev-parse", "HEAD")
+                nested_status = git(nested, "status", "--porcelain")
+                index = fixture.root / ".git/index"
+                before = index.read_bytes()
                 arguments = fixture.arguments(
                     "--integration",
                     "--integration-base",
-                    fixture.base,
+                    producing["head"],
                     "--final",
                     "--gate-overlay",
                     relative,
@@ -1941,15 +1968,12 @@ class CodexWaveCloseTests(unittest.TestCase):
                     wave_tests.pinned_gate_script(relative, revision, dirty=dirty),
                 )
                 output, errors = io.StringIO(), io.StringIO()
-                with (
-                    patch.object(
-                        subject, "close_integration", return_value={"status": "ok"}
-                    ),
-                    redirect_stdout(output),
-                    redirect_stderr(errors),
-                ):
+                with redirect_stdout(output), redirect_stderr(errors):
                     status = subject.main(arguments)
                 directory = fixture.wave.records / "close-final-wave-1"
+                self.assertTrue(
+                    (directory / "target-gate.log").exists(), errors.getvalue()
+                )
                 self.assertEqual(
                     "observed pinned overlay\n",
                     (directory / "target-gate.log").read_text(),
@@ -1964,15 +1988,61 @@ class CodexWaveCloseTests(unittest.TestCase):
                     )
                 else:
                     self.assertEqual(0, status, errors.getvalue())
+                    result = json.loads(output.getvalue())
+                    self.assertEqual(0, result["wave_gate_exit"])
+                    self.assertEqual(0, result["tier_honouring_exit"])
+                    self.assertIn(
+                        (result["head"], ["a.py"]),
+                        [
+                            (receipt["final_head"], receipt["actual_changed_paths"])
+                            for receipt in result["collected"]["receipts"]
+                        ],
+                    )
                     self.assertEqual(
                         [relative],
-                        json.loads(output.getvalue())["final"]["gate_overlays"],
+                        result["final"]["gate_overlays"],
                     )
-                self.assertEqual(before, git(fixture.root, "ls-files", "-s"))
-                self.assertEqual("", git(fixture.root, "status", "--porcelain"))
+                self.assertEqual(before, index.read_bytes())
+                self.assertEqual(nested_head, git(nested, "rev-parse", "HEAD"))
+                self.assertEqual(nested_status, git(nested, "status", "--porcelain"))
                 self.assertEqual(
-                    "pinned", (fixture.root / relative / "value").read_text()
+                    "pinned" if source == "clean" else "later",
+                    (nested / "value").read_text(),
                 )
+
+    def test_cli_final_gitlink_overlay_does_not_admit_other_checkout_dirt(self) -> None:
+        relative = "vendor/link"
+        other = "vendor/other"
+        fixture = CloseFixture(self, cards=("IMPL-1",), gitlinks=(relative, other))
+        producing = fixture.producing_commits()
+        nested = fixture.root / relative
+        (nested / "value").write_text("later", encoding="utf-8")
+        git(nested, "commit", "--quiet", "-am", "advanced gitlink")
+        integration = ("--integration", "--integration-base", producing["head"])
+        final = ("--final", "--gate-overlay", relative, "--gate-command", "true")
+
+        def assert_dirty(*extra: str) -> None:
+            output, errors = io.StringIO(), io.StringIO()
+            with redirect_stdout(output), redirect_stderr(errors):
+                status = subject.main(fixture.arguments(*integration, *extra))
+            self.assertEqual(1, status, output.getvalue())
+            self.assertIn("CODEX_WAVE_DIRTY", errors.getvalue())
+            self.assertFalse((fixture.wave.records / "close-final-wave-1").exists())
+
+        assert_dirty()
+        git(fixture.root, "config", "diff.ignoreSubmodules", "all")
+        for relative_file in ("b.py", "untracked.txt", f"{other}/value"):
+            with self.subTest(relative_file=relative_file):
+                path = fixture.root / relative_file
+                original = path.read_bytes() if path.exists() else None
+                path.write_bytes(b"unrelated edit")
+                assert_dirty(*final)
+                if original is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(original)
+        git(fixture.root, "add", "--", relative)
+        assert_dirty(*final)
 
     def test_cli_final_close_uses_gate_overlay_for_ignored_environment(self) -> None:
         fixture = CloseFixture(self, cards=("IMPL-1",), manual_reading=True)

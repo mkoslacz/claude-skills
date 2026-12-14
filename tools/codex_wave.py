@@ -1371,6 +1371,34 @@ def close_wave(
     }
 
 
+def _integration_checkout_needs_clone(root: Path, gate_overlays: Sequence[str]) -> bool:
+    gitlinks = {
+        os.fsencode(path)
+        for path in gate_overlays
+        if isinstance(path, wave_driver.GateGitlink)
+    }
+    if not gitlinks:
+        if _git(root, "status", "--porcelain"):
+            raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+        return False
+    status = round_evidence.git(
+        root,
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    )
+    # Porcelain puts index changes in column one. Only the nested worktree may
+    # differ, and only at an exact gitlink that the final close already admitted.
+    for entry in status.split(b"\0"):
+        if entry and (not entry.startswith(b" M ") or entry[3:] not in gitlinks):
+            raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+    return bool(status)
+
+
 def close_integration(
     *,
     root: Path,
@@ -1386,6 +1414,7 @@ def close_integration(
     verification: str | None = None,
     measurement_repairs: str | None = None,
     attempt_context: Path | None = None,
+    gate_overlays: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Capture the integrator, collect the round, then run both wave gates.
 
@@ -1409,8 +1438,8 @@ def close_integration(
         recheck_readers=False,
     )
     agents = read_wave_agents(text, wave, cards)
-    if _git(root, "status", "--porcelain"):
-        raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+    gate_overlays = wave_driver.validate_gate_overlays(root, gate_overlays)
+    needs_clone = _integration_checkout_needs_clone(root, gate_overlays)
     head = _git(root, "rev-parse", "HEAD")
     if integration_owner is None:
         from tools import round_close
@@ -1474,18 +1503,25 @@ def close_integration(
         }
         _write_close_journal(journal_path, journal)
         snapshots.append(snapshot)
-    snapshots.append(
-        round_evidence.capture(
-            root, integration_base, integration_owner=integration_owner
-        )
-    )
-    collected = round_evidence.generate_round(root, text, wave, snapshots, head, cards)
-    inventory = round_evidence.git(
-        root, "diff", "--name-status", "--no-renames", "-z", base, head, "--"
-    )
     with tempfile.TemporaryDirectory(prefix=f"codex-wave-close-{wave}-") as directory:
-        manifest = Path(directory) / "manifest.json"
-        terminal = Path(directory) / "terminal-records.json"
+        directory_path = Path(directory)
+        capture_root = root
+        if needs_clone:
+            capture_root = directory_path / "checkout"
+            _clone_integrated_checkout(root, capture_root, head)
+        snapshots.append(
+            round_evidence.capture(
+                capture_root, integration_base, integration_owner=integration_owner
+            )
+        )
+        collected = round_evidence.generate_round(
+            root, text, wave, snapshots, head, cards
+        )
+        inventory = round_evidence.git(
+            root, "diff", "--name-status", "--no-renames", "-z", base, head, "--"
+        )
+        manifest = directory_path / "manifest.json"
+        terminal = directory_path / "terminal-records.json"
         manifest.write_text(json.dumps(collected["manifest"]), encoding="utf-8")
         terminal.write_text(json.dumps(collected["terminal_records"]), encoding="utf-8")
         gate = _run_tool(
@@ -1949,6 +1985,33 @@ def close_steps(
     return steps
 
 
+def _clone_integrated_checkout(root: Path, clone: Path, head: str) -> None:
+    cloned = subprocess.run(
+        [
+            "git",
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            "clone",
+            "--shared",
+            "--quiet",
+            str(root),
+            str(clone),
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if cloned.returncode:
+        raise CodexWaveError(
+            f"CODEX_WAVE_FINAL_CLONE: exit {cloned.returncode}: {cloned.stderr.strip()}"
+        )
+    if _git(clone, "rev-parse", "HEAD") != head:
+        raise CodexWaveError(
+            f"CODEX_WAVE_FINAL_CLONE: clone is not at integrated head {head}"
+        )
+
+
 def _close_final(
     *,
     root: Path,
@@ -1976,21 +2039,7 @@ def _close_final(
     if final_dir.exists():
         raise CodexWaveError(f"CODEX_WAVE_FINAL_EXISTS: {final_dir}")
     final_dir.mkdir(parents=True)
-    cloned = subprocess.run(
-        ["git", "clone", "--shared", "--quiet", str(root), str(clone)],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if cloned.returncode:
-        raise CodexWaveError(
-            f"CODEX_WAVE_FINAL_CLONE: exit {cloned.returncode}: {cloned.stderr.strip()}"
-        )
-    if _git(clone, "rev-parse", "HEAD") != integrated_head:
-        raise CodexWaveError(
-            f"CODEX_WAVE_FINAL_CLONE: clone is not at integrated head {integrated_head}"
-        )
+    _clone_integrated_checkout(root, clone, integrated_head)
     wave_driver.apply_gate_overlays(root, clone, gate_overlays)
     gate = _run_tool(
         "round_evidence.py",
@@ -2118,6 +2167,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 verification=args.verification,
                 measurement_repairs=args.measurement_repairs,
                 attempt_context=args.attempt_context,
+                gate_overlays=gate_overlays,
             )
             if args.integration
             else close_wave(
