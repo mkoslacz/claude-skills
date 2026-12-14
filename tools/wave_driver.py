@@ -6455,6 +6455,16 @@ def validate_gate_overlays(root: Path, overlays: Sequence[str]) -> tuple[str, ..
 
 
 def _track_gitlink_dirtiness(clone: Path, relative: str, revision: str) -> None:
+    _gate_overlay_git(
+        clone,
+        relative,
+        revision,
+        "config",
+        "--local",
+        "--replace-all",
+        "diff.ignoreSubmodules",
+        "none",
+    )
     if not (clone / ".gitmodules").is_file():
         return
     entries = _gate_overlay_git(

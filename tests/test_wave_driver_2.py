@@ -1522,7 +1522,12 @@ class CloseRoundTests(base.StubToolkitFixture):
         script = base.pinned_gate_script(
             self.gitlink, self.gitlink_revision, dirty=dirty
         )
-        with patch.object(subject.StepLog, "command", new=command):
+        git_config = self.root.parent / "gate.gitconfig"
+        git_config.write_text("[diff]\n\tignoreSubmodules = all\n")
+        with (
+            patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(git_config)),
+            patch.object(subject.StepLog, "command", new=command),
+        ):
             code, result, err = self.close_round(
                 "--final",
                 "--gate-overlay",

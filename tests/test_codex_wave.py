@@ -1967,8 +1967,14 @@ class CodexWaveCloseTests(unittest.TestCase):
                     "-c",
                     wave_tests.pinned_gate_script(relative, revision, dirty=dirty),
                 )
+                git_config = fixture.wave.directory / "gate.gitconfig"
+                git_config.write_text("[diff]\n\tignoreSubmodules = all\n")
                 output, errors = io.StringIO(), io.StringIO()
-                with redirect_stdout(output), redirect_stderr(errors):
+                with (
+                    patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(git_config)),
+                    redirect_stdout(output),
+                    redirect_stderr(errors),
+                ):
                     status = subject.main(arguments)
                 directory = fixture.wave.records / "close-final-wave-1"
                 self.assertTrue(
