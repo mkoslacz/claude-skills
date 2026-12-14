@@ -699,6 +699,30 @@ class PoolTests(HostGateCase):
         self.assertEqual(foreign.finish()[0], 0)
         self.assertEqual(self.log(), ["foreign started beside []"])
 
+    def test_an_extension_whose_slots_are_busy_is_refused_at_once(self) -> None:
+        # Two light wrappers each starting a heavy child crossed until the bound:
+        # each child now refuses at once, naming the class its wrapper needs.
+        self.pool(3)
+        other = self.spawn(self.run_argv("light", "other", -1))
+        self.started("other", other)
+        with subject.hold("light wrapper", lock_class="light", wait_seconds=0):
+            child = self.run_argv("heavy", "child", 0)
+            child[3:3] = ["--wait-seconds", "60"]
+            started = time.monotonic()
+            refused = subprocess.run(child, capture_output=True, text=True, timeout=60)
+            self.assertEqual(refused.returncode, subject.BUSY_EXIT, refused.stderr)
+            self.assertLess(time.monotonic() - started, 20)
+            self.assertIn("--lock-class heavy", refused.stderr)
+            self.assertNotIn("waits up to", refused.stderr)
+            # Control: once the other gate leaves, the same child extends at once.
+            (self.scratch / "release").touch()
+            self.assertEqual(other.wait(timeout=30), 0)
+            ran = subprocess.run(child, capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(
+            self.log(), ["other started beside []", "child started beside []"]
+        )
+
 
 class BoundAndReleaseTests(HostGateCase):
     """A bounded wait refuses by name; no ending of a holder leaves the lock held."""

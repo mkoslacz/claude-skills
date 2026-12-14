@@ -467,9 +467,10 @@ def hold(
 
     ``nested`` means an ancestor started this block while holding enough slots:
     its token is inherited and names the live holder, so waiting would be
-    waiting for oneself. An ancestor holding fewer slots than this class needs
-    is extended by the missing ones, outside the queue. A stale token — a dead
-    holder, or a slot now held by someone else — never counts.
+    waiting for oneself. Under an ancestor holding fewer, the gate takes the
+    missing slots at once or is refused: a wait outside the queue could cross
+    another one. A stale token — a dead holder, or a slot now held by
+    someone else — never counts.
     """
 
     out = sys.stderr if stream is None else stream
@@ -499,7 +500,10 @@ def hold(
 
         if inherited:
             if not take():
-                _wait(free, base, purpose, bound, take, out)
+                raise HostGateBusy(
+                    f"{_describe_all(free)} holds slots {purpose} misses; it did "
+                    f"not run: start its outermost gate with --lock-class {lock_class}"
+                )
         else:
             with _queued(base) as first:
                 if not (first() and take()):
