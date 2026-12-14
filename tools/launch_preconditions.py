@@ -405,9 +405,9 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[CodexArm, ...]]:
         raise _delegated_pair_unresolved(
             "runtime contract has no unique Advisory calibration section"
         )
-    rows = [
-        cells for line in sections[0].splitlines() if (cells := _markdown_cells(line))
-    ]
+    # The Tier table ends at its first non-table line; a later table in the same
+    # section is never read as more tiers.
+    rows = [_markdown_cells(line) or () for line in sections[0].splitlines()]
     headers = [
         (index, cells)
         for index, cells in enumerate(rows)
@@ -433,6 +433,8 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[CodexArm, ...]]:
     family_prefix = family_match.group(1)
     routes: dict[str, tuple[CodexArm, ...]] = {}
     for cells in rows[header_index + 1 :]:
+        if not cells:
+            break
         if len(cells) <= column:
             continue
         tier = cells[0].strip("`*").casefold()
@@ -564,9 +566,9 @@ def advisory_claude_column(contract: str) -> dict[str, tuple[ClaudeRung, ...]]:
         raise AdvisoryTableError(
             "the runtime contract has no unique advisory calibration section"
         )
-    rows = [
-        cells for line in sections[0].splitlines() if (cells := _markdown_cells(line))
-    ]
+    # The Tier table ends at its first non-table line; a later table in the same
+    # section is never read as more tiers.
+    rows = [_markdown_cells(line) or () for line in sections[0].splitlines()]
     headers = [
         (index, cells)
         for index, cells in enumerate(rows)
@@ -585,6 +587,8 @@ def advisory_claude_column(contract: str) -> dict[str, tuple[ClaudeRung, ...]]:
     column = columns[0]
     tiers: dict[str, tuple[ClaudeRung, ...]] = {}
     for cells in rows[header_index + 1 :]:
+        if not cells:
+            break
         if len(cells) <= column:
             continue
         name = cells[0].strip("`*").casefold()

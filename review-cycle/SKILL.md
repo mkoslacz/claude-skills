@@ -24,7 +24,8 @@ those resolved paths.
 
 When the target has no lifecycle Markdown in either root and `docs/plumbrule/repo-conventions.md` does not exist, first run the one-time repository inventory in `references/repo-inventory.md`, before allocating anything.
 
-In new output, replace legacy-form template paths with those directories.
+Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
+occurrences with those resolved directories before saving.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.
@@ -62,7 +63,7 @@ create a package, admission, gate run, or lifecycle artifact before the receivin
 
 **Runtime action declaration:** `coordination` / `advisory`. When resolving execution, use
 `references/runtime-execution.md` → `## Task-class routing policy` and `## Independent judgment routing`. Keep model selection there;
-launch or resume the orchestrator with explicit model and effort (`subfloor-orchestrator-delegation`).
+start the orchestrator with explicit model and effort (`subfloor-orchestrator-delegation`).
 Read `references/judgment-routing.md` for handoffs.
 
 ## Input
@@ -466,11 +467,9 @@ After round preparation, `/impl-guide`, implementation, `/impl-verify`, repair, 
 `progress-status`'s display for the current guide before moving to the next step. Extend the
 existing reader; a second reader parsing the same registers would be the duplicate state store
 `references/review-lifecycle.md` forbids. Every figure it prints is derived from the registers and
-graph, never passed in from this run's memory — a caller-asserted number
-defeats the point of an independent after-the-fact read. This never substitutes for the terminal
-report or the iteration ledger: it is the one after-every-stage read a fresh session can also run
-without replaying the whole cycle, and printing it twice for one stage is not a defect — skipping it
-for a stage that ran is.
+graph, never passed in from this run's memory. This never substitutes for the terminal report or
+the iteration ledger: it is the after-every-stage read a fresh session can run without replaying
+the cycle, and printing it twice for one stage is not a defect — skipping it for a stage that ran is.
 
 The emitted display has a durable receipt in the round record. The complete three-part display — the
 `# Progress — …` header, its `**ELI5:**` line, and its value block — is still printed before the next

@@ -174,8 +174,7 @@ message of the new session. It carries what the receiving session cannot derive 
 7. **What not to do** — do not rebase, squash or force-push the WIP branch; do not commit a path
    this prompt did not name.
 8. **How to start the session** — an explicit model and effort, never a bare launch or resume. The
-   defaults are the adapter's `subfloor-orchestrator-delegation` pairs (`references/runtime-execution.md`
-   → `## Advisory calibration`): Claude Code `claude --model claude-opus-5-5 --effort high`; Codex
+   defaults are the adapter's `subfloor-orchestrator-delegation` pairs: Claude Code `claude --model claude-opus-5-5 --effort high`; Codex
    `codex -m gpt-6.2-sol -c model_reasoning_effort=high`. Print the one for the receiving runtime.
 
 ```text
