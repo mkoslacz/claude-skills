@@ -5557,6 +5557,33 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
         self.assertIn("swift-tool-write-refused:", refusal)
         self.assertIn(failure, refusal)
 
+    def test_partial_xctest_output_does_not_hide_a_managed_tool_failure(self) -> None:
+        fixtures = (
+            (
+                ("xcrun", "--no-cache", "xcodebuild", "test"),
+                'xcrun: error: SDK "Missing" cannot be located.',
+                "swift-sdk-unavailable",
+            ),
+            (
+                ("xcrun", "--no-cache", "xcodebuild", "test"),
+                "xcodebuild: error: UI testing is not supported on fixture destination",
+                "swift-ui-harness-unavailable",
+            ),
+            (
+                ("swift", "test"),
+                "error: unable to open output file '/outside/output-file-map.json': Permission denied",
+                "swift-tool-write-refused",
+            ),
+        )
+        for argv, diagnostic, reason in fixtures:
+            for case_status in ("passed", "failed"):
+                with self.subTest(reason=reason, case_status=case_status):
+                    case = f"Test Case '-[Example.FooTests testReal]' {case_status}."
+                    step = probe_runner._RunStep(argv, f"{case}\n{diagnostic}", 1)
+                    refusal = probe_runner._managed_swift_failure(step)
+                    self.assertTrue(refusal.startswith(f"{reason}:"), refusal)
+                    self.assertIn(diagnostic, refusal)
+
     def test_on_disk_and_virtual_inventories_collect_only_test_sources(self) -> None:
         source = (
             "import XCTest\n"

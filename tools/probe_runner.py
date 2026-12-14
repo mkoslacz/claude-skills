@@ -3179,9 +3179,6 @@ def _managed_swift_failure(step: _RunStep) -> str:
     if not step.returncode:
         return ""
     action = _swift_action(step.argv)
-    reading = _swift_test_reading(step.output)
-    if reading.recognized or reading.error:
-        return ""
     tool = "xcodebuild" if action == "xcode-test" else "SwiftPM"
     lines = step.output.splitlines()
     for line in lines:
@@ -3198,7 +3195,14 @@ def _managed_swift_failure(step: _RunStep) -> str:
         line.startswith("error: Ld ") for line in lines
     ):
         return "swift-tool-write-refused: SwiftPM linker: error: permissionDenied; select the native SwiftPM build system and rerun the managed probe"
+    has_failed_case = bool(_swift_test_reading(step.output).failures)
     for line in reversed(lines):
+        # Apple's shim can fail to refresh its cache and still run the tests.
+        if has_failed_case and re.fullmatch(
+            r"xcrun: error: couldn't create cache file '[^']+/xcrun_db-[^']+' \(errno=Operation not permitted\)",
+            line,
+        ):
+            continue
         if re.fullmatch(
             r"error: encountered an I/O error \(code: 1\) while reading .+/output-file-map\.json",
             line,

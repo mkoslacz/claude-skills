@@ -150,9 +150,9 @@ and generated output maps under the scratch path without an Xcode build service.
 An explicit build-system selection is preserved. Xcode receives lease-local
 derived data. Apple's xcrun shim may still attempt a
 refresh of its Darwin cache. The boundary denies that write, and a collected XCTest
-result can remain valid. A failed command with an actual write-denial diagnostic, a
-missing SDK or an unsupported UI test destination carries the tool diagnostic and
-next step in the affected probe phase.
+result can remain valid. A failed command with a missing SDK, an unsupported UI
+test destination or a denied required tool write carries the diagnostic and next
+step in the affected probe phase, even if it printed some terminal XCTest cases.
 
 `same-head-gate-before-verify` evidence can cover the full regression and quality gates
 when the record proves those gates ran in full on the verifier's exact measured HEAD

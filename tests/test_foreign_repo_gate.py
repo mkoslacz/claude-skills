@@ -221,18 +221,18 @@ for forbidden in (Path(os.environ['FOREIGN_TARGET']), Path('.git'), Path(os.envi
     else:
         raise AssertionError(forbidden)
 mode = os.environ.get('FOREIGN_SWIFT_MODE', '')
+mutated = 'guardIsPresent = false' in Path('Tests/SampleTests.swift').read_text()
+status = 'failed' if mutated else 'passed'
+print(f"Test Case '-[Example.SampleTests testKeepsGuard]' {status} (0.001 seconds).")
 if mode == 'sdk':
-    print('xcodebuild: error: SDK "Missing" cannot be located.', file=sys.stderr)
+    print('xcrun: error: SDK "Missing" cannot be located.', file=sys.stderr)
     sys.exit(1)
-if mode == 'ui':
+if mode == ('ui-mutation' if mutated else 'ui-baseline'):
     print('xcodebuild: error: UI testing is not supported on fixture destination', file=sys.stderr)
     sys.exit(1)
-mutated = 'guardIsPresent = false' in Path('Tests/SampleTests.swift').read_text()
 if mode == 'write' and mutated:
     print("error: unable to open output file '/outside/output-file-map.json': Permission denied", file=sys.stderr)
     sys.exit(1)
-status = 'failed' if mutated else 'passed'
-print(f"Test Case '-[Example.SampleTests testKeepsGuard]' {status} (0.001 seconds).")
 sys.exit(int(mutated))
 """,
         )
@@ -260,13 +260,14 @@ sys.exit(int(mutated))
         for mode, expected in (
             ("", "match"),
             ("sdk", "swift-sdk-unavailable"),
-            ("ui", "swift-ui-harness-unavailable"),
+            ("ui-baseline", "swift-ui-harness-unavailable"),
+            ("ui-mutation", "swift-ui-harness-unavailable"),
             ("write", "swift-tool-write-refused"),
         ):
             with self.subTest(mode=mode):
                 spec["probes"][0]["command"] = (
                     "./xcrun xcodebuild test -scheme Fixture"
-                    if mode == "ui"
+                    if mode.startswith("ui-")
                     else "./swift test"
                 )
                 generated.write_text(json.dumps({"probe.json": json.dumps(spec)}))
@@ -312,8 +313,12 @@ sys.exit(int(mutated))
                 result = evidence["results"][0]
                 self.assertEqual(completed.returncode, int(bool(mode)), payload)
                 if mode:
+                    self.assertEqual(result["verdict"], "refused", result)
+                    self.assertEqual(result["reddened"], [])
                     self.assertIn(expected, result["reasons"][0])
-                    phase = "mutation" if mode == "write" else "baseline"
+                    phase = (
+                        "mutation" if mode in {"ui-mutation", "write"} else "baseline"
+                    )
                     self.assertEqual(result[f"{phase}_steps"][0]["exit_status"], 1)
                     self.assertIn(f"{phase} run", result["reasons"][0])
                     if phase == "mutation":
