@@ -611,10 +611,11 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   advances require unchanged bound originals/semantic subject and fresh integration evidence.
   See `docs/diagnostics/20260930-1810-terminal-abort-recovery.md`; no consumer recovery or global
   activation is implied by these toolkit changes.
-- Two full gate blocks never overlap on one host: `tools/host_gate_lock.py` holds one `flock`
-  around the runner at `--depth full`, the dispatcher's integration gates, `gate-run` and
-  protected `gate`/`acceptance` measurements; a shell-started gate runs under its `run --`. A
-  gate a holder starts passes through; exit 75/78/130 with a `HOST_GATE_*` line means it did not
+- Two full gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
+  of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all) and the runner at `--depth full`, the
+  dispatcher's integration gates, `gate-run` and protected `gate`/`acceptance` measurements take
+  `heavy`; a shell-started full gate runs under `run --lock-class heavy --`. A gate a holder starts
+  passes through, or is refused at once when its class needs slots the pool cannot give; exit 75/78/130 with a `HOST_GATE_*` line means it did not
   run. The suite outside a real gate uses its own temporary lock. Writers run targeted checks
   through `tools/writer_checks.py`, which measures capabilities in the writer's own sandbox and
   leaves unrunnable checks pending for `final-integration`. See the

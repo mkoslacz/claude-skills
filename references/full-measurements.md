@@ -261,7 +261,7 @@ it. `gate-run`, the dispatcher's integration gates, the toolkit's runner at `--d
 the `plumbrule_workspace` `acceptance`/`gate` measurements take its lock themselves; a shallower
 runner depth, a single module and a targeted reading do not. A whole-tree gate or whole-set
 sweep started from a shell, as on the native route above, runs as
-`python3 <resolved-toolkit>/tools/host_gate_lock.py run -- <exact argv>`; nothing enforces
+`python3 <resolved-toolkit>/tools/host_gate_lock.py run --lock-class heavy -- <exact argv>`; nothing enforces
 that wrap on this route, so a gate started from a shell without it is not serialized. A gate
 started under a holder passes through instead of waiting for it. A `HOST_GATE_BUSY` (exit
 75), `HOST_GATE_UNAVAILABLE` (exit 78) or `HOST_GATE_INTERRUPTED` (exit 130) line means the

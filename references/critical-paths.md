@@ -139,5 +139,5 @@ Keep the lane stack-neutral: one case per critical path in the record; a base-ag
 comparison per step; and an intended-difference list with one line per case and its reason. Use a
 synthetic or dumped schema. Bound parallelism with `xargs -P N`, never shell job control in a
 non-interactive shell, and set a memory limit per container or VM. Local sweeps run under
-`python3 <resolved-toolkit>/tools/host_gate_lock.py run --` so they never overlap a verifier's
+`python3 <resolved-toolkit>/tools/host_gate_lock.py run --lock-class heavy --` so they never overlap a verifier's
 container tests. The consumer's PHP, Docker and Bitbucket lane is a worked example, not the rule.
