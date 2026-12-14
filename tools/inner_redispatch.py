@@ -883,6 +883,32 @@ def _pending_attempt(
     return None
 
 
+def resumed_act(root: Path, guide: str, feedback: object) -> dict[str, Any] | None:
+    """The committed pre-verify act *feedback* names for *guide*; None for other feedback.
+
+    The round that act resumes is a fresh attempt keyed by it, under the guide's
+    own limit, never the stopped attempt's extra cycle.
+    """
+    if not isinstance(feedback, str) or "#RESUME-" not in feedback:
+        return None
+    from tools import global_gate_resumption, round_close
+
+    _relative(root, feedback.partition("#")[0])
+    try:
+        act = global_gate_resumption.read(root, feedback)
+    except round_close.RoundCloseError as error:
+        detail, route = untail(error, RESERVE_COMMAND)
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: {detail}; {next_step(route)}"
+        ) from error
+    if act["report"] is not None or act["guide"] != round_close.canonical_ref(guide):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: feedback names no pre-verify Global-gate resumption "
+            f"of this guide; {next_step(RESERVE_COMMAND)}"
+        )
+    return act
+
+
 def _attempt_feedback(
     root: Path, guide_path: str, guide_text: str, feedback: object
 ) -> tuple[str, bool, bool]:
@@ -891,10 +917,13 @@ def _attempt_feedback(
     Returns the feedback, whether it is this guide's own verification head, and
     whether it is a target-IV replan guide's first pass (fed by its replan
     source). An EFF replan guide's first pass is fed by its closing outcome
-    source, with no verification to check.
+    source, with no verification to check. A round a pre-verify act resumes is
+    fed by that act, read as this guide's own head.
     """
     if feedback == "initial":
         return "initial", False, False
+    if resumed_act(root, guide_path, feedback) is not None:
+        return str(feedback), True, False
     feedback = _relative(root, feedback)
     if not _committed_lifecycle_text(root, "HEAD", feedback, optional=True):
         raise InnerRedispatchError(

@@ -1293,7 +1293,17 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
     """
 
     act: str | None = None
+    #: A resumed round's `prepare` budget fields and the refusal it expects.
+    resumed: tuple[dict[str, Any], tuple[int, str] | None] | None = None
     FAILED = "quality gates, holistic audit"
+
+    def step(self, path: str, step: str, script: str, *arguments: str, **options: Any):
+        if step == "prepare" and self.resumed is not None:
+            fields, options["refusal"] = self.resumed
+            budget = Path(arguments[arguments.index("--execution-budget") + 1])
+            request = json.loads(budget.read_text(encoding="utf-8"))
+            budget.write_text(json.dumps({**request, **fields}))
+        return super().step(path, step, script, *arguments, **options)
 
     def _report_facts(self, report: str, **kwargs: Any) -> dict[str, Any]:
         facts = super()._report_facts(report, **kwargs)
@@ -1364,11 +1374,12 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
         delivery_round: str,
         feedback: str,
         previous_implementation: str,
+        run: str | None = None,
     ) -> str:
-        """An implementation report of `IMPL-1` over the stopped round's one run."""
+        """An implementation report of `IMPL-1` over its round's one run."""
         return self.stub_implementation_report(
             f"{path}_{name}",
-            (f"{path}-stopped-run",),
+            (run or f"{path}-stopped-run",),
             cards=("IMPL-1",),
             wave_status="wave 1: 0 (marker present, log 13B); wave 2: blocked — "
             "the fixture repair selects only this card's wave",
@@ -1440,7 +1451,6 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
         closed = self.close_round(path, run_id, 1, final=True)
         self.assertEqual("ok", closed["status"])
         self.retain_final_writer_captures(run_id)
-        collections = (self.records / run_id / "collect.json",)
         stopped = self.attempt_report(
             path, "stopped", "1300", "2 of 2", verification, first
         )
@@ -1499,16 +1509,28 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
         context = self.directory / f"{path}-resumed-context.json"
         context.write_text(preflight.stdout, encoding="utf-8")
 
-        # `wave_driver.py prepare` admits no second dispatch on the stopped
-        # attempt's feedback, so the resumed round re-evidences that run's work.
+        # The stopped attempt's feedback has spent its one repair cycle; the
+        # resumed round is a fresh attempt keyed by the act, under the same limit.
+        run_id = f"{path}-resumed-run"
+        options = {"cards": "IMPL-1", "verification": verification}
+        refusal = (2, "INNER_REDISPATCH BLOCKED: extra cycle 2 exceeds 1/1 spent")
+        self.resumed = ({"cycle": 2}, refusal)
+        self.prepare(path, f"{run_id}-refused", **options, attempt_context=context)
+        self.resumed = ({"feedback": act}, None)
+        self.prepare(path, run_id, **options, attempt_context=context)
+        self.resumed = None
+        self.writer_commits(run_id, suffix="-resumed")
+        closed = self.close_round(path, run_id, 1, final=True)
+        self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(run_id)
         self.act = act
         repair = self.attempt_report(
-            path, "resumed", "1400", "3 of 3", verification, stopped
+            path, "resumed", "1400", "3 of 3", verification, stopped, run_id
         )
         launched = self.launch_verify(
             path,
             repair,
-            collections=collections,
+            collections=(self.records / run_id / "collect.json",),
             cards=("IMPL-1",),
             wave=1,
             suffix="-resumed",

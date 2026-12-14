@@ -117,4 +117,5 @@ resumption act.
   the next round re-evidences each unverified card; its reports name the unchanged head and the
   act. A spent bound needs a committed budget amendment first. A guide's first attempt records head
   `none`: `resume` and `repair-preflight` then take `--verification none`, or a replan's source
-  head.
+  head. The resumed round's writers reserve with the act as execution-budget `feedback`, a fresh
+  attempt under the guide's limit, beside the stopped attempt's own `--verification`, if any.

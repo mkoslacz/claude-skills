@@ -4432,6 +4432,28 @@ def parse_integration_repairs(
     return repairs
 
 
+def _resumed_by_act(
+    root: Path, guide: Path, feedback: object, verification: str | None
+) -> bool:
+    """Whether *feedback* is a pre-verify act resuming the attempt *verification* fed.
+
+    That round reserves under the act, still fed by the stopped attempt's own
+    head (`none` for a guide's first attempt).
+    """
+    from tools import inner_redispatch
+
+    try:
+        act = inner_redispatch.resumed_act(
+            root, guide.resolve().relative_to(root).as_posix(), feedback
+        )
+    except inner_redispatch.InnerRedispatchError as error:
+        detail, route = untail(error, ROUTE_DECLARE_REPAIR)
+        raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
+    return act is not None and canonical_ref(act["feedback"]) == canonical_ref(
+        verification or "none"
+    )
+
+
 def writer_budget_scope(
     root: Path,
     guide: Path,
@@ -4455,7 +4477,11 @@ def writer_budget_scope(
             feedback,
         )
     )
-    if request.get("feedback") != (verification or "initial") and not eff_first_pass:
+    if (
+        request.get("feedback") != (verification or "initial")
+        and not eff_first_pass
+        and not _resumed_by_act(root, guide, feedback, verification)
+    ):
         message = "INNER_REDISPATCH: feedback differs from the admitted attempt"
         if verification is None and isinstance(feedback, str) and feedback != "initial":
             message += (

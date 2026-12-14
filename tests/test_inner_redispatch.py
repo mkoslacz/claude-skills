@@ -3561,6 +3561,73 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
         self.resumed.assert_not_called()
 
 
+class PreVerifyResumedDispatchTests(RedispatchFixture):
+    """A round a committed pre-verify act resumes is a fresh attempt keyed by that act."""
+
+    ACT = "docs/audits/operator-decisions-20260101-1340-resume.md#RESUME-01"
+
+    def act(self, **changes: object):
+        """`global_gate_resumption.read` returning this guide's pre-verify act."""
+        from tools import global_gate_resumption
+
+        record = {"report": None, "guide": "guide.md", "feedback": "none", **changes}
+        return patch.object(global_gate_resumption, "read", return_value=record)
+
+    def test_a_first_attempts_resumed_round_reserves_under_the_default_limit(
+        self,
+    ) -> None:
+        self.admit(self.request())
+        self.admit(self.request("repair", 1))
+        # The stopped first attempt has spent its one repair cycle.
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "cycle 2 exceeds 1/1"):
+            self.admit(self.request("repair", 2))
+        with self.act() as read:
+            self.assertEqual(0, self.admit(self.request(feedback=self.ACT))["used"])
+            resumed = self.request("repair", 1, feedback=self.ACT)
+            self.assertEqual(1, self.admit(resumed)["used"])
+            with self.assertRaisesRegex(
+                budget.InnerRedispatchError, "cycle 2 exceeds 1/1"
+            ):
+                self.admit(self.request("repair", 2, feedback=self.ACT))
+            # The writer declaration reads the act fed by the stopped head `none`.
+            round_evidence.writer_budget_scope(
+                self.root, self.guide, self.guide.read_text(), resumed, None
+            )
+            with self.assertRaisesRegex(
+                round_evidence.RoundEvidenceError, "differs from the admitted"
+            ):
+                round_evidence.writer_budget_scope(
+                    self.root, self.guide, self.guide.read_text(), resumed, "v.md"
+                )
+        read.assert_called_with(self.root.resolve(), self.ACT)
+        self.assertEqual(
+            [("initial", "0"), ("initial", "1"), (self.ACT, "0"), (self.ACT, "1")],
+            [(row[1], row[3]) for row in budget._rows(self.ledger.read_text())],
+        )
+        self.assert_committed()
+
+    def test_only_a_committed_pre_verify_act_of_this_guide_keys_an_attempt(
+        self,
+    ) -> None:
+        before = self.ledger.read_bytes()
+        for name, changes in (
+            ("blocked report", {"report": "docs/impl-guides/v.md"}),
+            ("another guide", {"guide": "other.md"}),
+        ):
+            with (
+                self.subTest(name),
+                self.act(**changes),
+                self.assertRaisesRegex(budget.InnerRedispatchError, "no pre-verify"),
+            ):
+                self.admit(self.request(feedback=self.ACT))
+        # Unpatched, the act is read from committed bytes and none exist.
+        with self.assertRaises(budget.InnerRedispatchError) as refusal:
+            self.admit(self.request(feedback=self.ACT))
+        self.assertIn("resume.md' resolves to 0 files", str(refusal.exception))
+        self.assertEqual(1, str(refusal.exception).count("Next: "))
+        self.assertEqual(before, self.ledger.read_bytes())
+
+
 class RefusalRouteTests(unittest.TestCase):
     """OP-03 (IMPL-17): each refusal of this file ends with its lawful next step."""
 
