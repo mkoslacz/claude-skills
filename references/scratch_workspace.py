@@ -4611,6 +4611,9 @@ class ScratchWorkspace:
             if key.startswith("GIT_"):
                 env.pop(key, None)
         env.pop("DEVELOPER_DIR", None)
+        env.pop("CLANG_MODULE_CACHE_PATH", None)
+        env.pop("SWIFTPM_MODULECACHE_OVERRIDE", None)
+        env.pop("DIRHELPER_USER_DIR_SUFFIX", None)
         child_home = worktree / ".scratch-child-home"
         child_temp = self.external_temp_path or worktree / ".scratch-child-tmp"
         child_cache = worktree / ".scratch-child-cache"
@@ -4665,6 +4668,9 @@ class ScratchWorkspace:
                     "PYTHONDONTWRITEBYTECODE",
                     "PYTHONPYCACHEPREFIX",
                     "DEVELOPER_DIR",
+                    "CLANG_MODULE_CACHE_PATH",
+                    "SWIFTPM_MODULECACHE_OVERRIDE",
+                    "DIRHELPER_USER_DIR_SUFFIX",
                 }:
                     raise ScratchWorkspaceSafetyError(
                         f"child environment may not restore Git routing or write paths: {key}"
@@ -4822,6 +4828,7 @@ class ScratchWorkspace:
         timeout: float | None = None,
         check: bool = True,
         _measurement_output_bytes: int | None = None,
+        _managed_probe: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Run one argv-only child behind the native shared-Git write boundary."""
         if not self._entered:
@@ -4833,11 +4840,20 @@ class ScratchWorkspace:
                     timeout=timeout,
                     check=check,
                     _measurement_output_bytes=_measurement_output_bytes,
+                    _managed_probe=_managed_probe,
                 )
         argv = self._validate_child_command(
             command, ordinary_measurement=_measurement_output_bytes is not None
         )
         sandbox_executable = _child_sandbox_executable()
+        if _managed_probe and (
+            _measurement_output_bytes is not None
+            or argv[:4]
+            != (sys.executable, "-I", "-B", os.fspath(_resolved_probe_runner()))
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "managed handoff requires the installed probe runner"
+            )
         git_executable = _child_git_executable()
         if Path(argv[0]).name.casefold() in {"git", "git.exe"}:
             argv = (git_executable, *argv[1:])
@@ -4846,6 +4862,24 @@ class ScratchWorkspace:
         # for the registry lock, so the default is a bound rather than `None`.
         child_timeout = CHILD_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
         try:
+            child_env = self._child_environment(path, env, git_executable)
+            handoff = None
+            if _managed_probe:
+                temp = Path(child_env["TMPDIR"]).resolve(strict=True)
+                temp_info = temp.stat()
+                handoff = json.dumps(
+                    {
+                        "parent": os.getpid(),
+                        "runner": argv[3],
+                        "root": os.fspath(path.resolve(strict=True)),
+                        "source": os.fspath(self.identity.source_root),
+                        "common": os.fspath(self.identity.common_dir),
+                        "lease": self.lease.to_reason(),
+                        "temp": os.fspath(temp),
+                        "temp_identity": [temp_info.st_dev, temp_info.st_ino],
+                    }
+                )
+                argv = (*argv, "--managed-handoff")
             child_command = _sandboxed_child_command(
                 sandbox_executable,
                 path,
@@ -4861,7 +4895,8 @@ class ScratchWorkspace:
             process = subprocess.Popen(
                 child_command,
                 cwd=path,
-                env=self._child_environment(path, env, git_executable),
+                env=child_env,
+                stdin=subprocess.PIPE if handoff is not None else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -4883,7 +4918,10 @@ class ScratchWorkspace:
                 process, child_timeout, _measurement_output_bytes, check
             )
         try:
-            stdout, stderr = process.communicate(timeout=child_timeout)
+            if handoff is None:
+                stdout, stderr = process.communicate(timeout=child_timeout)
+            else:
+                stdout, stderr = process.communicate(handoff, timeout=child_timeout)
         except subprocess.TimeoutExpired as error:
             self._kill_child_group(process, drain=_measurement_output_bytes is None)
             enforced = (
@@ -5168,7 +5206,7 @@ def _probe_spec_tools(
         source: str,
         files: Mapping[str, tuple[str, bytes]],
     ) -> tuple[str, ...]:
-        result = validator_candidate(data, source, files)
+        result = validator_candidate(data, source, files, managed=True)
         if not isinstance(result, tuple) or any(
             not isinstance(error, str) for error in result
         ):
@@ -6630,6 +6668,8 @@ def _run_probes(
                     completed = workspace.run(
                         (
                             sys.executable,
+                            "-I",
+                            "-B",
                             os.fspath(runner),
                             "--spec",
                             os.fspath(spec),
@@ -6640,6 +6680,7 @@ def _run_probes(
                         overlay=declared_paths,
                         timeout=child_timeout,
                         check=False,
+                        _managed_probe=True,
                     )
                 except BaseException as error:
                     spec_ended = time.monotonic()

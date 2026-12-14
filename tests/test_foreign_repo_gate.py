@@ -174,6 +174,175 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         self.write("docs/audits/code-review-report-v1.md", REPORT)
         self.commit("a foreign repo with one open finding")
 
+    @unittest.skipUnless(sys.platform == "darwin", "native managed probe confinement")
+    def test_foreign_swift_package_uses_the_generated_probe_and_lease(self) -> None:
+        source = (
+            "import XCTest\n"
+            "final class SampleTests: XCTestCase {\n"
+            "    func testKeepsGuard() {}\n"
+            "}\n"
+            "let guardIsPresent = true\n"
+        )
+        self.write("Package.swift", "// swift-tools-version: 6.0\n")
+        target = self.repo / "Tests/SampleTests.swift"
+        target.parent.mkdir()
+        self.write("Tests/SampleTests.swift", source)
+        tool = self.repo / "swift"
+        self.write(
+            "swift",
+            f"#!{sys.executable}\n"
+            + """import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if Path(sys.argv[0]).name == 'xcrun':
+    assert args[:3] == ['--no-cache', 'xcodebuild', 'test']
+    assert '--disable-sandbox' not in args and '--scratch-path' not in args
+    scratch = Path(args[args.index('-derivedDataPath') + 1])
+else:
+    assert args.count('--disable-sandbox') == args.count('--scratch-path') == 1
+    scratch = Path(args[args.index('--scratch-path') + 1])
+temp = Path(os.environ['TMPDIR'])
+assert os.environ['DIRHELPER_USER_DIR_SUFFIX'] == str(temp)
+assert scratch.is_relative_to(temp)
+scratch.mkdir()
+(scratch / 'output-file-map.json').write_text('{}')
+(temp / 'xcrun_db').write_text('fixture cache')
+for selector in 'CLANG_MODULE_CACHE_PATH SWIFTPM_MODULECACHE_OVERRIDE XDG_CACHE_HOME'.split():
+    cache = Path(os.environ[selector])
+    assert cache.is_relative_to(temp)
+    (cache / 'fixture-cache').write_text('lease-owned')
+for forbidden in (Path(os.environ['FOREIGN_TARGET']), Path('.git'), Path(os.environ['FOREIGN_CONFIG'])):
+    try:
+        forbidden.write_text('must never replace these bytes')
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError(forbidden)
+mode = os.environ.get('FOREIGN_SWIFT_MODE', '')
+if mode == 'sdk':
+    print('xcodebuild: error: SDK "Missing" cannot be located.', file=sys.stderr)
+    sys.exit(1)
+if mode == 'ui':
+    print('xcodebuild: error: UI testing is not supported on fixture destination', file=sys.stderr)
+    sys.exit(1)
+mutated = 'guardIsPresent = false' in Path('Tests/SampleTests.swift').read_text()
+if mode == 'write' and mutated:
+    print("error: unable to open output file '/outside/output-file-map.json': Permission denied", file=sys.stderr)
+    sys.exit(1)
+status = 'failed' if mutated else 'passed'
+print(f"Test Case '-[Example.SampleTests testKeepsGuard]' {status} (0.001 seconds).")
+sys.exit(int(mutated))
+""",
+        )
+        tool.chmod(0o755)
+        shutil.copy2(tool, self.repo / "xcrun")
+        self.commit("fake Swift package and deterministic runner")
+        spec = {
+            "probes": [
+                {
+                    "probe_id": "swift-managed",
+                    "target_path": "Tests/SampleTests.swift",
+                    "payload_old": "guardIsPresent = true",
+                    "payload_new": "guardIsPresent = false",
+                    "command": "./swift test",
+                    "predicted_reddened_tests": ["Example.SampleTests.testKeepsGuard"],
+                }
+            ]
+        }
+        generated = self.repo.parent / "generated-probe.json"
+        config = self.repo / ".git/config"
+        config_bytes = config.read_bytes()
+        base_sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, text=True
+        ).strip()
+        for mode, expected in (
+            ("", "match"),
+            ("sdk", "swift-sdk-unavailable"),
+            ("ui", "swift-ui-harness-unavailable"),
+            ("write", "swift-tool-write-refused"),
+        ):
+            with self.subTest(mode=mode):
+                spec["probes"][0]["command"] = (
+                    "./xcrun xcodebuild test -scheme Fixture"
+                    if mode == "ui"
+                    else "./swift test"
+                )
+                generated.write_text(json.dumps({"probe.json": json.dumps(spec)}))
+                completed = subprocess.run(
+                    [
+                        sys.executable,
+                        os.fspath(ROOT / "references/scratch_workspace.py"),
+                        "run-probes",
+                        "--repo",
+                        os.fspath(self.repo),
+                        "--ref",
+                        base_sha,
+                        "--owner",
+                        "worker:foreign-swift",
+                        "--spec",
+                        "probe.json",
+                        "--generated-specs",
+                        os.fspath(generated),
+                        "--max-live-owners",
+                        "1",
+                        "--max-managed-bytes",
+                        str(1 << 30),
+                        "--min-free-bytes",
+                        "1",
+                        "--json",
+                    ],
+                    cwd=self.repo,
+                    env=dict(
+                        os.environ,
+                        FOREIGN_TARGET=os.fspath(target),
+                        FOREIGN_CONFIG=os.fspath(config),
+                        FOREIGN_SWIFT_MODE=mode,
+                    ),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                payload = json.loads(completed.stdout)
+                self.assertTrue(payload["owner_closeout"]["clean"], payload)
+                self.assertTrue(payload["results"], payload)
+                evidence = payload["results"][0]["evidence"]
+                self.assertIsNotNone(evidence, payload)
+                result = evidence["results"][0]
+                self.assertEqual(completed.returncode, int(bool(mode)), payload)
+                if mode:
+                    self.assertIn(expected, result["reasons"][0])
+                    phase = "mutation" if mode == "write" else "baseline"
+                    self.assertEqual(result[f"{phase}_steps"][0]["exit_status"], 1)
+                    self.assertIn(f"{phase} run", result["reasons"][0])
+                    if phase == "mutation":
+                        self.assertTrue(result["restore_verified"])
+                else:
+                    self.assertEqual(result["verdict"], expected, result)
+                    self.assertEqual(
+                        result["reddened"], ["Example.SampleTests.testKeepsGuard"]
+                    )
+                    self.assertTrue(result["restore_verified"])
+                    before = result["baseline_steps"][0]["managed_environment"]
+                    after = result["mutation_steps"][0]["managed_environment"]
+                    self.assertNotEqual(before["TMPDIR"], after["TMPDIR"])
+                    for environment in (before, after):
+                        self.assertTrue(
+                            all(
+                                not Path(path).exists() for path in environment.values()
+                            )
+                        )
+                self.assertEqual(target.read_bytes(), source.encode())
+                self.assertEqual(config.read_bytes(), config_bytes)
+                self.assertFalse((self.repo / "probe.json").exists())
+                self.assertEqual(
+                    subprocess.check_output(
+                        ["git", "status", "--porcelain"], cwd=self.repo
+                    ),
+                    b"",
+                )
+
     def git(self, *args: str) -> None:
         subprocess.run(
             ["git", *args],

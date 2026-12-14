@@ -137,3 +137,27 @@ are outside this cleanup contract. This route does not run arbitrary host comman
 or write source/shared Git. See `full-measurements.md` for measurement ownership and
 reuse: ordinary evidence does not become a reusable full-gate record or acquire
 synthetic test counters.
+
+## SwiftPM and Xcode probes
+
+`run-probes` hands the installed runner its exact checkout, Git lease and admitted
+temporary root through a private launch channel. The runner checks the inherited
+native write restrictions before using this handoff. Each Swift command gets new
+lease-local temporary and module-cache directories. The Darwin temp selector makes
+Foundation fall back to the supplied temporary directory on toolchains that honor
+it. Managed SwiftPM defaults to its native build system, which writes build output
+and generated output maps under the scratch path without an Xcode build service.
+An explicit build-system selection is preserved. Xcode receives lease-local
+derived data. Apple's xcrun shim may still attempt a
+refresh of its Darwin cache. The boundary denies that write, and a collected XCTest
+result can remain valid. A failed command with an actual write-denial diagnostic, a
+missing SDK or an unsupported UI test destination carries the tool diagnostic and
+next step in the affected probe phase.
+
+`same-head-gate-before-verify` evidence can cover the full regression and quality gates
+when the record proves those gates ran in full on the verifier's exact measured HEAD
+and meets the reuse requirements in `full-measurements.md`. A falsifiability claim
+requires evidence of the managed baseline, mutation, discrimination and byte-for-byte
+restoration. If a capability or SDK prevents any of these measurements, identify it
+and record the mutation measurement as blocked. A passing host suite cannot establish
+the managed mutation result.

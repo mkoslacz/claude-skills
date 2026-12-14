@@ -1705,6 +1705,41 @@ print(json.dumps({'publication': 'PASS', 'protected_attempts': len(attempts)}))
         self.assertTrue(evidence["owner_closeout"]["clean"])
         self.assertEqual((self.repository / "publication.py").read_text(), source)
 
+    def test_managed_swift_selectors_and_runner_handoff_cannot_be_overridden(
+        self,
+    ) -> None:
+        with ScratchWorkspace(
+            self.repository,
+            "worker:swift-handoff",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            for selector in (
+                "CLANG_MODULE_CACHE_PATH",
+                "SWIFTPM_MODULECACHE_OVERRIDE",
+                "DIRHELPER_USER_DIR_SUFFIX",
+            ):
+                with self.subTest(selector=selector):
+                    with mock.patch.dict(os.environ, {selector: "/outside-cache"}):
+                        child = workspace._child_environment(path, None, sys.executable)
+                    self.assertNotIn(selector, child)
+                    with self.assertRaisesRegex(ScratchWorkspaceSafetyError, selector):
+                        workspace._child_environment(
+                            path, {selector: "/outside-cache"}, sys.executable
+                        )
+            with (
+                mock.patch.object(
+                    scratch_workspace,
+                    "_child_sandbox_executable",
+                    return_value="/native",
+                ),
+                self.assertRaisesRegex(
+                    ScratchWorkspaceSafetyError, "installed probe runner"
+                ),
+            ):
+                workspace.run((sys.executable, "-c", "pass"), _managed_probe=True)
+
     def test_managed_context_closes_standalone_operations_and_guards_git_admin(
         self,
     ) -> None:

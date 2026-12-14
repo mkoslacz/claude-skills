@@ -11,7 +11,7 @@ The target must be a regular file. Both root and target are resolved before cont
 
 Predicted names must resolve to tests declared in the repository. Python predictions use full unittest identities; Node predictions use statically readable `test`/`it` title strings, and dynamic template titles are omitted. Swift predictions use XCTest declarations in test sources. PHPUnit predictions may use `Class::method with data set #N` or a named data set; exported argument text is discarded when matching identities.
 
-Every refusal code emitted by this module is named here: `target-missing:`, `target-outside-root:`, `payload-absent:`, `payload-ambiguous:`, `payload-inert:`, `predicted-test-unknown:`, `undeclared-green-prediction:`, `command-refused:`, `command-unrunnable:`, `command-timeout:`, `mutation-failed:`, `baseline-uncollected:`, `probed-uncollected:`, `command-signalled:`, `phpunit-status-contradiction:`, `swift-unrelated-failure:`, `scenario-uncollected:`, `scenario-output-empty:`, `temp-root-contained:`, `group-discrimination-mismatch:`, `grouped-fail-stop:`, `grouped-run-skipped:`, `grouped-plan-refused:`, `collection-shrunk:`, `probe-raised:`, `tree-left-mutated:`, `run-abandoned:`, and `incomplete-prediction:`. These codes describe refused or incomplete measurements; a refusal is never converted to an ordinary mismatch.
+Every refusal code emitted by this module is named here: `target-missing:`, `target-outside-root:`, `payload-absent:`, `payload-ambiguous:`, `payload-inert:`, `predicted-test-unknown:`, `undeclared-green-prediction:`, `command-refused:`, `command-unrunnable:`, `command-timeout:`, `mutation-failed:`, `baseline-uncollected:`, `probed-uncollected:`, `command-signalled:`, `phpunit-status-contradiction:`, `swift-unrelated-failure:`, `swift-sdk-unavailable:`, `swift-ui-harness-unavailable:`, `swift-tool-write-refused:`, `scenario-uncollected:`, `scenario-output-empty:`, `temp-root-contained:`, `group-discrimination-mismatch:`, `grouped-fail-stop:`, `grouped-run-skipped:`, `grouped-plan-refused:`, `collection-shrunk:`, `probe-raised:`, `tree-left-mutated:`, `run-abandoned:`, and `incomplete-prediction:`. These codes describe refused or incomplete measurements; a refusal is never converted to an ordinary mismatch.
 
 Measurement
 -----------
@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import json
 import math
@@ -66,6 +67,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -248,6 +250,16 @@ COMMAND_SEPARATOR = "&&"
 """The one shell operator a probe command may carry — see the module docstring."""
 
 SWIFT_COMMAND_NAMES = frozenset({"swift", "xcrun"})
+_MANAGED_TEMP: ContextVar[Path | None] = ContextVar("managed_probe_temp", default=None)
+_SWIFT_TEMP_SELECTORS = (
+    "TMPDIR",
+    "CLANG_MODULE_CACHE_PATH",
+    "SWIFTPM_MODULECACHE_OVERRIDE",
+    "XDG_CACHE_HOME",
+)
+_XCRUN_NO_CACHE = "--no-cache"
+_SWIFT_SCRATCH = "--scratch-path"
+_SWIFT_DISABLE_SANDBOX = "--disable-sandbox"
 ALLOWED_COMMAND_NAMES = (
     frozenset({"python", "node", "npm", "npx", "pytest"}) | SWIFT_COMMAND_NAMES
 )
@@ -460,6 +472,7 @@ class _RunStep:
     returncode: int | None
     stdout_bytes: bytes | None = None
     stderr_bytes: bytes | None = None
+    managed_environment: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -484,6 +497,16 @@ class Run:
     @property
     def returncodes(self) -> tuple[int | None, ...]:
         return tuple(step.returncode for step in self.steps)
+
+    @property
+    def test_output(self) -> str:
+        if not self.steps:
+            return self.output
+        return "\n".join(
+            step.output
+            for step in self.steps
+            if not _is_swift_step(step) or _swift_action(step.argv) != "build"
+        )
 
 
 @dataclass
@@ -1026,7 +1049,10 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 green_control=str(item.get("green_control", "")),
                 canonical_predictions=any(
                     _runner_name(argv[0]) in SWIFT_COMMAND_NAMES
-                    for argv in command_argv(str(item["command"]))[1]
+                    for argv in (
+                        command_argv(str(item["command"]))[1]
+                        or command_argv(str(item["command"]), managed=True)[1]
+                    )
                 ),
                 scenario_identity=scenario_identity,
                 scenario_count=scenario_count,
@@ -1625,7 +1651,9 @@ def _is_swift_step(step: _RunStep) -> bool:
 
 def _swift_steps(steps: tuple[_RunStep, ...]) -> tuple[_SwiftTestReading, ...]:
     return tuple(
-        _swift_test_reading(step.output) for step in steps if _is_swift_step(step)
+        _swift_test_reading(step.output)
+        for step in steps
+        if _is_swift_step(step) and _swift_action(step.argv) != "build"
     )
 
 
@@ -1644,6 +1672,8 @@ def reported_test_count(output: str | Run) -> int | None:
         remaining = []
         for step in output.steps:
             if _is_swift_step(step):
+                if _swift_action(step.argv) == "build":
+                    continue
                 count = len(_swift_test_reading(step.output).identities) or None
             elif _is_phpunit_argv(step.argv):
                 count = _phpunit_summary_count(step.output)
@@ -1653,7 +1683,7 @@ def reported_test_count(output: str | Run) -> int | None:
             if not count:
                 return count
             total += count
-        if total:
+        if total or any(_is_swift_step(step) for step in output.steps):
             return total + (_reported_test_count_text("".join(remaining)) or 0)
     return _reported_test_count_text(
         output.output if isinstance(output, Run) else output
@@ -1667,7 +1697,7 @@ def uncollected_reason(output: str | Run) -> str:
     every case. A partial import failure still measures the other cases (IV-10).
     Node TAP and XCTest require case records, not just aggregate summaries.
     """
-    output_text = output.output if isinstance(output, Run) else output
+    output_text = output.test_output if isinstance(output, Run) else output
     node = _node_tap_reading(output_text)
     if node.error:
         return f"the Node TAP output is incomplete or inconsistent: {node.error}"
@@ -1903,7 +1933,23 @@ def _runtime_command_refusal(argv: tuple[str, ...], root: Path, probe: Probe) ->
     return ""
 
 
-def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
+def _swift_action(argv: tuple[str, ...]) -> str:
+    if _runner_name(argv[0]) == "swift":
+        arguments = ("swift", *argv[1:])
+    else:
+        arguments = argv[1:]
+        if arguments[:1] == (_XCRUN_NO_CACHE,):
+            arguments = arguments[1:]
+    if arguments[:2] == ("xcodebuild", "test"):
+        return "xcode-test"
+    if arguments[:2] in {("swift", "test"), ("swift", "build")}:
+        return arguments[1]
+    return ""
+
+
+def command_argv(
+    command: str, *, managed: bool = False
+) -> tuple[str, tuple[tuple[str, ...], ...]]:
     """The argument lists `command` names, or the refusal that stops it running.
 
     Exactly one of the two is ever non-empty. The refusal is what `validate`
@@ -1923,9 +1969,19 @@ def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
         runner = _runner_name(segment[0])
         if runner in SWIFT_COMMAND_NAMES:
             args = segment[1:] if runner == "xcrun" else ("swift", *segment[1:])
-            if args[:2] != ("swift", "test") and not (
-                runner == "xcrun" and args[:1] == ("xcodebuild",) and "test" in args[1:]
-            ):
+            supported = (
+                _swift_action(segment)
+                if managed
+                else (
+                    args[:2] == ("swift", "test")
+                    or (
+                        runner == "xcrun"
+                        and args[:1] == ("xcodebuild",)
+                        and "test" in args[1:]
+                    )
+                )
+            )
+            if not supported:
                 return "command-refused: expected swift test or xcrun test runner", ()
         if runner not in ALLOWED_COMMAND_NAMES:
             return (
@@ -1995,10 +2051,12 @@ def command_refusal(command: str) -> str:
     return command_argv(command)[0]
 
 
-def _probe_command_refusal(probe: Probe) -> str:
+def _probe_command_refusal(probe: Probe, *, managed: bool = False) -> str:
     if probe.scenario_identity is not None or probe.scenario_count is not None:
         return scenario_command_argv(probe)[0]
-    return command_refusal(probe.command)
+    return command_argv(
+        probe.command, managed=managed or _MANAGED_TEMP.get() is not None
+    )[0]
 
 
 def validate(probe: Probe, root: Path) -> list[str]:
@@ -2023,7 +2081,7 @@ def validate(probe: Probe, root: Path) -> list[str]:
 
 
 def validate_probe_content(
-    probe: Probe, content: str, inventory: set[str]
+    probe: Probe, content: str, inventory: set[str], *, managed: bool = False
 ) -> list[str]:
     """Pure semantic checks shared by filesystem execution and virtual preflight."""
     reasons: list[str] = []
@@ -2032,7 +2090,7 @@ def validate_probe_content(
     # `--validate-only` too, before a snapshot is taken or a byte is written.
     # This is also the one check the virtual preflight can make about the
     # command — it needs no filesystem, only the spec.
-    inadmissible = _probe_command_refusal(probe)
+    inadmissible = _probe_command_refusal(probe, managed=managed)
     if inadmissible:
         reasons.append(inadmissible)
     occurrences = content.count(probe.payload_old)
@@ -2153,6 +2211,8 @@ def validate_preflight_spec_bytes(
     data: bytes,
     source: str | Path,
     files: Mapping[str, tuple[str, bytes]],
+    *,
+    managed: bool = False,
 ) -> tuple[str, ...]:
     """Validate a spec semantically against an immutable virtual admitted tree."""
     spec = parse_spec_bytes(data, source)
@@ -2168,7 +2228,9 @@ def validate_preflight_spec_bytes(
         assert content is not None
         errors.extend(
             f"{probe.probe_id}: {reason}"
-            for reason in validate_probe_content(probe, content, inventory)
+            for reason in validate_probe_content(
+                probe, content, inventory, managed=managed
+            )
         )
     return tuple(errors)
 
@@ -2291,6 +2353,7 @@ class _MutationWindow:
         self._process_group: int | None = None
         self._previous: dict[int, Any] = {}
         self._temporary: Path | None = None
+        self.command_temporary_cleanup: Callable[[], None] | None = None
         self._closing = False
         self._closed = False
         self._pending: int | None = None
@@ -2354,6 +2417,9 @@ class _MutationWindow:
             self._discard_temporary()
             self.restore()
         finally:
+            if self.command_temporary_cleanup is not None:
+                with contextlib.suppress(OSError):
+                    self.command_temporary_cleanup()
             self._closed = True
         pending, self._pending = self._pending, None
         if pending is not None:
@@ -2772,7 +2838,7 @@ def _inside_the_window(
             measured_count = reported_test_count(baseline_run)
             assert measured_count is not None
             baseline_count = measured_count
-            baseline = _probe_failures(probe, baseline_run.output)
+            baseline = _probe_failures(probe, baseline_run.test_output)
         baseline_source = "measured"
     # The replacement is done on bytes, not on decoded text. `validate` reads
     # the target with universal newlines, so on a CRLF file a multi-line
@@ -2866,7 +2932,10 @@ def _measured(probe: Probe, root: Path, windowed: _Windowed) -> Result:
         return restored(
             probe.probe_id,
             "refused",
-            (f"{run.error}; {probe.target_path} was restored byte-for-byte",),
+            (
+                f"{run.error}; this was the mutation run; "
+                f"{probe.target_path} was restored byte-for-byte",
+            ),
         )
     scenario_result: tuple[int, int, tuple[str, ...]] | None = None
     if scenario:
@@ -2906,7 +2975,7 @@ def _measured(probe: Probe, root: Path, windowed: _Windowed) -> Result:
                 ),
                 ran=ran_count(run),
             )
-        probed = _probe_failures(probe, run.output)
+        probed = _probe_failures(probe, run.test_output)
     reddened = tuple(sorted(probed - baseline))
     healed = tuple(sorted(baseline - probed))
     predicted = (
@@ -2926,7 +2995,7 @@ def _measured(probe: Probe, root: Path, windowed: _Windowed) -> Result:
                 probe.probe_id,
                 "refused",
                 (f"{contained}; {probe.target_path} was restored byte-for-byte",),
-                ran=ran_count(run.output),
+                ran=ran_count(run),
                 healed=healed,
                 scenario_result=scenario_result,
             )
@@ -2946,7 +3015,7 @@ def _measured(probe: Probe, root: Path, windowed: _Windowed) -> Result:
     else:
         verdict = "green-control" if not reddened else "mismatch"
         caveat = contained
-    if set(reddened) - predicted and _swift_test_reading(run.output).recognized:
+    if set(reddened) - predicted and _swift_test_reading(run.test_output).recognized:
         verdict = "refused"
         reasons = ("swift-unrelated-failure: unexpected XCTest failures",)
     elif swift := _swift_steps(windowed.baseline_steps):
@@ -2975,6 +3044,173 @@ def _measured(probe: Probe, root: Path, windowed: _Windowed) -> Result:
         ran="" if scenario else ran_count(run),
         scenario_result=scenario_result,
     )
+
+
+def _read_managed_handoff(root: Path) -> Path:
+    if sys.platform != "darwin" or not stat.S_ISFIFO(
+        os.fstat(sys.stdin.fileno()).st_mode
+    ):
+        raise ValueError("the managed probe runner requires a native child handoff")
+    handoff = json.loads(sys.stdin.read(16_384))
+    lease = json.loads(handoff["lease"])
+    temp = Path(handoff["temp"])
+    temp_info = temp.stat()
+    common = Path(handoff["common"])
+    git_file = root / ".git"
+    gitdir_line = git_file.read_text(encoding="utf-8").strip()
+    gitdir = (root / gitdir_line.removeprefix("gitdir: ")).resolve(strict=True)
+    if (
+        handoff["parent"] != os.getppid()
+        or lease["pid"] != os.getppid()
+        or Path(handoff["runner"]) != Path(__file__).resolve()
+        or Path(handoff["root"]) != root
+        or Path.cwd().resolve() != root
+        or not gitdir_line.startswith("gitdir: ")
+        or gitdir.parent != common / "worktrees"
+        or (gitdir / "locked").read_text(encoding="utf-8").strip() != handoff["lease"]
+        or temp.resolve(strict=True) != temp
+        or temp != Path(os.environ["TMPDIR"]).resolve(strict=True)
+        or [temp_info.st_dev, temp_info.st_ino] != handoff["temp_identity"]
+        or (
+            temp != root / ".scratch-child-tmp"
+            and lease.get("external_temp_identity") != handoff["temp_identity"]
+        )
+        or not stat.S_ISDIR(temp_info.st_mode)
+        or temp_info.st_uid != os.geteuid()
+        or stat.S_IMODE(temp_info.st_mode) != 0o700
+    ):
+        raise ValueError(
+            "managed probe runner, checkout, lease or temp identity differs"
+        )
+
+    check = ctypes.CDLL("/usr/lib/libSystem.B.dylib").sandbox_check
+    check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    check.restype = ctypes.c_int
+    for path, denied in (
+        (root, 0),
+        (temp, 0),
+        (git_file, 1),
+        (common, 1),
+        (Path(handoff["source"]), 1),
+        (Path("/"), 1),
+    ):
+        if (
+            check(
+                os.getpid(), b"file-write-data", 1, ctypes.c_char_p(os.fsencode(path))
+            )
+            != denied
+        ):
+            raise ValueError(f"managed native write boundary differs at {path}")
+    return temp
+
+
+def _managed_output_option(
+    argv: tuple[str, ...], option: str, root: Path, temp: Path
+) -> bool:
+    values = []
+    for index, word in enumerate(argv):
+        if word == option:
+            values.append(argv[index + 1] if index + 1 < len(argv) else "")
+        elif word.startswith(f"{option}="):
+            values.append(word.partition("=")[2])
+    if len(values) > 1:
+        raise ValueError(f"duplicate {option}")
+    if not values:
+        return False
+    value = values[0]
+    if not value or value.startswith("-"):
+        raise ValueError(f"missing path for {option}")
+    destination = (root / value).resolve()
+    if (
+        (not destination.is_relative_to(root) and not destination.is_relative_to(temp))
+        or destination in {root, temp}
+        or destination.is_relative_to(root / ".git")
+        or (destination.exists() and not destination.is_dir())
+    ):
+        raise ValueError(
+            f"{option} must resolve to lease-owned writable storage: {value!r}"
+        )
+    return True
+
+
+def _managed_swift_command(
+    argv: tuple[str, ...], root: Path, temp: Path, segment_temp: Path
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    action = _swift_action(argv)
+    delimiter = argv.index("--") if "--" in argv else len(argv)
+    argv, trailing = argv[:delimiter], argv[delimiter:]
+    option = "-derivedDataPath" if action == "xcode-test" else _SWIFT_SCRATCH
+    output = segment_temp / ("derived" if action == "xcode-test" else "scratch")
+    if not _managed_output_option(argv, option, root, temp):
+        argv = (*argv, option, os.fspath(output))
+    if action != "xcode-test":
+        if not _managed_output_option(argv, "--cache-path", root, temp):
+            argv = (*argv, "--cache-path", os.fspath(segment_temp / "package-cache"))
+        if not any(word.partition("=")[0] == "--build-system" for word in argv):
+            # Swift Build's service can leave the child's temporary environment behind.
+            # The native SwiftPM backend performs its build writes in the confined child.
+            argv = (*argv, "--build-system", "native")
+        if argv.count(_SWIFT_DISABLE_SANDBOX) > 1 or any(
+            word.startswith(f"{_SWIFT_DISABLE_SANDBOX}=") for word in argv
+        ):
+            raise ValueError(f"invalid or duplicate {_SWIFT_DISABLE_SANDBOX}")
+        if _SWIFT_DISABLE_SANDBOX not in argv:
+            argv = (*argv, _SWIFT_DISABLE_SANDBOX)
+    elif any(
+        word.partition("=")[0] in {_SWIFT_SCRATCH, _SWIFT_DISABLE_SANDBOX}
+        for word in argv
+    ):
+        raise ValueError(
+            "SwiftPM scratch and sandbox options do not apply to xcodebuild"
+        )
+    if _runner_name(argv[0]) == "xcrun" and argv[1] != _XCRUN_NO_CACHE:
+        argv = (argv[0], _XCRUN_NO_CACHE, *argv[1:])
+    managed_environment = {"TMPDIR": os.fspath(segment_temp)}
+    for selector, directory in zip(
+        _SWIFT_TEMP_SELECTORS[1:], ("clang", "swiftpm", "xdg"), strict=True
+    ):
+        destination = segment_temp / directory
+        destination.mkdir(mode=0o700)
+        managed_environment[selector] = os.fspath(destination)
+    return (*argv, *trailing), managed_environment
+
+
+def _managed_swift_failure(step: _RunStep) -> str:
+    if not step.returncode:
+        return ""
+    action = _swift_action(step.argv)
+    reading = _swift_test_reading(step.output)
+    if reading.recognized or reading.error:
+        return ""
+    tool = "xcodebuild" if action == "xcode-test" else "SwiftPM"
+    lines = step.output.splitlines()
+    for line in lines:
+        if re.fullmatch(
+            r'(?:xcrun|xcodebuild): error: SDK "[^"]+" cannot be located\.?', line
+        ):
+            return f"swift-sdk-unavailable: {line[:512]}; select an installed SDK and rerun the managed probe"
+        if action == "xcode-test" and re.fullmatch(
+            r"(?:xcodebuild: error: )?(?:UI testing is not supported on .+|Failed to authorize for UI automation\..*)",
+            line,
+        ):
+            return f"swift-ui-harness-unavailable: {line[:512]}; provide a supported UI test destination and rerun the managed probe"
+    if "error: permissionDenied" in lines and any(
+        line.startswith("error: Ld ") for line in lines
+    ):
+        return "swift-tool-write-refused: SwiftPM linker: error: permissionDenied; select the native SwiftPM build system and rerun the managed probe"
+    for line in reversed(lines):
+        if re.fullmatch(
+            r"error: encountered an I/O error \(code: 1\) while reading .+/output-file-map\.json",
+            line,
+        ) or re.fullmatch(
+            r"(?:(?:xcrun|swift|xcodebuild): )?error: (?:unable to open output file .+|could not create .+|couldn't create cache file .+|failed to write .+|unable to open .*xcrun_db.*|unexpected service error: build aborted due to an internal error: unable to write manifest .+).*(?:Operation not permitted|Permission denied)[\"' .)}]*",
+            line,
+        ):
+            reporter = line.partition(":")[0]
+            if reporter != "error":
+                tool = reporter
+            return f"swift-tool-write-refused: {tool}: {line[:512]}; verify the tool uses the lease-local output and cache paths"
+    return ""
 
 
 def _run(
@@ -3006,10 +3242,11 @@ def _run(
     matters. Their outputs are concatenated: `reported_test_count` already sums
     the `Ran N tests` lines of a chained command.
     """
+    managed_temp = _MANAGED_TEMP.get()
     if probe is not None and probe.scenario_identity is not None:
         refusal, segments = scenario_command_argv(probe)
     else:
-        refusal, segments = command_argv(command)
+        refusal, segments = command_argv(command, managed=managed_temp is not None)
     if refusal:
         return Run("", refusal)
     started = time.monotonic()
@@ -3021,114 +3258,178 @@ def _run(
     deadline = time.monotonic() + timeout
     outputs: list[str] = []
     for argv in segments:
-        if probe is not None:
-            refusal = _runtime_command_refusal(argv, root, probe)
-            if refusal:
-                return finished("\n".join(outputs), refusal)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return finished(
-                "\n".join(outputs),
-                f"command-timeout: {command!r} did not finish within the "
-                f"{timeout:g}s bound and was killed, so no measurement was taken",
-            )
-        try:
-            process = subprocess.Popen(
-                argv,
-                cwd=str(root),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-            )
-        except OSError as error:
-            return finished(
-                "\n".join(outputs),
-                f"command-unrunnable: {command!r} could not be started ({error})",
-            )
-        if window is not None:
-            window.track(process)
-        try:
-            stdout, stderr = process.communicate(timeout=remaining)
-        except subprocess.TimeoutExpired:
-            stdout, stderr = _terminate(process)
+        with contextlib.ExitStack() as cleanup:
+            if probe is not None:
+                refusal = _runtime_command_refusal(argv, root, probe)
+                if refusal:
+                    return finished("\n".join(outputs), refusal)
+            child_env = None
+            managed_environment = None
+            if (
+                managed_temp is not None
+                and _runner_name(argv[0]) in SWIFT_COMMAND_NAMES
+            ):
+                try:
+                    segment = tempfile.TemporaryDirectory(
+                        prefix="swift-probe-", dir=managed_temp
+                    )
+                    if window is not None:
+                        cleanup.callback(
+                            setattr, window, "command_temporary_cleanup", None
+                        )
+                        window.command_temporary_cleanup = segment.cleanup
+                    segment_temp = Path(cleanup.enter_context(segment))
+                    argv, managed_environment = _managed_swift_command(
+                        argv, root.resolve(), managed_temp, segment_temp
+                    )
+                    child_env = {
+                        **os.environ,
+                        **managed_environment,
+                        "TMP": os.fspath(segment_temp),
+                        "TEMP": os.fspath(segment_temp),
+                        # A path is not a valid single-component dirhelper suffix. Swift's
+                        # non-platform executables fall back to TMPDIR for Foundation's
+                        # atomic build writes when dirhelper cannot supply its own path.
+                        "DIRHELPER_USER_DIR_SUFFIX": os.fspath(segment_temp),
+                        "xcrun_verbose": "1",
+                        "xcrun_nocache": "1",
+                    }
+                except (RuntimeError, ValueError) as error:
+                    return finished(
+                        "\n".join(outputs), f"command-refused: {argv[0]}: {error}"
+                    )
+                except OSError as error:
+                    return finished(
+                        "\n".join(outputs),
+                        f"swift-tool-write-refused: {argv[0]}: {error}; check the lease temp root",
+                    )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return finished(
+                    "\n".join(outputs),
+                    f"command-timeout: {command!r} did not finish within the "
+                    f"{timeout:g}s bound and was killed, so no measurement was taken",
+                )
+            try:
+                process = subprocess.Popen(
+                    argv,
+                    cwd=str(root),
+                    env=child_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                )
+            except OSError as error:
+                return finished(
+                    "\n".join(outputs),
+                    f"command-unrunnable: {command!r} could not be started ({error})",
+                )
+            if window is not None:
+                window.track(process)
+            try:
+                stdout, stderr = process.communicate(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                stdout, stderr = _terminate(process)
+                stdout_text = stdout.decode("utf-8", errors="replace")
+                stderr_text = stderr.decode("utf-8", errors="replace")
+                step_output = f"{stdout_text}\n{stderr_text}"
+                outputs.append(step_output)
+                retain_streams = (
+                    managed_environment is not None
+                    or _is_phpunit_argv(argv)
+                    or (probe is not None and probe.scenario_identity is not None)
+                )
+                steps.append(
+                    _RunStep(
+                        argv,
+                        step_output,
+                        process.returncode,
+                        stdout if retain_streams else None,
+                        stderr if retain_streams else None,
+                        managed_environment,
+                    )
+                )
+                return finished(
+                    "\n".join(outputs),
+                    f"command-timeout: {command!r} did not finish within the "
+                    f"{timeout:g}s bound and was killed, so no measurement was taken",
+                )
+            except BaseException:
+                if process.returncode is None and (
+                    window is None or window._process_group
+                ):
+                    _terminate(process)
+                raise
+            finally:
+                if window is not None:
+                    window.release()
+            returncode = process.returncode
+            assert returncode is not None
             stdout_text = stdout.decode("utf-8", errors="replace")
             stderr_text = stderr.decode("utf-8", errors="replace")
             step_output = f"{stdout_text}\n{stderr_text}"
             outputs.append(step_output)
-            retain_streams = _is_phpunit_argv(argv) or (
-                probe is not None and probe.scenario_identity is not None
+            retain_streams = (
+                managed_environment is not None
+                or _is_phpunit_argv(argv)
+                or (probe is not None and probe.scenario_identity is not None)
             )
             steps.append(
                 _RunStep(
                     argv,
                     step_output,
-                    process.returncode,
+                    returncode,
                     stdout if retain_streams else None,
                     stderr if retain_streams else None,
+                    managed_environment,
                 )
             )
-            return finished(
-                "\n".join(outputs),
-                f"command-timeout: {command!r} did not finish within the "
-                f"{timeout:g}s bound and was killed, so no measurement was taken",
-            )
-        finally:
-            if window is not None:
-                window.release()
-        returncode = process.returncode
-        assert returncode is not None
-        stdout_text = stdout.decode("utf-8", errors="replace")
-        stderr_text = stderr.decode("utf-8", errors="replace")
-        step_output = f"{stdout_text}\n{stderr_text}"
-        outputs.append(step_output)
-        retain_streams = _is_phpunit_argv(argv) or (
-            probe is not None and probe.scenario_identity is not None
-        )
-        steps.append(
-            _RunStep(
-                argv,
-                step_output,
-                returncode,
-                stdout if retain_streams else None,
-                stderr if retain_streams else None,
-            )
-        )
-        if returncode < 0:
-            return finished(
-                "\n".join(outputs),
-                f"command-signalled: {argv[0]!r} ended from signal "
-                f"{-returncode}; no measurement was taken",
-            )
-        if (
-            probe is not None
-            and probe.scenario_identity is not None
-            and not stdout
-            and not stderr
-        ):
-            return finished(
-                "\n".join(outputs),
-                f"scenario-output-empty: {argv[0]!r} printed nothing on stdout "
-                "or stderr, so no declared scenario result was collected",
-            )
-        if _is_phpunit_argv(argv):
-            has_ok = bool(PHPUNIT_OK_SUMMARY.search(step_output))
-            has_failure_count = any(
-                int(value) > 0 for value in PHPUNIT_FAILURE_COUNT.findall(step_output)
-            )
-            has_failure_entries = bool(PHPUNIT_FAILURE.search(step_output))
-            if (returncode != 0 and has_ok) or (
-                returncode == 0 and (has_failure_count or has_failure_entries)
+            if managed_environment is not None and returncode > 0:
+                diagnostic = _managed_swift_failure(steps[-1])
+                if diagnostic:
+                    return finished("\n".join(outputs), diagnostic)
+                if _swift_action(argv) == "build":
+                    return finished(
+                        "\n".join(outputs),
+                        f"command-refused: {argv[0]} build exited {returncode}; inspect the recorded tool output",
+                    )
+            if returncode < 0:
+                return finished(
+                    "\n".join(outputs),
+                    f"command-signalled: {argv[0]!r} ended from signal "
+                    f"{-returncode}; no measurement was taken",
+                )
+            if (
+                probe is not None
+                and probe.scenario_identity is not None
+                and not stdout
+                and not stderr
             ):
                 return finished(
                     "\n".join(outputs),
-                    "phpunit-status-contradiction: PHPUnit summary and child "
-                    f"exit status disagree for {argv[0]!r}",
+                    f"scenario-output-empty: {argv[0]!r} printed nothing on stdout "
+                    "or stderr, so no declared scenario result was collected",
                 )
-        # `&&`, and the only place a segment's exit status is read at all: a
-        # chain whose first half failed never ran its second, so the output the
-        # caller classifies must not contain the second half's completion line.
-        if returncode != 0:
-            break
+            if _is_phpunit_argv(argv):
+                has_ok = bool(PHPUNIT_OK_SUMMARY.search(step_output))
+                has_failure_count = any(
+                    int(value) > 0
+                    for value in PHPUNIT_FAILURE_COUNT.findall(step_output)
+                )
+                has_failure_entries = bool(PHPUNIT_FAILURE.search(step_output))
+                if (returncode != 0 and has_ok) or (
+                    returncode == 0 and (has_failure_count or has_failure_entries)
+                ):
+                    return finished(
+                        "\n".join(outputs),
+                        "phpunit-status-contradiction: PHPUnit summary and child "
+                        f"exit status disagree for {argv[0]!r}",
+                    )
+            # `&&`, and the only place a segment's exit status is read at all: a
+            # chain whose first half failed never ran its second, so the output the
+            # caller classifies must not contain the second half's completion line.
+            if returncode != 0:
+                break
     return finished("\n".join(outputs))
 
 
@@ -3412,6 +3713,11 @@ def _result_payload(result: Result) -> dict[str, Any]:
                     "exit_status": step.returncode,
                     "stdout": stream_payload(stdout),
                     "stderr": stream_payload(stderr),
+                    **(
+                        {"managed_environment": dict(step.managed_environment)}
+                        if step.managed_environment is not None
+                        else {}
+                    ),
                 }
             )
         return payload
@@ -3736,6 +4042,9 @@ def main() -> int:
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
+        "--managed-handoff", action="store_true", help=argparse.SUPPRESS
+    )
+    parser.add_argument(
         "--json", action="store_true", help="emit one stdout-only JSON evidence object"
     )
     parser.add_argument(
@@ -3777,8 +4086,27 @@ def main() -> int:
         else:
             print(f"ERROR: {message}", file=sys.stderr)
         return 1
-    spec = load_spec(args.spec)
-    batch = execute_with_evidence(spec, root, args.validate_only, args.timeout)
+    managed_temp = None
+    if args.managed_handoff:
+        try:
+            managed_temp = _read_managed_handoff(root)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+            message = f"command-refused: managed Swift confinement unavailable: {error}"
+            if args.json:
+                print(
+                    json.dumps(
+                        {"schema_version": 1, "errors": [message], "success": False}
+                    )
+                )
+            else:
+                print(message, file=sys.stderr)
+            return 1
+    token = _MANAGED_TEMP.set(managed_temp)
+    try:
+        spec = load_spec(args.spec)
+        batch = execute_with_evidence(spec, root, args.validate_only, args.timeout)
+    finally:
+        _MANAGED_TEMP.reset(token)
     if args.json:
         print(json.dumps(batch.as_dict(), sort_keys=True, separators=(",", ":")))
     else:

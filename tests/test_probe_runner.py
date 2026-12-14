@@ -3369,6 +3369,54 @@ class SignalledRunTests(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), before)
                 self.assertNotEqual(runner.returncode, 0)
 
+    def test_interrupting_managed_swift_restores_and_removes_its_temp(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "temp").mkdir()
+            target = root / "target.txt"
+            target.write_bytes(b"before")
+            swift = root / "swift"
+            swift.write_text(
+                f"#!{sys.executable}\n"
+                "import os, time\n"
+                "from pathlib import Path\n"
+                "Path('inside-window').write_text(os.environ['TMPDIR'])\n"
+                "time.sleep(30)\n"
+            )
+            swift.chmod(0o755)
+            runner = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "from pathlib import Path\n"
+                    "from tools import probe_runner as runner\n"
+                    "import sys\n"
+                    "root = Path(sys.argv[1])\n"
+                    "runner._MANAGED_TEMP.set(root / 'temp')\n"
+                    "target = root / 'target.txt'\n"
+                    "with runner._MutationWindow(target, b'before', 0o644) as window:\n"
+                    "    target.write_bytes(b'mutation')\n"
+                    "    runner._run('./swift test', root, timeout=20, window=window)\n",
+                    os.fspath(root),
+                ],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                self.wait_for_the_window(root, runner)
+                self.assertEqual(target.read_bytes(), b"mutation")
+                runner.terminate()
+                runner.communicate(timeout=HANG_SECONDS)
+                self.assertEqual(runner.returncode, -signal.SIGTERM)
+                self.assertEqual(target.read_bytes(), b"before")
+                self.assertEqual(list((root / "temp").iterdir()), [])
+            finally:
+                if runner.poll() is None:
+                    runner.terminate()
+                    runner.communicate(timeout=HANG_SECONDS)
+
     def test_a_command_still_alive_at_close_cannot_outlive_the_restore(self) -> None:
         """The ordering inside `close()`, measured instead of only stated.
 
@@ -5352,6 +5400,162 @@ class SwiftTestInventoryTests(unittest.TestCase):
                 probe_runner._is_swift_step(probe_runner._RunStep((), "", 0))
             )
             family.__contains__.assert_not_called()
+
+    def test_managed_swift_argv_and_environment_are_segment_local(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            temp = root / "temp"
+            temp.mkdir()
+            tool = root / "swift"
+            tool.write_text(
+                f"#!{sys.executable}\n"
+                """import json, os, sys
+from pathlib import Path
+print(json.dumps(sys.argv[1:]))
+if '-timeout-fixture' in sys.argv:
+    import time
+    time.sleep(10)
+for key in ('TMPDIR', 'CLANG_MODULE_CACHE_PATH', 'SWIFTPM_MODULECACHE_OVERRIDE', 'XDG_CACHE_HOME'):
+    if key in os.environ:
+        (Path(os.environ[key]) / 'written').write_text(key)
+if 'build' in sys.argv:
+    print("Test Case '-[Example.FooTests testNotARealCase]' failed (0.001 seconds).")
+    sys.exit(7 if '-broken-build' in sys.argv else 0)
+print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
+"""
+            )
+            tool.chmod(0o755)
+            shutil.copy2(tool, root / "xcrun")
+            parent = {
+                key: os.environ.get(key) for key in probe_runner._SWIFT_TEMP_SELECTORS
+            }
+            cases = (
+                ("./swift test --scratch-path kept", "kept", False),
+                ("./swift test --scratch-path=kept", "kept", False),
+                ("./xcrun swift test --disable-sandbox", None, False),
+                ("./swift test --build-system=swiftbuild", None, False),
+                ("./xcrun swift build && ./swift test", None, False),
+                ("./swift build && ./xcrun swift test", None, False),
+                ("./xcrun xcodebuild test -scheme Demo", None, True),
+                ("./xcrun xcodebuild test -derivedDataPath kept", "kept", True),
+            )
+            token = probe_runner._MANAGED_TEMP.set(temp)
+            try:
+                for command, explicit_path, xcode in cases:
+                    with self.subTest(command=command):
+                        run = probe_runner._run(command, root)
+                        self.assertFalse(run.error, run)
+                        self.assertEqual(probe_runner.reported_test_count(run), 1)
+                        self.assertNotIn("testNotARealCase", run.test_output)
+                        for step in run.steps:
+                            self.assertIsNotNone(step.managed_environment)
+                            paths = list((step.managed_environment or {}).values())
+                            self.assertEqual(len(paths), 4)
+                            self.assertTrue(
+                                all(Path(path).is_relative_to(temp) for path in paths)
+                            )
+                            self.assertTrue(
+                                all(not Path(path).exists() for path in paths)
+                            )
+                            args = json.loads(step.output.splitlines()[0])
+                            flag = "-derivedDataPath" if xcode else "--scratch-path"
+                            self.assertEqual(
+                                sum(
+                                    arg == flag or arg.startswith(f"{flag}=")
+                                    for arg in args
+                                ),
+                                1,
+                            )
+                            self.assertEqual(
+                                args.count("--disable-sandbox"), int(not xcode)
+                            )
+                            if "--build-system=swiftbuild" in command:
+                                self.assertIn("--build-system=swiftbuild", args)
+                                self.assertNotIn("--build-system", args)
+                            elif not xcode:
+                                self.assertEqual(
+                                    args[args.index("--build-system") + 1], "native"
+                                )
+                            if explicit_path:
+                                self.assertIn(
+                                    explicit_path, [arg.split("=")[-1] for arg in args]
+                                )
+                (root / "escape").symlink_to(root.parent, target_is_directory=True)
+                for suffix in (
+                    "--scratch-path",
+                    "--scratch-path=''",
+                    "--scratch-path=escape",
+                    "--scratch-path=first --scratch-path second",
+                    "--disable-sandbox --disable-sandbox",
+                ):
+                    with self.subTest(suffix=suffix):
+                        run = probe_runner._run(f"./swift test {suffix}", root)
+                        self.assertIn("command-refused:", run.error)
+                        self.assertFalse(run.steps)
+                for command in (
+                    "./swift run",
+                    "./xcrun sh",
+                    "./xcrun xcodebuild build",
+                ):
+                    self.assertIn(
+                        "expected swift test or xcrun test runner",
+                        probe_runner._run(command, root).error,
+                    )
+                build = probe_runner._run("./swift build", root)
+                self.assertEqual(probe_runner.reported_test_count(build), 0)
+                self.assertTrue(probe_runner.uncollected_reason(build))
+                failed = probe_runner._run(
+                    "./swift build -broken-build && ./swift test", root
+                )
+                self.assertEqual(failed.returncodes, (7,))
+                self.assertIn("build exited 7", failed.error)
+                timeout = probe_runner._run(
+                    "./swift test -timeout-fixture", root, timeout=0.1
+                )
+                self.assertIn("command-timeout:", timeout.error)
+                adjacent = probe_runner._run(
+                    "./swift test && python3 -m unittest -h", root
+                )
+                self.assertIsNone(adjacent.steps[-1].managed_environment)
+            finally:
+                probe_runner._MANAGED_TEMP.reset(token)
+            self.assertEqual({key: os.environ.get(key) for key in parent}, parent)
+            self.assertEqual(list(temp.iterdir()), [])
+            self.assertIn(
+                "expected swift test or xcrun test runner",
+                probe_runner.command_refusal("./swift build"),
+            )
+            self.assertIn(
+                "expected swift test or xcrun test runner",
+                probe_runner.command_refusal("./xcrun swift build"),
+            )
+            with mock.patch.dict(os.environ, {"TMPDIR": str(temp)}):
+                run = probe_runner._run("./swift test", root)
+            self.assertEqual(run.steps[0].argv, ("./swift", "test"))
+            self.assertIsNone(run.steps[0].managed_environment)
+
+    def test_swift_write_refusal_requires_failed_exit_and_an_actual_diagnostic(
+        self,
+    ) -> None:
+        argv = ("xcrun", "--no-cache", "swift", "test")
+        notice = "xcrun: note: xcrun_db = '/outside/xcrun_db'"
+        failure = "xcrun: error: couldn't create cache file '/outside/xcrun_db-random' (errno=Operation not permitted)"
+        for output, status in (
+            (notice, 1),
+            (failure, 0),
+            (f"{failure}\nTest Case '-[Example.FooTests testReal]' failed.", 1),
+        ):
+            self.assertEqual(
+                probe_runner._managed_swift_failure(
+                    probe_runner._RunStep(argv, output, status)
+                ),
+                "",
+            )
+        refusal = probe_runner._managed_swift_failure(
+            probe_runner._RunStep(argv, failure, 1)
+        )
+        self.assertIn("swift-tool-write-refused:", refusal)
+        self.assertIn(failure, refusal)
 
     def test_on_disk_and_virtual_inventories_collect_only_test_sources(self) -> None:
         source = (
