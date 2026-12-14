@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register trusted toolkit roots and install the Codex guardian wrapper."""
+"""Register trusted toolkit roots and install the shared guardian bridge."""
 
 from __future__ import annotations
 
@@ -16,6 +16,9 @@ import tempfile
 import time
 from datetime import datetime
 from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
     import tomllib
@@ -447,6 +450,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     root = os.path.realpath(supplied_root)
+    if os.getenv("CODEX_THREAD_ID"):
+        from tools import guardian_host
+
+        try:
+            guardian_host.require_management(guardian_host.observe_caller())
+        except guardian_host.GuardianHostRefusal as error:
+            print(f"guardian_register: {error}", file=sys.stderr)
+            return 2
     return _register(root)
 
 

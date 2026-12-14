@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 import tests
+from tests.test_guardian_host import CALLER, GUARDIAN, runtime_record
 from tools import guardian_register
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -686,7 +687,7 @@ class GuardianRegisterTests(unittest.TestCase):
                 "no-match",
             ),
             ([str(wrapper), "has-session"], "no-match"),
-            (["tmux", "has-session", "-t", "=plumbrule-guardian-codex"], "no-match"),
+            (["tmux", "has-session", "-t", "=plumbrule-guardian"], "no-match"),
             (["codex", "queue", "--thread", "id", "--message", "m"], "no-match"),
             (["gh", "api", "user", "--jq", ".login"], "no-match"),
         )
@@ -714,6 +715,154 @@ class GuardianRegisterTests(unittest.TestCase):
                     self.assertTrue(payload["matchedRules"])
                 else:
                     self.assertEqual(payload["matchedRules"], [])
+
+    def test_codex_report_only_cannot_register_even_directly(self) -> None:
+        env = runtime_record(
+            self.home, Path.cwd(), "codex", CALLER, "danger-full-access"
+        )
+        env["CODEX_HOME"] = str(self.home / ".codex")
+        original = self.claude_file.read_bytes()
+        status, _, error = self.invoke(self.root, env)
+        self.assertEqual(status, 2)
+        self.assertIn("danger-full-access", error)
+        self.assertEqual(self.claude_file.read_bytes(), original)
+        self.assertFalse(self.copy_paths()[0].exists())
+        self.assertEqual(self.rule_paths(), [])
+
+    def test_installed_bridge_all_pairs_and_report_only(self) -> None:
+        stubs = self.base / "stubs"
+        stubs.mkdir()
+        (stubs / "python3").symlink_to(sys.executable)
+        (self.root / "references/guardian-mode.md").write_text("standing brief")
+        config = self.home / ".config/plumbrule/config.json"
+        config.parent.mkdir(parents=True)
+        for command in ("claude", "codex", "tmux", "gh"):
+            stub = stubs / command
+            stub.write_text(
+                f"#!{sys.executable}\n"
+                + r"""
+import json, os, sys
+from pathlib import Path
+home = Path.home()
+command = Path(sys.argv[0]).name
+with (home/"calls").open("a") as out:
+    print(json.dumps([command,*sys.argv[1:]]),file=out)
+if command in ("claude","codex"):
+    assert sys.argv[1]=="--model"
+    sys.exit(0)
+assert command=="tmux"
+state = home/"session"
+args = sys.argv[1:]
+if args[0]=="list-sessions":
+    print("plumbrule-guardian" if state.exists() else "other")
+elif args[0]=="new-session":
+    assert args[:5]==["new-session","-d","-s","plumbrule-guardian","-c"]
+    assert args[6]=="-e"
+    runtime = Path(args[8]).name
+    with state.open("x") as f:
+        json.dump(["$1","%1","37","0",runtime,args[5],args[7].split("=")[1],""],f)
+    os.execvp(args[8],args[8:])
+elif args[0]=="list-panes":
+    assert args[1:5]==["-s","-t","=plumbrule-guardian:","-F"]
+    assert "#{PLUMBRULE_GUARDIAN}" in args[5] and "#{@plumbrule-thread}" in args[5]
+    print("\t".join(json.loads(state.read_text())))
+elif args[0]=="set-option":
+    assert args[1:5]==["-o","-t","$1","@plumbrule-thread"]
+    pane = json.loads(state.read_text())
+    assert not pane[-1]
+    pane[-1]=args[-1]
+    state.write_text(json.dumps(pane))
+else:
+    raise AssertionError(args)
+"""
+            )
+            stub.chmod(0o755)
+        wrapper = self.copy_paths()[0]
+        inbox = self.home / ".local/state/plumbrule/guardian"
+        state = self.home / "session"
+        log = self.home / "calls"
+        env = {"PATH": str(stubs), "PLUMBRULE_CODEX_BINARY": str(stubs / "codex")}
+
+        def call(who: dict[str, str], *args: str, refuse: bool = False) -> str:
+            result = subprocess.run(
+                [str(wrapper), "--root", str(self.root), *args],
+                cwd=self.root,
+                env={**env, **who},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                result.returncode,
+                2 if refuse else 0,
+                (args, result.stdout, result.stderr),
+            )
+            if refuse:
+                self.assertIn("GUARDIAN_HOST_REFUSED", result.stderr)
+                self.assertEqual(result.stdout, "")
+            return result.stdout.strip()
+
+        for runtime, other in (("claude", "codex"), ("codex", "claude")):
+            config.write_text(json.dumps({"guardian": {"runtime": runtime}}))
+            self.assertEqual(self.invoke(self.root)[0], 0)
+            launcher = runtime_record(self.home, self.root, runtime, CALLER)
+            self.assertEqual(call(launcher, "start"), "guardian: spawned")
+            marker = json.loads(state.read_text())[6]
+            host = dict(
+                runtime_record(self.home, self.root, runtime, GUARDIAN),
+                TMUX_PANE="%1",
+                PLUMBRULE_GUARDIAN=marker,
+            )
+            call(host, "bind")
+            config.write_text(json.dumps({"guardian": {"runtime": other}}))
+            for client_runtime, mode in (
+                (runtime, ""),
+                (other, ""),
+                ("codex", "danger-full-access"),
+            ):
+                with self.subTest(host=runtime, client=client_runtime, mode=mode):
+                    client = runtime_record(
+                        self.home, self.root, client_runtime, CALLER, mode
+                    )
+                    output = call(client, "start")
+                    self.assertTrue(
+                        output.startswith(f"guardian: attached\n{runtime} {GUARDIAN} ")
+                    )
+                    binding = output.split()[-1]
+                    for kind, reply in (
+                        ("hello", "ready"),
+                        ("question", "answer"),
+                        ("report", "notice"),
+                    ):
+                        body = "data\n/rename wrong; touch sentinel"
+                        if mode and kind != "report":
+                            call(client, "send", binding, kind, body, refuse=True)
+                            continue
+                        request = call(client, "send", binding, kind, body)
+                        delivered = json.loads(call(host, "receive"))
+                        self.assertEqual(
+                            (delivered["id"], delivered["sender"], delivered["text"]),
+                            (request, CALLER, body),
+                        )
+                        self.assertEqual(
+                            delivered["header"],
+                            f"plumbrule-guardian/1 {kind} from={CALLER} id={request}",
+                        )
+                        call(host, "reply", request, reply, "response")
+                        result = json.loads(call(client, "read", binding, request))
+                        self.assertEqual(
+                            result["header"],
+                            f"plumbrule-guardian/1 {reply} from={GUARDIAN} re={request}",
+                        )
+                        self.assertEqual(result["text"], "response")
+                        self.assertEqual(list(inbox.iterdir()), [])
+                    self.assertFalse((self.root / "sentinel").exists())
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual([a[0] for a in calls if a[0] != "tmux"], [runtime])
+            self.assertEqual(sum(a[1] == "new-session" for a in calls), 1)
+            self.assertEqual(sum(a[1] == "set-option" for a in calls), 1)
+            state.unlink()
+            log.unlink()
 
 
 if __name__ == "__main__":

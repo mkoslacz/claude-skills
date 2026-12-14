@@ -128,6 +128,8 @@ class InstallContractTests(unittest.TestCase):
                 "SKIP_ANTIGRAVITY",
                 "TMUX",
                 "TMUX_PANE",
+                "CODEX_THREAD_ID",
+                "CLAUDE_CODE_SESSION_ID",
                 "CLAUDE_CONFIG_DIR",
             }
         }
@@ -258,6 +260,29 @@ class InstallContractTests(unittest.TestCase):
         lines = second.stdout.splitlines()
         self.assertEqual(lines.count(f"claude trust {repo}: unchanged"), 1)
         self.assertEqual(lines.count(f"codex trust {repo}: unchanged"), 1)
+
+    def test_guardian_install_preserves_runtime_selection_and_only_grants_copy(
+        self,
+    ) -> None:
+        repo, env = self.make_guardian_repo("shared-guardian")
+        config = Path(env["XDG_CONFIG_HOME"]) / "plumbrule/config.json"
+        preference = json.dumps(
+            {"skills_root": str(repo), "guardian": {"runtime": "claude"}}
+        )
+        config.write_text(preference, encoding="utf-8")
+        self.assert_ok(self.run_guardian_install(repo, env))
+        self.assertEqual(config.read_text(encoding="utf-8"), preference)
+        wrapper = Path(env["XDG_DATA_HOME"]) / "plumbrule/bin/guardian_host.py"
+        rules = list(
+            (Path(env["CODEX_HOME"]) / "rules").glob("plumbrule-guardian-*.rules")
+        )
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(
+            rules[0].read_text().splitlines()[1:],
+            [
+                f'prefix_rule(pattern={json.dumps([str(wrapper), "--root", str(repo)])}, decision="allow")'
+            ],
+        )
 
     def test_skip_codex_leaves_codex_configuration_and_copy_unchanged(self) -> None:
         repo, environment = self.make_guardian_repo("guardian-skip-codex")

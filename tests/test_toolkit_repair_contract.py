@@ -765,6 +765,46 @@ class MutationTests(unittest.TestCase):
         )
 
 
+class SharedGuardianContractTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_both_callers_and_all_six_messages_use_one_bridge(self) -> None:
+        text = read(GUARDIAN_PATH)
+        prefix = "{bin}/guardian_host.py --root {root} "
+        startup = section(text, "3. Startup and the host's first turn", level=3) or ""
+        self.assertIn("`single-host-guardian` supersedes G-295", text)
+        self.assertEqual(startup.count(f"`{prefix}start`"), 2)
+        self.assertIn("`guardian: unavailable — danger-full-access`", startup)
+        table = section(text, "4. Bridge command table", level=3) or ""
+        commands = [
+            match.removeprefix(prefix)
+            for match in BACKTICKED.findall(table)
+            if match.startswith(prefix)
+        ]
+        self.assertCountEqual(
+            commands,
+            [
+                "start",
+                "bind",
+                "has-session",
+                "receive",
+                "read {binding} {id}",
+                "gh-login",
+                "gh-owner",
+                *(
+                    f"send {{binding}} {kind} '{{text}}'"
+                    for kind in ("hello", "question", "report")
+                ),
+                *(
+                    f"reply {{id}} {kind} '{{text}}'"
+                    for kind in ("ready", "answer", "notice")
+                ),
+            ],
+        )
+        self.assertNotIn("codex queue", text)
+        self.assertNotIn("SendMessage", text)
+        self.assertEqual(text.count("plumbrule-guardian-codex"), 1)
+
+
 class BacklogIntakeTriageTests(unittest.TestCase):
     """OP-05: non-blocking `low` friction stops at intake in both files."""
 

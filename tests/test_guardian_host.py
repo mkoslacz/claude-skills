@@ -1,4 +1,4 @@
-"""Tests for the fixed-command Codex guardian host wrapper."""
+"""Tests for the shared fixed-command guardian host wrapper."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CALLER = "01a2187c-651e-71f2-96ce-9123e5da8a34"
 GUARDIAN = "01a21881-ce88-7203-a011-28272fb356b0"
 FOREIGN = "00000000-0000-0000-0000-000000000000"
-SESSION = "plumbrule-guardian-codex"
+SESSION = "plumbrule-guardian"
 TARGET = f"={SESSION}"
 
 
@@ -128,157 +128,14 @@ class GuardianHostTests(unittest.TestCase):
         environment.pop("TMUX_PANE", None)
         return environment
 
-    def test_each_accepted_command_uses_its_exact_child_argv(self) -> None:
-        prompt = "Ask about this; keep the semicolon inside the prompt."
-        question = (
-            f"plumbrule-guardian/1 question from={CALLER} id=0123456789abcdef\nQuestion"
+    def test_has_session_uses_the_exact_shared_name(self) -> None:
+        status, calls, stdout, stderr = self.invoke(["has-session"])
+        self.assertEqual((status, stdout, stderr), (0, "", ""))
+        self.assertEqual(
+            [cmd for cmd, _ in calls], [["tmux", "has-session", "-t", TARGET]]
         )
-        cases = (
-            (
-                ["has-session"],
-                "",
-                [["tmux", "has-session", "-t", TARGET]],
-            ),
-            (
-                ["list-panes"],
-                "",
-                [
-                    [
-                        "tmux",
-                        "list-panes",
-                        "-t",
-                        f"{TARGET}:",
-                        "-F",
-                        "#{pane_current_command} #{pane_current_path}",
-                    ]
-                ],
-            ),
-            (
-                ["show-thread"],
-                GUARDIAN,
-                [
-                    [
-                        "tmux",
-                        "show-options",
-                        "-v",
-                        "-t",
-                        f"{TARGET}:",
-                        "@plumbrule-thread",
-                    ]
-                ],
-            ),
-            (
-                ["set-thread", CALLER],
-                "",
-                [
-                    [
-                        "tmux",
-                        "show-options",
-                        "-v",
-                        "-t",
-                        f"{TARGET}:",
-                        "@plumbrule-thread",
-                    ],
-                    [
-                        "tmux",
-                        "set-option",
-                        "-t",
-                        f"{TARGET}:",
-                        "@plumbrule-thread",
-                        CALLER,
-                    ],
-                ],
-            ),
-            (
-                [
-                    "spawn",
-                    "--model",
-                    "gpt-6.2-sol",
-                    "--effort",
-                    "high",
-                    "--sandbox",
-                    "workspace-write",
-                    "--approval",
-                    "on-request",
-                    prompt,
-                ],
-                "",
-                [
-                    [
-                        "tmux",
-                        "new-session",
-                        "-d",
-                        "-s",
-                        SESSION,
-                        "-c",
-                        str(self.root),
-                        str(Path(guardian_host.__file__).parent / "codex"),
-                        "--model",
-                        "gpt-6.2-sol",
-                        "-c",
-                        "model_reasoning_effort=high",
-                        "--sandbox",
-                        "workspace-write",
-                        "--ask-for-approval",
-                        "on-request",
-                        "--disable",
-                        "hooks",
-                        prompt,
-                    ]
-                ],
-            ),
-            (
-                ["rename"],
-                "",
-                [
-                    [
-                        "tmux",
-                        "send-keys",
-                        "-t",
-                        f"{TARGET}:",
-                        f"/rename {SESSION}",
-                        "Enter",
-                    ]
-                ],
-            ),
-            (
-                ["capture"],
-                "",
-                [["tmux", "capture-pane", "-p", "-t", f"{TARGET}:"]],
-            ),
-            (
-                ["queue", "--thread", GUARDIAN, "--message", question],
-                GUARDIAN,
-                [
-                    [
-                        "tmux",
-                        "show-options",
-                        "-v",
-                        "-t",
-                        f"{TARGET}:",
-                        "@plumbrule-thread",
-                    ],
-                    ["codex", "queue", "--thread", GUARDIAN, "--message", question],
-                ],
-            ),
-            (["gh-login"], "", [["gh", "api", "user", "--jq", ".login"]]),
-            (
-                ["gh-owner"],
-                "",
-                [["gh", "api", "repos/mkoslacz/claude-skills", "--jq", ".owner.login"]],
-            ),
-        )
-        for arguments, recorded_thread, expected in cases:
-            with self.subTest(arguments=arguments[0]):
-                status, calls, stdout, stderr = self.invoke(
-                    arguments, recorded_thread=recorded_thread
-                )
-                self.assertEqual(status, 0)
-                self.assertEqual(stdout, "")
-                self.assertEqual(stderr, "")
-                self.assertEqual([command for command, _ in calls], expected)
 
-    def test_op02g_refusals_start_no_command_or_only_read_the_thread_option(
+    def test_op02g_refusals_start_no_command(
         self,
     ) -> None:
         question = (
@@ -308,7 +165,7 @@ class GuardianHostTests(unittest.TestCase):
             ),
             (["gh-owner", "-X", "DELETE"], "", 0),
             (["gh-login", "-X", "PATCH", "-f", "name=x"], "", 0),
-            (["queue", "--thread", FOREIGN, "--message", question], GUARDIAN, 1),
+            (["queue", "--thread", FOREIGN, "--message", question], GUARDIAN, 0),
             (["kill-session"], "", 0),
             (["kill-server"], "", 0),
             (
@@ -336,7 +193,7 @@ class GuardianHostTests(unittest.TestCase):
             (["has-session", "-t", "=plumbrule-guardian"], "", 0),
             (["queue", "--thread", GUARDIAN, "--message", forged], "", 0),
             (["register", "--root", str(self.base)], "", 0),
-            (["set-thread", CALLER], FOREIGN, 1),
+            (["set-thread", CALLER], FOREIGN, 0),
         )
         for arguments, recorded_thread, expected_call_count in cases:
             with self.subTest(arguments=arguments):
@@ -348,18 +205,6 @@ class GuardianHostTests(unittest.TestCase):
                 self.assertEqual(len(stderr.splitlines()), 1)
                 self.assertTrue(stderr.startswith("GUARDIAN_HOST_REFUSED: "))
                 self.assertEqual(len(calls), expected_call_count)
-                if expected_call_count:
-                    self.assertEqual(
-                        calls[0][0],
-                        [
-                            "tmux",
-                            "show-options",
-                            "-v",
-                            "-t",
-                            f"{TARGET}:",
-                            "@plumbrule-thread",
-                        ],
-                    )
         for tokens in (["has-session"], ["--root", str(self.base), "has-session"]):
             with self.subTest(tokens=tokens):
                 status, calls, stdout, stderr = self.invoke_tokens(tokens)
@@ -464,21 +309,9 @@ class GuardianHostTests(unittest.TestCase):
         self.assertEqual(
             stderr.splitlines()[0].split(": ", 1)[0], "GUARDIAN_HOST_REFUSED"
         )
-        self.assertEqual(
-            [command for command, _ in calls],
-            [
-                [
-                    "tmux",
-                    "show-options",
-                    "-v",
-                    "-t",
-                    f"{TARGET}:",
-                    "@plumbrule-thread",
-                ]
-            ],
-        )
+        self.assertEqual(calls, [])
 
-    def test_recorded_guardian_may_queue_to_any_thread(self) -> None:
+    def test_recorded_guardian_can_no_longer_queue_to_any_thread(self) -> None:
         message = (
             f"plumbrule-guardian/1 answer from={GUARDIAN} re=0123456789abcdef\nAnswer"
         )
@@ -489,23 +322,10 @@ class GuardianHostTests(unittest.TestCase):
             caller=GUARDIAN,
         )
 
-        self.assertEqual(status, 0)
+        self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
-        self.assertEqual(stderr, "")
-        self.assertEqual(
-            [command for command, _ in calls],
-            [
-                [
-                    "tmux",
-                    "show-options",
-                    "-v",
-                    "-t",
-                    f"{TARGET}:",
-                    "@plumbrule-thread",
-                ],
-                ["codex", "queue", "--thread", FOREIGN, "--message", message],
-            ],
-        )
+        self.assertIn("GUARDIAN_HOST_REFUSED", stderr)
+        self.assertEqual(calls, [])
 
     def test_subprocess_uses_its_shebang_and_runs_only_the_tmux_stub(self) -> None:
         wrapper = ROOT / "tools" / "guardian_host.py"
@@ -530,7 +350,7 @@ class GuardianHostTests(unittest.TestCase):
             [["tmux", "has-session", "-t", TARGET]],
         )
 
-    def test_spawn_uses_codex_beside_the_wrapper_copy(self) -> None:
+    def test_direct_spawn_cannot_bypass_observation_from_the_wrapper_copy(self) -> None:
         bin_dir = self.base / "copy-bin"
         wrapper = self.wrapper_copy(bin_dir)
         launcher = bin_dir / "codex"
@@ -564,15 +384,9 @@ class GuardianHostTests(unittest.TestCase):
             check=False,
         )
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        argv = json.loads(calls_file.read_text(encoding="utf-8").splitlines()[0])
-        self.assertEqual(
-            argv[:7],
-            ["tmux", "new-session", "-d", "-s", SESSION, "-c", str(self.root)],
-        )
-        self.assertEqual(argv[7], str(launcher))
-        self.assertEqual(argv[-1], prompt)
-        self.assertFalse(any(token.startswith(f"{self.root}/tools/") for token in argv))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("GUARDIAN_HOST_REFUSED", result.stderr)
+        self.assertFalse(calls_file.exists())
 
     def test_isolation_ignores_adjacent_and_pythonpath_subprocess_modules(self) -> None:
         copy_dir = self.base / "isolated-copy"
@@ -605,6 +419,462 @@ class GuardianHostTests(unittest.TestCase):
             ],
             [["tmux", "has-session", "-t", TARGET]],
         )
+
+
+def runtime_record(
+    home: Path, cwd: Path, runtime: str, address: str, mode: str = ""
+) -> dict[str, str]:
+    if runtime == "codex":
+        path = home / f".codex/sessions/2000/01/01/rollout-test-{address}.jsonl"
+        rows = [
+            {"type": "session_meta", "payload": {"id": address}},
+            {
+                "type": "turn_context",
+                "payload": {
+                    "cwd": str(cwd),
+                    "sandbox_policy": {"type": mode or "workspace-write"},
+                    "approval_policy": "never",
+                    "model": "gpt-6",
+                    "effort": "high",
+                },
+            },
+        ]
+        key = "CODEX_THREAD_ID"
+    else:
+        path = home / f".claude/projects/example/{address}.jsonl"
+        rows = [
+            {
+                "type": "user",
+                "cwd": str(cwd),
+                "sessionId": address,
+                "permissionMode": mode or "default",
+            },
+            {
+                "type": "assistant",
+                "message": {"model": "claude-opus-5"},
+                "effort": "high",
+            },
+        ]
+        key = "CLAUDE_CODE_SESSION_ID"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return {"HOME": str(home), key: address}
+
+
+class SharedGuardianTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.home / "toolkit"
+        (self.root / "references").mkdir(parents=True)
+        for marker in (
+            "version.txt",
+            "references/guardian-mode.md",
+            "references/finding_guard.py",
+        ):
+            (self.root / marker).touch()
+        self.enterContext(contextlib.chdir(self.root))
+        self.config = self.home / ".config/plumbrule/config.json"
+        self.config.parent.mkdir(parents=True)
+        self.inbox = self.home / ".local/state/plumbrule/guardian"
+        self.calls = []
+        self.sessions = ["other"]
+        self.pane = [
+            "$1",
+            "%1",
+            "99",
+            "0",
+            "codex",
+            str(self.root),
+            "codex-" + "0" * 32,
+            "",
+        ]
+        self.client = runtime_record(self.home, self.root, "codex", CALLER)
+        self.guardian = dict(
+            runtime_record(self.home, self.root, "codex", GUARDIAN),
+            TMUX_PANE="%1",
+            PLUMBRULE_GUARDIAN=self.pane[6],
+        )
+        self.enterContext(
+            mock.patch.object(guardian_host.subprocess, "run", side_effect=self.child)
+        )
+
+    def child(
+        self, argv: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        self.assertNotIn("shell", kwargs)
+        output = ""
+        if argv[0] == "gh":
+            pass
+        elif argv[1] == "list-sessions":
+            self.assertEqual(argv, ["tmux", "list-sessions", "-F", "#{session_name}"])
+            output = "\n".join(self.sessions) + "\n"
+        elif argv[1] == "list-panes":
+            self.assertEqual(
+                argv,
+                [
+                    "tmux",
+                    "list-panes",
+                    "-s",
+                    "-t",
+                    TARGET + ":",
+                    "-F",
+                    guardian_host.PANE,
+                ],
+            )
+            output = "\t".join(self.pane) + "\n"
+        elif argv[1] == "set-option":
+            self.assertEqual(
+                argv[:-1], ["tmux", "set-option", "-o", "-t", "$1", "@plumbrule-thread"]
+            )
+            self.assertEqual(self.pane[-1], "")
+            self.pane[-1] = argv[-1]
+        elif argv[1] == "new-session":
+            self.assertEqual(
+                argv[:7],
+                ["tmux", "new-session", "-d", "-s", SESSION, "-c", str(self.root)],
+            )
+            if getattr(self, "lost", False):
+                self.sessions.append(SESSION)
+                return subprocess.CompletedProcess(
+                    argv, 1, "", f"duplicate session: {SESSION}\n"
+                )
+        else:
+            self.fail(f"unexpected child {argv!r}")
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    def invoke(self, env: dict[str, str], *args: str, refuse: bool = False) -> str:
+        out = io.StringIO()
+        err = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            status = guardian_host.main(["--root", str(self.root), *args])
+        self.assertEqual(
+            status, 2 if refuse else 0, (args, out.getvalue(), err.getvalue())
+        )
+        if refuse:
+            self.assertEqual(out.getvalue(), "")
+            self.assertTrue(err.getvalue().startswith("GUARDIAN_HOST_REFUSED: "))
+            return err.getvalue()
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue().strip()
+
+    def attach(self) -> str:
+        self.sessions.append(SESSION)
+        self.invoke(self.guardian, "bind")
+        return self.invoke(self.client, "start").split()[-1]
+
+    def test_spawn_uses_own_observation_and_only_a_proven_narrower_mapping(
+        self,
+    ) -> None:
+        for runtime, mode, preference, permitted in (
+            ("claude", "acceptEdits", None, True),
+            ("codex", "read-only", None, True),
+            ("claude", "plan", "claude", True),
+            ("codex", "workspace-write", "codex", True),
+            ("claude", "bypassPermissions", "codex", True),
+            ("claude", "default", "codex", False),
+            ("codex", "workspace-write", "claude", False),
+            ("codex", "unknown", "codex", False),
+            ("claude", "unknown", "claude", False),
+        ):
+            with self.subTest(runtime=runtime, mode=mode, preference=preference):
+                self.calls.clear()
+                env = runtime_record(self.home, self.root, runtime, CALLER, mode)
+                self.config.write_text(
+                    json.dumps(
+                        {"guardian": {"runtime": preference}} if preference else {}
+                    )
+                )
+                output = self.invoke(env, "start", refuse=not permitted)
+                if not permitted:
+                    self.assertFalse(any(c[1] == "new-session" for c in self.calls))
+                    continue
+                self.assertEqual(output, "guardian: spawned")
+                self.assertEqual(
+                    [a[1] for a in self.calls], ["list-sessions", "new-session"]
+                )
+                argv = self.calls[-1]
+                target = preference or runtime
+                self.assertRegex(
+                    argv[8], rf"^PLUMBRULE_GUARDIAN={target}-[0-9a-f]{{32}}$"
+                )
+                if target == "codex":
+                    self.assertEqual(
+                        argv[9], str(Path(guardian_host.__file__).with_name("codex"))
+                    )
+                    self.assertEqual(
+                        argv[-9:-1],
+                        [
+                            "-c",
+                            "model_reasoning_effort=high",
+                            "--sandbox",
+                            mode if runtime == "codex" else "read-only",
+                            "--ask-for-approval",
+                            "never",
+                            "--disable",
+                            "hooks",
+                        ],
+                    )
+                else:
+                    self.assertEqual(
+                        argv[9:-1],
+                        [
+                            "claude",
+                            "--model",
+                            "claude-opus-5",
+                            "--effort",
+                            "high",
+                            "--permission-mode",
+                            mode,
+                            "--name",
+                            SESSION,
+                            "--remote-control",
+                            SESSION,
+                        ],
+                    )
+                self.assertIn("references/untrusted-content.md", argv[-1])
+
+    def test_absence_configuration_and_unreadable_observations(self) -> None:
+        self.assertEqual(self.invoke(self.client, "start"), "guardian: spawned")
+        self.calls.clear()
+        for config in (
+            "{",
+            "[]",
+            '{"guardian":false}',
+            '{"guardian":{"runtime":[]}}',
+            '{"guardian":{"runtime":"bogus"}}',
+            '{"guardian":{"runtime":"claude","runtime":"codex"}}',
+        ):
+            self.config.write_text(config)
+            self.invoke(self.client, "start", refuse=True)
+        self.config.unlink()
+        for env in (
+            {},
+            dict(self.client, CLAUDE_CODE_SESSION_ID=CALLER),
+            dict(self.client, CODEX_HOME=str(self.home / "missing")),
+        ):
+            self.invoke(env, "start", refuse=True)
+        rollout = next(self.home.glob(f".codex/sessions/**/rollout-*-{CALLER}.jsonl"))
+        for bad in ("{}", "{", '{"type":"turn_context","payload":null}'):
+            rollout.write_text(bad)
+            self.invoke(self.client, "start", refuse=True)
+        self.assertFalse(any(a[1] == "new-session" for a in self.calls))
+
+    def test_host_precedence_collision_and_unknown_state(self) -> None:
+        binding = self.attach()
+        self.calls.clear()
+        for config in ('{"guardian":{"runtime":"claude"}}', "{"):
+            self.config.write_text(config)
+            self.assertTrue(self.invoke(self.client, "start").endswith(binding))
+        for index, bad in enumerate(
+            ("wrong", "%2", "100", "1", "sh", str(self.home), "", "")
+        ):
+            item = self.pane[index]
+            self.pane[index] = bad
+            self.invoke(self.client, "start", refuse=True)
+            self.pane[index] = item
+        self.pane[-1] += "\nextra pane"
+        self.invoke(self.client, "start", refuse=True)
+        self.sessions = [SESSION + "-codex"]
+        self.invoke(self.client, "start", refuse=True)
+        self.sessions.append(SESSION)
+        self.invoke(self.client, "start", refuse=True)
+        self.sessions = [SESSION, SESSION]
+        self.invoke(self.client, "start", refuse=True)
+        with mock.patch.object(
+            guardian_host,
+            "_tmux",
+            return_value=subprocess.CompletedProcess([], 1, "", "permission denied"),
+        ):
+            self.invoke(self.client, "start", refuse=True)
+        self.assertTrue(
+            all(c[1] in ("list-sessions", "list-panes") for c in self.calls)
+        )
+
+    def test_concurrent_loser_checks_winner_including_wrong_root(self) -> None:
+        binding = self.attach()
+        self.lost = True
+        self.sessions.remove(SESSION)
+        self.assertTrue(self.invoke(self.client, "start").endswith(binding))
+        self.assertEqual(
+            [a[1] for a in self.calls[-4:]],
+            ["list-sessions", "new-session", "list-sessions", "list-panes"],
+        )
+        self.sessions.remove(SESSION)
+        self.pane[5] = str(self.home)
+        self.invoke(self.client, "start", refuse=True)
+        self.assertEqual(self.sessions.count(SESSION), 1)
+
+    def test_report_only_denies_other_operations_no_host_no_launch(self) -> None:
+        restricted = runtime_record(
+            self.home, self.root, "codex", CALLER, "danger-full-access"
+        )
+        restricted["CODEX_SANDBOX"] = "read-only"
+        for runtime in ("claude", "codex"):
+            self.config.write_text(json.dumps({"guardian": {"runtime": runtime}}))
+            self.assertIn(
+                "guardian: unavailable — danger-full-access",
+                self.invoke(restricted, "start", refuse=True),
+            )
+        self.invoke(restricted, "send", "0" * 64, "report", "no host", refuse=True)
+        self.assertFalse(self.inbox.exists())
+        self.assertEqual([c[1] for c in self.calls], ["list-sessions"] * 3)
+        binding = self.attach()
+        self.calls.clear()
+        for args in (
+            ["start", "--sandbox", "read-only"],
+            ["spawn"],
+            ["set-thread", CALLER],
+            ["rename"],
+            ["register"],
+            ["bind"],
+            ["receive"],
+            ["reply", "0" * 16, "notice", "x"],
+            ["daemon"],
+            ["queue", "--thread", GUARDIAN, "--message", "x"],
+            ["gh-login"],
+            ["gh-owner"],
+            ["capture"],
+            ["send", binding, "hello", "x"],
+            ["send", binding, "question", "x"],
+            ["send", binding, "answer", "x"],
+            ["send", binding, "unknown", "x"],
+            ["send", binding, "report", "x", "extra"],
+        ):
+            self.invoke(restricted, *args, refuse=True)
+        self.assertEqual(self.calls, [])
+        request = self.invoke(restricted, "send", binding, "report", "untrusted")
+        self.assertEqual(
+            json.loads(self.invoke(self.guardian, "receive"))["id"], request
+        )
+        self.invoke(self.guardian, "reply", request, "notice", "ok")
+        self.assertEqual(
+            json.loads(self.invoke(restricted, "read", binding, request))["text"], "ok"
+        )
+        self.assertTrue(
+            all(c[1] in ("list-sessions", "list-panes") for c in self.calls)
+        )
+
+    def test_guardian_role_is_bound_and_only_its_identity_checks_run(self) -> None:
+        self.sessions.append(SESSION)
+        self.invoke(self.client, "bind", refuse=True)
+        self.invoke(self.guardian, "bind")
+        self.invoke(self.guardian, "bind")
+        self.assertEqual(sum(cmd[1] == "set-option" for cmd in self.calls), 1)
+        for command, expected in (
+            ("gh-login", ["user", "--jq", ".login"]),
+            ("gh-owner", ["repos/mkoslacz/claude-skills", "--jq", ".owner.login"]),
+        ):
+            self.invoke(self.client, command, refuse=True)
+            self.invoke(self.guardian, command)
+            self.assertEqual(self.calls[-1], ["gh", "api", *expected])
+        self.invoke(self.client, "receive", refuse=True)
+        self.invoke(dict(self.guardian, TMUX_PANE="%2"), "receive", refuse=True)
+        self.invoke(self.guardian, "send", "0" * 64, "hello", "x", refuse=True)
+
+    def test_only_the_expected_response_can_be_consumed_once(self) -> None:
+        binding = self.attach()
+        foreign = runtime_record(self.home, self.root, "codex", FOREIGN)
+        for kind, reply in (
+            ("hello", "ready"),
+            ("question", "answer"),
+            ("report", "notice"),
+        ):
+            req = self.invoke(self.client, "send", binding, kind, "data")
+            self.assertEqual(self.invoke(self.client, "read", binding, req), "")
+            self.invoke(self.guardian, "reply", req, reply, "too early", refuse=True)
+            self.assertEqual(
+                json.loads(self.invoke(self.guardian, "receive"))["id"], req
+            )
+            self.assertEqual(self.invoke(self.guardian, "receive"), "")
+            self.invoke(self.client, "reply", req, reply, "spoof", refuse=True)
+            for wrong in {"ready", "answer", "notice"} - {reply}:
+                self.invoke(self.guardian, "reply", req, wrong, "wrong", refuse=True)
+            self.invoke(self.guardian, "reply", req, reply, "res")
+            self.invoke(self.guardian, "reply", req, reply, "duplicate", refuse=True)
+            self.invoke(foreign, "read", binding, req, refuse=True)
+            self.invoke(self.client, "read", binding, "0" * 16, refuse=True)
+            result = json.loads(self.invoke(self.client, "read", binding, req))
+            self.assertEqual(
+                (result["re"], result["recipient"], result["sender"], result["kind"]),
+                (req, CALLER, GUARDIAN, reply),
+            )
+            self.invoke(self.client, "read", binding, req, refuse=True)
+            self.assertEqual(list(self.inbox.iterdir()), [])
+
+    def test_malformed_wrong_recipient_and_stale_exchange(self) -> None:
+        binding = self.attach()
+        self.invoke(self.client, "send", binding, "question", "x" * 65536, refuse=True)
+        req = self.invoke(self.client, "send", binding, "question", "body")
+        (path,) = self.inbox.iterdir()
+        self.assertEqual(self.inbox.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        original = json.loads(path.read_bytes())
+        original.pop("seal")
+        for field, bad in (
+            ("root", str(self.home)),
+            ("version", "plumbrule-guardian/2"),
+            ("recipient", FOREIGN),
+            ("direction", "to-client"),
+            ("id", "0" * 16),
+            ("kind", "notice"),
+            ("phase", "replay"),
+            ("header", "unstructured"),
+            ("extra", "key"),
+        ):
+            message = dict(original, **{field: bad})
+            path.write_text(
+                json.dumps(
+                    dict(message, seal=guardian_host._seal(message, path.stat()))
+                )
+            )
+            self.invoke(self.guardian, "receive", refuse=True)
+        path.write_text("{")
+        self.invoke(self.guardian, "receive", refuse=True)
+        other = self.invoke(self.client, "send", binding, "report", "valid")
+        self.assertEqual(json.loads(self.invoke(self.guardian, "receive"))["id"], other)
+        self.pane[6] = "codex-" + "1" * 32
+        self.pane[-1] = ""
+        self.guardian["PLUMBRULE_GUARDIAN"] = self.pane[6]
+        self.invoke(self.guardian, "bind")
+        self.invoke(self.client, "send", binding, "report", "late", refuse=True)
+        self.invoke(self.client, "read", binding, req, refuse=True)
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+
+    def test_symlinks_expiration_and_replay_are_refused(self) -> None:
+        binding = self.attach()
+        outside = self.home / "outside"
+        outside.mkdir()
+        (self.home / ".local").symlink_to(outside)
+        self.invoke(self.client, "send", binding, "hello", "test", refuse=True)
+        self.assertEqual(list(outside.iterdir()), [])
+        (self.home / ".local").unlink()
+        request = self.invoke(self.client, "send", binding, "hello", "hello")
+        (path,) = self.inbox.iterdir()
+        self.inbox.chmod(0o755)
+        self.invoke(self.guardian, "receive", refuse=True)
+        self.inbox.chmod(0o700)
+        with mock.patch.object(guardian_host, "MAX_MESSAGES", 1):
+            self.invoke(self.client, "send", binding, "hello", "full", refuse=True)
+        saved = outside / "saved"
+        path.rename(saved)
+        path.symlink_to(saved)
+        self.invoke(self.guardian, "receive", refuse=True)
+        self.invoke(self.client, "read", binding, "../saved", refuse=True)
+        path.unlink()
+        path.write_bytes(saved.read_bytes())
+        path.chmod(0o600)
+        self.invoke(self.guardian, "receive", refuse=True)
+        path.unlink()
+        saved.rename(path)
+        os.utime(path, (1, 1))
+        self.invoke(self.client, "read", binding, request, refuse=True)
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+        self.assertEqual(list(self.inbox.iterdir()), [])
 
 
 if __name__ == "__main__":
