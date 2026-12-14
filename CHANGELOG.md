@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.89] - 2026-12-14
+
+Package B-13 delivers all 7 operator findings (`OP-01`–`OP-07`) plus closes `B-12#OP-08`, independently verified across five delivery rounds and confirmed with 7/7 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost.md`, terminal ledger `16cd9b46`), merged with the P0 installed `bin/codex` fork-bomb recursion guard (`bf571fe7`). Net production diff is subtractive (`-19` lines across 38 files; orchestration code `4,365,701 B / 4,420,000 B`).
+
+### Added
+
+- Weighted CPU-aware `N`-slot FIFO `flock` pool (`light=1`, `medium=2`, `heavy=all`) in `tools/host_gate_lock.py` with `PLUMBRULE_HOST_GATE_SLOTS` override (`#OP-03`).
+- Pre-verification `GLOBAL_GATE` (`SAME_HEAD_GATE_REFUSED`, `phase_at_stop: verify`) resumption inside the existing `tools/global_gate_resumption.py` resumption act (`len(KINDS) == 3`) (`#OP-02`).
+- Deterministic `SANDBOX_READ_EPERM: <repo-relative-path>` worker preflight sentinel verified by `_coordinator_can_read` in `tools/wave_driver.py` (`#OP-04`, closing `B-12#OP-08`).
+- Explicit default orchestrators (`subfloor-orchestrator-delegation`: Claude Code `claude-opus-5-5:high`, Codex `gpt-6.2-sol:high`), `high-tier-discipline`, and `compact-orchestrator-stdout` in `references/runtime-execution.md` and `references/execution-cost-controls.md` (`#OP-06`, `ORCH-01`).
+- Unified convergence rules (`structured-over-heuristics` and `repair-verify-focus`) in `references/review-lifecycle.md` with pointers in `operator-brief`, `impl-guide`, and `impl-verify` (`#OP-07`).
+
+### Changed
+
+- Restored `Opus 5.5` (`claude-opus-5-5`: `high` default → `xhigh` promoted and planning; `standard` promoted `Sonnet 5.5 high` → `Opus 5.5 high`; `Fable 5.2` operator-override only) in `references/runtime-execution.md` after live telemetry showed `Fable 5.2`'s 2.5× cache-read rate exhausting 5-hour quotas in multi-step agent loops (`ORCH-02`, `#OP-06`).
+- Propagated `--budget-amendment` across `tools/round_close.py repair-preflight`, `tools/terminal_owner.py`, `tools/wave_driver.py launch-outcome`, and remaining cycle-state replay call sites (`#OP-01`, R4/R5 IV closures).
+- Defaulted `round_evidence.py gate-run --python` to `sys.executable` when omitted and added early `bind` refusal on empty interpreter records (`#OP-06`).
+- Deleted B-12 `OP-04`'s ~180-line CLI flag parser in `tools/host_gate_lock.py`, B-12 `OP-08`'s ~955-line AST/POSIX-bitmask/traceback parser in `tools/wave_driver.py`/`tools/inner_redispatch.py`, and B-11's hardcoded `git show <sha>` historical floor replay in `tools/terminal_owner.py` (`#OP-03`, `#OP-04`, `#OP-05`).
+
+### Fixed
+
+- Admitted proven resolution of already-admitted below-floor IVs in `references/review-cycle-phase-contract.py::_accept_verification` (`#OP-01`).
+- Prevented recursive fork-bomb when `~/.local/share/plumbrule/bin` is on `PATH` by excluding installed wrapper paths and adding `_PLUMBRULE_CODEX_VERSION_PROBE` recursion guard in `tools/launch_preconditions.py` (`bf571fe7`).
+
 ## [16.12.88] - 2026-12-13
 
 Package B-12 delivers 8 of 9 operator findings (`OP-01`–`OP-07`, `OP-09`) independently verified across five delivery rounds (`docs/audits/operator-findings-20261213-0945-b12-ai-review-concurrency-and-cycle-fixes.md`, latest verification `docs/impl-guides/b12-impl-guide-20261213-1012-verify-report-20261213-1838.md`). `OP-08` remains open and is intentionally re-scoped to Package B-13 for a simpler deterministic sentinel protocol replacing the free-text diagnostic parser.
