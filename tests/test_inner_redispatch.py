@@ -3516,10 +3516,11 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
         self.guide.write_text("**Goal doc:** `goal.md`\n" + self.guide.read_text())
         self.commit()
 
-    def first_pass(self, **discovery: object):
+    def first_pass(self, *, amendments: object = None, **discovery: object):
         """`admit` with the replan's feedback read as its source head."""
         from tools import round_close
 
+        overrides = {} if amendments is None else {"budget_amendments": amendments}
         with (
             patch.object(
                 budget, "_attempt_feedback", return_value=("head.md", False, True)
@@ -3528,7 +3529,7 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
             patch.object(round_close, "resume_machine") as resumed,
         ):
             try:
-                self.admit(self.request(), reserve=False)
+                self.admit(self.request(**overrides), reserve=False)
             finally:
                 self.found, self.resumed = found, resumed
 
@@ -3536,7 +3537,10 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
         evidence = (("outcome.md",), {"schema": "accounting", "rows": []})
         self.first_pass(return_value=evidence)
         self.found.assert_called_once_with(
-            self.root.resolve(), guide="guide.md", verification="head.md"
+            self.root.resolve(),
+            guide="guide.md",
+            verification="head.md",
+            budget_amendments=[],
         )
         self.assertEqual(
             evidence,
@@ -3545,6 +3549,18 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
                 self.resumed.call_args.kwargs["outcome_accounting"],
             ),
         )
+        self.assertEqual([], self.resumed.call_args.kwargs["budget_amendments"])
+
+    def test_the_requests_approvals_reach_the_discovery_and_the_oracle_in_order(
+        self,
+    ) -> None:
+        approvals = [
+            "docs/audits/operator-decisions-b.md",
+            "docs/audits/operator-decisions-a.md",
+        ]
+        self.first_pass(amendments=approvals, return_value=((), None))
+        self.assertEqual(approvals, self.found.call_args.kwargs["budget_amendments"])
+        self.assertEqual(approvals, self.resumed.call_args.kwargs["budget_amendments"])
 
     def test_a_refused_discovery_is_the_oracles_refusal_of_the_replan(self) -> None:
         from tools import round_close
@@ -3559,6 +3575,82 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
             str(refusal.exception),
         )
         self.resumed.assert_not_called()
+
+
+class BudgetAmendmentsRequestTests(RedispatchFixture):
+    """The request's optional `budget_amendments` is one list of non-empty paths."""
+
+    MESSAGE = "INNER_REDISPATCH: budget_amendments must be a list of non-empty strings"
+    MALFORMED = ("docs/audits/operator-decisions-a.md", [""], [1], {"a": "b"}, None)
+
+    def test_the_reader_is_empty_without_a_field_and_returns_a_valid_list(self) -> None:
+        approvals = [
+            "docs/audits/operator-decisions-b.md",
+            "docs/cycle-state/x-decisions.md",
+        ]
+        for request in (None, [], "text", self.request()):
+            with self.subTest(request=request):
+                self.assertEqual([], budget.budget_amendments(request))
+        self.assertEqual(
+            approvals,
+            budget.budget_amendments(self.request(budget_amendments=approvals)),
+        )
+
+    def test_the_reader_refuses_each_malformed_value_by_name(self) -> None:
+        for value in self.MALFORMED:
+            with self.subTest(value=value):
+                with self.assertRaises(budget.InnerRedispatchError) as refusal:
+                    budget.budget_amendments(self.request(budget_amendments=value))
+                self.assertTrue(str(refusal.exception).startswith(self.MESSAGE))
+
+    def test_a_malformed_field_is_refused_before_any_replay_or_reservation(
+        self,
+    ) -> None:
+        from tools import round_close
+
+        before = self.ledger.read_text()
+        for value in self.MALFORMED:
+            with (
+                self.subTest(value=value),
+                patch.object(round_close, "replay_chain") as replay,
+            ):
+                with self.assertRaises(budget.InnerRedispatchError) as refusal:
+                    self.admit(self.request(budget_amendments=value))
+                self.assertTrue(str(refusal.exception).startswith(self.MESSAGE))
+                with self.assertRaises(budget.InnerRedispatchError) as reserved:
+                    budget.reserved_at(
+                        self.root,
+                        "a" * 40,
+                        self.request(budget_amendments=value),
+                        guide="guide.md",
+                        wave=1,
+                        agents=("Agent 1",),
+                    )
+                self.assertTrue(str(reserved.exception).startswith(self.MESSAGE))
+                replay.assert_not_called()
+        self.assertEqual(before, self.ledger.read_text())
+
+    def test_another_unknown_field_is_still_an_inexact_request(self) -> None:
+        for request in (
+            self.request(budgets=["x"]),
+            self.request(budget_amendments=[], budgets=["x"]),
+        ):
+            with self.subTest(request=request):
+                with self.assertRaises(budget.InnerRedispatchError) as refusal:
+                    self.admit(request)
+                self.assertTrue(
+                    str(refusal.exception).startswith(
+                        "INNER_REDISPATCH: launch needs exact execution_budget"
+                    )
+                )
+
+    def test_a_valid_field_is_admitted_and_reserves(self) -> None:
+        admitted = self.admit(
+            self.request(budget_amendments=["docs/audits/operator-decisions-a.md"])
+        )
+        self.assertEqual(
+            (True, "ledger.md"), (admitted["reserved"], admitted["record"])
+        )
 
 
 class PreVerifyResumedDispatchTests(RedispatchFixture):

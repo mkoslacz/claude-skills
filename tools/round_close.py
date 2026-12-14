@@ -4265,7 +4265,11 @@ def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]
 
 
 def chain_closing_evidence(
-    root: Path, *, guide: str, verification: str
+    root: Path,
+    *,
+    guide: str,
+    verification: str,
+    budget_amendments: Sequence[str] = (),
 ) -> tuple[tuple[str, ...], dict[str, Any] | None]:
     """The committed closing outcomes and retained accounting an effect chain replays.
     Read each effect segment’s committed closing outcome and its single cumulative accounting candidate from HEAD."""
@@ -4273,7 +4277,7 @@ def chain_closing_evidence(
     try:
         guide, guide_text = _committed_text(root, guide)
         package = _resume_package_tuple(guide_text)
-        goal_text = _committed_text(root, package["Goal doc"])[1]
+        _, goal_text, bound, _ = _resume_budget(root, package, budget_amendments)
         roots = tuple(
             canonical_ref(path) for path in source_field(goal_text, "Source reports")
         )
@@ -4284,7 +4288,7 @@ def chain_closing_evidence(
             pending_attempt=None,
             package=package,
             roots=roots,
-            bound=int(_package_field(goal_text, "Round bound") or "0"),
+            bound=bound,
         )
     except RoundCloseError:
         return (), None
@@ -5321,12 +5325,11 @@ def _attempt_report(
 ) -> tuple[str, str]:
     """The implementation report that stands for the attempt a verification names.
 
-    The named report itself when its Source is `[guide, previous head]`. A
-    committed successor may correct its previous head or add its measurement
-    supplement, each under its exact byte comparison. No successor, several,
-    a cycle, or one changing anything else still refuses. A same-attempt
-    successor of a matching report that keeps its Source and adds no
-    supplement is not followed here.
+    The named report itself when its Source is `[guide, previous head]`. A committed
+    successor may correct its previous head or add its measurement supplement, each
+    under its exact byte comparison; none, several, a cycle, or one changing anything
+    else refuses. A successor keeping the Source and adding no supplement is not
+    followed here.
     """
     # A verification reusing the report its previous head verified re-measures
     # that attempt, whose Source names the head it was written against.
@@ -5603,13 +5606,12 @@ def expected_previous_head(
 def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     """Write the same-attempt successor that corrects only a previous head.
 
-    ``report`` is a committed implementation report whose standalone Source and
-    Summary name a wrong previous verification-chain head — a replan source
-    written where its guide's own head belongs. The successor at ``output``
-    (the same guide's report name, a later stamp) restates it byte for byte
-    with that head corrected to `expected_previous_head` and a
-    `## Superseded report` section; it is the same attempt, never new cost, and
-    it changes no outcome. It is written, never staged or committed.
+    ``report`` is a committed implementation report whose Source and Summary name a
+    wrong previous verification-chain head (a replan source written where its guide's
+    own head belongs). The successor at ``output`` (the same report name, a later
+    stamp) restates it byte for byte with the head corrected to
+    `expected_previous_head` and a `## Superseded report` section: the same attempt,
+    never new cost, no outcome changed. It is written, never staged or committed.
     """
 
     root = root.resolve()
@@ -5890,9 +5892,9 @@ def attempt_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
     (`review-cycle/SKILL.md` "Delivery-round identity"). A link whose
     implementation report differs from its predecessor's opens the next round;
     one reusing it is a re-measurement and keeps the round. A report's own
-    `**Delivery round:**` ordinal is an author's label and is never read here:
-    a repair report that copied its predecessor's label must not cost the
-    cycle its ledger (pragmatic v155 CR-01).
+    `**Delivery round:**` ordinal is an author's label, never read here: a repair
+    report copying its predecessor's label must not cost the cycle its ledger
+    (pragmatic v155 CR-01).
     """
     return attempt_identity.delivery_rounds(implementations, first=first)
 
@@ -6147,8 +6149,38 @@ def _replan_predecessor(
     return canonical_ref(head_physical), head_physical, predecessor, source_outcome
 
 
+def replay_chain(
+    root: Path,
+    *,
+    guide: str,
+    verification: str,
+    ledger: Path,
+    budget_amendments: Sequence[str] = (),
+) -> tuple[Any, dict[str, Any]]:
+    """The one context-free replay: the chain's closing evidence, then `resume_machine`."""
+    outcomes, accounting = chain_closing_evidence(
+        root,
+        guide=guide,
+        verification=verification,
+        budget_amendments=budget_amendments,
+    )
+    return resume_machine(
+        root=root,
+        guide=guide,
+        verification=verification,
+        ledger=ledger,
+        outcomes=outcomes,
+        outcome_accounting=accounting,
+        budget_amendments=budget_amendments,
+    )
+
+
 def prospective_replan_errors(
-    root: Path, guide: str, *, ledger: Path | None = None
+    root: Path,
+    guide: str,
+    *,
+    ledger: Path | None = None,
+    budget_amendments: Sequence[str] = (),
 ) -> list[str]:
     """Return resume's admission refusal for a staged target-IV replan, if any."""
     from tools import inner_redispatch
@@ -6178,18 +6210,14 @@ def prospective_replan_errors(
             if len(ledgers) != 1:
                 return []
             ledger = root / ledgers[0]
-        outcomes, accounting = chain_closing_evidence(
-            root, guide=physical, verification=predecessor[1]
-        )
-        resume_machine(
-            root=root,
+        replay_chain(
+            root,
             guide=physical,
             verification=predecessor[1],
             ledger=ledger,
-            outcomes=outcomes,
-            outcome_accounting=accounting,
+            budget_amendments=budget_amendments,
         )
-    except RoundCloseError as error:
+    except (RoundCloseError, _phase_contract().ContractViolation) as error:
         return [str(error)]
     finally:
         if token is not None:
@@ -7216,12 +7244,11 @@ def resume_machine(
             prospective=prospective_iteration,
         )
     except RoundCloseError as refusal:
-        # No O(n+1) may follow a terminal stop, so the newest row is read as it
-        # was recorded: its own committed snapshot, or, for a ledger that retains
-        # none, the live set with each target it holds and a committed decision
-        # has closed since read back. Kept only if the replay stops there and the
-        # final reconcile moves no ref of this cycle but what `_closed_after_stop`
-        # admits; a ref outside the cycle never refuses there.
+        # No O(n+1) may follow a terminal stop, so the newest row is read as recorded:
+        # its own committed snapshot or, for a ledger retaining none, the live set with
+        # each target it holds and a decision has since closed read back. Kept only if
+        # the replay stops there and the final reconcile moves no ref of this cycle but
+        # what `_closed_after_stop` admits; a ref outside the cycle never refuses there.
         if snapshot_history is not None:
             raise
         retained = None
@@ -8327,13 +8354,10 @@ def resume(
 
 # --- progress display (OP-02, round 29) ----------------------------------------------
 #
-# `progress-status/SKILL.md` publishes one three-part display — header, `**ELI5:**`
-# line, value block with eleven fixed rows — and until this round only a session
-# script could render it. This renderer derives every figure from committed
-# artifacts and the guard: the guide's own card headings and `**Wave:**` fields, the
-# chain's implementation and verification reports, the goal doc, `finding_guard.py
-# cards` and `open`. A row it cannot derive prints `unavailable` with the artifact
-# that would fill it; nothing is estimated and nothing is passed in.
+# `progress-status/SKILL.md` publishes the three-part display (header, `**ELI5:**`
+# line, eleven fixed rows). Every figure is derived from committed artifacts and the
+# guard; a row it cannot derive prints `unavailable` with the artifact that would
+# fill it. Nothing is estimated and nothing is passed in.
 PROGRESS_LEVELS = (
     "plan",
     "wave / stage",
@@ -8901,13 +8925,12 @@ def _same_attempt(
 ) -> None:
     """Refuse unless ``path`` restates ``old`` as the same attempt.
 
-    A same-attempt replacement is a report revision, never new cost. It keeps
-    the attempted cards, result commit, delivery round and Source tuple, or it
-    is a `head_correction`: the same bytes with only its previous
-    verification-chain head corrected — with ``root``, to the head
-    `expected_previous_head` reads for ``old``'s attempt, as resume requires.
-    A changed result needs the committed operator grant and bounded Git proof
-    of `_continued_initial_attempt`; it never changes that attempt's identity.
+    A same-attempt replacement is a report revision, never new cost. It keeps the
+    attempted cards, result commit, delivery round and Source tuple, or it is a
+    `head_correction`: the same bytes with only its previous verification-chain head
+    corrected (with ``root``, to the head `expected_previous_head` reads for ``old``'s
+    attempt, as resume requires). A changed result needs the committed operator grant
+    and bounded Git proof of `_continued_initial_attempt`; it never changes identity.
     """
 
     def cards(report: str) -> set[str]:
@@ -9194,12 +9217,12 @@ def _source_correction(root: Path, path: str, text: str) -> str:
 def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
     """One guide's reports that are no chain tip of their own.
 
-    A canonical `pre-admission-blocked-v1` report records no verdict, and
-    `resume` never walks it as a chain link. A later verification naming the
-    same attempt and the same previous head retries it, so the block is no
-    second chain tip. A report with verdicts is never dropped: two of those
-    still fork the chain. A proven `Source reports` correction of a verification
-    is no tip of its own either (`_source_corrections`).
+    A canonical `pre-admission-blocked-v1` report records no verdict, and `resume`
+    never walks it as a chain link: a later verification naming the same attempt and
+    previous head retries it, so the block is no second chain tip. A report with
+    verdicts is never dropped (two of those still fork the chain), and a proven
+    `Source reports` correction of a verification is no tip either
+    (`_source_corrections`).
     """
     blocked = {
         path
@@ -10058,7 +10081,7 @@ AGY_MODELS_HELP = "a saved `agy models` listing; required with --runtime antigra
 
 
 def add_budget_amendment_argument(command: argparse.ArgumentParser) -> None:
-    """The one `--budget-amendment` declaration of observe, resume and repair-preflight."""
+    """The one `--budget-amendment` declaration every command that replays a chain shares."""
     command.add_argument(
         "--budget-amendment",
         action="append",

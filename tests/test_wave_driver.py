@@ -2315,6 +2315,140 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                 self.assertEqual(records_root_existed, self.records_root.exists())
                 self.assertFalse((self.records_root / "run-shape").exists())
 
+    APPROVALS = (
+        "docs/audits/operator-decisions-b.md",
+        "docs/cycle-state/a-decisions.md",
+    )
+
+    def test_a_malformed_budget_amendments_field_is_refused_by_name_and_reserves_nothing(
+        self,
+    ) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        ledger = (self.root / "execution.md").read_bytes()
+        for value in ("docs/audits/operator-decisions-b.md", [""], [1], {"a": "b"}):
+            with (
+                self.subTest(value=value),
+                patch.object(round_close, "replay_chain") as replay,
+                patch.object(round_close, "resume_machine") as resumed,
+            ):
+                request = self.directory / "malformed-budget.json"
+                request.write_text(
+                    json.dumps({**self.budget, "budget_amendments": value}),
+                    encoding="utf-8",
+                )
+                code, out, err = drive(
+                    "prepare",
+                    GUIDE_PATH,
+                    "1",
+                    self.base,
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--run-id",
+                    "run-malformed",
+                    "--execution-budget",
+                    str(request),
+                    "--json",
+                )
+                self.assertEqual((2, ""), (code, out))
+                self.assertIn(
+                    "INNER_REDISPATCH: budget_amendments must be a list of non-empty strings",
+                    err,
+                )
+                replay.assert_not_called()
+                resumed.assert_not_called()
+                self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+                self.assertEqual(ledger, (self.root / "execution.md").read_bytes())
+                self.assertFalse((self.records_root / "run-malformed").exists())
+
+    def test_prepare_hands_its_approvals_to_the_dispatch_context_in_order(self) -> None:
+        from tools import round_evidence
+
+        class Stop(Exception):
+            pass
+
+        for approvals in (list(self.APPROVALS), []):
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(
+                    round_evidence, "repair_dispatch_context", side_effect=Stop
+                ) as context,
+                self.assertRaises(Stop),
+            ):
+                subject.prepare(
+                    root=self.root,
+                    claude_catalogue=self.claude_catalogue,
+                    guide=Path(GUIDE_PATH),
+                    wave=1,
+                    base=self.base,
+                    records_root=self.records_root,
+                    run_id="run-context",
+                    execution_budget={
+                        **self.budget,
+                        **({"budget_amendments": approvals} if approvals else {}),
+                    },
+                    verification="docs/impl-guides/v.md",
+                )
+            self.assertEqual(
+                approvals, list(context.call_args.kwargs["budget_amendments"])
+            )
+
+    def prepared_under(self, approvals: list[str]) -> tuple[list[str], dict[str, Any]]:
+        """The `declare` argv and the launch input a prepare writes under *approvals*."""
+        argvs: list[list[str]] = []
+        real = subject._run
+
+        def recording(argv: list[str], **kwargs: Any) -> Any:
+            argvs.append(list(argv))
+            return real(argv, **kwargs)
+
+        request = self.directory / "approved-budget.json"
+        request.write_text(
+            json.dumps(
+                {
+                    **self.budget,
+                    **({"budget_amendments": approvals} if approvals else {}),
+                }
+            ),
+            encoding="utf-8",
+        )
+        with patch.object(subject, "_run", side_effect=recording):
+            code, out, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-approved",
+                "--execution-budget",
+                str(request),
+                "--json",
+            )
+        self.assertEqual(0, code, err)
+        launch = json.loads(
+            Path(json.loads(out)["launch_input"]).read_text(encoding="utf-8")
+        )
+        return next(argv for argv in argvs if "declare" in argv), launch
+
+    def test_prepare_declares_and_records_each_approval_in_order(self) -> None:
+        declare, launch = self.prepared_under(list(self.APPROVALS))
+        self.assertEqual(
+            ["--budget-amendment", self.APPROVALS[0]]
+            + ["--budget-amendment", self.APPROVALS[1]],
+            declare[declare.index("--budget-amendment") :],
+        )
+        self.assertEqual(list(self.APPROVALS), launch["budget_amendments"])
+
+    def test_prepare_without_approvals_declares_and_records_none(self) -> None:
+        declare, launch = self.prepared_under([])
+        self.assertNotIn("--budget-amendment", declare)
+        self.assertNotIn("budget_amendments", launch)
+
     def test_prepare_provisions_each_native_writer_worktree_at_the_exact_base(
         self,
     ) -> None:
@@ -5524,6 +5658,36 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
     def inner_close(self, result: dict[str, Any]) -> dict[str, Any]:
         row = next(step for step in result["steps"] if step["step"] == "close")
         return json.loads(Path(row["log"] + ".out").read_text(encoding="utf-8"))
+
+    def test_the_final_close_hands_its_recorded_approvals_to_the_oracle(self) -> None:
+        from tools import round_evidence
+
+        real = subject._launch_declaration
+        recorded = [
+            "docs/audits/operator-decisions-b.md",
+            "docs/cycle-state/a-decisions.md",
+        ]
+        for approvals in (recorded, None):
+            extra = {"verification": "docs/impl-guides/v.md"}
+            if approvals is not None:
+                extra["budget_amendments"] = approvals
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(
+                    subject,
+                    "_launch_declaration",
+                    side_effect=lambda run_dir, wave, extra=extra: {
+                        **real(run_dir, wave),
+                        **extra,
+                    },
+                ),
+                patch.object(
+                    round_evidence, "oracle_attempt_errors", return_value=["stop"]
+                ) as errors,
+                self.assertRaises(subject.WaveDriverError),
+            ):
+                self.close_round_result(final=True)
+            self.assertEqual(approvals or [], list(errors.call_args.args[5]))
 
     def test_nonfinal_close_round_supplies_only_context_and_commit_skips(self) -> None:
         result = self.close_round_result()

@@ -3448,6 +3448,32 @@ def guide_subject_text(root: Path, path: str) -> str:
     return committed.stdout.decode("utf-8")
 
 
+BUDGET_APPROVAL_PATTERNS = tuple(
+    f"docs/{layout}{tail}"
+    for layout in ("", "plumbrule/")
+    for tail in ("audits/operator-decisions-*.md", "cycle-state/*decisions*.md")
+)
+
+
+def committed_budget_approvals(root: Path, guide: str) -> list[str]:
+    """The committed operator approvals `resume` would replay for a staged guide's package."""
+    try:
+        package = round_close._resume_package_tuple(guide_subject_text(root, guide))
+    except round_close.RoundCloseError:
+        return []
+    window = round_close._phase_contract().DeliveryPhaseMachine.GLOBAL_STALL_WINDOW
+    kept: list[tuple[int, str]] = []
+    for path in round_close._tracked(root, *BUDGET_APPROVAL_PATTERNS):
+        try:
+            bound, _window = round_close._budget_amendment(
+                root, path, package, 0, window
+            )
+        except round_close.RoundCloseError:
+            continue
+        kept.append((bound, path))
+    return [path for _bound, path in sorted(kept)]
+
+
 def guide_pinned_test_scope_defects(
     guide: str, guide_path: str, *, root: Path | None = None
 ) -> tuple[str, ...]:
@@ -7015,7 +7041,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         defects = [
             f"{guide}: {error}"
             for guide in staged
-            for error in round_close.prospective_replan_errors(target, guide)
+            for error in round_close.prospective_replan_errors(
+                target,
+                guide,
+                budget_amendments=committed_budget_approvals(target, guide),
+            )
         ]
         self.assertEqual(defects, [], "\n".join(defects))
 

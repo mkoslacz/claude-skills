@@ -11081,5 +11081,203 @@ class CapabilityFloorTextTests(unittest.TestCase):
         )
 
 
+class BudgetApprovalThreadingTests(unittest.TestCase):
+    """Each entry that replays a chain hands it exactly the approvals its input names."""
+
+    APPROVALS = (
+        "docs/audits/operator-decisions-b.md",
+        "docs/cycle-state/a-decisions.md",
+    )
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / "guide.md").write_text("guide text", encoding="utf-8")
+
+    def test_a_context_free_dispatch_replays_under_its_approvals(self) -> None:
+        for approvals, expected in ((self.APPROVALS, list(self.APPROVALS)), ((), [])):
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(evidence, "physical_path", return_value="guide.md"),
+                patch.object(evidence, "read_artifact", return_value="guide text"),
+                patch.object(evidence, "_oracle_ledger", return_value=Path("l.md")),
+                patch.object(evidence, "_oracle_dispatch_reading") as reading,
+                patch.object(evidence, "repair_feasibility", return_value=()),
+            ):
+                if approvals:
+                    evidence.repair_dispatch_context(
+                        self.root,
+                        "guide.md",
+                        "v.md",
+                        None,
+                        ["IMPL-1"],
+                        None,
+                        budget_amendments=approvals,
+                    )
+                else:
+                    evidence.repair_dispatch_context(
+                        self.root, "guide.md", "v.md", None, ["IMPL-1"], None
+                    )
+                self.assertEqual(
+                    expected, list(reading.call_args.args[5]), reading.call_args
+                )
+
+    def test_a_recorded_context_keeps_its_own_approvals(self) -> None:
+        guide, verification = "docs/impl-guides/guide.md", "v.md"
+        context = {
+            "launch_admitted": True,
+            "attempted_cards": [f"{identity(guide)}#IMPL-1"],
+            "inputs": {
+                "guide": guide,
+                "verification": verification,
+                "ledger": "ledger.md",
+                "supplement": None,
+                "budget_amendments": ["docs/audits/operator-decisions-recorded.md"],
+            },
+        }
+        path = self.root / "context.json"
+        path.write_text(evidence.canonical_json(context), encoding="utf-8")
+        with (
+            patch.object(evidence, "repair_preflight", return_value=context) as replay,
+            patch.object(evidence, "_oracle_dispatch_reading") as reading,
+            patch.object(evidence, "repair_feasibility", return_value=()),
+        ):
+            evidence.repair_dispatch_context(
+                self.root,
+                guide,
+                verification,
+                None,
+                ["IMPL-1"],
+                path,
+                budget_amendments=self.APPROVALS,
+            )
+        self.assertEqual(
+            ["docs/audits/operator-decisions-recorded.md"],
+            replay.call_args.kwargs["budget_amendments"],
+        )
+        reading.assert_not_called()
+
+    def test_the_dispatch_reading_replays_through_the_one_chain_replay(self) -> None:
+        from tools import round_close
+
+        machine = type("Machine", (), {"required_implementation_cards": set})()
+        for approvals, expected in ((self.APPROVALS, list(self.APPROVALS)), ((), [])):
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(
+                    round_close,
+                    "replay_chain",
+                    return_value=(
+                        machine,
+                        {"stop_reason": None, "spent_rounds": 0, "round_bound": 1},
+                    ),
+                ) as replay,
+            ):
+                evidence._oracle_dispatch_reading(
+                    self.root, "guide.md", "v.md", Path("l.md"), [], approvals
+                )
+                self.assertEqual(
+                    expected, list(replay.call_args.kwargs["budget_amendments"])
+                )
+
+    def test_the_final_close_admission_replays_under_its_approvals(self) -> None:
+        for approvals, expected in ((self.APPROVALS, list(self.APPROVALS)), ((), [])):
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(evidence, "physical_path", return_value="guide.md"),
+                patch.object(evidence, "read_artifact", return_value="guide text"),
+                patch.object(evidence, "_oracle_ledger", return_value=Path("l.md")),
+                patch.object(
+                    evidence, "repair_preflight", return_value={"launch_admitted": True}
+                ) as replay,
+            ):
+                if approvals:
+                    errors = evidence.oracle_attempt_errors(
+                        self.root, "guide.md", "v.md", None, ["IMPL-1"], approvals
+                    )
+                else:
+                    errors = evidence.oracle_attempt_errors(
+                        self.root, "guide.md", "v.md", None, ["IMPL-1"]
+                    )
+                self.assertEqual([], errors)
+                self.assertEqual(
+                    expected, list(replay.call_args.kwargs["budget_amendments"])
+                )
+
+    def test_declare_hands_its_approvals_to_the_dispatch_context(self) -> None:
+        class Stop(Exception):
+            pass
+
+        for approvals, expected in ((self.APPROVALS, list(self.APPROVALS)), ((), [])):
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(evidence, "git", return_value=f"{self.root}\n".encode()),
+                patch.object(evidence, "repair_guide_text", return_value="guide text"),
+                patch.object(
+                    evidence, "repair_dispatch_context", side_effect=Stop
+                ) as context,
+                self.assertRaises(Stop),
+            ):
+                if approvals:
+                    evidence.declare(
+                        self.root / "guide.md",
+                        1,
+                        [],
+                        self.root / "out.json",
+                        None,
+                        verification="v.md",
+                        budget_amendments=approvals,
+                    )
+                else:
+                    evidence.declare(
+                        self.root / "guide.md",
+                        1,
+                        [],
+                        self.root / "out.json",
+                        None,
+                        verification="v.md",
+                    )
+            self.assertEqual(
+                expected, list(context.call_args.kwargs["budget_amendments"])
+            )
+
+    def test_the_declare_and_plan_admission_clis_pass_two_paths_in_order(self) -> None:
+        flags = [
+            part for path in self.APPROVALS for part in ("--budget-amendment", path)
+        ]
+        commands = {
+            "declare": ["--guide", str(self.root / "guide.md"), "--wave", "1"]
+            + ["--calls", "calls.json", "--output", "out.json"],
+            "plan-admission": ["--guide", str(self.root / "guide.md")]
+            + ["--root", str(self.root), "--wave", "1"],
+        }
+        for command, arguments in commands.items():
+            for given, expected in ((flags, list(self.APPROVALS)), ([], [])):
+                with (
+                    self.subTest(command=command, given=given),
+                    patch.object(evidence, "read_calls", return_value=[]),
+                    patch.object(evidence, "declare", return_value={}) as declared,
+                    patch.object(
+                        evidence, "repair_guide_text", return_value="guide text"
+                    ),
+                    patch.object(evidence, "repair_dispatch_context") as context,
+                    patch.object(
+                        evidence, "plan_admission", return_value={"refusals": []}
+                    ),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    code = evidence.main(
+                        [command, *arguments, "--verification", "v.md", *given]
+                    )
+                    self.assertEqual(0, code)
+                    received = (
+                        declared.call_args.kwargs
+                        if command == "declare"
+                        else context.call_args.kwargs
+                    )
+                    self.assertEqual(expected, list(received["budget_amendments"]))
+
+
 if __name__ == "__main__":
     unittest.main()

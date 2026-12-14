@@ -87,6 +87,7 @@ COLUMNS = (
 HEADER = "| " + " | ".join(COLUMNS) + " |"
 KINDS = frozenset({"planned", "hunt", "repair", "integration"})
 REQUEST_FIELDS = frozenset({"record", "feedback", "kind", "cycle", "dispatch"})
+OPTIONAL_REQUEST_FIELDS = frozenset({"abandons", "recovery", "budget_amendments"})
 EXECUTION_BUDGET_ERROR_SUFFIX = (
     "; see references/execution-cost-controls.md ### Internal redispatch bound "
     "for the request (the ledger round_close.py ledger-init created; feedback "
@@ -579,7 +580,7 @@ def _launch_evidence(
             or any(
                 not REQUEST_FIELDS
                 <= set(call["execution_budget"])
-                <= REQUEST_FIELDS | {"abandons"}
+                <= REQUEST_FIELDS | {"abandons", "budget_amendments"}
                 or {key: call["execution_budget"][key] for key in REQUEST_FIELDS}
                 != expected
                 for call in calls
@@ -1461,6 +1462,36 @@ def _require_worker_recovery(
         )
 
 
+def _exact_request(request: object) -> Mapping[str, Any]:
+    """The execution-budget request, once its field set is exactly the admitted one."""
+    if (
+        not isinstance(request, Mapping)
+        or set(request) - OPTIONAL_REQUEST_FIELDS != REQUEST_FIELDS
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
+            + EXECUTION_BUDGET_ERROR_SUFFIX
+            + f"; {next_step(prepare_command())}"
+        )
+    budget_amendments(request)
+    return request
+
+
+def budget_amendments(request: object) -> list[str]:
+    """The committed operator approvals a request replays under, in approval order."""
+    if not isinstance(request, Mapping) or "budget_amendments" not in request:
+        return []
+    value = request["budget_amendments"]
+    if not isinstance(value, list) or any(
+        not isinstance(path, str) or not path for path in value
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: budget_amendments must be a list of non-empty strings"
+            f"; {next_step(prepare_command())}"
+        )
+    return list(value)
+
+
 def admit(
     *,
     root: Path,
@@ -1481,15 +1512,7 @@ def admit(
     guide_text = read_guide_identity(guide)
     if request is None and not required and not requires_budget(guide_text):
         return {"required": False}
-    if (
-        not isinstance(request, Mapping)
-        or set(request) - {"abandons", "recovery"} != REQUEST_FIELDS
-    ):
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
-            + EXECUTION_BUDGET_ERROR_SUFFIX
-            + f"; {next_step(prepare_command())}"
-        )
+    request = _exact_request(request)
     record = _relative(root, request["record"])
     feedback, own_head, replan_first_pass = _attempt_feedback(
         root,
@@ -1604,16 +1627,12 @@ def admit(
             # A target-IV replan's first dispatch spends a round: admit only what
             # the phase oracle admits, by `resume`'s own reading of it.
             try:
-                outcomes, accounting = round_close.chain_closing_evidence(
-                    root, guide=guide_path, verification=str(feedback)
-                )
-                round_close.resume_machine(
-                    root=root,
+                round_close.replay_chain(
+                    root,
                     guide=guide_path,
                     verification=str(feedback),
                     ledger=root / record,
-                    outcomes=outcomes,
-                    outcome_accounting=accounting,
+                    budget_amendments=budget_amendments(request),
                 )
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise InnerRedispatchError(
@@ -2041,15 +2060,7 @@ def reserved_at(
     Anything else refuses; nothing is written.
     """
     root = root.resolve()
-    if (
-        not isinstance(request, Mapping)
-        or set(request) - {"abandons", "recovery"} != REQUEST_FIELDS
-    ):
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
-            + EXECUTION_BUDGET_ERROR_SUFFIX
-            + f"; {next_step(prepare_command())}"
-        )
+    request = _exact_request(request)
     record = _relative(root, request["record"])
     if _git(root, "rev-parse", "HEAD").strip() != base:
         raise InnerRedispatchError(
@@ -2186,11 +2197,11 @@ def validate_hunt_brief(
 ) -> dict[str, Any]:
     """A `hunt-brief-v1`'s structure, checked before any hunt is reserved.
 
-    Structural only: named agents with non-empty responsibilities and declared
-    surfaces no two agents share (equal, or one containing the other), prior
-    evidence bound to exact commits, a stated stopping and re-measurement rule,
-    and the cost record and dispatch of this very reservation. Whether surfaces
-    are semantically disjoint or a repro sufficient stays the agents' obligation.
+    Structural only: named agents with non-empty responsibilities and declared surfaces
+    no two share (equal, or one containing the other), prior evidence bound to exact
+    commits, a stopping and re-measurement rule, and the cost record and dispatch of
+    this very reservation. Whether surfaces are semantically disjoint or a repro
+    sufficient stays the agents' obligation.
     """
 
     if not isinstance(brief, Mapping) or set(brief) != HUNT_BRIEF_FIELDS:

@@ -26,6 +26,7 @@ import unittest
 from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import (
     claude_models,
@@ -7526,6 +7527,39 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         self.assertEqual("ok", result["steps"][0]["status"])
         observation = json.loads((self.out / "01-observation.out").read_text())
         self.assertEqual(0, observation["iteration"])
+
+    def test_budget_approvals_reach_the_effect_pending_replay_in_order(self) -> None:
+        self.write_ledger()
+        accounting = self.directory / "accounting.json"
+        accounting.write_text(
+            json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
+            encoding="utf-8",
+        )
+        machine = SimpleNamespace(outcomes=SimpleNamespace(effect_pending=[]))
+        approvals = [
+            "docs/audits/operator-decisions-b.md",
+            "docs/cycle-state/a-decisions.md",
+        ]
+        for given in (approvals, []):
+            flags = [part for path in given for part in ("--budget-amendment", path)]
+            with (
+                self.subTest(given=given),
+                patch.object(
+                    round_close, "resume_machine", return_value=(machine, {})
+                ) as replay,
+            ):
+                shutil.rmtree(self.out, ignore_errors=True)
+                code, result, err = self.launch_outcome(
+                    "--ledger",
+                    str(self.ledger),
+                    "--outcome-accounting",
+                    str(accounting),
+                    *flags,
+                )
+                self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+                self.assertEqual(
+                    given, list(replay.call_args.kwargs["budget_amendments"])
+                )
 
 
 class LaunchOutcomeDefaultTargetTests(unittest.TestCase):

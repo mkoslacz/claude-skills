@@ -178,12 +178,10 @@ CONTEXT_BUDGET_FIXTURE = Path("tests/fixtures/skill-behaviour/context-budget.jso
 #: The repair reason a final close's own committed context outputs carry (OP-02).
 CONTEXT_INTEGRATION_REASON = "context_budget_rerecord.py apply --advance-provenance"
 
-#: The harness refuses a launch script larger than this.  Measured on round-15
-#: wave 1: the hand-written script that inlined its four briefs — 233,217,
-#: 233,937, 235,072 and 236,533 B of brief — came to 957,849 B at base
-#: `1e5cf07` and was refused outright, with no partial launch and no diagnosis
-#: naming the cause.  Passing each brief **by path** is the repair that took the
-#: same wave to 2,926 B (failure rows `F-42` and `F-66` of
+#: The harness refuses a launch script larger than this. Round-15 wave 1's hand-written
+#: script inlined four ~235 kB briefs, came to 957,849 B and was refused outright, with
+#: no partial launch and no diagnosis. Passing each brief **by path** took the same wave
+#: to 2,926 B (failure rows `F-42` and `F-66` of
 #: `docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md`).
 LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 
@@ -193,17 +191,14 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
 
-#: G-399 (v147 CR-01): each protected report owner dry-runs its publication gate
-#: (`round_close.py preflight --staged-gate`) before it returns a draft. The
-#: report names the clean HEAD, so a refusal found only at commit costs the run.
-#: TMPDIR is the owner's scratch directory, so the disposable clone the dry run
-#: gates lies outside the read-only target.
+#: G-399 (v147 CR-01): each report owner dry-runs its publication gate
+#: (`round_close.py preflight --staged-gate`) before returning a draft, so a refusal
+#: is not first found at commit. TMPDIR is its scratch directory, which keeps the dry
+#: run's disposable clone outside the read-only target.
 #: v156 CR-01: the owner returns the draft's path, byte count and SHA-256, never its
-#: text. The report embeds the admission record, whose writer receipts grow with
-#: every changed path (a consumer's 40-writer round: 255,974 B), and a model
-#: re-typing it inline is the second limit that stopped that round's verifier. The
-#: draft is written through Bash: the harness refuses a sub-agent's Write of a
-#: report file (v90, `outcome/draft/report.md`).
+#: text: the embedded admission record grows with every changed path (a 40-writer
+#: round: 255,974 B) and re-typing it inline stopped that round's verifier. The draft
+#: is written through Bash: the harness refuses a sub-agent's Write of a report file.
 VERIFY_PUBLICATION = (
     "host-owned: write the complete report through Bash to the file report_draft "
     "names, run round_close.py preflight --role verification --staged-gate on it "
@@ -267,13 +262,11 @@ def _agy_publication(role: str, scratch: str) -> str:
 AGY_VERIFY_PUBLICATION = _agy_publication("verification", "verifier_scratch")
 AGY_OUTCOME_PUBLICATION = _agy_publication("outcome", "outcome_scratch")
 
-#: The dated advisory calibration table in the runtime contract is the one place
-#: naming a vendor model, and this driver reads its Claude column rather than
-#: carrying a second matrix that would age separately;
-#: `tools/launch_preconditions.py::resolve_codex_pair` reads the same table's
-#: other column.  The Claude column's one parser is
-#: `tools/launch_preconditions.py::advisory_claude_column`, shared with the
-#: cardless `rung` resolver; this driver keeps only its card-wave projection.
+#: The runtime contract's dated advisory calibration table is the one place naming a
+#: vendor model; this driver reads its Claude column, through the one parser
+#: `tools/launch_preconditions.py::advisory_claude_column` shared with the cardless
+#: `rung` resolver, rather than carry a second matrix that would age separately
+#: (`resolve_codex_pair` reads the other column). It keeps only its card-wave projection.
 RUNTIME_CONTRACT_RELATIVE = Path("references") / "runtime-execution.md"
 LAUNCH_PROFILE_ARMS = {"default": 0, "promoted": 1}
 
@@ -1023,10 +1016,10 @@ def advisory_claude_routes(
     and the Claude adapter reads; no alias is ever launched, and
     `tools/round_evidence.py::launch_pair` refuses one outright.
 
-    This is a card-wave projection of the shared column: each rung's first-listed
-    arm, stopping at the first one the column's grammar cannot read.  An arm the
-    table marked as taking no effort would carry ``None``; no listed arm does, and
-    only enumeration evidence proves a launched model effortless.
+    A card-wave projection of the shared column: each rung's first-listed arm,
+    stopping at the first the column's grammar cannot read. An arm taking no effort
+    would carry ``None``; no listed arm does, and only enumeration evidence proves a
+    launched model effortless.
     """
 
     try:
@@ -2199,9 +2192,9 @@ def prepare(
 
     ``alternatives`` maps a tier to the named reason its agents take the rung's
     second-listed combination; ``operator_pair`` is an operator directive
-    ``(model, effort, reason)`` every agent of the wave launches at. Either
-    reason travels with the call and the declaration. ``decisions`` is refused
-    before anything is written, then copied into the run directory its calls name.
+    ``(model, effort, reason)`` every agent launches at. Either reason travels with
+    the call and the declaration. ``decisions`` is refused before anything is
+    written, then copied into the run directory its calls name.
     ``routing_retries`` maps a delegated Codex agent to its failed starting-rung
     record and reason, which admit exactly its next calibrated rung, once.
     ``session_effort_override`` is the launching session's effort setting, which
@@ -2209,10 +2202,10 @@ def prepare(
     ``orchestrator_runtime`` ``antigravity`` with ``agy_listing``, a saved
     `agy models` listing, is the agy writer route: the same brief paths and
     worktrees, each Claude pair translated once, and an `agy-swarm-launch-plan-v1`
-    in place of the Workflow script. Its member names are the brief slugs in
-    agy's lowercase grammar, and each brief names no working directory: a `share`
-    member works in the worktree agy gives it, which `collect-heads` carries into
-    the provisioned one.
+    in place of the Workflow script. Member names are the brief slugs in agy's
+    lowercase grammar, and each brief names no working directory: a `share` member
+    works in the worktree agy gives it, which `collect-heads` carries into the
+    provisioned one.
     """
 
     if FULL_SHA.fullmatch(base) is None:
@@ -2277,6 +2270,7 @@ def prepare(
             verification = feedback
             if cards is None:
                 cards = tuple(round_evidence.card_sections(text))
+    approvals = inner_redispatch.budget_amendments(execution_budget)
     if verification is None and (
         measurement_repairs is not None or attempt_context is not None
     ):
@@ -2297,6 +2291,7 @@ def prepare(
             measurement_repairs,
             cards,
             attempt_context,
+            budget_amendments=approvals,
         )
         text = round_evidence.repair_guide_text(
             root, guide_path, measurement_repairs, verification
@@ -3194,6 +3189,8 @@ def prepare(
         ):
             if value is not None:
                 repair_arguments.extend((flag, value))
+        for approval in approvals:
+            repair_arguments.extend(("--budget-amendment", approval))
         if renewed:
             replaced = resolution.read_bytes()
             resolution.unlink()
@@ -3244,6 +3241,7 @@ def prepare(
             else None,
             "install_command": install_command or "none",
             **({"resumes": resumes} if resumes else {}),
+            **({"budget_amendments": approvals} if approvals else {}),
             **(
                 {"session_effort_override": session_effort_override}
                 if session_effort_override is not None
@@ -7669,6 +7667,7 @@ def close_round(
             str(declared["verification"]),
             declared.get("measurement_repairs"),
             attempt_cards,
+            declared.get("budget_amendments", ()),
         )
         if refused:
             raise WaveDriverError(
@@ -8586,11 +8585,11 @@ def close_round(
     launch_verify = ""
     post_close_section = ""
     if inputs.final and not environment_refusals:
-        # Earlier waves, operator acts, and this wave's collection are cumulative
-        # admission inputs. The verifier adds only its final integration capture.
-        # A wave closed without `--collection` carries no earlier wave's receipts: hand
-        # the ones its attempt's runs recorded, or name every earlier wave. Its `--cards`
-        # would narrow them further, and launch-verify reads the report's.
+        # Earlier waves, operator acts and this wave's collection are cumulative admission
+        # inputs; the verifier adds only its final integration capture. A wave closed
+        # without `--collection` carries no earlier wave's receipts: hand the ones its
+        # attempt's runs recorded, or name every earlier wave. Its `--cards` would narrow
+        # them further, and launch-verify reads the report's.
         if final_collections:
             collection_paths = list(final_collections)
             found, earlier = dict(final_found), list(final_earlier)
@@ -9002,6 +9001,7 @@ class OutcomeLaunchInputs:
     codex_catalogue: Path | None = None
     timeout: float | None = None
     agy_listing: Path | None = None
+    budget_amendments: tuple[str, ...] = ()
 
 
 def _require_later_observation(
@@ -9055,6 +9055,7 @@ def _validate_outcome_observation(
     observation: str | None = None,
     outcome_accounting: Any = None,
     outcome_accounting_supplied: bool = False,
+    budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
     from tools import report_preflight, round_close
 
@@ -9179,6 +9180,7 @@ def _validate_outcome_observation(
                 ledger=ledger,
                 outcomes=[],
                 outcome_accounting=outcome_accounting,
+                budget_amendments=budget_amendments,
                 _effect_pending_only=True,
             )
             effect_refs = round_close.effect_pending_refs(machine)
@@ -11119,6 +11121,7 @@ def launch_outcome(
             observation=inputs.observation,
             outcome_accounting=outcome_accounting,
             outcome_accounting_supplied=inputs.outcome_accounting is not None,
+            budget_amendments=inputs.budget_amendments,
         )
         if inputs.ledger is not None
         else None
@@ -12004,6 +12007,9 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--observation")
     outcome.add_argument("--outcome-accounting", type=Path)
+    from tools import round_close
+
+    round_close.add_budget_amendment_argument(outcome)
     outcome.add_argument("--capture", action="append", type=Path, default=[])
     outcome.add_argument("--records-root", type=Path)
     outcome.add_argument("--collection", action="append", type=Path, default=[])
@@ -12362,6 +12368,7 @@ def main(
                     codex_catalogue=args.codex_catalogue,
                     timeout=args.timeout,
                     agy_listing=args.agy_models,
+                    budget_amendments=tuple(args.budget_amendment),
                 ),
                 toolkit=args.toolkit,
             )

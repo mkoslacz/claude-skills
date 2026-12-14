@@ -642,6 +642,124 @@ class TerminalOwnerBudgetAmendmentTests(unittest.TestCase):
         with self.assertRaisesRegex(round_close.RoundCloseError, "greater than 3"):
             subject._subject(self.spec(second, first))
 
+    BOUND_REFUSAL = (
+        "verification needs a Delivery round within its recorded bound "
+        "and the current package bound"
+    )
+
+    def replayed(self, *amendments: str) -> tuple:
+        return round_close.replay_chain(
+            self.root,
+            guide=self.fixture.guide,
+            verification=self.fixture.verification,
+            ledger=self.root
+            / self.fixture.ledger.relative_to(self.fixture.root).as_posix(),
+            budget_amendments=amendments,
+        )
+
+    def test_the_context_free_replay_takes_the_approvals_resume_takes(self) -> None:
+        approval = self.approve("docs/audits/operator-decisions-budget.md", 2)
+        machine, summary = self.replayed(approval)
+        self.assertEqual(
+            ("verify clean", 2, 1),
+            (machine.phase.value, summary["round_bound"], summary["spent_rounds"]),
+        )
+        outcomes, accounting = round_close.chain_closing_evidence(
+            self.root,
+            guide=self.fixture.guide,
+            verification=self.fixture.verification,
+            budget_amendments=[approval],
+        )
+        resumed = round_close.resume_machine(
+            root=self.root,
+            guide=self.fixture.guide,
+            verification=self.fixture.verification,
+            ledger=self.root
+            / self.fixture.ledger.relative_to(self.fixture.root).as_posix(),
+            outcomes=outcomes,
+            outcome_accounting=accounting,
+            budget_amendments=[approval],
+        )
+        self.assertEqual(resumed[1], summary)
+        with self.assertRaisesRegex(round_close.RoundCloseError, self.BOUND_REFUSAL):
+            self.replayed()
+
+    def test_the_context_free_replay_refuses_an_unusable_approval_like_resume(
+        self,
+    ) -> None:
+        lowering = self.approve("docs/audits/operator-decisions-low.md", 1)
+        foreign = self.approve(
+            "docs/audits/operator-decisions-foreign.md",
+            2,
+            goal="docs/impl-guides/other-goal.md",
+        )
+        draft = self.approve("docs/audits/operator-decisions-draft.md", 2, commit=False)
+        with self.assertRaises(round_close.RoundCloseError) as lowered:
+            self.replayed(lowering)
+        self.assertIn(
+            f"budget amendment '{lowering}': New round bound must be an integer greater than 1",
+            str(lowered.exception),
+        )
+        for path in (lowering, foreign, draft):
+            with self.subTest(path):
+                with self.assertRaises(round_close.RoundCloseError) as resume:
+                    self.resumed(path)
+                with self.assertRaises(round_close.RoundCloseError) as replay:
+                    self.replayed(path)
+                self.assertEqual(str(resume.exception), str(replay.exception))
+
+    def test_the_dispatch_reading_takes_the_approvals(self) -> None:
+        approval = self.approve("docs/audits/operator-decisions-budget.md", 2)
+        ledger = (
+            self.root / self.fixture.ledger.relative_to(self.fixture.root).as_posix()
+        )
+        reading = round_evidence._oracle_dispatch_reading
+        self.assertIsNone(
+            reading(
+                self.root,
+                self.fixture.guide,
+                self.fixture.verification,
+                ledger,
+                [],
+                [approval],
+            )
+        )
+        with self.assertRaises(round_evidence.RoundEvidenceError) as refused:
+            reading(
+                self.root, self.fixture.guide, self.fixture.verification, ledger, []
+            )
+        self.assertTrue(
+            str(refused.exception).startswith(round_evidence.ORACLE_DISPATCH_REFUSAL)
+        )
+        self.assertIn(self.BOUND_REFUSAL, str(refused.exception))
+
+    def test_the_effect_pending_replay_takes_the_approvals(self) -> None:
+        approval = self.approve("docs/audits/operator-decisions-budget.md", 2)
+        replay = {
+            "root": self.root,
+            "guide": self.fixture.guide,
+            "verification": self.fixture.verification,
+            "ledger": self.root
+            / self.fixture.ledger.relative_to(self.fixture.root).as_posix(),
+            "outcomes": [],
+            "_effect_pending_only": True,
+        }
+        empty = {"schema": "outcome-entering-ref-accounting-v1", "rows": []}
+        for accounting in (None, empty):
+            with self.subTest(accounting=accounting):
+                with self.assertRaisesRegex(
+                    round_close.RoundCloseError, self.BOUND_REFUSAL
+                ):
+                    round_close.resume_machine(**replay, outcome_accounting=accounting)
+                machine, summary = round_close.resume_machine(
+                    **replay,
+                    outcome_accounting=accounting,
+                    budget_amendments=[approval],
+                )
+                self.assertEqual(
+                    ("verify clean", 2), (machine.phase.value, summary["round_bound"])
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

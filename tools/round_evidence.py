@@ -85,9 +85,9 @@ from tools.worker_terminal_record import (
 
 #: The lawful next step each refusal's `Next:` tail names (`tools/refusal_route.py`,
 #: `docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03`). Angle
-#: brackets are the caller's own values, spelled as the CLI spells them; a toolkit
-#: executable is named through `<resolved-toolkit>`, as `tools/round_close.py`'s
-#: `NEXT_*` routes name it, because a consumer runs it from its own repository.
+#: brackets are the caller's own values; a toolkit executable is named through
+#: `<resolved-toolkit>`, as `tools/round_close.py`'s `NEXT_*` routes name it, because a
+#: consumer runs it from its own repository.
 _EVIDENCE = "python3 <resolved-toolkit>/tools/round_evidence.py"
 ROUTE_GATE_RUN = (
     f"{_EVIDENCE} gate-run --root <root> --gate <gate> --log <log> -- <argv>"
@@ -205,11 +205,11 @@ def tree(root: Path, ref: str) -> dict[str, str]:
     }
 
 
-# Every tracked path is a whole-tree gate input, lifecycle documents included:
-# a target gate may read them (a guide-identity script globbing guides does).
-# Only the gate's owner knows it does not, so a lifecycle path leaves the inputs
-# solely under that owner's committed boundary, which is itself always an input:
-# by `unread` prefix, or by a receipt for a role the boundary lists in `receipt_roles`.
+# Every tracked path is a whole-tree gate input, lifecycle documents included (a target
+# gate may read them, as a guide-identity script globbing guides does). Only the gate's
+# owner knows it does not, so a lifecycle path leaves the inputs solely under that
+# owner's committed boundary, itself always an input: by `unread` prefix, or by a receipt
+# for a role the boundary lists in `receipt_roles`.
 LIFECYCLE_ROOTS = (
     "docs/audits/",
     "docs/impl-guides/",
@@ -230,12 +230,11 @@ LIFECYCLE_STAGED_ROLES = (
     "outcome-decision-merge",
 )
 FULL_GATE_NOT_CHECKED = ("command", "runtime", "tool versions", "environment")
-# A lifecycle-only commit that `lifecycle_gate_dispatch.py --execute --then-commit`
-# made carries this trailer: the gates it ran and a digest of exactly the
-# (path, change, blob, role) rows it committed. `--commit-index` runs no gate and
-# writes none. The reader below re-derives the digest from the commit's own diff.
-# A staged gate vouches only for the readers it ran, never for a target's whole-tree
-# gate, so the receipt admits a path only for a role the gate's owner has declared.
+# A lifecycle-only commit made by `lifecycle_gate_dispatch.py --execute --then-commit`
+# carries this trailer: the gates it ran and a digest of the (path, change, blob, role)
+# rows it committed; `--commit-index` writes none. The reader below re-derives the
+# digest from the commit's own diff. A staged gate vouches only for the readers it ran,
+# so the receipt admits a path only for a role the gate's owner has declared.
 STAGED_GATE_RECEIPT_SCHEMA = "staged-gate-receipt-v1"
 STAGED_GATE_RECEIPT_TRAILER = "Gate-Receipt"
 _STAGED_GATE_RECEIPT_KEYS = {"schema", "gates", "roles", "digest"}
@@ -616,12 +615,11 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
     return result
 
 
-# The recorded identity of one completed whole-tree gate run. The producer
-# records it from the real process; the consumer re-probes the same names in its
-# own environment and compares. Nothing here ever executes a command read from a
-# report: a recorded argv is compared, never run, and a recorded path is compared,
-# never executed. Only a declared Python interpreter, resolved by name, runs the
-# code-owned identity snippet below.
+# The recorded identity of one completed whole-tree gate run. The producer records it
+# from the real process; the consumer re-probes the same names in its own environment
+# and compares. Nothing here executes a command read from a report: a recorded argv or
+# path is compared, never run. Only a declared Python interpreter, resolved by name,
+# runs the code-owned identity snippet below.
 FULL_GATE_RUN_SCHEMA = "full-gate-run-v1"
 # The implementation-report section. Deliberately not "## Full-gate evidence",
 # which names the owner section of references/protected-delivery-evidence.md.
@@ -1014,13 +1012,13 @@ def full_gate_run(
     """Run one whole-tree gate over a clean checkout and record its identity.
 
     The identity is captured before the run from the real environment the gate
-    inherits, the checkout must be clean before and after, and the combined
-    output lands in ``log`` outside the repository. The record's ``exit`` is the
-    gate process's own return code; a non-zero exit is still recorded. Beside the
-    log, ``<log>.environment.json`` holds the value of every selector the record
-    digests, from the same environment snapshot the gate inherited. Each later
-    argv element naming a file outside the repository is recorded as an
-    executable too (``_argv_files``), so a changed script refuses reuse.
+    inherits, the checkout must be clean before and after, and the combined output
+    lands in ``log`` outside the repository. The record's ``exit`` is the gate
+    process's own return code, recorded even when non-zero. Beside the log,
+    ``<log>.environment.json`` holds the value of every selector the record digests,
+    from that same environment snapshot. Each later argv element naming a file outside
+    the repository is recorded as an executable too (``_argv_files``), so a changed
+    script refuses reuse.
     """
     root = Path(os.path.realpath(root))
     gate_names = list(gates)
@@ -1489,22 +1487,20 @@ def full_gate_reuse(
     verifier would run.
 
     Reusable only when both resolve to commits, ``measured`` is ``head`` or its
-    ancestor, and every path differing between the two trees lies under a prefix
-    the committed full-gate boundary at ``head`` declares unread or was changed
-    only by commits receipted for a role it lists in ``receipt_roles``. The
-    boundary is itself a gate input, so reuse admits only a declaration unchanged
-    since the run. Without ``implementation_report``, ``gate`` and ``command`` this
-    compares committed trees and nothing else: the command, runtime, tool
-    versions and environment the recorded run used are ``not_checked`` here.
+    ancestor, and every differing path lies under a prefix the committed full-gate
+    boundary at ``head`` declares unread or was changed only by commits receipted
+    for a role in its ``receipt_roles``. The boundary is itself a gate input, so
+    reuse admits only a declaration unchanged since the run. Without
+    ``implementation_report``, ``gate`` and ``command`` only committed trees are
+    compared: the command, runtime, tool versions and environment are ``not_checked``.
 
     With all three, the ``implementation_report`` committed at ``head`` must hold
-    exactly one full-gate-run-v1 record of ``gate`` at ``measured`` that exited 0,
-    whose argv equals ``command`` and binds each file outside the repository it
-    names, and whose executables, pythons and environment selectors re-probe
-    identically now. The recorded argv is never executed.
-    With ``environment``, the run's ``<log>.environment.json``, the re-probe runs
-    under the recorded selector values instead of this process's own, once every
-    value re-derives the record's digest; a refused file re-probes nothing.
+    exactly one exit-0 full-gate-run-v1 record of ``gate`` at ``measured`` whose argv
+    equals ``command`` and binds each file outside the repository it names, and whose
+    executables, pythons and environment selectors re-probe identically now. The
+    recorded argv is never executed. With ``environment`` (the run's
+    ``<log>.environment.json``) the re-probe runs under the recorded selector values,
+    once every value re-derives the record's digest; a refused file re-probes nothing.
     """
     if environment is not None and implementation_report is None:
         raise RoundEvidenceError(
@@ -1728,16 +1724,15 @@ def integration_boundary(
     """The unnamed writer's boundary: the wave's admitted plan, the record, the
     mandatory integration outputs, and whatever else this round declares.
 
-    The prefix list alone refuses the integration writer's own required steps.
+    The prefix list alone refuses the integration writer's own required steps:
     `start-impl` mandates the context-budget re-record before the verdict run
-    (`F-46`), and that re-record writes three paths no agent line grants; a
-    boundary that admits neither them nor an explicit declaration blocks every
-    round, which is what it did the first time it ran. The re-record's targets
-    are derived from the tool that writes them rather than listed here, so the
-    boundary moves with the tool. Anything beyond that is `declared`, and
-    `generate_round` records it in the collection under `integration_declaration`;
-    that key, not this argument, is what a later reader has. A declaration that
-    reaches the boundary without reaching the collection widens admission silently.
+    (`F-46`), which writes three paths no agent line grants, so a boundary admitting
+    neither them nor a declaration blocked every round on its first run. The
+    re-record's targets are derived from the tool that writes them, so the boundary
+    moves with the tool. Anything beyond that is `declared`, and `generate_round`
+    records it in the collection under `integration_declaration`; that key, not this
+    argument, is what a later reader has. A declaration that reaches the boundary
+    without reaching the collection widens admission silently.
     """
     return sorted(
         {path for boundaries in ownership.values() for path in boundaries}
@@ -2113,11 +2108,10 @@ def ownership_diagnosis(
 ) -> dict[str, Any]:
     """Name the writer, the unadmitted paths, the cards naming them, and the repair.
 
-    A refusal that prints only the paths leaves its reader to find the edit, and
-    by then the guide is immutable. This record names the edit instead: the agent
-    line whose files cell would admit each path, and the `#### Scope` of every
-    card whose own instruction already names it. It widens nothing — the
-    collection still refuses — it only says what would admit those bytes.
+    A refusal that prints only the paths leaves its reader to find the edit, and by
+    then the guide is immutable. This record names it: the agent line whose files cell
+    would admit each path, and the `#### Scope` of every card whose own instruction
+    already names it. It widens nothing (the collection still refuses).
 
     ``agent`` is ``None`` for the integration writer, which belongs to no agent
     line; its repair names the integration-path flags, leaving the guide unchanged.
@@ -3483,22 +3477,23 @@ def _attempt_refs(root: Path, guide: str, cards: Sequence[str]) -> frozenset[str
 
 
 def _oracle_dispatch_reading(
-    root: Path, guide: str, verification: str, ledger: Path, cards: Sequence[str]
+    root: Path,
+    guide: str,
+    verification: str,
+    ledger: Path,
+    cards: Sequence[str],
+    budget_amendments: Sequence[str] = (),
 ) -> None:
     """Refuse a dispatch whose replay the oracle refuses or whose cards it would not select."""
     from tools import round_close
 
     try:
-        outcomes, accounting = round_close.chain_closing_evidence(
-            root, guide=guide, verification=verification
-        )
-        machine, state = round_close.resume_machine(
-            root=root,
+        machine, state = round_close.replay_chain(
+            root,
             guide=guide,
             verification=verification,
             ledger=ledger,
-            outcomes=outcomes,
-            outcome_accounting=accounting,
+            budget_amendments=budget_amendments,
         )
         if state["stop_reason"] is not None:
             reason = str(state["stop_reason"]).upper()
@@ -3529,6 +3524,7 @@ def oracle_attempt_errors(
     verification: str,
     supplement: str | None,
     cards: Sequence[str],
+    budget_amendments: Sequence[str] = (),
 ) -> list[str]:
     """The oracle's admission of a context-free attempt's whole card set.
 
@@ -3542,7 +3538,13 @@ def oracle_attempt_errors(
         return []
     try:
         admitted = repair_preflight(
-            root, guide, verification, ledger, supplement, list(cards)
+            root,
+            guide,
+            verification,
+            ledger,
+            supplement,
+            list(cards),
+            budget_amendments=budget_amendments,
         )
     except ValueError as error:
         if _needs_replay_inputs(error):
@@ -3660,6 +3662,7 @@ def repair_dispatch_context(
     context: Path | None,
     *,
     recheck_readers: bool = True,
+    budget_amendments: Sequence[str] = (),
 ) -> tuple[dict[str, str], ...]:
     """Recompute the existing preflight result; it is context, never scope authority."""
     attempt_cards = None
@@ -3697,9 +3700,9 @@ def repair_dispatch_context(
             ):
                 raise ValueError("attempt context has invalid resumption references")
             global_gate_resumption = resumption_inputs.get("global_gate_resumption")
-            budget_amendments = inputs.get("budget_amendments", [])
-            if not isinstance(budget_amendments, list) or any(
-                not isinstance(path, str) or not path for path in budget_amendments
+            recorded_amendments = inputs.get("budget_amendments", [])
+            if not isinstance(recorded_amendments, list) or any(
+                not isinstance(path, str) or not path for path in recorded_amendments
             ):
                 raise ValueError("attempt context has invalid budget amendments")
             evidence_inputs = {k: inputs[k] for k in ("evidence_only",) if k in inputs}
@@ -3764,7 +3767,7 @@ def repair_dispatch_context(
                 outcome_accounting=accounting,
                 parked=parked,
                 global_gate_resumption=global_gate_resumption,
-                budget_amendments=budget_amendments,
+                budget_amendments=recorded_amendments,
                 evidence_only=bool(evidence_inputs),
                 pending_attempt=pending_attempt,
             )
@@ -3788,7 +3791,9 @@ def repair_dispatch_context(
             root, read_artifact(root, guide_path, encoding="utf-8")
         )
         if cycle_ledger is not None:
-            _oracle_dispatch_reading(root, guide, verification, cycle_ledger, cards)
+            _oracle_dispatch_reading(
+                root, guide, verification, cycle_ledger, cards, budget_amendments
+            )
     return repair_feasibility(
         root,
         guide,
@@ -3841,9 +3846,8 @@ def append_failure_row(
 
 
 # The canonical runtime identifier the Claude adapter reads from a transcript, e.g.
-# `claude-opus-5-5`, `claude-sonnet-5`, `claude-fable-5-1`. A harness alias (`opus`,
-# `sonnet`) never matches it — there is no alias table, so `launch_pair` refuses
-# rather than guessing a translation.
+# `claude-opus-5-5`. A harness alias (`opus`, `sonnet`) never matches it: there is no
+# alias table, so `launch_pair` refuses rather than guess a translation.
 #: `claude-<family>-<version>`, optionally a dated snapshot (`-20251001`), which is
 #: how the transcript names Haiku 4.5.
 CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?(-\d{8})?$")
@@ -4591,6 +4595,7 @@ def declare(
     verification: str | None = None,
     attempt_context: Path | None = None,
     contract: str | None = None,
+    budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Write one wave's pre-launch resolution record.
 
@@ -4617,6 +4622,7 @@ def declare(
                 measurement_repairs,
                 cards,
                 attempt_context,
+                budget_amendments=budget_amendments,
             )
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
@@ -5518,7 +5524,7 @@ def capture(
 ) -> dict[str, Any]:
     """Snapshot one writer's exact output at the current checkout state.
 
-    The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. The admission reader compares the collected writer union with the checkout's current ``HEAD``; a stale collection is refused and must be re-captured after the last commit.
+    The integration capture follows every orchestrator commit its delegation runs above, and another is owed before each admission-requiring delegation (a round with a verification and an outcome review takes two): the admission reader refuses a collection whose writer union is stale against the checkout's ``HEAD``.
     Native writer captures retain the pre-commit bytes; only integration is re-captured.
 
     *lost* declares a writer the host killed before any native return: its
@@ -6030,12 +6036,11 @@ def generate_round(
             + "; "
             + next_step(ROUTE_COLLECT_INTEGRATION)
         )
-    # The existing consumer, not this generator, decides whether the union and
-    # the delivered bytes are complete. Integration paths receive no exemption.
-    # Each receipt already passed one-owner normalization. Across repeated
-    # dispatches, overlapping paths are legal only for a proven delivery chain;
-    # distinct planned agents still cannot claim the same output. Keep the
-    # existing two-owner writer/integrator allowance unchanged.
+    # The existing consumer, not this generator, decides whether the union and the
+    # delivered bytes are complete; integration paths receive no exemption. Each receipt
+    # already passed one-owner normalization. Across repeated dispatches, overlapping
+    # paths are legal only for a proven delivery chain; distinct planned agents still
+    # cannot claim the same output. The two-owner writer/integrator allowance is unchanged.
     adopted_claims = {(row["writer"], row["path"]) for row in adoptions}
     claims: dict[str, list[int]] = {}
     for index, manifest in enumerate(manifests):
@@ -6096,13 +6101,12 @@ def generate_round(
         )
     if closed_norm:
         result["closed"] = closed_norm
-    # OP-05 (round-17 package): the declaration is the one boundary source that came
-    # from argv and survived nowhere, so a retained collection could not say what
-    # widened its own admission. It is recorded exactly as `closed` above is, taken
-    # from the argument as passed and independent of whether any writer produced those
-    # paths — an unused declaration is precisely the one a reviewer most needs to see.
-    # The key stays conditional because `tests/test_round_evidence.py` asserts the
-    # exact four-key result of a `collect` run carrying no declaration.
+    # OP-05 (round-17 package): the declaration came from argv and survived nowhere, so a
+    # retained collection could not say what widened its own admission. It is recorded as
+    # passed, whether or not a writer produced those paths: an unused declaration is the
+    # one a reviewer most needs to see. The key stays conditional because
+    # `tests/test_round_evidence.py` asserts the exact four-key result of a `collect` run
+    # carrying no declaration.
     if adoptions:
         result["integration_adoption"] = adoptions
     if unadmitted_blocks:
@@ -6453,14 +6457,13 @@ def admitted_probe(
 ) -> dict[str, Any]:
     """Answer the collection half of admission with no verifier record at all.
 
-    The full form reads a verifier's native launch record, which does not exist
-    until that verifier is launched — so the check both skills owe *before* a
-    launch could only ever be run against a borrowed transcript, and the borrowed
-    coordinates then read as `writer joins at or after admission start`. This form
-    asks the question the orchestrator actually has: does the collection reach the
-    head it claims. Both owners are ``probe`` and no verifier coordinate is
-    recorded, so `protected_runtime_record.py --state` refuses this state rather
-    than admitting a launch from it.
+    The full form reads a verifier's native launch record, which does not exist until
+    that verifier is launched, so the check both skills owe *before* a launch could
+    only run against a borrowed transcript, whose coordinates then read as `writer
+    joins at or after admission start`. This form asks what the orchestrator actually
+    has: does the collection reach the head it claims. Both owners are ``probe`` and no
+    verifier coordinate is recorded, so `protected_runtime_record.py --state` refuses
+    this state rather than admitting a launch from it.
     """
     checkout = git(root, "rev-parse", "HEAD").decode().strip()
     if head != checkout:
@@ -7648,6 +7651,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument(
             "--verification", help="exact admitted independent feedback report"
         )
+    from tools.round_close import add_budget_amendment_argument
+
+    for command in (declaration, dry_run):
+        add_budget_amendment_argument(command)
     admission = commands.add_parser("admitted-state")
     admission.add_argument("--root", type=Path, required=True)
     admission.add_argument("--guide", type=Path)
@@ -7790,6 +7797,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 measurement_repairs=args.measurement_repairs,
                 verification=args.verification,
                 attempt_context=args.attempt_context,
+                budget_amendments=args.budget_amendment,
             )
         elif args.command == "capture":
             result = capture(
@@ -7857,6 +7865,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.measurement_repairs,
                     cards,
                     args.attempt_context,
+                    budget_amendments=args.budget_amendment,
                 )
             result = plan_admission(guide_text, args.wave, cards)
             if "## Measurement corrections" in guide_text:

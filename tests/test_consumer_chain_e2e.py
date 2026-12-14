@@ -181,15 +181,9 @@ EFFECT_ATTEMPT_CONTEXT_STEPS = (
     "resume-cycle-complete",
     "terminal",
 )
-#: The combined B-13 replay: no `launch-outcome`, and a terminal owner replaying
-#: the cell's own committed budget approval.
-PRE_VERIFY_RESUMPTION_STEPS = (
-    *THROUGH_TERMINAL[:8],
-    "outcome-publication",
-    "observe-outcome",
-    "resume-cycle-complete",
-    "terminal",
-)
+#: The combined B-13 replay: every replay of the chain, `launch-outcome` and the
+#: terminal owner included, takes the cell's own committed budget approval.
+PRE_VERIFY_RESUMPTION_STEPS = THROUGH_TERMINAL
 B13_SOURCE = "docs/audits/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost.md"
 PRE_VERIFY_PROVENANCE = (
     identity(f"{B13_SOURCE}#OP-01"),
@@ -1579,6 +1573,19 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
                 clean["open_below_floor_ivs"],
                 clean["spent_rounds"],
             ),
+        )
+        launched_outcome = self.launch_outcome(
+            path,
+            repaired,
+            (
+                self.records / run_id / "collect.json",
+                self.records / f"verify-{path}-resumed" / "collect-final.json",
+            ),
+            budget_amendments=(approval,),
+        )
+        self.assertEqual(
+            ("ok", "launch-outcome"),
+            (launched_outcome["status"], launched_outcome["command"]),
         )
         outcome = self.publish_outcome(path, repaired)
         closing = ("--outcome", outcome, *budget)

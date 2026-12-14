@@ -13,7 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from tests.artifact_layout import identity
-from tests.test_round_close import LEDGER, drive, git
+from tests.test_round_close import LEDGER, budget_decision, drive, git
 from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 from tools import round_close as subject
 from tools import round_evidence
@@ -1588,6 +1588,50 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
     ) -> None:
         self.retain()
         self.assertEqual([], self.errors(self.replan()))
+
+    def test_an_amended_effect_chain_replays_under_its_approval(self) -> None:
+        self.retain()
+        fixture = self.fixture
+        guide = self.replan()
+        goal = (fixture.root / fixture.goal).read_text(encoding="utf-8")
+        fixture.write(
+            fixture.goal, goal.replace("**Round bound:** 3", "**Round bound:** 1")
+        )
+        approval = "docs/audits/operator-decisions-budget.md"
+        fixture.write(
+            approval,
+            budget_decision(3)
+            .replace("docs/impl-guides/first-guide-goal.md", fixture.goal)
+            .replace("docs/impl-guides/first-guide.md", fixture.guide),
+        )
+        git(fixture.root, "add", fixture.goal, approval)
+        git(
+            fixture.root,
+            *("commit", "--quiet", "--message", "amend the bound"),
+            *("--", fixture.goal, approval),
+        )
+        refused = self.errors(guide)
+        self.assertEqual(1, len(refused), refused)
+        self.assertEqual(
+            [],
+            subject.prospective_replan_errors(
+                fixture.root,
+                guide,
+                ledger=fixture.ledger,
+                budget_amendments=[approval],
+            ),
+        )
+        # The closing outcomes are read at the approved bound, not the raw field.
+        git(fixture.root, "commit", "--quiet", "--message", "target-IV replan guide")
+        arguments = {"guide": guide, "verification": fixture.effect_verification}
+        self.assertEqual(
+            ((), None),
+            subject.chain_closing_evidence(fixture.root, **arguments),
+        )
+        outcomes, accounting = subject.chain_closing_evidence(
+            fixture.root, **arguments, budget_amendments=[approval]
+        )
+        self.assertTrue(outcomes and accounting)
 
     def test_the_outcomes_are_handed_over_in_original_root_order(self) -> None:
         self.retain()

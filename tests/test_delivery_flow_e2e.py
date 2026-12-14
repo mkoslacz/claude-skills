@@ -2617,6 +2617,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         include_ledger: bool = True,
         guide: str | None = None,
         suffix: str = "",
+        budget_amendments: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         """``suffix`` keeps a second launch of one cell out of the first one's records."""
         target = self.directory / f"{path}{suffix}-outcome-target"
@@ -2654,6 +2655,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(("--ledger", str(self.root / self.ledger)))
         for collection in collections:
             args.extend(["--collection", str(collection)])
+        for amendment in budget_amendments:
+            args.extend(["--budget-amendment", amendment])
         return self.step(path, "launch-outcome", "wave_driver.py", *args)
 
     def launch_verify(

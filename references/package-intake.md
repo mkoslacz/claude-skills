@@ -49,7 +49,9 @@ Use positive decimal integers. Each new bound must strictly increase the precedi
 bound. The optional stall window must be at least 2 and cannot decrease. Omit it to keep the
 preceding value. Pass each committed path with `--budget-amendment` in order to both
 `round_close.py resume` and `round_close.py observe` on every replay; the same ordered paths go to
-the terminal owner context as `budget_amendments`. The original Goal and plan
+the terminal owner context as `budget_amendments`, to `wave_driver.py launch-outcome`,
+`round_evidence.py declare` and `plan-admission` as `--budget-amendment`, and to each wave CLI's
+`--execution-budget` request as `budget_amendments`. The original Goal and plan
 must still agree. Reissue the submitted Goal condition using the effective `N` and `N + 1`.
 
 For legacy editable packages only, one committed change replaces the positive

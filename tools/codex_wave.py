@@ -37,6 +37,7 @@ from tools import (
     agy_models,
     context_packet,
     evidence_retention,
+    inner_redispatch,
     lifecycle_gate_dispatch,
     round_evidence,
     wave_driver,
@@ -123,12 +124,11 @@ def read_wave_agents(
 ) -> tuple[WaveAgent, ...]:
     """Read one wave through ``tier_honouring``'s sole agent-line reader.
 
-    *cards* narrows both agents and their assigned cards, through the
+    *cards* narrows both agents and their assigned cards through the
     ``round_evidence.wave_card_subset`` selector a declaration and a collection
-    already read — never a second selector of this module's own. A card no agent
-    of the wave owns is refused there, by name. ``None`` keeps the whole wave, so
-    a subset naming every card of the wave behaves exactly as the whole-wave form
-    does. The completeness check below runs on the whole wave first: a repair
+    already read, never a second selector here; a card no agent owns is refused
+    there, by name. ``None`` keeps the whole wave, as does a subset naming every
+    card of it. The completeness check below runs on the whole wave first: a repair
     narrows a wave that reads completely, it does not excuse one that does not.
     """
 
@@ -275,8 +275,6 @@ def _require_reservation(
     The reservation is a commit before the wave base (`inner_redispatch.py
     --reserve`, or `wave_driver.py prepare`), and the briefs are rendered at it.
     """
-    from tools import inner_redispatch
-
     if execution_budget is not None or inner_redispatch.requires_budget(
         inner_redispatch.read_guide_identity(guide)
     ):
@@ -406,6 +404,7 @@ def _repair_wave_guide(
     attempt_context: Path | None = None,
     *,
     recheck_readers: bool = True,
+    execution_budget: Mapping[str, Any] | None = None,
 ) -> str:
     """Check the exact repair feedback before inventory, worktrees or dispatch."""
     text = guide.read_text(encoding="utf-8")
@@ -423,6 +422,7 @@ def _repair_wave_guide(
         cards,
         attempt_context,
         recheck_readers=recheck_readers,
+        budget_amendments=inner_redispatch.budget_amendments(execution_budget),
     )
     return round_evidence.effective_repair_guide(text, corrections)
 
@@ -466,7 +466,13 @@ def prepare_wave(
     ):
         verification = attempt_context = None
     guide_text = _repair_wave_guide(
-        root, guide, cards, verification, measurement_repairs, attempt_context
+        root,
+        guide,
+        cards,
+        verification,
+        measurement_repairs,
+        attempt_context,
+        execution_budget=execution_budget,
     )
     wave_agents = read_wave_agents(guide_text, wave, cards)
     from tools.delegated_routing import executor_choice_proof
@@ -684,6 +690,7 @@ def prepare_wave(
         measurement_repairs=measurement_repairs,
         attempt_context=attempt_context,
         contract=contract,
+        budget_amendments=inner_redispatch.budget_amendments(execution_budget),
     )
     return PreparedWave(
         guide=guide,
@@ -905,7 +912,13 @@ def execute_wave(
     else:
         raise CodexWaveError(f"CODEX_WAVE_ADMISSION_REQUIRED: {ADMISSION_MISSING}")
     guide_text = _repair_wave_guide(
-        root, guide, cards, verification, measurement_repairs, attempt_context
+        root,
+        guide,
+        cards,
+        verification,
+        measurement_repairs,
+        attempt_context,
+        execution_budget=execution_budget,
     )
     agents = read_wave_agents(guide_text, wave, cards)
     _read_prompts(
@@ -1214,13 +1227,12 @@ def close_wave(
     """Commit each writer's captured bytes in its own worktree, then cherry-pick.
 
     In order, refusing on the first failure: the primary checkout is still at the
-    wave base, each agent's worktree is captured, its producing commit is made
-    there from those bytes, that commit's tree difference is proven equal to the
-    capture, and only then is every producing commit cherry-picked onto the
-    primary in plan order.  A worktree already carrying its commit — a re-run, or
-    a writer that committed for itself — is accepted when its tree equals the
-    captured bytes, and a writer that produced nothing is neither committed nor
-    picked.
+    wave base, each worktree is captured, its producing commit is made there from
+    those bytes and proven equal to the capture, and only then is every producing
+    commit cherry-picked onto the primary in plan order. A worktree already carrying
+    its commit (a re-run, or a self-committing writer) is accepted when its tree
+    equals the captured bytes; a writer that produced nothing is neither committed
+    nor picked.
     """
 
     root, guide = root.resolve(), guide.resolve()
@@ -1377,13 +1389,13 @@ def close_integration(
 ) -> dict[str, Any]:
     """Capture the integrator, collect the round, then run both wave gates.
 
-    The second invocation, after the orchestrator's own integration commit.  It
-    re-captures every writer worktree — refreshed and clean, which is what the
-    collection reads — captures the integrator against the last writer commit,
-    collects N+1 captures, and runs the worker-terminal gate and the tier
-    comparison as their own commands, each refusing the round on a non-zero exit.
-    The gate's JSON inputs live in a per-invocation temporary directory: nothing
-    this tool writes outlives the invocation unless the caller names ``--output``.
+    The second invocation, after the orchestrator's own integration commit. It
+    re-captures every writer worktree (refreshed and clean, which is what the
+    collection reads), captures the integrator against the last writer commit,
+    collects N+1 captures, and runs the worker-terminal gate and the tier comparison
+    as their own commands, each refusing the round on a non-zero exit. The gate's
+    JSON inputs live in a per-invocation temporary directory: nothing this tool
+    writes outlives the invocation unless the caller names ``--output``.
     """
 
     root, guide = root.resolve(), guide.resolve()
@@ -1589,12 +1601,11 @@ def prune_writers(
     (`references/runtime-execution.md` `### Generated round inputs`). A worktree beyond
     the primary checkout, or a ``worktree-wf_*`` branch, whose commit is an ancestor of
     ``upstream`` or patch-equivalent to a commit on it (``git cherry`` prints no ``+``)
-    is removed; one whose commit is unique is kept and named in the result, never
-    removed by rule. A dirty worktree is reported and left alone. A worktree checked
-    out on a `PARKED_BRANCH_PREFIXES` branch (a parked delivery) is never removed.
-    ``keep`` maps protected worktree paths to their reasons; ``dry_run`` reports
-    removals without applying them. With neither option, the existing result shape
-    and parked-worktree reporting stay unchanged.
+    is removed; one whose commit is unique is kept and named, never removed by rule.
+    A dirty worktree is reported and left alone, and one on a
+    `PARKED_BRANCH_PREFIXES` branch (a parked delivery) is never removed. ``keep``
+    maps protected worktree paths to their reasons; ``dry_run`` reports removals
+    without applying them. Without either, the result shape is unchanged.
     """
 
     root = root.resolve()

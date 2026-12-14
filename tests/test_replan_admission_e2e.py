@@ -24,6 +24,9 @@ import sys
 from typing import Any
 
 from tests import test_delivery_flow_e2e as base
+from tests.test_round_close import budget_decision
+from tests.test_runtime_execution_contract import committed_budget_approvals
+from tools import round_close
 from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
 from tools.refusal_route import next_step
 
@@ -40,6 +43,10 @@ STAGED_REPLAN_READER = (
 PROVENANCE_REFUSAL = (
     "target IV replan card sources must belong to its direct or typed "
     "transitive provenance reports"
+)
+BOUND_REFUSAL = (
+    "verification needs a Delivery round within its recorded bound "
+    "and the current package bound"
 )
 
 
@@ -232,7 +239,9 @@ Value at emission: stale
         )
         return completed.returncode, failing
 
-    def prepare_refusal(self, path: str, guide: str, refusal: str) -> None:
+    def prepare_refusal(
+        self, path: str, guide: str, refusal: str, approvals: tuple[str, ...] = ()
+    ) -> None:
         """Prepare's first pass of ``guide`` refuses with exit 2 and ``refusal``."""
         budget = self.directory / "replan-execution-budget.json"
         budget.write_text(
@@ -243,6 +252,7 @@ Value at emission: stale
                     "kind": "planned",
                     "cycle": 0,
                     "dispatch": "replan-1",
+                    **({"budget_amendments": list(approvals)} if approvals else {}),
                 }
             ),
             encoding="utf-8",
@@ -319,7 +329,8 @@ Value at emission: stale
 class RecardReplanCell(ReplanAdmissionFixture):
     """The consumer's shape: a re-card guide from a head whose cards are dirty."""
 
-    def exercise_recard(self, path: str) -> None:
+    def recard_replan(self, path: str) -> tuple[str, str]:
+        """The dirty first round and its re-card replan guide, written and unstaged."""
         head = self.path(base.VERIFICATION_REPORT)
         _impl, verification, _collections, _observed, resumed = self.first_chain_round(
             path,
@@ -341,8 +352,6 @@ class RecardReplanCell(ReplanAdmissionFixture):
             ),
         )
         base.git(self.root, "add", "--", direct)
-        from tools import round_close
-
         dirty = ", ".join(
             f"{base.alias(self.artifact_root, self.guide)}#{card}"
             for card in ("IMPL-1", "IMPL-2")
@@ -366,12 +375,85 @@ class RecardReplanCell(ReplanAdmissionFixture):
                 ("IMPL-6", (f"{head}#IV-02",), "src/f.py", False),
             ),
         )
+        return head, guide
+
+    def exercise_recard(self, path: str) -> None:
+        head, guide = self.recard_replan(path)
         self.assert_refused_before_its_round(path, guide, head, PROVENANCE_REFUSAL)
+
+    def exercise_amended_recard(self, path: str) -> None:
+        """The same replan under a Goal bound below its verification's, and one approval.
+
+        The approval restores the bound the dirty verification recorded, so every
+        admission point that replays under it reaches the oracle's re-card refusal;
+        one that replays without it stops earlier, at the bound.
+        """
+        head, guide = self.recard_replan(path)
+        for artifact in (self.goal, self.plan):
+            text = (self.root / artifact).read_text(encoding="utf-8")
+            self.assertIn("**Round bound:** 2", text)
+            base._write(
+                self.root / artifact,
+                text.replace("**Round bound:** 2", "**Round bound:** 1"),
+            )
+        approval = self.path("docs/audits/operator-decisions-budget.md")
+        base._write(
+            self.root / approval,
+            budget_decision(2, self.plan)
+            .replace("docs/impl-guides/first-guide-goal.md", self.goal)
+            .replace("docs/impl-guides/first-guide.md", self.guide),
+        )
+        base.git(self.root, "add", "--", self.goal, self.plan, approval)
+        base.git(self.root, "commit", "--quiet", "--message", "fixture amended bound")
+
+        # The staged gate: the approvals it derives are the ones `resume` takes.
+        base.git(self.root, "add", "--", guide)
+        self.assertEqual([approval], committed_budget_approvals(self.root, guide))
+        unamended = round_close.prospective_replan_errors(self.root, guide)
+        self.assertEqual(1, len(unamended), unamended)
+        self.assertIn(BOUND_REFUSAL, unamended[0])
+        self.assertEqual(
+            [PROVENANCE_REFUSAL],
+            round_close.prospective_replan_errors(
+                self.root, guide, budget_amendments=[approval]
+            ),
+        )
+        base.git(self.root, "commit", "--quiet", "--message", "fixture replan guide")
+
+        def resumed(*amendments: str) -> tuple[int, str]:
+            completed = self.tool(
+                "round_close.py",
+                "resume",
+                *("--root", str(self.root), "--guide", guide),
+                *("--verification", head, "--ledger", str(self.root / self.ledger)),
+                *(part for item in amendments for part in ("--budget-amendment", item)),
+            )
+            return completed.returncode, self.last_line(completed)
+
+        self.assertEqual(
+            (1, f"round close blocked: {PROVENANCE_REFUSAL}"), resumed(approval)
+        )
+        code, line = resumed()
+        self.assertEqual(1, code)
+        self.assertIn(BOUND_REFUSAL, line)
+
+        # Prepare reads the same admission once its request names the approval.
+        self.prepare_refusal(
+            path, guide, f"{ORACLE_DISPATCH_REFUSAL}{PROVENANCE_REFUSAL}", (approval,)
+        )
+        self.prepare_refusal(
+            path, guide, f"{ORACLE_DISPATCH_REFUSAL}resume: {BOUND_REFUSAL}"
+        )
 
 
 class LegacyRecardReplanTests(RecardReplanCell):
     def test_recard_replan_is_refused_before_its_round(self) -> None:
         self.exercise_recard("legacy_recard_replan")
+
+    def test_an_amended_recard_replan_is_refused_by_the_oracle_not_the_bound(
+        self,
+    ) -> None:
+        self.exercise_amended_recard("legacy_amended_recard_replan")
 
 
 class NewRecardReplanTests(RecardReplanCell):
@@ -379,3 +461,8 @@ class NewRecardReplanTests(RecardReplanCell):
 
     def test_recard_replan_is_refused_before_its_round(self) -> None:
         self.exercise_recard("new_recard_replan")
+
+    def test_an_amended_recard_replan_is_refused_by_the_oracle_not_the_bound(
+        self,
+    ) -> None:
+        self.exercise_amended_recard("new_amended_recard_replan")

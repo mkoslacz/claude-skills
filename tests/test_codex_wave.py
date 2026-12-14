@@ -4500,6 +4500,90 @@ def _swap_manifests(records: Path) -> None:
     second.write_bytes(one)
 
 
+class CodexWaveBudgetApprovalTests(unittest.TestCase):
+    """A wave's request names the approvals every chain replay it makes takes."""
+
+    APPROVALS = [
+        "docs/audits/operator-decisions-b.md",
+        "docs/cycle-state/a-decisions.md",
+    ]
+
+    class Stop(Exception):
+        pass
+
+    def request(self, fixture: WaveFixture, approvals: list[str], **kwargs: object):
+        budget = fixture.budget(**kwargs)
+        return {**budget, **({"budget_amendments": approvals} if approvals else {})}
+
+    def test_prepare_and_execute_replay_the_dispatch_context_under_the_approvals(
+        self,
+    ) -> None:
+        for approvals in (self.APPROVALS, []):
+            fixture = WaveFixture(self)
+            wave = {
+                "root": fixture.root,
+                "guide": fixture.guide,
+                "wave": 1,
+                "base": fixture.base,
+                "records": fixture.records,
+                "worktrees": fixture.worktrees,
+                "prompt_files": fixture.prompts[:1],
+                "cards": ["IMPL-1"],
+                "verification": "docs/impl-guides/verified.md",
+            }
+            for launch in ("prepare_wave", "execute_wave"):
+                extra = (
+                    {"catalogue": model_catalogue_fixture()}
+                    if launch == "prepare_wave"
+                    else {"skip_declarations": ["admission=fixture initial admission"]}
+                )
+                with (
+                    self.subTest(launch=launch, approvals=approvals),
+                    patch.object(
+                        subject.round_evidence,
+                        "repair_dispatch_context",
+                        side_effect=self.Stop,
+                    ) as context,
+                    self.assertRaises(self.Stop),
+                ):
+                    getattr(subject, launch)(
+                        execution_budget=self.request(
+                            fixture, approvals, cards=["IMPL-1"]
+                        ),
+                        **{**wave, "base": fixture.base},
+                        **extra,
+                    )
+                self.assertEqual(
+                    approvals, list(context.call_args.kwargs["budget_amendments"])
+                )
+
+    def test_prepare_declares_under_the_approvals(self) -> None:
+        for approvals in (self.APPROVALS, []):
+            fixture = WaveFixture(self)
+            with (
+                self.subTest(approvals=approvals),
+                patch.object(
+                    subject.round_evidence,
+                    "declare",
+                    wraps=subject.round_evidence.declare,
+                ) as declared,
+            ):
+                subject.prepare_wave(
+                    execution_budget=self.request(fixture, approvals),
+                    root=fixture.root,
+                    guide=fixture.guide,
+                    wave=1,
+                    base=fixture.base,
+                    catalogue=model_catalogue_fixture(),
+                    records=fixture.records,
+                    worktrees=fixture.worktrees,
+                    prompt_files=fixture.prompts[:2],
+                )
+                self.assertEqual(
+                    approvals, list(declared.call_args.kwargs["budget_amendments"])
+                )
+
+
 class CodexWaveCardSubsetTests(unittest.TestCase):
     """IMPL-3: a repair launches one agent of a wave, not the wave.
 
