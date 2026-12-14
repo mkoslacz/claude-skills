@@ -2446,8 +2446,8 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
 
     def test_prepare_without_approvals_declares_and_records_none(self) -> None:
         declare, launch = self.prepared_under([])
-        self.assertNotIn("--budget-amendment", declare)
-        self.assertNotIn("budget_amendments", launch)
+        self.assertEqual(0, declare.count("--budget-amendment"))
+        self.assertIsNone(launch.get("budget_amendments"))
 
     def test_prepare_provisions_each_native_writer_worktree_at_the_exact_base(
         self,
