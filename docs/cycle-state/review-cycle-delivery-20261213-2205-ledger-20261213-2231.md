@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost-impl-guide-20261213-2230.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3,Agent 4 | b13-r1-w1 | launch:eb1a54ae27857a5935b2f56a8c8e855cfe3b6b66fa0fff7ad716f0e0a2b2cbff |
 | docs/impl-guides/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost-impl-guide-20261213-2230.md | initial | 1 | 1 | repair | 1 | Agent 1,Agent 3 | b13-r1-w1-retry1 | launch:0ed27cb924067177da8e7033f8c06f4a9b8e9fcf4277a7a76ebff0748eed3dba |
+| docs/impl-guides/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost-impl-guide-20261213-2230.md | initial | 1 | 0 | planned | 2 | Agent 5 | b13-r1-w2 | launch:dfa463467328c1060ed577843c8a92e0dc2e67a990a80e08f109e47b0adf452e |
