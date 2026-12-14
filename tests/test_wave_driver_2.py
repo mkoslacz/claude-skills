@@ -1481,9 +1481,9 @@ class CloseRoundTests(base.StubToolkitFixture):
         previous_head = git(self.root, "rev-parse", "HEAD")
         nested = self.root / self.gitlink
         value = nested / "value"
-        if host != "clean":
+        if host != "clean" or unrelated == "writer-pin":
             value.write_text("later", encoding="utf-8")
-        if host == "advanced":
+        if host == "advanced" or unrelated == "writer-pin":
             git(nested, "commit", "--quiet", "-am", "new nested revision")
         if unrelated == "staged":
             git(self.root, "add", "--", self.gitlink)
@@ -1492,6 +1492,8 @@ class CloseRoundTests(base.StubToolkitFixture):
         elif unrelated == "writer-pin":
             worktree = self.run_dir / "worktrees" / "A"
             new_pin = git(nested, "rev-parse", "HEAD")
+            if host == "clean":
+                git(nested, "checkout", "--quiet", "--detach", self.gitlink_revision)
             git(worktree, "add", "src/a.py")
             git(
                 worktree,
@@ -1545,6 +1547,11 @@ class CloseRoundTests(base.StubToolkitFixture):
             )
             self.assertEqual(
                 original_pin, git(self.root, "ls-files", "-s", "--", self.gitlink)
+            )
+            self.assertEqual(nested_head, git(nested, "rev-parse", "HEAD"))
+            self.assertEqual(nested_status, git(nested, "status", "--porcelain"))
+            self.assertEqual(
+                "pinned" if host == "clean" else "later", value.read_text()
             )
             return
         self.assertIn(
@@ -1613,6 +1620,11 @@ class CloseRoundTests(base.StubToolkitFixture):
 
     def test_close_round_final_gitlink_refuses_a_writer_changing_the_pin(self) -> None:
         self._exercise_final_gitlink_gate(host="advanced", unrelated="writer-pin")
+
+    def test_close_round_final_gitlink_preserves_clean_host_on_writer_pin_change(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(unrelated="writer-pin")
 
     def test_close_round_final_gate_overlay_supplies_ignored_environment(self) -> None:
         self._install_overlay_gate()

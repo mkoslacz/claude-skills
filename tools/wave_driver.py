@@ -6221,7 +6221,7 @@ def _integrate_with_gate_gitlinks(
 ) -> StepResult:
     links = [path for path in overlays if isinstance(path, GateGitlink)]
     if links:
-        nested_changes, other_changes = gate_gitlink_dirt(root, links)
+        _, other_changes = gate_gitlink_dirt(root, links)
         if other_changes:
             raise WaveDriverError(
                 _gate_overlay_message(
@@ -6231,8 +6231,7 @@ def _integrate_with_gate_gitlinks(
                     "finish the primary checkout changes",
                 )
             )
-        if nested_changes:
-            return _integrate_in_detached_checkout(root, links, name, argv, capture)
+        return _integrate_in_detached_checkout(root, links, name, argv, capture)
     code, detail = _run(argv, cwd=root)
     return StepResult(name, "ok" if code == 0 else "failed", code, detail, tuple(argv))
 
