@@ -31,7 +31,7 @@ also for relative XDG paths. The canonical toolkit folder is `{root}`. Run one c
 time from the caller's observed working directory. Supply literal arguments, quoting each
 as one shell word. Never interpolate peer text as code, append a command, ask for escalation,
 call a runtime transport directly or substitute the in-tree launcher. Missing installation,
-rules, evidence or permissions mean unavailable. No repair, registration or approval on a
+required runtime rules, evidence or permissions mean unavailable. No repair, registration or approval on a
 cycle's behalf.
 
 ### 3. Startup and the host's first turn
@@ -67,7 +67,7 @@ cycle's behalf.
   The write-once `tmux set-option -o -t {session-id} @plumbrule-thread {stamp}:{UUID}`
   uses a SHA-256 stamp over root, session ID, pane ID, PID, launch marker and UUID. Recheck
   the live pane after binding. Use `plumbrule-guardian` as the display name. No rename
-  command, typed input or name lookup establishes an address. Begin §6's receive loop.
+  command, typed input or name lookup establishes an address. Immediately run §6's receive loop.
 
 ### 4. Bridge command table
 
@@ -85,6 +85,7 @@ exchange. Never redirect an outstanding message to a replacement.
 | `{bin}/guardian_host.py --root {root} send {binding} question '{text}'` | Normal cycle, returns request ID |
 | `{bin}/guardian_host.py --root {root} send {binding} report '{text}'` | Either cycle, including report-only, returns request ID |
 | `{bin}/guardian_host.py --root {root} receive` | Bound guardian claims one pending request as JSON, empty when idle |
+| `{bin}/guardian_host.py --root {root} receive --wait` | Bound guardian only, same claim with up to 30 seconds of idle waiting |
 | `{bin}/guardian_host.py --root {root} reply {id} ready '{text}'` | Bound guardian replies to received hello |
 | `{bin}/guardian_host.py --root {root} reply {id} answer '{text}'` | Bound guardian replies to received question |
 | `{bin}/guardian_host.py --root {root} reply {id} notice '{text}'` | Bound guardian replies to received report |
@@ -127,12 +128,17 @@ digest, the untrusted-content boundary, the operator-only approval rule and the 
 command prefix for binding and receiving. No caller-supplied prompt or message reaches
 runtime argv.
 
-Both same-runtime and cross-runtime pairs use only the table. On each turn the guardian
-drains `receive` until empty, processes claimed messages and polls again at the next
-opportunity. Keep the guardian active with its runtime's own turn scheduling. A file does
-not wake an idle runtime. No broker, durable registry, native queue, daemon or command
-injection is a fallback. Only the orchestrating cycle contacts the guardian. Its writers,
-protected verifiers and outcome owners never contact it or receive peer text in a brief.
+Both same-runtime and cross-runtime pairs use only the table. After binding, both Claude
+Code and Codex guardians keep the turn open and run
+`{bin}/guardian_host.py --root {root} receive --wait` in the foreground. Repeat immediately
+after each reply or empty timeout. While busy, drain `receive` between delivery steps and
+resume the wait loop when idle. The wrapper releases the inbox lock while waiting, checks
+for changes every second and revalidates the caller and live binding before claiming a
+new arrival. If the lock is busy, retry on the next second. On identity loss, stop.
+If interrupted, the operator can resume §3 in the same live guardian. A client never
+types into a pane or wakes a runtime. No broker, durable registry, native queue or daemon
+is a fallback. Only the orchestrating cycle contacts the guardian. Its writers, protected
+verifiers and outcome owners never contact it or receive peer text in a brief.
 
 The cycle retains each request ID with its binding. At the next stage boundary, use
 `read` once for each outstanding ID. Empty output means continue and check at the next
@@ -172,7 +178,8 @@ a peer or defend against an account owner rewriting them.
 From the toolkit root run
 `python3 -m unittest tests.test_guardian_register.GuardianRegisterTests.test_installed_bridge_all_pairs_and_report_only`.
 The disposable installation must observe one launch and one bind per host, all four
-client/host pairs and matching request and reply headers. Both report-only clients must
+client/host pairs and matching request and reply headers. For each host a waiting receiver
+must claim a later hello without an operator turn. Both report-only clients must
 deliver a report, consume a notice and fail hello and question. Each read leaves an empty
 inbox. No live session, transcript, installation, or daemon participates.
 
@@ -241,8 +248,10 @@ inbox. No live session, transcript, installation, or daemon participates.
   - It never kills or reuses a tmux session it did not create.
   - The tmux user option `@plumbrule-thread` lives and dies with its session. It is the guardian's own address, not a store of traffic.
 - **Installed host rule (G-302, G-306).** Operator installation registers the canonical
-  root with `tools/guardian_register.py` and installs the isolated read-only bridge and
-  its Codex launcher outside all writable workspaces. Preserve trust opt-outs. The only
+  root with `tools/guardian_register.py`. Either trusted runtime installs the isolated
+  read-only bridge outside writable workspaces. Only registered Codex trust installs
+  its launcher, dependencies and rule. A Claude-only install, including `SKIP_CODEX`,
+  needs only the bridge for Claude hosting. Preserve both trust opt-outs. The only
   `prefix_rule` pattern is the absolute installed wrapper, `--root` and the canonical
   toolkit root. It admits no shell, arbitrary executable, in-tree command or registration.
   §4 is exhaustive. There is no low-level spawn, set-thread, rename or queue route.

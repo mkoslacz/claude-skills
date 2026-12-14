@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from unittest import mock
@@ -394,6 +395,24 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertEqual(self.codex_file.read_bytes(), original)
         self.assertEqual(list(self.codex_home.glob("*.plumbrule-backup-*")), [])
 
+    def assert_claude_only(self) -> None:
+        wrapper, *codex_files = self.copy_paths()
+        self.assertEqual(
+            wrapper.read_bytes(), (self.root / "tools/guardian_host.py").read_bytes()
+        )
+        self.assertEqual(stat.S_IMODE(wrapper.stat().st_mode), 0o555)
+        self.assertFalse(any(path.exists() for path in codex_files))
+        self.assertEqual(self.rule_paths(), [])
+
+    def test_no_trust_installs_nothing(self) -> None:
+        for environment in ({"SKIP_CODEX": "1", "SKIP_CLAUDE": "1"}, {}):
+            if not environment:
+                self.claude_file.unlink()
+                self.codex_file.unlink()
+            self.assertEqual(self.invoke(self.root, environment)[0], 0)
+            self.assertFalse(any(path.exists() for path in self.copy_paths()))
+            self.assertEqual(self.rule_paths(), [])
+
     def test_absent_codex_configuration_or_home_is_skipped(self) -> None:
         self.codex_file.unlink()
 
@@ -405,7 +424,7 @@ class GuardianRegisterTests(unittest.TestCase):
             f"codex trust {self.root}: skipped — configuration file is absent", output
         )
         self.assertEqual(self.rule_paths(), [])
-        self.assertFalse(self.copy_paths()[0].exists())
+        self.assert_claude_only()
 
         missing_home = self.base / "missing-codex-home"
         status, output, error = self.invoke(
@@ -415,7 +434,7 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertEqual(error, "")
         self.assertIn("codex trust", output)
         self.assertFalse(missing_home.exists())
-        self.assertFalse(self.copy_paths()[0].exists())
+        self.assert_claude_only()
 
     def test_explicit_untrusted_value_is_never_overwritten(self) -> None:
         original = f'[projects."{self.root}"]\ntrust_level = "untrusted"\n'
@@ -432,7 +451,7 @@ class GuardianRegisterTests(unittest.TestCase):
         )
         self.assertEqual(self.codex_file.read_text(encoding="utf-8"), original)
         self.assertEqual(self.rule_paths(), [])
-        self.assertFalse(self.copy_paths()[0].exists())
+        self.assert_claude_only()
 
     def test_missing_tomllib_refuses_codex_registration_by_name(self) -> None:
         original = self.codex_file.read_bytes()
@@ -445,7 +464,7 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertIn("tomllib is unavailable", output)
         self.assertEqual(self.codex_file.read_bytes(), original)
         self.assertEqual(self.rule_paths(), [])
-        self.assertFalse(self.copy_paths()[0].exists())
+        self.assert_claude_only()
 
     def test_consumer_root_gets_no_wrapper_or_rule(self) -> None:
         consumer = (self.base / "consumer").resolve()
@@ -806,7 +825,12 @@ else:
 
         for runtime, other in (("claude", "codex"), ("codex", "claude")):
             config.write_text(json.dumps({"guardian": {"runtime": runtime}}))
-            self.assertEqual(self.invoke(self.root)[0], 0)
+            install = (
+                {"SKIP_CODEX": "1"} if runtime == "claude" else {"SKIP_CLAUDE": "1"}
+            )
+            self.assertEqual(self.invoke(self.root, install)[0], 0)
+            if runtime == "claude":
+                self.assert_claude_only()
             launcher = runtime_record(self.home, self.root, runtime, CALLER)
             self.assertEqual(call(launcher, "start"), "guardian: spawned")
             marker = json.loads(state.read_text())[6]
@@ -840,8 +864,40 @@ else:
                         if mode and kind != "report":
                             call(client, "send", binding, kind, body, refuse=True)
                             continue
-                        request = call(client, "send", binding, kind, body)
-                        delivered = json.loads(call(host, "receive"))
+                        if kind == "hello" and client_runtime == runtime:
+                            with subprocess.Popen(
+                                [
+                                    str(wrapper),
+                                    "--root",
+                                    str(self.root),
+                                    "receive",
+                                    "--wait",
+                                ],
+                                cwd=self.root,
+                                env={**env, **host},
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,
+                                text=True,
+                            ) as receiver:
+                                try:
+                                    deadline = time.monotonic() + 5
+                                    while (
+                                        not inbox.exists()
+                                        and time.monotonic() < deadline
+                                    ):
+                                        time.sleep(0.01)
+                                    self.assertTrue(inbox.is_dir())
+                                    self.assertIsNone(receiver.poll())
+                                    request = call(client, "send", binding, kind, body)
+                                    output, error = receiver.communicate(timeout=10)
+                                    self.assertEqual(receiver.returncode, 0, error)
+                                    delivered = json.loads(output)
+                                finally:
+                                    if receiver.poll() is None:
+                                        receiver.kill()
+                        else:
+                            request = call(client, "send", binding, kind, body)
+                            delivered = json.loads(call(host, "receive"))
                         self.assertEqual(
                             (delivered["id"], delivered["sender"], delivered["text"]),
                             (request, CALLER, body),
@@ -863,6 +919,7 @@ else:
             self.assertEqual([a[0] for a in calls if a[0] != "tmux"], [runtime])
             self.assertEqual(sum(a[1] == "new-session" for a in calls), 1)
             self.assertEqual(sum(a[1] == "set-option" for a in calls), 1)
+            inbox.rmdir()
             state.unlink()
             log.unlink()
 

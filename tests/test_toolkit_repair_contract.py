@@ -787,6 +787,7 @@ class SharedGuardianContractTests(unittest.TestCase):
                 "bind",
                 "has-session",
                 "receive",
+                "receive --wait",
                 "read {binding} {id}",
                 "gh-login",
                 "gh-owner",
@@ -799,6 +800,14 @@ class SharedGuardianContractTests(unittest.TestCase):
                     for kind in ("ready", "answer", "notice")
                 ),
             ],
+        )
+        delivery = (
+            section(text, "6. The prompt, delivery and stage boundaries", level=3) or ""
+        )
+        self.assertIn(f"`{prefix}receive --wait`", delivery)
+        self.assertIn(
+            "Repeat immediately after each reply or empty timeout",
+            " ".join(delivery.split()),
         )
         self.assertNotIn("codex queue", text)
         self.assertNotIn("SendMessage", text)

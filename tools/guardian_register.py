@@ -339,19 +339,21 @@ def _install_copy(source: Path, target: Path) -> bool:
     return True
 
 
-def _install_wrapper(root: str) -> tuple[str, Path | None]:
+def _install_wrapper(root: str, *, codex: bool) -> tuple[str, Path | None]:
     root_path = Path(root)
     if not _toolkit_candidate(root_path):
         return "skipped — not a toolkit root", None
     try:
         bin_dir = _copy_bin_directory(root)
-        sources = [root_path / "tools" / source for source, _ in COPY_FILES]
+        files = COPY_FILES if codex else COPY_FILES[:1]
+        sources = [root_path / "tools" / source for source, _ in files]
         missing = [str(source) for source in sources if not source.is_file()]
         if missing:
             raise RegistrationError(f"missing source: {missing[0]}")
         _mkdir_mode_755(bin_dir)
-        _mkdir_mode_755(bin_dir.parent / "tools")
-        destinations = [bin_dir / target for _, target in COPY_FILES]
+        if codex:
+            _mkdir_mode_755(bin_dir.parent / "tools")
+        destinations = [bin_dir / target for _, target in files]
         changed = False
         for source, target in zip(sources, destinations, strict=True):
             changed = _install_copy(source, target) or changed
@@ -392,41 +394,39 @@ def _status_line(runtime: str, root: str, status: str) -> None:
 
 def _register(root: str) -> int:
     refused = False
+    trusted = set()
     for runtime, skip_var, register in (
-        ("claude trust", "SKIP_CLAUDE", _register_claude),
-        ("codex trust", "SKIP_CODEX", _register_codex),
+        ("claude", "SKIP_CLAUDE", _register_claude),
+        ("codex", "SKIP_CODEX", _register_codex),
     ):
         if os.environ.get(skip_var):
-            _status_line(runtime, root, "skipped — disabled by environment")
-            if runtime == "codex trust":
-                _status_line("codex wrapper", root, "skipped — Codex trust is disabled")
-                _status_line("codex rules", root, "skipped — Codex trust is disabled")
-            continue
-        try:
-            result = register(root)
-        except (RegistrationError, OSError) as error:
-            result = f"refused — {error}"
-            refused = True
-        _status_line(runtime, root, result)
-        if runtime != "codex trust":
-            continue
-        if result not in {"written", "unchanged"}:
-            _status_line(
-                "codex wrapper", root, "skipped — Codex trust is not registered"
-            )
-            _status_line("codex rules", root, "skipped — Codex trust is not registered")
-            continue
+            result = "skipped — disabled by environment"
+        else:
+            try:
+                result = register(root)
+            except (RegistrationError, OSError) as error:
+                result = f"refused — {error}"
+                refused = True
+        _status_line(f"{runtime} trust", root, result)
+        if result in {"written", "unchanged"}:
+            trusted.add(runtime)
 
-        wrapper_status, bin_dir = _install_wrapper(root)
-        _status_line(
-            "codex wrapper",
-            root,
-            f"{wrapper_status}: {bin_dir}" if bin_dir else wrapper_status,
-        )
-        if bin_dir is None or wrapper_status.startswith("refused"):
-            _status_line("codex rules", root, "skipped — installed copy is unavailable")
-            refused = refused or wrapper_status.startswith("refused")
-            continue
+    codex = "codex" in trusted
+    if trusted:
+        wrapper_status, bin_dir = _install_wrapper(root, codex=codex)
+        refused = refused or wrapper_status.startswith("refused")
+    else:
+        wrapper_status, bin_dir = "skipped — no registered trust", None
+    _status_line(
+        "codex wrapper" if codex else "guardian wrapper",
+        root,
+        f"{wrapper_status}: {bin_dir}" if bin_dir else wrapper_status,
+    )
+    if not codex:
+        _status_line("codex rules", root, "skipped — Codex trust is not registered")
+    elif bin_dir is None:
+        _status_line("codex rules", root, "skipped — installed copy is unavailable")
+    else:
         try:
             rules_status, rules_path = _write_rules(root, bin_dir)
             _status_line("codex rules", root, f"{rules_status}: {rules_path}")

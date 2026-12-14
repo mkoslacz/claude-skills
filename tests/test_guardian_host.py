@@ -637,6 +637,7 @@ class SharedGuardianTests(unittest.TestCase):
                         ],
                     )
                 self.assertIn("references/untrusted-content.md", argv[-1])
+                self.assertIn("Repeat receive --wait", argv[-1])
 
     def test_absence_configuration_and_unreadable_observations(self) -> None:
         self.assertEqual(self.invoke(self.client, "start"), "guardian: spawned")
@@ -733,6 +734,7 @@ class SharedGuardianTests(unittest.TestCase):
             ["register"],
             ["bind"],
             ["receive"],
+            ["receive", "--wait"],
             ["reply", "0" * 16, "notice", "x"],
             ["daemon"],
             ["queue", "--thread", GUARDIAN, "--message", "x"],
@@ -773,8 +775,64 @@ class SharedGuardianTests(unittest.TestCase):
             self.invoke(self.guardian, command)
             self.assertEqual(self.calls[-1], ["gh", "api", *expected])
         self.invoke(self.client, "receive", refuse=True)
+        self.invoke(self.client, "receive", "--wait", refuse=True)
+        self.invoke(self.guardian, "receive", "--wait", "100", refuse=True)
         self.invoke(dict(self.guardian, TMUX_PANE="%2"), "receive", refuse=True)
         self.invoke(self.guardian, "send", "0" * 64, "hello", "x", refuse=True)
+
+    def test_idle_receive_times_out_and_rechecks_after_waking(self) -> None:
+        binding = self.attach()
+        with mock.patch.object(guardian_host, "RECEIVE_SECONDS", 0):
+            self.assertEqual(self.invoke(self.guardian, "receive", "--wait"), "")
+
+        def publish(_: float) -> None:
+            self.invoke(self.client, "send", binding, "report", "arrived")
+            os.utime(self.inbox, (1, 1))
+            self.pane[3] = "1"
+
+        with mock.patch.object(guardian_host.time, "sleep", side_effect=publish):
+            self.invoke(self.guardian, "receive", "--wait", refuse=True)
+        self.pane[3] = "0"
+        self.assertEqual(
+            json.loads(self.invoke(self.guardian, "receive"))["text"], "arrived"
+        )
+
+    def test_unavailable_codex_launcher_never_opens_a_pane(self) -> None:
+        with mock.patch.object(
+            guardian_host, "__file__", str(self.home / "guardian_host.py")
+        ):
+            self.assertIn(
+                "Codex launcher unavailable",
+                self.invoke(self.client, "start", refuse=True),
+            )
+        self.assertEqual([cmd[1] for cmd in self.calls], ["list-sessions"])
+
+    def test_idle_receive_rechecks_permission_before_claim(self) -> None:
+        binding = self.attach()
+        ticks = iter(("idle", "publish", "restrict"))
+
+        def wake(_: float) -> None:
+            tick = next(ticks)
+            if tick == "idle":
+                return
+            self.invoke(self.client, "send", binding, "report", tick)
+            os.utime(self.inbox, (1, 1))
+            if tick == "restrict":
+                runtime_record(
+                    self.home, self.root, "codex", GUARDIAN, "danger-full-access"
+                )
+
+        with mock.patch.object(guardian_host.time, "sleep", side_effect=wake):
+            message = json.loads(self.invoke(self.guardian, "receive", "--wait"))
+            self.assertEqual(message["text"], "publish")
+            self.assertIn(
+                "guardian changed while receiving",
+                self.invoke(self.guardian, "receive", "--wait", refuse=True),
+            )
+        runtime_record(self.home, self.root, "codex", GUARDIAN)
+        self.assertEqual(
+            json.loads(self.invoke(self.guardian, "receive"))["text"], "restrict"
+        )
 
     def test_only_the_expected_response_can_be_consumed_once(self) -> None:
         binding = self.attach()

@@ -284,7 +284,7 @@ class InstallContractTests(unittest.TestCase):
             ],
         )
 
-    def test_skip_codex_leaves_codex_configuration_and_copy_unchanged(self) -> None:
+    def test_skip_codex_installs_only_the_shared_bridge_for_claude(self) -> None:
         repo, environment = self.make_guardian_repo("guardian-skip-codex")
         codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
         original = codex_file.read_bytes()
@@ -294,9 +294,20 @@ class InstallContractTests(unittest.TestCase):
         self.assert_ok(result)
         self.assert_links_into(repo)
         self.assertEqual(codex_file.read_bytes(), original)
-        self.assertFalse(
-            (Path(environment["XDG_DATA_HOME"]) / "plumbrule" / "bin").exists()
+        installed = Path(environment["XDG_DATA_HOME"]) / "plumbrule"
+        wrapper = installed / "bin/guardian_host.py"
+        self.assertEqual(list(wrapper.parent.iterdir()), [wrapper])
+        self.assertEqual(
+            wrapper.read_bytes(), (repo / "tools/guardian_host.py").read_bytes()
         )
+        self.assertFalse((installed / "tools").exists())
+        self.assertFalse((codex_file.parent / "rules").exists())
+        before = wrapper.stat().st_mtime_ns
+        self.assert_ok(
+            self.run_guardian_install(repo, {**environment, "SKIP_CODEX": "1"})
+        )
+        self.assertEqual(wrapper.stat().st_mtime_ns, before)
+        self.assertEqual(codex_file.read_bytes(), original)
 
     def test_failing_guardian_routine_keeps_links_and_install_exit_zero(self) -> None:
         repo, environment = self.make_guardian_repo("guardian-bad-config")
