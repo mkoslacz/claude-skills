@@ -1081,8 +1081,15 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             ["tools/concurrent_test_run.py"], gates[0][gates[0].index("--") + 2 :]
         )
-        for argv in gates:
-            self.assertIn(f"--check-gitlink={self.gitlink}", argv[: argv.index("--")])
+        gate_gitlinks = [
+            [
+                arg.removeprefix("--check-gitlink=")
+                for arg in argv[: argv.index("--")]
+                if arg.startswith("--check-gitlink=")
+            ]
+            for argv in gates
+        ]
+        self.assertEqual([[self.gitlink], [self.gitlink]], gate_gitlinks)
         self.assertEqual("pinned", (Path(clone) / self.gitlink / "value").read_text())
         script = (directory / "quality-gates.sh").read_text()
         self.assertEqual(

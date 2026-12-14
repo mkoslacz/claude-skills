@@ -938,8 +938,18 @@ def full_gate_identity(
     return found
 
 
-def _clean_head(root: Path) -> str:
-    dirty = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+def _clean_head(root: Path, gitlinks: Sequence[str] = ()) -> str:
+    status_args = ("status", "--porcelain=v1", "-z", "--untracked-files=all")
+    dirty = git(root, *status_args)
+    if gitlinks and not dirty:
+        dirty = git(
+            root,
+            "--literal-pathspecs",
+            *status_args,
+            "--ignore-submodules=none",
+            "--",
+            *gitlinks,
+        )
     if dirty:
         paths = sorted(
             token[3:].decode("utf-8", "replace")
@@ -1008,6 +1018,7 @@ def full_gate_run(
     environment: Sequence[str] = (),
     log: Path,
     lock_class: str = "heavy",
+    gitlinks: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Run one whole-tree gate over a clean checkout and record its identity.
 
@@ -1062,7 +1073,7 @@ def full_gate_run(
         f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}",
         lock_class,
     ):
-        measured = _clean_head(root)
+        measured = _clean_head(root, gitlinks)
         log = Path(log)
         real_root = Path(os.path.realpath(root))
         if log.exists() or log.is_symlink():
@@ -1111,7 +1122,7 @@ def full_gate_run(
         ended_at = _utc_instant()
         changed = f"the gate (exit {returncode}) changed the checkout; its run does not measure {measured}"
         try:
-            after = _clean_head(root)
+            after = _clean_head(root, gitlinks)
         except RoundEvidenceError as error:
             raise RoundEvidenceError(f"{changed}: {error}") from error
         if after != measured:
@@ -7728,6 +7739,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--executable", action="append", default=[])
     run.add_argument("--python", action="append", default=[])
     run.add_argument("--env", action="append", default=[])
+    run.add_argument(
+        "--check-gitlink",
+        action="append",
+        default=[],
+        help="inspect this materialized gitlink regardless of Git ignore settings",
+    )
     run.add_argument("--log", type=Path, required=True)
     run.add_argument(
         "--lock-class", choices=host_gate_lock.LOCK_CLASSES, default="heavy"
@@ -7935,6 +7952,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     environment=args.env,
                     log=args.log,
                     lock_class=args.lock_class,
+                    gitlinks=args.check_gitlink,
                 )
             except HostGateRefusal as refusal:
                 print(f"{refusal.label}: {refusal}", file=sys.stderr)
