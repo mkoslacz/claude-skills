@@ -6910,6 +6910,15 @@ def _resume_budget(
     return goal_path, goal_text, bound, effective_window
 
 
+def _act_feedback(act: Mapping[str, Any]) -> Any:
+    """The verification head a global-gate act names as its blocked attempt's feedback.
+
+    An act field, not an attempt record: a pre-verify act has no `report`.
+    """
+
+    return act["feedback"]
+
+
 @read_scope()
 @_late_reading_scope()
 def resume_machine(
@@ -7021,7 +7030,7 @@ def resume_machine(
                 source_field(verify_text),
             )
         )
-        feedback = act["report"] or act["feedback"]
+        feedback = act["report"] or _act_feedback(act)
         if impl_source != (act["guide"], feedback) or verify_source != (
             act["guide"],
             canonical_ref(implementation),
@@ -7093,7 +7102,7 @@ def resume_machine(
     # A pre-verify stop spent its round without a verification: its attempt is
     # placed after the link its implementation was fed by, and numbered there.
     pre_verify = {
-        (act["guide"], act["feedback"]): act
+        (act["guide"], _act_feedback(act)): act
         for act in acts.values()
         if act["report"] is None
     }

@@ -1117,9 +1117,14 @@ def validate_request(
             arms = rungs[position + 1][:1]
         elif route_tier != "high":
             next_tier = tiers.TIER_WORDS[tiers.TIER_WORDS.index(route_tier) + 1]
-            arms = column[next_tier][0][:1]
+            following = column[next_tier]
+            arms = following[0][:1]
             if arms and matches(arms[0], previous.model, previous.effort):
-                arms = column[next_tier][0][1:2]
+                # A next-tier default equal to the failed pair is no retry: take its
+                # listed alternative, else that tier's promoted rung.
+                arms = following[0][1:2] or (
+                    following[1][:1] if len(following) > 1 else ()
+                )
         else:
             arms = tuple(
                 arm

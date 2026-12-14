@@ -910,33 +910,33 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
         ):
             self.assertEqual(
-                ("claude-fable-5-2", "medium"),
+                ("claude-opus-5-5", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-fable-5-2", "low"),
+                ("claude-opus-5-5", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
         write_cache(
             self.records / ".claude/cache/model-catalog/newest.json",
-            extra={"claude-fable-5-3": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
         )
         with patch.dict(
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
         ):
             self.assertEqual(
-                ("claude-fable-5-3", "medium"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-fable-5-3", "low"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
         changed = self.records / "runtime.md"
         changed.write_text(
             subject.RUNTIME_EXECUTION_CONTRACT.read_text()
-            .replace("Fable 5.2", "Fable 5.3")
-            .replace("claude-fable-5-2", "claude-fable-5-3")
+            .replace("Opus 5.5", "Opus 5.6")
+            .replace("claude-opus-5-5", "claude-opus-5-6")
         )
         with (
             patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed),
@@ -945,11 +945,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ),
         ):
             self.assertEqual(
-                ("claude-fable-5-3", "medium"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-fable-5-3", "low"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
 
@@ -957,7 +957,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.claude_fixture()
         write_cache(
             self.records / "newest.json",
-            extra={"claude-fable-5-3": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
         )
         cache = self.records / "newest.json"
         stale = write_cache(self.records / "stale.json", now=0)
@@ -1009,8 +1009,8 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         metadata = json.loads(self.context.read_text())
         envelope = metadata["protected_dispatch"]["envelope"]
         evidence = metadata["model_evidence"]
-        self.assertEqual("claude-fable-5-3", calls[0]["arguments"]["model"])
-        self.assertEqual("claude-fable-5-3", envelope["model"])
+        self.assertEqual("claude-opus-5-6", calls[0]["arguments"]["model"])
+        self.assertEqual("claude-opus-5-6", envelope["model"])
         self.assertEqual(evidence, envelope["model_evidence"])
         self.assertEqual(evidence, calls[0]["model_evidence"])
         self.assertEqual(
@@ -1045,15 +1045,15 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.claude_fixture()
         write_cache(
             self.records / ".claude/cache/model-catalog/newest.json",
-            extra={"claude-fable-5-3": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
         )
         resolved = subject._resolved_pair
 
         def advisory_arm(metadata, machine):
-            # Records evidence enumerating claude-fable-5-3, then returns the
+            # Records evidence enumerating claude-opus-5-6, then returns the
             # advisory arm as-is: the launch must not start that older owner.
             resolved(metadata, machine)
-            return "claude-fable-5-2", "high"
+            return "claude-opus-5-5", "high"
 
         self.real_step = round_close.run_step
         with (
@@ -1093,7 +1093,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.real_step = round_close.run_step
         with (
             patch.object(
-                subject, "_resolved_pair", return_value=("claude-fable-5-2", "high")
+                subject, "_resolved_pair", return_value=("claude-opus-5-5", "high")
             ),
             patch.object(round_close, "run_step", side_effect=self.fixture_gate),
         ):
@@ -1228,7 +1228,12 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             (metadata, "promoted", ("gpt-6-astra", "high"), False),
             (claude, "default", ("claude-opus-5-5", "high"), True),
             (claude, "default", ("claude-opus-5-5", "max"), True),
-            (claude, "default", ("claude-opus-5-5", "xhigh"), False),
+            (claude, "default", ("claude-opus-5-5", "xhigh"), True),
+            (claude, "default", ("claude-opus-5-5", "medium"), False),
+            # ORCH-02 retired Fable 5.2; an owner launched under it is still read.
+            (claude, "default", ("claude-fable-5-2", "medium"), True),
+            (claude, "default", ("claude-fable-5-2", "low"), False),
+            (claude, "promoted", ("claude-fable-5-2", "low"), True),
             (claude, "promoted", ("claude-opus-5-5", "high"), True),
             (claude, "promoted", ("claude-opus-5-5", "xhigh"), True),
             (claude, "promoted", ("claude-opus-5-5", "max"), True),

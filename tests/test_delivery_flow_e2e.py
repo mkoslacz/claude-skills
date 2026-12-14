@@ -2043,14 +2043,14 @@ class DeliveryFlowFixture(unittest.TestCase):
         delivered = guide or self.guide
         path = path or rooted(self.artifact_root, VERIFICATION_REPORT)
         head = git(self.root, "rev-parse", "HEAD")
-        model = "claude-fable-5-2"
+        model = "claude-opus-5-5"
         verifier_id = Path(path).stem
         self.assertIn(
             model, claude_models.models(claude_models.capture(self.claude_catalogue))
         )
         admission_envelope = {
             "resolved_model": model,
-            "resolved_effort": "high",
+            "resolved_effort": "xhigh",
             "expected_base": head,
             "no_history_run_id": f"fixture-verifier-run-{verifier_id}",
             "execution_owner": f"execution:fixture-verifier-{verifier_id}",
@@ -2353,11 +2353,11 @@ class DeliveryFlowFixture(unittest.TestCase):
             for finding in dict.fromkeys(card.finding for card in self.package_cards)
         )
         head = git(self.root, "rev-parse", "HEAD")
-        model = "claude-fable-5-2"
+        model = "claude-opus-5-5"
         owner = f"fixture-outcome-{path}-{stamp}"
         envelope = {
             "resolved_model": model,
-            "resolved_effort": "high",
+            "resolved_effort": "xhigh",
             "expected_base": head,
             "no_history_run_id": f"{owner}-run",
             "execution_owner": f"{owner}-execution",
@@ -2635,9 +2635,9 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--records-root",
             str(self.records),
             "--model",
-            "fable",
+            "opus",
             "--effort",
-            "high",
+            "xhigh",
             "--run-nonce",
             f"fixture-{path}{suffix}",
             "--target",
@@ -2688,9 +2688,9 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--required-readings",
             str(readings),
             "--model",
-            "fable",
+            "opus",
             "--effort",
-            "high",
+            "xhigh",
             "--run-nonce",
             f"fixture-{path}{suffix}",
             "--out",

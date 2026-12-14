@@ -643,7 +643,7 @@ class GitFixture(unittest.TestCase):
         self.records_root = self.directory / "runs"
 
     def routing_approval(
-        self, model: str = "claude-fable-5-2", effort: str = "high"
+        self, model: str = "claude-opus-5-5", effort: str = "xhigh"
     ) -> str:
         register = self.root / "docs" / "cycle-state" / "decisions.md"
         register.parent.mkdir(parents=True, exist_ok=True)
@@ -803,7 +803,7 @@ class MixedTierWaveTests(GitFixture):
             "directive",
             "--json",
             "--operator-pair",
-            "claude-fable-5-2:high=every agent at Fable/high",
+            "claude-opus-5-5:xhigh=every agent at Opus/xhigh",
             "--routing-override",
             self.routing_approval(),
         )
@@ -814,7 +814,7 @@ class MixedTierWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            economy(self, prepared, "claude-fable-5-2", "high"),
+            economy(self, prepared, "claude-opus-5-5", "xhigh"),
         )
 
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
@@ -1119,11 +1119,11 @@ class EconomyCardWaveTests(GitFixture):
     def test_an_operator_directive_launches_the_wave_at_its_named_pair(
         self,
     ) -> None:
-        reason = "the operator's every-agent Fable/high directive"
+        reason = "the operator's every-agent Opus/xhigh directive"
         code, out, err = self.prepare_economy(
             "operator-pair",
             "--operator-pair",
-            f"claude-fable-5-2:high={reason}",
+            f"claude-opus-5-5:xhigh={reason}",
             "--routing-override",
             self.routing_approval(),
         )
@@ -1133,7 +1133,7 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-fable-5-2", "high", f"operator pair: {reason}")] * 2,
+            [("claude-opus-5-5", "xhigh", f"operator pair: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -1145,24 +1145,24 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-fable-5-2", "high"),
+            self.honoured(prepared, "claude-opus-5-5", "xhigh"),
         )
         for flags, expected, route in (
             (
-                ("--operator-pair", "claude-fable-5-2:max=cheaper"),
-                "claude-fable-5-2:max is no combination the advisory Claude column "
+                ("--operator-pair", "claude-opus-5-5:max=cheaper"),
+                "claude-opus-5-5:max is no combination the advisory Claude column "
                 "lists",
                 subject._driver(*UNBOUND_PREPARE, LISTED_PAIR_ROUTE),
             ),
             (
-                ("--operator-pair", "claude-fable-5-2:max"),
-                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-fable-5-2:max'",
+                ("--operator-pair", "claude-opus-5-5:max"),
+                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-opus-5-5:max'",
                 subject._driver(*UNBOUND_PREPARE, OPERATOR_PAIR_ROUTE),
             ),
             (
                 (
                     "--operator-pair",
-                    f"claude-fable-5-2:high={reason}",
+                    f"claude-opus-5-5:xhigh={reason}",
                     "--alternative",
                     "economy=cheaper",
                 ),
@@ -1251,22 +1251,22 @@ class EconomyCardWaveTests(GitFixture):
 class FamilyMinimumPairTests(GitFixture):
     """OP-01: a listed Claude model is its family minimum for an operator pair.
 
-    `claude-sonnet-5-6`, `claude-fable-5-3` and `claude-fable-6` are not yet
+    `claude-sonnet-5-6`, `claude-opus-5-6` and `claude-opus-6` are not yet
     released (B-05): each is placed with no edit to any file, fixture or table.
     """
 
     def test_a_newer_release_sits_on_its_listed_minimums_rungs(self) -> None:
-        listed = subject._pair_rungs(ROOT, "claude-fable-5-2", "high")
+        listed = subject._pair_rungs(ROOT, "claude-opus-5-5", "xhigh")
         self.assertEqual(
             listed,
             [
                 (tier_honouring.TIER_WORDS.index("high"), 1),
             ],
         )
-        for model in ("claude-fable-5-3", "claude-fable-6"):
+        for model in ("claude-opus-5-6", "claude-opus-6"):
             with self.subTest(model=model):
-                self.assertEqual(subject._pair_rungs(ROOT, model, "high"), listed)
-        self.assertEqual(subject._pair_rungs(ROOT, "claude-fable-5", "high"), [])
+                self.assertEqual(subject._pair_rungs(ROOT, model, "xhigh"), listed)
+        self.assertEqual(subject._pair_rungs(ROOT, "claude-opus-5", "xhigh"), [])
 
     def test_the_operator_pair_admits_a_newer_release_and_refuses_the_rest(
         self,
@@ -1729,8 +1729,8 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "wave driver: "
                 + tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
-                    "override 'low' is below requested effort 'medium' for "
-                    "claude-fable-5-2",
+                    "override 'low' is below requested effort 'high' for "
+                    "claude-opus-5-5",
                     EFFORT_BELOW_ROUTE,
                 )
                 + "\n",
@@ -1746,7 +1746,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            (False, [("claude-fable-5-2", "medium")]),
+            (False, [("claude-opus-5-5", "high")]),
             (
                 "session_effort_override" in launch,
                 [
@@ -1903,11 +1903,11 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-fable-5-2", "medium"),
+            ("claude-opus-5-5", "high"),
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-fable-5-2", "low"),
+            ("claude-opus-5-5", "high"),
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
         self.assertEqual(

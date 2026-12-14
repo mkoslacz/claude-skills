@@ -4600,7 +4600,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         )
                         semantic = resolve("semantic review")
                         semantic_pair = (
-                            ("claude-fable-5-2", "low")
+                            ("claude-opus-5-5", "high")
                             if runtime == "claude-code"
                             else ("gpt-6.3-astra", "high")
                         )
@@ -7292,7 +7292,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
                 ("default", "Sonnet 5.5 at `high`"),
-                ("promoted", "Fable 5.2 at `low`"),
+                ("promoted", "Opus 5.5 at `high`"),
             ),
             "GPT-6 family ($/MTok in/out)": (
                 ("default", "Sol at `low`"),
@@ -7355,7 +7355,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             standard[header.index("Claude family ($/MTok in/out)")],
             "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → "
-            "Fable 5.2 at `low` (`claude-fable-5-2`; `promoted`)",
+            "Opus 5.5 at `high` (`claude-opus-5-5`; `promoted`)",
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -7480,8 +7480,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5.5 `high` → sole retry Fable 5.2 `low`",
-                    "promoted starts on Fable 5.2 `low` → sole retry high/Fable 5.2 `medium`",
+                    "default Sonnet 5.5 `high` → sole retry Opus 5.5 `high`",
+                    "promoted starts on Opus 5.5 `high` → sole retry high/Opus 5.5 `xhigh`",
                 ),
                 "Codex": (
                     "default Sol 6.2 `low` → sole retry Sol 6.2 `medium`",
@@ -7885,7 +7885,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
         self.assertIn(
-            "At `high`, Fable 5.2 advances from `medium` to `high` and Astra from `high` to `xhigh`.",
+            "At `high`, Opus 5.5 and Astra advance from `high` to `xhigh`; Fable 5.2 is "
+            "operator-override only.",
             reference,
         )
         self.assertIn(

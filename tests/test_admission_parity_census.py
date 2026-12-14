@@ -119,6 +119,10 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
         "oracle",
         "begin_implementation_attempt",
     ),
+    ("tools/round_close.py", "repair-preflight"): (
+        "inherits",
+        "forwards its argv to round_evidence.py repair-preflight",
+    ),
     ("tools/round_evidence.py", "admitted-state"): ("inherits", "collected writers"),
     ("tools/round_evidence.py", "gate-reuse"): ("none", "gate evidence"),
     ("tools/round_evidence.py", "gate-run"): ("none", "gate evidence"),

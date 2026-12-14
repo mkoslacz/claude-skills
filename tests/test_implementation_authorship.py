@@ -105,13 +105,13 @@ def signed_authorship(text, directory, head="a" * 40):
         return _signed_authorship(text, directory, head)
 
 
-def signed_authorship_with_fable(text, directory, contract):
+def signed_authorship_with_top_signer(text, directory, contract):
     resolve_route = subject.resolve_route
 
     def stable_route(role, runtime, **kwargs):
         result = resolve_route(role, runtime, **kwargs)
         if role == "signer" and runtime == "claude-code":
-            pair = {"model": "claude-fable-5-2", "effort": "high"}
+            pair = {"model": "claude-opus-5-5", "effort": "xhigh"}
             result["resolved"] = pair
             result["arguments"] = pair.copy()
         return result
@@ -186,7 +186,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
         self.assertEqual(
             self.record["signer"]["resolution"]["arguments"],
-            {"model": "claude-fable-5-2", "effort": "low"},
+            {"model": "claude-opus-5-5", "effort": "high"},
         )
 
     def test_drafter_cannot_set_an_outcome_the_signer_did_not_record(self):
@@ -215,7 +215,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         with native.open("a") as stream:
             stream.write(json.dumps({"type": "assistant", "message": "signed"}) + "\n")
         self.assertEqual(subject.errors(self.signed, recheck_native=True), [])
-        native.write_text(native.read_text().replace('"low"', '"high"'))
+        native.write_text(native.read_text().replace('"high"', '"xhigh"'))
         self.assertEqual(
             subject.errors(self.signed, recheck_native=True),
             ["REPORT_LAUNCH_MISMATCH: native launch coordinates changed"],
@@ -807,7 +807,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                         if with_contract:
                             record = signed_authorship(wrong, natives)
                         else:
-                            record = signed_authorship_with_fable(
+                            record = signed_authorship_with_top_signer(
                                 wrong, natives, _committed_runtime_contract()
                             )
                         text = subject.embed(wrong, record)
@@ -911,12 +911,12 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         resolution.update(
             tier="standard",
             profile="promoted",
-            resolved={"model": "claude-fable-5-2", "effort": "high"},
-            arguments={"model": "claude-fable-5-2", "effort": "high"},
+            resolved={"model": "claude-opus-5-5", "effort": "xhigh"},
+            arguments={"model": "claude-opus-5-5", "effort": "xhigh"},
             placement={"tier": "high", "profile": "promoted"},
         )
         record["signer"]["launch_receipt"].update(
-            accepted_model="claude-fable-5-2", accepted_effort="high"
+            accepted_model="claude-opus-5-5", accepted_effort="xhigh"
         )
         signed = subject.embed(three, record)
         history = self.root / "legacy-promoted-history"
@@ -957,7 +957,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 if with_contract:
                     record = signed_authorship(wrong, natives)
                 else:
-                    record = signed_authorship_with_fable(
+                    record = signed_authorship_with_top_signer(
                         wrong, natives, _committed_runtime_contract()
                     )
                 (root / old).write_text(subject.embed(wrong, record))
@@ -1153,8 +1153,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
     def test_a_signer_above_the_floor_is_admitted(self):
         record = copy.deepcopy(self.record)
         resolution = copy.deepcopy(record["signer"]["resolution"])
-        resolution["resolved"] = {"model": "claude-fable-5-2", "effort": "high"}
-        resolution["arguments"] = {"model": "claude-fable-5-2", "effort": "high"}
+        resolution["resolved"] = {"model": "claude-opus-5-5", "effort": "xhigh"}
+        resolution["arguments"] = {"model": "claude-opus-5-5", "effort": "xhigh"}
         native = self.root / "signer-high.jsonl"
         native.write_text(
             json.dumps(
@@ -1163,8 +1163,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     "subtype": "init",
                     "agentId": "report-signer-high",
                     "timestamp": datetime.now(UTC).isoformat(),
-                    "model": "claude-fable-5-2",
-                    "effort": "high",
+                    "model": "claude-opus-5-5",
+                    "effort": "xhigh",
                 }
             )
             + "\n"

@@ -505,7 +505,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             sorted(row["owner"] for row in result["retained"]),
         )
 
-    def launch_verify(self, fixture, out: Path, *extra: str, effort: str = "high"):
+    def launch_verify(self, fixture, out: Path, *extra: str, effort: str = "xhigh"):
         return drive(
             "launch-verify",
             "--root",
@@ -525,7 +525,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             "--required-readings",
             str(fixture.readings),
             "--model",
-            "fable",
+            "opus",
             "--effort",
             effort,
             "--run-nonce",
@@ -598,7 +598,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
         high_out = fixture.directory / "route-floor-high"
         high_code, high_stdout, high_stderr = self.launch_verify(
-            fixture, high_out, effort="high"
+            fixture, high_out, effort="xhigh"
         )
         high_result = json.loads(high_stdout)
         self.assertTrue(high_result["steps"], high_stderr)
@@ -610,7 +610,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual(1, code, stderr)
         self.assertEqual([], result["steps"])
         self.assertEqual("preflight", result["failed_step"])
-        self.assertIn("claude-fable-5-2/high", result["refusal"])
+        self.assertIn("claude-opus-5-5/xhigh", result["refusal"])
         self.assertFalse(out.exists())
 
     def test_between_collection_commit_uses_integration_only_collect_route(
@@ -1045,8 +1045,8 @@ class WaveDriverRouteTests(unittest.TestCase):
             captures=(fixture.directory / "capture-1.json",),
             collections=(fixture.earlier,),
             required_readings=fixture.readings,
-            model="fable",
-            effort="high",
+            model="opus",
+            effort="xhigh",
             run_nonce="physical-with-context",
             out=fixture.directory / "launch-verify-physical-context",
             target=fixture.target,

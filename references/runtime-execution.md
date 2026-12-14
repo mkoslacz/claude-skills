@@ -913,8 +913,8 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Fable 5.2 at `medium` (`claude-fable-5-2`; `default`) → Fable 5.2 at `high` (`promoted` and planning) | Astra at `high` (`gpt-6.3-astra`; `default`) → Astra at `xhigh` (`promoted`) |
-| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → Fable 5.2 at `low` (`claude-fable-5-2`; `promoted`) | Sol at `low` (`gpt-6.2-sol`, 6.2; `default`) → Sol at `medium` (`promoted`) |
+| `high` | Opus 5.5 at `high` (`claude-opus-5-5`; `default`) → Opus 5.5 at `xhigh` (`promoted` and planning) | Astra at `high` (`gpt-6.3-astra`; `default`) → Astra at `xhigh` (`promoted`) |
+| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → Opus 5.5 at `high` (`claude-opus-5-5`; `promoted`) | Sol at `low` (`gpt-6.2-sol`, 6.2; `default`) → Sol at `medium` (`promoted`) |
 | `economy` | Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Terra at `low` (`gpt-6.1-terra`, 6.1) |
 
 **Economy reason:** Mateusz, 2026-12-09: reliability at negligible cost. Codex cardless coordination,
@@ -924,7 +924,7 @@ research and drafting, probe, mechanical evidence, and report signer use the sam
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet `medium`: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `high` → sole
-  retry Fable 5.2 `low`; promoted starts on Fable 5.2 `low` → sole retry high/Fable 5.2 `medium`.
+  retry Opus 5.5 `high`; promoted starts on Opus 5.5 `high` → sole retry high/Opus 5.5 `xhigh`.
   Codex: default Sol 6.2 `low` → sole retry Sol 6.2 `medium`; promoted starts on Sol 6.2 `medium`
   → sole retry high/Astra 6.3 `high`.
 - GPT-6 effort values are read from the active Codex call or complete `model/list`.
@@ -933,9 +933,9 @@ research and drafting, probe, mechanical evidence, and report signer use the sam
   available option and recording degradation.
 - **Within a row, the first-listed combination is the default unless an ordered promoted
   rung is shown.** Record the named reason for an alternative with the resolved combination.
-  A prior `failed` attempt is evidence, not prediction. At `high`, Fable 5.2 advances from
-  `medium` to `high` and Astra from `high` to `xhigh`. A promoted Sol card advances to Astra
-  at `high` on failure. Only structural complexity such as a guard or lifecycle redesign
+  A prior `failed` attempt is evidence, not prediction. At `high`, Opus 5.5 and Astra advance
+  from `high` to `xhigh`; Fable 5.2 is operator-override only. A promoted Sol card advances to
+  Astra at `high` on failure. Only structural complexity such as a guard or lifecycle redesign
   warrants starting higher without failure or a named profile. Importance, dependents and
   verifying others' work do not qualify. Re-measure a reason that fits most cards.
 - A model selector without an effort selector still follows the ladder. Report the missing

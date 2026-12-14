@@ -9,6 +9,7 @@ import shlex
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,7 +63,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 [
                     ("claude-haiku-5-5", "medium"),
                     ("claude-sonnet-5-5", "high"),
-                    ("claude-fable-5-2", "medium"),
+                    ("claude-opus-5-5", "high"),
                 ],
                 1,
             )
@@ -160,15 +161,24 @@ class DelegatedRoutingTests(unittest.TestCase):
                     self.request(call)
         # The strongest judged implementation rung is also a floor, even above promoted standard.
         self.approve(
-            role="independent verification", model="claude-opus-5-5", effort="xhigh"
+            role="independent verification", model="claude-opus-5-5", effort="high"
         )
         call = {
             **calls[2],
             "task_class": "independent verification",
-            "arguments": {"model": "claude-opus-5-5", "effort": "xhigh"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
         }
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_VERIFICATION_FLOOR"):
-            self.request(call, assigned="high", card="IMPL-3")
+            validate_request(
+                guide=self.guide,
+                cards=["IMPL-3"],
+                tier="high",
+                profile="promoted",
+                model="claude-opus-5-5",
+                effort="high",
+                call=call,
+                contract=read_runtime_contract(),
+            )
 
     def test_a_writer_role_label_cannot_reroute_its_card(self) -> None:
         def declare(call: dict, name: str) -> dict:
@@ -209,7 +219,7 @@ class DelegatedRoutingTests(unittest.TestCase):
     def test_normal_routes_keep_explicit_coordinates_and_newest_haiku(self) -> None:
         result = self.declare(self.calls)
         self.assertEqual(
-            ["medium", "high", "medium"],
+            ["medium", "high", "high"],
             [a["requested_effort"] for a in result["agents"]],
         )
         self.assertEqual("claude-haiku-5-5", result["agents"][0]["requested_model"])
@@ -966,16 +976,12 @@ class DelegatedRoutingTests(unittest.TestCase):
         for index, next_pair in enumerate(
             [
                 ("claude-sonnet-5-5", "high"),
-                ("claude-fable-5-2", "low"),
-                ("claude-fable-5-2", "high"),
+                ("claude-opus-5-5", "high"),
+                ("claude-opus-5-5", "xhigh"),
             ]
         ):
             with self.subTest(tier=tier.TIER_WORDS[index]):
-                failed_pair = (
-                    {"model": "claude-fable-5-2", "effort": "medium"}
-                    if index == 2
-                    else self.calls[index]["arguments"]
-                )
+                failed_pair = self.calls[index]["arguments"]
                 previous = self.root / f"failed-{index}.jsonl"
                 previous.write_text(
                     "\n".join(json.dumps(row) for row in native_records(**failed_pair))
@@ -1006,6 +1012,49 @@ class DelegatedRoutingTests(unittest.TestCase):
         call["routing_retry"] = {"reason": "no evidence"}
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RETRY_INVALID"):
             self.request(call, assigned="high", card="IMPL-3")
+
+    def test_a_promoted_standard_retry_skips_the_equal_high_default_pair(self) -> None:
+        # ORCH-02: standard/promoted and high/default both list Opus 5.5 `high`, so
+        # a failed promoted standard launch retries at high/promoted Opus 5.5 `xhigh`.
+        from tests.test_tier_honouring import native_records
+
+        previous = self.root / "failed-promoted-standard.jsonl"
+        previous.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in native_records(model="claude-opus-5-5", effort="high")
+            )
+        )
+        previous.with_suffix(".meta.json").write_text(
+            json.dumps({"description": "IMPL-2"})
+        )
+        retry = {"record": str(previous), "reason": "targeted test failed"}
+        for effort, admitted in (("xhigh", True), ("high", False)):
+            call = {
+                "runtime": "claude",
+                "model_evidence": model_evidence(),
+                "arguments": {"model": "claude-opus-5-5", "effort": effort},
+                "routing_retry": retry,
+            }
+            with self.subTest(effort=effort):
+                request = partial(
+                    validate_request,
+                    guide=self.guide,
+                    cards=["IMPL-2"],
+                    tier="standard",
+                    profile="promoted",
+                    model="claude-opus-5-5",
+                    effort=effort,
+                    call=call,
+                    contract=read_runtime_contract(),
+                )
+                if admitted:
+                    self.assertEqual(request()["routing_retry"], retry)
+                else:
+                    with self.assertRaisesRegex(
+                        RoutingRefusal, "ROUTING_RUNG_MISMATCH"
+                    ):
+                        request()
 
     def test_promoted_retry_skips_the_failed_opus_pair_on_the_high_row(self) -> None:
         # Retained policy had an alternate high-tier family.

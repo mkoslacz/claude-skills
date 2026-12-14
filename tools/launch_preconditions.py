@@ -878,7 +878,8 @@ def judgment_pairs_at_or_above(
             )
         except DelegatedPairUnresolved:
             continue
-    return pairs
+    # Two rungs may list one pair (standard/promoted and high/default); name it once.
+    return list(dict.fromkeys(pairs))
 
 
 def argv_flag_value(argv: Sequence[str], flag: str) -> str | None:
@@ -2734,10 +2735,12 @@ def resolve_cardless_rung(
             f"the {tier}/{profile} combination names neither an effort nor "
             f"{EFFORTLESS_ARM_MARK!r}",
         )
-    # Only the retained Opus planner encoded a separate effort.
+    # Only the retained single-rung Opus high row encoded a separate planning
+    # effort; a two-rung high row names planning's own promoted arm and effort.
     if (
         arm.model == "claude-opus-5-5"
         and task_class == "planning"
+        and len(column.get("high", ())) == 1
         and operator_pair is None
         and not alternative
     ):

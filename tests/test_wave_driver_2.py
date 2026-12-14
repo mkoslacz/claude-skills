@@ -629,8 +629,8 @@ class CloseRoundTests(base.StubToolkitFixture):
         for placeholder, value in (
             ("<implementation report path>", report),
             ("<report commit>", git(self.root, "rev-parse", "HEAD")),
-            ("<family alias>", "fable"),
-            ("<effort>", "high"),
+            ("<family alias>", "opus"),
+            ("<effort>", "xhigh"),
             ("<nonce>", "nonce-1"),
             ("<clean checkout at the report commit>", str(target)),
         ):
@@ -3916,7 +3916,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     def launch_verify(
         self,
         *extra: str,
-        model: str = "fable",
+        model: str = "opus",
         wave: str = "2",
         integration_base: str | None = None,
         collections: Sequence[Path] | None = None,
@@ -3952,7 +3952,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "--model",
             model,
             "--effort",
-            "high",
+            "xhigh",
             "--run-nonce",
             "nonce-1",
             "--target",
@@ -4111,8 +4111,8 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         context = json.loads((self.out / "launch-context.json").read_text())[
             "protected_dispatch"
         ]
-        self.assertEqual("claude-fable-5-2", context["envelope"]["resolved_model"])
-        self.assertEqual("high", context["envelope"]["resolved_effort"])
+        self.assertEqual("claude-opus-5-5", context["envelope"]["resolved_model"])
+        self.assertEqual("xhigh", context["envelope"]["resolved_effort"])
         self.assertEqual(
             f"/impl-verify {GUIDE_PATH} {self.REPORT}", context["instruction"]
         )
@@ -4122,8 +4122,8 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
             sorted(calls[0]),
         )
-        self.assertEqual("fable", calls[0]["arguments"]["model"])
-        self.assertEqual("high", calls[0]["arguments"]["effort"])
+        self.assertEqual("opus", calls[0]["arguments"]["model"])
+        self.assertEqual("xhigh", calls[0]["arguments"]["effort"])
         self.assertEqual(
             json.loads((self.out / "binding.json").read_text()),
             calls[0]["dispatch_payload_binding"],
@@ -4165,7 +4165,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         prompt = 'say "hi" \\ back\nline two \u2028 zażółć 日本 `x` ${y}'
         arguments = {
             "label": "impl-verify x",
-            "model": "fable",
+            "model": "opus",
             "phase": "Verify",
             "prompt": prompt,
         }
@@ -4183,7 +4183,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 [
                     [
                         prompt,
-                        {"label": "impl-verify x", "phase": "Verify", "model": "fable"},
+                        {"label": "impl-verify x", "phase": "Verify", "model": "opus"},
                     ]
                 ],
                 ran["calls"],
@@ -4373,7 +4373,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     ) -> None:
         good = {
             "arguments": {
-                "model": "fable",
+                "model": "opus",
                 "effort": "max",
                 "phase": "Verify",
                 "label": "x",
@@ -4384,12 +4384,12 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "runtime": "claude-code",
         }
         efforts = ["high", "max"]
-        subject.validate_verify_call(good, "claude-fable-5-2", efforts)
+        subject.validate_verify_call(good, "claude-opus-5-5", efforts)
         for label, change in (
             ("agent key", {"agent": "orchestrator"}),
             (
                 "canonical model",
-                {"arguments": {**good["arguments"], "model": "claude-fable-5-2"}},
+                {"arguments": {**good["arguments"], "model": "claude-opus-5-5"}},
             ),
             ("inherited effort", {"arguments": {**good["arguments"], "effort": ""}}),
             (
@@ -4400,9 +4400,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         ):
             with self.subTest(case=label), self.assertRaises(subject.WaveDriverError):
                 subject.validate_verify_call(
-                    {**good, **change}, "claude-fable-5-2", efforts
+                    {**good, **change}, "claude-opus-5-5", efforts
                 )
-        code, _, err = self.launch_verify(model="claude-fable-5-2")
+        code, _, err = self.launch_verify(model="claude-opus-5-5")
         self.assertEqual(2, code)
         self.assertIn("family alias", err)
         self.assertEqual([], self.calls())
@@ -4575,9 +4575,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "--required-readings",
             str(self.readings),
             "--model",
-            "fable",
+            "opus",
             "--effort",
-            "high",
+            "xhigh",
             "--run-nonce",
             "nonce-1",
             "--target",
@@ -5846,7 +5846,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
     def launch_outcome(
         self,
         *extra: str,
-        model: str = "fable",
+        model: str = "opus",
         effort: str = "high",
         include_default_capture: bool = True,
         include_target: bool = True,
@@ -6931,7 +6931,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
             )
             artifacts = []
-            for out, dispatch_model in ((verify.out, "fable"), (self.out, "fable")):
+            for out, dispatch_model in ((verify.out, "opus"), (self.out, "opus")):
                 inventory = json.loads((out / "inventory.json").read_text())
                 launch_context = json.loads((out / "launch-context.json").read_text())
                 call = json.loads((out / "dispatch-calls.json").read_text())[0]
