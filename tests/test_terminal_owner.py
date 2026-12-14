@@ -1242,149 +1242,38 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                     subject._launched_pair_allowed(runtime, machine(profile), pair),
                 )
 
-    def test_the_frozen_legacy_floor_replaces_the_git_history_read(self) -> None:
-        # The retired contracts (667c1719, 5d7fdacc) admitted these pairs; they are
-        # pinned here from the base's own replay, so no Git history is read.
-        from tools import launch_preconditions
+    def test_an_unreadable_retained_floor_history_refuses_by_name(self) -> None:
+        from types import SimpleNamespace
 
         metadata, machine = self.retained_floor_fixture()
-        legacy_claude = {
-            "default": (
-                ("claude-opus-5-5", "max"),
-                ("claude-fable-5-1", "xhigh"),
-                ("claude-fable-5-1", "high"),
-                ("claude-opus-5-5", "high"),
+        claude = {**metadata, "execution_runtime": "claude"}
+        history_commit = "667c1719a47422045763759d7e077bec48920889"
+        cases = (
+            (
+                "git returned an error",
+                [SimpleNamespace(returncode=128, stdout="", stderr="missing")],
+                f"terminal owner: cannot read retained floor contract at {history_commit}",
             ),
-            "promoted": (
-                ("claude-opus-5-5", "xhigh"),
-                ("claude-opus-5-5", "max"),
-                ("claude-fable-5-1", "xhigh"),
-                ("claude-fable-5-1", "high"),
-                ("claude-opus-5-5", "high"),
+            (
+                "git could not run",
+                [OSError("git unavailable")],
+                f"terminal owner: cannot read retained floor contract at {history_commit}: git unavailable",
             ),
-        }
-        catalogue = json.loads(Path(metadata["catalogue"]).read_text())
-        contract = subject.RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
-        with patch.object(
-            subject.subprocess, "run", side_effect=AssertionError("git started")
-        ):
-            for profile in ("default", "promoted"):
-                floor = (
-                    ("standard", profile)
-                    if profile == "promoted"
-                    else ("high", profile)
-                )
-                with self.subTest(runtime="claude", profile=profile):
-                    current = launch_preconditions.judgment_pairs_at_or_above(
-                        "claude-code", floor, contract
-                    )
-                    self.assertEqual(
-                        list(dict.fromkeys([*current, *legacy_claude[profile]])),
-                        subject._launch_floor_pairs(
-                            {**metadata, "execution_runtime": "claude"},
-                            machine(profile),
-                        ),
-                    )
-                with self.subTest(runtime="codex", profile=profile):
-                    # The catalogue offers Sol 6.1 and Astra 6 only: the unpinned
-                    # legacy arms resolve against it, today's Astra rungs do not.
-                    self.assertEqual(
-                        [("gpt-6.1-sol", "ultra"), ("gpt-6-astra", "ultra")],
-                        subject._launch_floor_pairs(metadata, machine(profile)),
-                    )
-        # A legacy Codex line is judged against the catalogue it launched under.
-        newer = {
-            **catalogue,
-            "data": [row for row in catalogue["data"] if row["model"] != "gpt-6.1-sol"],
-        }
-        Path(metadata["catalogue"]).write_text(json.dumps(newer))
-        self.assertEqual(
-            [("gpt-6-astra", "ultra")],
-            subject._launch_floor_pairs(metadata, machine("default")),
+            (
+                "contract is unreadable",
+                [SimpleNamespace(returncode=0, stdout="", stderr="")],
+                f"terminal owner: invalid retained floor contract at {history_commit}",
+            ),
         )
-
-    def test_an_antigravity_owner_reads_only_the_current_floor(self) -> None:
-        from tools import agy_models
-
-        metadata, machine = self.retained_floor_fixture()
-        listing = self.records / "agy-models.txt"
-        listing.write_text("")
-        agy = {
-            **metadata,
-            "execution_runtime": "antigravity",
-            "catalogue": str(listing),
-        }
-        current = [("agy-judgment", "high")]
-        with (
-            patch.object(agy_models, "listing_text", return_value=""),
-            patch.object(subject, "judgment_pairs_at_or_above", return_value=current),
-        ):
-            self.assertEqual(
-                current, subject._launch_floor_pairs(agy, machine("default"))
-            )
-
-    def test_a_launched_owner_is_assessed_from_its_recorded_pairs(self) -> None:
-        metadata, machine = self.retained_floor_fixture()
-        astra = ("gpt-6-astra", "ultra")
-        record = {**metadata, "launch_floor_pairs": [["gpt-6.1-sol", "ultra"]]}
-        with patch.object(
-            subject.subprocess, "run", side_effect=AssertionError("git started")
-        ):
-            # The recorded pairs decide, whatever today's contract and catalogue admit.
-            self.assertEqual(
-                [("gpt-6.1-sol", "ultra")],
-                subject._launch_floor_pairs(record, machine("default")),
-            )
-            self.assertTrue(
-                subject._launched_pair_allowed(
-                    record, machine("default"), ("gpt-6.1-sol", "ultra")
-                )
-            )
-            self.assertFalse(
-                subject._launched_pair_allowed(record, machine("default"), astra)
-            )
-        for name, recorded in (
-            ("null", None),
-            ("empty", []),
-            ("not a list", "gpt-6-astra/ultra"),
-            ("short pair", [["gpt-6-astra"]]),
-            ("non-string effort", [["gpt-6-astra", 3]]),
-            ("blank model", [["", "ultra"]]),
-        ):
+        for name, history_result, refusal in cases:
             with (
                 self.subTest(name=name),
-                self.assertRaisesRegex(
-                    ValueError,
-                    "terminal owner: recorded launch floor pairs are missing or malformed",
-                ),
+                patch.object(subject.subprocess, "run", side_effect=history_result),
+                self.assertRaisesRegex(ValueError, refusal),
             ):
-                subject._launch_floor_pairs(
-                    {**metadata, "launch_floor_pairs": recorded}, machine("default")
+                subject._launched_pair_allowed(
+                    claude, machine("default"), ("claude-opus-5-5", "high")
                 )
-
-    def test_a_fresh_launch_records_its_pairs_and_a_changed_record_refuses(
-        self,
-    ) -> None:
-        # A launched owner and an owner predating recorded pairs are both admitted;
-        # altering the fresh record's pairs refuses the same owner.
-        result, _ = self.dispatch()
-        metadata = json.loads(self.context.read_text())
-        machine = SimpleNamespace(
-            terminal_package_context=SimpleNamespace(
-                start_profile=metadata["protected_dispatch"]["envelope"][
-                    "start_profile"
-                ]
-            )
-        )
-        envelope = metadata["protected_dispatch"]["envelope"]
-        launched = (envelope["model"], envelope["effort"])
-        self.assertIn(list(launched), metadata["launch_floor_pairs"])
-        self.assertTrue(subject._launched_pair_allowed(metadata, machine, launched))
-        legacy = {k: v for k, v in metadata.items() if k != "launch_floor_pairs"}
-        self.assertTrue(subject._launched_pair_allowed(legacy, machine, launched))
-        altered = {**metadata, "launch_floor_pairs": [["gpt-6-luna", "max"]]}
-        self.assertFalse(subject._launched_pair_allowed(altered, machine, launched))
-        self.assertIsNotNone(result)
 
     def test_an_unreadable_floor_source_is_named_not_read_as_a_low_owner(self):
         # LCR-23: a catalogue that is not JSON, or a contract with no advisory table,

@@ -35,12 +35,10 @@ from tools import (
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
     advisory_claude_column,
-    DelegatedPairUnresolved,
     judgment_pairs_at_or_above,
     require_protected_launch_context,
     resolve_codex_pair,
     resolve_judgment_route,
-    strongest_release_pair,
 )
 from tools.protected_runtime_record import (
     ADAPTERS,
@@ -1048,33 +1046,14 @@ def _floor_runtime(metadata: dict[str, Any]) -> str:
     return ladders[family]
 
 
-# The floor pairs the two retired launch contracts admitted, by start profile, so a
-# record written before pairs were recorded is read without Git history. A Claude
-# pair is a family minimum; a Codex line resolves against the launch's catalogue.
-_LEGACY_CLAUDE_FLOOR = {
-    "default": (
-        ("claude-opus-5-5", "max"),
-        ("claude-fable-5-1", "xhigh"),
-        ("claude-fable-5-1", "high"),
-        ("claude-opus-5-5", "high"),
-    ),
-    "promoted": (
-        ("claude-opus-5-5", "xhigh"),
-        ("claude-opus-5-5", "max"),
-        ("claude-fable-5-1", "xhigh"),
-        ("claude-fable-5-1", "high"),
-        ("claude-opus-5-5", "high"),
-    ),
-}
-_LEGACY_CODEX_LINES = ("gpt-6.1-sol", "gpt-6-astra")
-
-
-def _resolved_floor_pairs(
+def _launch_floor_pairs(
     metadata: dict[str, Any], machine: Any
 ) -> list[tuple[str, str]]:
-    """Today's floor pairs plus the retired contracts' admitted pairs.
+    """Every pair allowed by today's and the guide-base contract at the retained floor.
 
-    An unreadable catalogue or today's contract propagates under its own name.
+    The guide-base contract preserves admitted historical pairs while today's
+    contract governs new launches. An unreadable historical contract refuses by
+    name; an unreadable catalogue propagates under its own name.
     """
     from tools import agy_models
 
@@ -1092,45 +1071,44 @@ def _resolved_floor_pairs(
         RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
         catalogue=catalogue,
     )
-    legacy: list[tuple[str, str]] = []
+    if runtime == "antigravity":
+        # The guide-base contract predates the `antigravity` row: today's floor.
+        return current
+    history_commits = ["667c1719a47422045763759d7e077bec48920889"]
     if runtime == "claude-code":
-        legacy.extend(_LEGACY_CLAUDE_FLOOR[profile])
-    elif runtime == "codex":
-        assert isinstance(catalogue, Mapping)
-        for line in _LEGACY_CODEX_LINES:
-            try:
-                legacy.append(strongest_release_pair(line, catalogue))
-            except DelegatedPairUnresolved:
-                continue
-    return list(dict.fromkeys([*current, *legacy]))
-
-
-def _launch_floor_pairs(
-    metadata: dict[str, Any], machine: Any
-) -> list[tuple[str, str]]:
-    """The floor pairs a retained owner is assessed against.
-
-    A record written at launch carries its own resolved pairs and is read from
-    them; an unreadable recorded value refuses by name and never falls back.
-    A record without the key predates recording and is resolved as before.
-    """
-    if "launch_floor_pairs" not in metadata:
-        return _resolved_floor_pairs(metadata, machine)
-    recorded = metadata["launch_floor_pairs"]
-    if not (
-        isinstance(recorded, list)
-        and recorded
-        and all(
-            isinstance(pair, list)
-            and len(pair) == 2
-            and all(isinstance(part, str) and part for part in pair)
-            for pair in recorded
-        )
-    ):
-        raise ValueError(
-            "terminal owner: recorded launch floor pairs are missing or malformed"
-        )
-    return [(model, effort) for model, effort in recorded]
+        # The intervening Opus high floor also has retained owner records.
+        history_commits.append("5d7fdacc15e930e12f115debb7fcc71e8957b64e")
+    for history_commit in history_commits:
+        try:
+            history = subprocess.run(
+                [
+                    "git",
+                    "show",
+                    f"{history_commit}:references/runtime-execution.md",
+                ],
+                cwd=Path(__file__).resolve().parents[1],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        except OSError as error:
+            raise ValueError(
+                f"terminal owner: cannot read retained floor contract at {history_commit}: {error}"
+            ) from error
+        if history.returncode != 0:
+            raise ValueError(
+                f"terminal owner: cannot read retained floor contract at {history_commit}"
+            )
+        try:
+            original = judgment_pairs_at_or_above(
+                runtime, minimum, history.stdout, catalogue=catalogue
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"terminal owner: invalid retained floor contract at {history_commit}: {error}"
+            ) from error
+        current.extend(original)
+    return list(dict.fromkeys(current))
 
 
 def _launched_pair_allowed(
@@ -1987,9 +1965,6 @@ def _launch(
         # name before any evidence is read, never reported as stale evidence.
         raise ValueError("terminal owner: Claude Code runtime is unavailable")
     model, effort = _resolved_pair(metadata, machine)
-    metadata["launch_floor_pairs"] = [
-        list(pair) for pair in _resolved_floor_pairs(metadata, machine)
-    ]
     source_paths = _source_paths(root, machine, summary, spec)
     # A Claude owner reads its bound originals on demand: a long cycle's originals
     # do not fit one native session read in full. Codex and agy keep v1.
