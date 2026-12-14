@@ -4444,7 +4444,7 @@ def _resumed_by_act(
 
     try:
         act = inner_redispatch.resumed_act(
-            root, guide.resolve().relative_to(root).as_posix(), feedback
+            root, guide.resolve().relative_to(root.resolve()).as_posix(), feedback
         )
     except inner_redispatch.InnerRedispatchError as error:
         detail, route = untail(error, ROUTE_DECLARE_REPAIR)
@@ -4472,7 +4472,7 @@ def writer_budget_scope(
         and isinstance(feedback, str)
         and inner_redispatch.eff_replan_feedback(
             root,
-            guide.resolve().relative_to(root).as_posix(),
+            guide.resolve().relative_to(root.resolve()).as_posix(),
             identity,
             feedback,
         )

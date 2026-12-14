@@ -3599,7 +3599,11 @@ class PreVerifyResumedDispatchTests(RedispatchFixture):
                 round_evidence.writer_budget_scope(
                     self.root, self.guide, self.guide.read_text(), resumed, "v.md"
                 )
-        read.assert_called_with(self.root.resolve(), self.ACT)
+        # The last read is the declaration's; macOS reaches /tmp through /private.
+        self.assertEqual(
+            (self.root.resolve(), self.ACT),
+            (read.call_args.args[0].resolve(), read.call_args.args[1]),
+        )
         self.assertEqual(
             [("initial", "0"), ("initial", "1"), (self.ACT, "0"), (self.ACT, "1")],
             [(row[1], row[3]) for row in budget._rows(self.ledger.read_text())],
