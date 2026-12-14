@@ -1,0 +1,7 @@
+# Stage table — review-cycle-delivery-20261214-1428
+
+**Cycle plan:** `docs/impl-guides/review-cycle-delivery-20261214-1428.md`
+
+| Lifecycle (guide) | impl | impl-verify | outcome-review |
+|---|---|---|---|
+| `docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md` | **owed** | **owed** | **owed** |
