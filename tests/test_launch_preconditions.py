@@ -1095,6 +1095,35 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
                 catalogue=model_catalogue_fixture(),
             )
 
+    def test_a_supplied_codex_routes_table_replaces_the_contract_column(self) -> None:
+        routes = {
+            "high": (("gpt-6.1-sol", None), ("gpt-6-astra", None)),
+            "standard": (("gpt-6-luna", None), ("gpt-6.1-sol", None)),
+        }
+        catalogue = model_catalogue_fixture()
+        catalogue["data"] = [
+            row
+            for row in catalogue["data"]
+            if row["model"] in ("gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna")
+        ]
+        # No contract is read: an empty one would refuse the advisory table by name.
+        self.assertEqual(
+            [("gpt-6.1-sol", "ultra"), ("gpt-6-astra", "ultra")],
+            launch_preconditions.judgment_pairs_at_or_above(
+                "codex", ("high", "default"), "", catalogue=catalogue, routes=routes
+            ),
+        )
+        self.assertEqual(
+            ("gpt-6-luna", "max"),
+            launch_preconditions.resolve_codex_pair(
+                "standard", "default", catalogue, routes=routes
+            ),
+        )
+        with self.assertRaises(launch_preconditions.DelegatedPairUnresolved):
+            launch_preconditions.resolve_codex_pair(
+                "standard", "default", catalogue, contract=""
+            )
+
     def test_floor_is_read_from_the_supplied_contract(self) -> None:
         changed = self.CONTRACT.replace(
             "| `codex` | `high` | `default`  |",

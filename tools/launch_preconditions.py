@@ -691,22 +691,25 @@ def resolve_codex_pair(
     *,
     transport: str = "cli",
     contract: str | None = None,
+    routes: Mapping[str, tuple[CodexArm, ...]] | None = None,
     auxiliary: bool = False,
     _retry_top: bool = False,
 ) -> tuple[str, str]:
     """Select the newest offered version at or above the contract minimum first.
     Require that release's pinned effort. Unpinned historical arms retain their
-    strongest-effort rule, including the former fast-tier preference.
+    strongest-effort rule, including the former fast-tier preference. *routes*
+    stands in for the contract's parsed Codex column (a frozen retained table).
     """
 
-    if contract is None:
-        try:
-            contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
-        except OSError as error:
-            raise _delegated_pair_unresolved(
-                f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
-            ) from error
-    routes = _advisory_codex_routes(contract)
+    if routes is None:
+        if contract is None:
+            try:
+                contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+            except OSError as error:
+                raise _delegated_pair_unresolved(
+                    f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
+                ) from error
+        routes = _advisory_codex_routes(contract)
     auxiliary = auxiliary or tier in (PROBE_TASK_CLASS, PROBE_TASK_CLASS_TIER)
     if (
         auxiliary
@@ -813,12 +816,14 @@ def judgment_pairs_at_or_above(
     *,
     catalogue: Mapping[str, Any] | str | None = None,
     transport: str = "cli",
+    routes: Mapping[str, tuple[CodexArm, ...]] | None = None,
 ) -> list[tuple[str, str]]:
     """Enumerate judgment pairs from the launch contract and its floor.
 
     Use the retained contract for replay. Claude family minima admit newer releases
     at the exact effort. Skip unavailable Codex rungs, propagating other errors.
     Antigravity requires its judgment ID (including effort) in the live listing.
+    A Codex *routes* table replaces the contract's parsed column.
     """
 
     runtime = "claude-code" if runtime == "claude" else runtime
@@ -844,7 +849,7 @@ def judgment_pairs_at_or_above(
         return [(agy_id, agy_id.rsplit("-", 1)[1])]
     if runtime not in ("claude-code", "codex"):
         raise ValueError(f"JUDGMENT_ROUTE_UNRESOLVED: invalid runtime {runtime!r}")
-    if runtime == "codex":
+    if runtime == "codex" and routes is None:
         _advisory_codex_routes(contract)  # a corrupt table is not an unavailable rung
     pairs: list[tuple[str, str]] = []
     for tier, profile in JUDGMENT_LADDER[JUDGMENT_LADDER.index(floor) :]:
@@ -863,7 +868,12 @@ def judgment_pairs_at_or_above(
         try:
             pairs.append(
                 resolve_codex_pair(
-                    tier, profile, catalogue, transport=transport, contract=contract
+                    tier,
+                    profile,
+                    catalogue,
+                    transport=transport,
+                    contract=contract,
+                    routes=routes,
                 )
             )
         except DelegatedPairUnresolved:

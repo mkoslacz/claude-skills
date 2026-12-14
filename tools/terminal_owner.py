@@ -34,6 +34,7 @@ from tools import (
 )
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
+    CodexArm,
     advisory_claude_column,
     judgment_pairs_at_or_above,
     require_protected_launch_context,
@@ -1046,69 +1047,136 @@ def _floor_runtime(metadata: dict[str, Any]) -> str:
     return ladders[family]
 
 
+#: Floor pairs of an owner record written before it carried `launch_floor_pairs`:
+#: the runtime contract of its guide base, the intervening Opus `high` floor and the
+#: contract this table was frozen from, as the earlier replay read them from Git.
+#: A Claude pair is a family minimum and needs no catalogue; a Codex rung is judged
+#: against the launch's live catalogue, so it is frozen as the arms those contracts
+#: named (a `None` effort is the release's strongest accepted effort).
+_LEGACY_CLAUDE_FLOOR_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
+    "default": (
+        ("claude-fable-5-2", "medium"),
+        ("claude-fable-5-2", "high"),
+        ("claude-opus-5-5", "max"),
+        ("claude-fable-5-1", "xhigh"),
+        ("claude-fable-5-1", "high"),
+        ("claude-opus-5-5", "high"),
+    ),
+    "promoted": (
+        ("claude-fable-5-2", "low"),
+        ("claude-fable-5-2", "medium"),
+        ("claude-fable-5-2", "high"),
+        ("claude-opus-5-5", "xhigh"),
+        ("claude-opus-5-5", "max"),
+        ("claude-fable-5-1", "xhigh"),
+        ("claude-fable-5-1", "high"),
+        ("claude-opus-5-5", "high"),
+    ),
+}
+_LEGACY_CODEX_FLOOR_ROUTES: tuple[dict[str, tuple[CodexArm, ...]], ...] = (
+    {
+        "high": (("gpt-6.3-astra", "high"), ("gpt-6.3-astra", "xhigh")),
+        "standard": (("gpt-6.2-sol", "low"), ("gpt-6.2-sol", "medium")),
+        "economy": (("gpt-6.1-terra", "low"),),
+    },
+    {
+        "high": (("gpt-6.1-sol", None), ("gpt-6-astra", None)),
+        "standard": (("gpt-6-luna", None), ("gpt-6.1-sol", None)),
+        "economy": (("gpt-6-luna", None),),
+    },
+)
+
+
+def _floor_minimum(machine: Any) -> tuple[str, str]:
+    profile = machine.terminal_package_context.start_profile
+    return ("standard", profile) if profile == "promoted" else ("high", profile)
+
+
+def _floor_catalogue(
+    metadata: dict[str, Any], runtime: str
+) -> Mapping[str, Any] | str | None:
+    if runtime == "codex":
+        catalogue: Mapping[str, Any] = json.loads(
+            Path(metadata["catalogue"]).read_text()
+        )
+        return catalogue
+    if runtime == "antigravity":
+        return agy_models.listing_text(Path(metadata["catalogue"]))
+    return None
+
+
+def _current_floor_pairs(
+    metadata: dict[str, Any], machine: Any
+) -> list[tuple[str, str]]:
+    """Every pair today's contract allows at the owner's floor."""
+    runtime = _floor_runtime(metadata)
+    return judgment_pairs_at_or_above(
+        runtime,
+        _floor_minimum(machine),
+        RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
+        catalogue=_floor_catalogue(metadata, runtime),
+    )
+
+
+def _legacy_floor_pairs(
+    metadata: dict[str, Any], machine: Any
+) -> list[tuple[str, str]]:
+    """The frozen retained floors' pairs; the Codex arms resolve against the launch catalogue."""
+    runtime = _floor_runtime(metadata)
+    if runtime == "claude-code":
+        return list(
+            _LEGACY_CLAUDE_FLOOR_PAIRS[machine.terminal_package_context.start_profile]
+        )
+    catalogue = _floor_catalogue(metadata, runtime)
+    return [
+        pair
+        for routes in _LEGACY_CODEX_FLOOR_ROUTES
+        for pair in judgment_pairs_at_or_above(
+            runtime, _floor_minimum(machine), "", catalogue=catalogue, routes=routes
+        )
+    ]
+
+
+def _resolved_floor_pairs(
+    metadata: dict[str, Any], machine: Any
+) -> list[tuple[str, str]]:
+    """Today's contract plus the frozen retained floors, for a launch to record.
+
+    An unreadable catalogue propagates under its own name.
+    """
+    current = _current_floor_pairs(metadata, machine)
+    if _floor_runtime(metadata) == "antigravity":
+        # The retained floors predate the `antigravity` row: today's floor.
+        return current
+    return list(dict.fromkeys(current + _legacy_floor_pairs(metadata, machine)))
+
+
 def _launch_floor_pairs(
     metadata: dict[str, Any], machine: Any
 ) -> list[tuple[str, str]]:
-    """Every pair allowed by today's and the guide-base contract at the retained floor.
+    """Every pair this retained owner's launch floor allows.
 
-    The guide-base contract preserves admitted historical pairs while today's
-    contract governs new launches. An unreadable historical contract refuses by
-    name; an unreadable catalogue propagates under its own name.
+    A record written since `launch_floor_pairs` exists is read from those pairs
+    alone; one that is present but malformed refuses by name and never falls back.
+    An older record resolves as a launch would.
     """
-    from tools import agy_models
-
-    profile = machine.terminal_package_context.start_profile
-    minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
-    runtime = _floor_runtime(metadata)
-    catalogue: Mapping[str, Any] | str | None = None
-    if runtime == "codex":
-        catalogue = json.loads(Path(metadata["catalogue"]).read_text())
-    elif runtime == "antigravity":
-        catalogue = agy_models.listing_text(Path(metadata["catalogue"]))
-    current = judgment_pairs_at_or_above(
-        runtime,
-        minimum,
-        RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
-        catalogue=catalogue,
-    )
-    if runtime == "antigravity":
-        # The guide-base contract predates the `antigravity` row: today's floor.
-        return current
-    history_commits = ["667c1719a47422045763759d7e077bec48920889"]
-    if runtime == "claude-code":
-        # The intervening Opus high floor also has retained owner records.
-        history_commits.append("5d7fdacc15e930e12f115debb7fcc71e8957b64e")
-    for history_commit in history_commits:
-        try:
-            history = subprocess.run(
-                [
-                    "git",
-                    "show",
-                    f"{history_commit}:references/runtime-execution.md",
-                ],
-                cwd=Path(__file__).resolve().parents[1],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-        except OSError as error:
-            raise ValueError(
-                f"terminal owner: cannot read retained floor contract at {history_commit}: {error}"
-            ) from error
-        if history.returncode != 0:
-            raise ValueError(
-                f"terminal owner: cannot read retained floor contract at {history_commit}"
-            )
-        try:
-            original = judgment_pairs_at_or_above(
-                runtime, minimum, history.stdout, catalogue=catalogue
-            )
-        except ValueError as error:
-            raise ValueError(
-                f"terminal owner: invalid retained floor contract at {history_commit}: {error}"
-            ) from error
-        current.extend(original)
-    return list(dict.fromkeys(current))
+    if "launch_floor_pairs" not in metadata:
+        return _resolved_floor_pairs(metadata, machine)
+    recorded = metadata["launch_floor_pairs"]
+    if (
+        not isinstance(recorded, list)
+        or not recorded
+        or any(
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(isinstance(item, str) and item for item in pair)
+            for pair in recorded
+        )
+    ):
+        raise ValueError(
+            "terminal owner: recorded launch floor pairs are missing or malformed"
+        )
+    return [(model, effort) for model, effort in recorded]
 
 
 def _launched_pair_allowed(
@@ -1965,6 +2033,9 @@ def _launch(
         # name before any evidence is read, never reported as stale evidence.
         raise ValueError("terminal owner: Claude Code runtime is unavailable")
     model, effort = _resolved_pair(metadata, machine)
+    metadata["launch_floor_pairs"] = [
+        list(pair) for pair in _resolved_floor_pairs(metadata, machine)
+    ]
     source_paths = _source_paths(root, machine, summary, spec)
     # A Claude owner reads its bound originals on demand: a long cycle's originals
     # do not fit one native session read in full. Codex and agy keep v1.

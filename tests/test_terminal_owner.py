@@ -1242,38 +1242,150 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                     subject._launched_pair_allowed(runtime, machine(profile), pair),
                 )
 
-    def test_an_unreadable_retained_floor_history_refuses_by_name(self) -> None:
-        from types import SimpleNamespace
+    def test_the_frozen_retained_floors_equal_the_replay_they_replaced(self) -> None:
+        # Pinned from the replay this tuple replaced, run for every runtime and start
+        # profile; a Git call anywhere on this path would raise instead of answer.
+        from tests.test_launch_preconditions import model_catalogue_fixture
 
         metadata, machine = self.retained_floor_fixture()
         claude = {**metadata, "execution_runtime": "claude"}
-        history_commit = "667c1719a47422045763759d7e077bec48920889"
-        cases = (
-            (
-                "git returned an error",
-                [SimpleNamespace(returncode=128, stdout="", stderr="missing")],
-                f"terminal owner: cannot read retained floor contract at {history_commit}",
+        full = Path(metadata["catalogue"]).with_name("full-catalogue.json")
+        full.write_text(json.dumps(model_catalogue_fixture()))
+        expected = {
+            ("claude", "default"): [
+                ("claude-fable-5-2", "medium"),
+                ("claude-fable-5-2", "high"),
+                ("claude-opus-5-5", "max"),
+                ("claude-fable-5-1", "xhigh"),
+                ("claude-fable-5-1", "high"),
+                ("claude-opus-5-5", "high"),
+            ],
+            ("claude", "promoted"): [
+                ("claude-fable-5-2", "low"),
+                ("claude-fable-5-2", "medium"),
+                ("claude-fable-5-2", "high"),
+                ("claude-opus-5-5", "xhigh"),
+                ("claude-opus-5-5", "max"),
+                ("claude-fable-5-1", "xhigh"),
+                ("claude-fable-5-1", "high"),
+                ("claude-opus-5-5", "high"),
+            ],
+            ("offered sol, astra, luna", "default"): [
+                ("gpt-6.1-sol", "ultra"),
+                ("gpt-6-astra", "ultra"),
+            ],
+            ("offered sol, astra, luna", "promoted"): [
+                ("gpt-6.1-sol", "ultra"),
+                ("gpt-6-astra", "ultra"),
+            ],
+            ("every release", "default"): [
+                ("gpt-6.3-astra", "high"),
+                ("gpt-6.3-astra", "xhigh"),
+                ("gpt-6.2-sol", "ultra"),
+                ("gpt-6.3-astra", "persistent"),
+            ],
+            ("every release", "promoted"): [
+                ("gpt-6.2-sol", "medium"),
+                ("gpt-6.3-astra", "high"),
+                ("gpt-6.3-astra", "xhigh"),
+                ("gpt-6.2-sol", "ultra"),
+                ("gpt-6.3-astra", "persistent"),
+            ],
+        }
+        offered = Path(metadata["catalogue"])
+        for (runtime, profile), pairs in expected.items():
+            if runtime == "claude":
+                owner = claude
+            else:
+                owner = {
+                    **metadata,
+                    "catalogue": str(full if runtime == "every release" else offered),
+                }
+            with (
+                self.subTest(runtime=runtime, profile=profile),
+                patch.object(
+                    subject.subprocess, "run", side_effect=AssertionError("no Git")
+                ),
+            ):
+                frozen = subject._legacy_floor_pairs(owner, machine(profile))
+                self.assertEqual(pairs, list(dict.fromkeys(frozen)))
+                self.assertLessEqual(
+                    set(pairs),
+                    set(subject._launch_floor_pairs(owner, machine(profile))),
+                )
+
+    def test_a_recorded_floor_is_read_alone_and_a_malformed_one_refuses(self) -> None:
+        metadata, machine = self.retained_floor_fixture()
+        claude = {**metadata, "execution_runtime": "claude"}
+        garbled = self.records / "runtime.md"
+        garbled.write_text("not a runtime contract", encoding="utf-8")
+        recorded = {**claude, "launch_floor_pairs": [["claude-opus-5-5", "high"]]}
+        with (
+            patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", garbled),
+            patch.object(
+                subject.subprocess, "run", side_effect=AssertionError("no Git")
             ),
-            (
-                "git could not run",
-                [OSError("git unavailable")],
-                f"terminal owner: cannot read retained floor contract at {history_commit}: git unavailable",
-            ),
-            (
-                "contract is unreadable",
-                [SimpleNamespace(returncode=0, stdout="", stderr="")],
-                f"terminal owner: invalid retained floor contract at {history_commit}",
-            ),
-        )
-        for name, history_result, refusal in cases:
+        ):
+            # Neither the contract nor Git is read, and the frozen floors that admit
+            # opus/max for a retained record never widen a recorded one.
+            self.assertEqual(
+                [("claude-opus-5-5", "high")],
+                subject._launch_floor_pairs(recorded, machine("default")),
+            )
+            for pair, expected in (
+                (("claude-opus-5-5", "high"), True),
+                (("claude-opus-5-5", "max"), False),
+            ):
+                with self.subTest(pair=pair):
+                    self.assertEqual(
+                        expected,
+                        subject._launched_pair_allowed(
+                            recorded, machine("default"), pair
+                        ),
+                    )
+        for name, value in (
+            ("none", None),
+            ("empty", []),
+            ("not a list", "claude-opus-5-5/high"),
+            ("short pair", [["claude-opus-5-5"]]),
+            ("non-string effort", [["claude-opus-5-5", 1]]),
+            ("blank model", [["", "high"]]),
+        ):
             with (
                 self.subTest(name=name),
-                patch.object(subject.subprocess, "run", side_effect=history_result),
-                self.assertRaisesRegex(ValueError, refusal),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "terminal owner: recorded launch floor pairs are missing or malformed",
+                ),
             ):
                 subject._launched_pair_allowed(
-                    claude, machine("default"), ("claude-opus-5-5", "high")
+                    {**claude, "launch_floor_pairs": value},
+                    machine("default"),
+                    ("claude-opus-5-5", "max"),
                 )
+
+    def test_a_fresh_owner_records_its_floor_and_an_altered_record_refuses(self):
+        result, _ = self.dispatch()
+        metadata = json.loads(self.context.read_text())
+        pair = [
+            metadata["protected_dispatch"]["envelope"][key]
+            for key in ("model", "effort")
+        ]
+        self.assertIn(pair, metadata["launch_floor_pairs"])
+        # The retained owner admitted at launch is read again from its own record.
+        self.assertEqual(result, subject.collect(self.context))
+        metadata["launch_floor_pairs"] = [["gpt-6-luna", "max"]]
+        self.context.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(
+            ValueError,
+            "does not meet the protected reasoning floor: launched .* "
+            "allowed gpt-6-luna/max",
+        ):
+            subject.collect(self.context)
+        metadata["launch_floor_pairs"] = []
+        self.context.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(ValueError, "missing or malformed"):
+            subject.collect(self.context)
 
     def test_an_unreadable_floor_source_is_named_not_read_as_a_low_owner(self):
         # LCR-23: a catalogue that is not JSON, or a contract with no advisory table,
