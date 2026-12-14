@@ -1950,14 +1950,17 @@ class CodexWaveCloseTests(unittest.TestCase):
                 ):
                     status = subject.main(arguments)
                 directory = fixture.wave.records / "close-final-wave-1"
-                self.assertIn(
-                    "observed pinned overlay",
+                self.assertEqual(
+                    "observed pinned overlay\n",
                     (directory / "target-gate.log").read_text(),
                 )
                 if dirty:
                     self.assertEqual(1, status)
-                    self.assertIn(
-                        "the gate (exit 0) changed the checkout", errors.getvalue()
+                    self.assertEqual(
+                        "codex wave close blocked: CODEX_WAVE_TARGET_GATE: "
+                        "gate-run did not return its evidence record: round evidence "
+                        "blocked: the gate (exit 0) changed the checkout",
+                        errors.getvalue().split(";", 1)[0],
                     )
                 else:
                     self.assertEqual(0, status, errors.getvalue())

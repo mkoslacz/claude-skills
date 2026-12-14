@@ -798,7 +798,9 @@ else:
                 (args, result.stdout, result.stderr),
             )
             if refuse:
-                self.assertIn("GUARDIAN_HOST_REFUSED", result.stderr)
+                marker, separator, reason = result.stderr.partition(": ")
+                self.assertEqual((marker, separator), ("GUARDIAN_HOST_REFUSED", ": "))
+                self.assertTrue(reason.strip())
                 self.assertEqual(result.stdout, "")
             return result.stdout.strip()
 

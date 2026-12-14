@@ -439,7 +439,9 @@ class GitlinkGateOverlayTests(unittest.TestCase):
             "", git(clone, "status", "--porcelain=v1", "--untracked-files=all")
         )
         (clone / "nested/a [link]/value").write_text("dirty", encoding="utf-8")
-        self.assertIn("nested/a [link]", git(clone, "status", "--porcelain=v1"))
+        self.assertEqual(
+            "M nested/a [link]\0", git(clone, "status", "--porcelain=v1", "-z")
+        )
         for path in ("tracked", "tracked/file", "nested", "bare-link/value"):
             with (
                 self.subTest(path=path),
