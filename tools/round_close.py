@@ -1909,11 +1909,12 @@ def _validate_observation_targets(
             f"; {next_step()}"
         )
     head = _observation_verification_head(root, guide, text)
-    if iteration and head is not None:
+    # A first attempt's pre-verify stop is replayed from no verification.
+    if iteration and (head is not None or global_gate_resumption is not None):
         resume_machine(
             root=root,
             guide=guide,
-            verification=head,
+            verification=head or "none",
             ledger=ledger,
             outcomes=outcomes,
             outcome_accounting=outcome_accounting,
@@ -6296,12 +6297,16 @@ def _guide_segments(
     package: Mapping[str, str],
     roots: tuple[str, ...],
     bound: int,
+    stopped: str | None = None,
 ) -> list[_GuideSegment]:
-    """Follow committed target-IV replans back to the chain's root guide."""
+    """Follow committed target-IV replans back to the chain's root guide.
+
+    ``stopped`` is a first attempt a pre-verify act continues, never refused here.
+    """
     segments: list[_GuideSegment] = []
     seen: set[str] = set()
     physical, text = _committed_text(root, guide)
-    head: str | None = verification
+    head: str | None = None if verification == "none" else verification
     while True:
         guide_id = canonical_ref(physical)
         if guide_id in seen:
@@ -6342,6 +6347,7 @@ def _guide_segments(
                         sources
                         and canonical_ref(sources[0]) == guide_id
                         and not admits_pending_effect_attempt
+                        and canonical_ref(candidate) != stopped
                     ):
                         raise RoundCloseError(
                             f"resume: the replanned guide's first attempt {candidate} is "
@@ -6975,6 +6981,23 @@ def resume_machine(
     roots = tuple(canonical_ref(p) for p in source_field(goal_text, "Source reports"))
     for source_path in roots:
         _committed_text(root, source_path)
+    from tools import global_gate_resumption as resumption
+
+    # A pre-verify stop of a guide's first attempt resumes from `none` or its
+    # replan source, so the supplied act is read before the chain.
+    supplied = (
+        resumption.read(root, global_gate_resumption) if global_gate_resumption else {}
+    )
+    first_stop = (
+        supplied["implementation_report"]
+        if supplied.get("report", "") is None and _act_feedback(supplied) == "none"
+        else None
+    )
+    if verification == "none" and first_stop is None:
+        raise RoundCloseError(
+            "resume: `--verification none` needs a pre-verify Global-gate "
+            f"resumption of the guide's first attempt; {next_step()}"
+        )
     segments = _guide_segments(
         root,
         guide=guide,
@@ -6983,13 +7006,13 @@ def resume_machine(
         package=package,
         roots=roots,
         bound=bound,
+        stopped=first_stop,
     )
     _refuse_scoped_outcomes(
         root,
         outcomes,
         (link[0] for segment in segments for link in segment.links),
     )
-    from tools import global_gate_resumption as resumption
 
     acts: dict[str, dict[str, Any]] = {}
     act_refs = set() if global_gate_resumption is None else {global_gate_resumption}
@@ -7011,7 +7034,7 @@ def resume_machine(
                     (verify_ref, verify_text, implementation, impl_text)
                 )
     for ref in sorted(act_refs):
-        act = resumption.read(root, ref)
+        act = supplied if ref == global_gate_resumption else resumption.read(root, ref)
         # A pre-verify stop has no blocked report: its attempt keys the act.
         blocked_attempt = act["report"] or act["implementation_report"]
         if blocked_attempt in acts:
@@ -7053,9 +7076,15 @@ def resume_machine(
                 f"; {next_step()}"
             )
     recovered_terminals: list[dict[str, Any]] = []
-    _refuse_verification_successor(root, verification)
+    if verification != "none":
+        _refuse_verification_successor(root, verification)
     # observe's own chain tip: a fork it refuses is no head here either.
-    _observation_verification_head(root, guide, guide_text, where="resume")
+    tip = _observation_verification_head(root, guide, guide_text, where="resume")
+    if verification == "none" and tip is not None:
+        raise RoundCloseError(
+            f"resume: supplied verification has a committed successor: {tip}"
+            f"; {next_step(NEXT_RESUME.replace('<verification report>', tip))}"
+        )
     if segments[-1].links:
         if _prospective_observation is None:
             _refuse_successor_guide(root, segments[-1].links[-1][0])
@@ -7106,11 +7135,14 @@ def resume_machine(
         for act in acts.values()
         if act["report"] is None
     }
+    # A guide's stopped first attempt (fed by `none`) precedes its links.
     attempts: list[tuple[str, Any]] = []
     for segment in segments:
-        for link in segment.links:
-            attempts.append((link[2], None))
-            blocked_act = pre_verify.get((segment.guide_id, canonical_ref(link[0])))
+        for link in (None, *segment.links):
+            if link is not None:
+                attempts.append((link[2], None))
+            feeding = "none" if link is None else canonical_ref(link[0])
+            blocked_act = pre_verify.get((segment.guide_id, feeding))
             if blocked_act is not None:
                 attempts.append((blocked_act["implementation_report"], blocked_act))
     numbered = list(
@@ -7691,6 +7723,86 @@ def resume_machine(
                 stopped.append(handover)
 
     spent_before = baseline
+
+    def replay_stopped(where: int, segment: _GuideSegment, feeding: str) -> None:
+        """Replay the pre-verify stop of the attempt ``feeding`` fed, if any."""
+        nonlocal machine, spent_before
+        blocked_act = pre_verify.get((segment.guide_id, feeding))
+        if blocked_act is None:
+            return
+        # The stopped attempt is replayed as it ran: admitted, implemented,
+        # then continued by its act before any verification of it exists.
+        stopped_round = pre_verify_rounds[blocked_act["decision"]]
+        refuse_after_stop(f"delivery round {stopped_round}")
+        stopped_path, stopped_text = _committed_text(
+            root, blocked_act["implementation_report"]
+        )
+        attempt, _ = guard._artifact_from_text(stopped_path, stopped_text)
+        if attempt.errors:
+            raise RoundCloseError(
+                "resume: " + "; ".join(attempt.errors) + f"; {next_step()}"
+            )
+        selection = guard.effective_attempted_cards(attempt, committed=True)
+        blocked = machine.begin_implementation_attempt(
+            guide=segment.guide_id,
+            attempted_cards=selection,
+            measurement_corrections=attempt_measurement_corrections(
+                root,
+                segment.physical,
+                machine.pointers.verification_chain_head or "none",
+                stopped_text,
+            ),
+        )
+        if blocked is not None:
+            route = _handover_route(contract, blocked, caller_command, root=root)
+            raise RoundCloseError(
+                "resume: " + blocked.render() + "\n" + handover_step(blocked, route)
+            )
+        machine.accept_implementation(
+            contract.ImplementationEvidence(
+                report=canonical_ref(stopped_path),
+                guide=segment.guide_id,
+                order=stopped_round,
+                attempted_cards=selection,
+                feedback_verification=machine.pointers.verification_chain_head,
+                report_role=(
+                    "implementation"
+                    if _is_implementation_report(stopped_path, stopped_text)
+                    else "other"
+                ),
+            )
+        )
+        machine = machine.resume_global_gate(
+            contract.GlobalGateResumption(
+                **{
+                    key: blocked_act[key]
+                    for key in (
+                        "decision",
+                        "guide",
+                        "report",
+                        "implementation_report",
+                        "implementation_order",
+                        "round_bound",
+                        "failed_global_checks",
+                        "kept_verdicts",
+                        "ledger",
+                    )
+                }
+            )
+        )
+        del acts[blocked_act["implementation_report"]]
+        recovered_terminals.append(
+            {
+                "kind": blocked_act["kind"],
+                "decision": blocked_act["decision"],
+                "blocked_report": None,
+                "blocked_implementation": blocked_act["implementation_report"],
+                "terminal_ledger": blocked_act["ledger"],
+            }
+        )
+        replay_observations(where, stopped_round)
+        spent_before = stopped_round
+
     for where, segment in enumerate(segments):
         if where:
             refuse_after_stop(
@@ -7778,6 +7890,7 @@ def resume_machine(
                         f"; {next_step(next_route)}"
                     ) from error
         replay_observations(where, spent_before)
+        replay_stopped(where, segment, "none")
         previous_link: tuple[str, int, int] | None = None
         for report, verify_text, implementation, impl_text, number in segment.links:
             refuse_after_stop(f"delivery round {number}")
@@ -7955,81 +8068,7 @@ def resume_machine(
                 )
             replay_observations(where, number, remeasurement)
             spent_before = number
-            blocked_act = pre_verify.get((segment.guide_id, canonical_ref(report)))
-            if blocked_act is None:
-                continue
-            # The stopped attempt is replayed as it ran: admitted, implemented,
-            # then continued by its act before any verification of it exists.
-            stopped_round = pre_verify_rounds[blocked_act["decision"]]
-            refuse_after_stop(f"delivery round {stopped_round}")
-            stopped_path, stopped_text = _committed_text(
-                root, blocked_act["implementation_report"]
-            )
-            attempt, _ = guard._artifact_from_text(stopped_path, stopped_text)
-            if attempt.errors:
-                raise RoundCloseError(
-                    "resume: " + "; ".join(attempt.errors) + f"; {next_step()}"
-                )
-            selection = guard.effective_attempted_cards(attempt, committed=True)
-            blocked = machine.begin_implementation_attempt(
-                guide=segment.guide_id,
-                attempted_cards=selection,
-                measurement_corrections=attempt_measurement_corrections(
-                    root,
-                    segment.physical,
-                    machine.pointers.verification_chain_head or "none",
-                    stopped_text,
-                ),
-            )
-            if blocked is not None:
-                route = _handover_route(contract, blocked, caller_command, root=root)
-                raise RoundCloseError(
-                    "resume: " + blocked.render() + "\n" + handover_step(blocked, route)
-                )
-            machine.accept_implementation(
-                contract.ImplementationEvidence(
-                    report=canonical_ref(stopped_path),
-                    guide=segment.guide_id,
-                    order=stopped_round,
-                    attempted_cards=selection,
-                    feedback_verification=machine.pointers.verification_chain_head,
-                    report_role=(
-                        "implementation"
-                        if _is_implementation_report(stopped_path, stopped_text)
-                        else "other"
-                    ),
-                )
-            )
-            machine = machine.resume_global_gate(
-                contract.GlobalGateResumption(
-                    **{
-                        key: blocked_act[key]
-                        for key in (
-                            "decision",
-                            "guide",
-                            "report",
-                            "implementation_report",
-                            "implementation_order",
-                            "round_bound",
-                            "failed_global_checks",
-                            "kept_verdicts",
-                            "ledger",
-                        )
-                    }
-                )
-            )
-            del acts[blocked_act["implementation_report"]]
-            recovered_terminals.append(
-                {
-                    "kind": blocked_act["kind"],
-                    "decision": blocked_act["decision"],
-                    "blocked_report": None,
-                    "blocked_implementation": blocked_act["implementation_report"],
-                    "terminal_ledger": blocked_act["ledger"],
-                }
-            )
-            replay_observations(where, stopped_round)
-            spent_before = stopped_round
+            replay_stopped(where, segment, canonical_ref(report))
     if acts:
         raise RoundCloseError(
             "Global-gate resumption: stale act does not match a GLOBAL_GATE in this chain"

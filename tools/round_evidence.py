@@ -3036,7 +3036,10 @@ def repair_feasibility(
     )
     guide_physical = physical_path(root, guide_path)
     guide = guard.parse_artifact(root, root / guide_physical)
-    _, report_text = _committed_text(root, verification)
+    # A guide with no verification (`none`) has no reader-dependency rows.
+    report_text = (
+        "" if verification == "none" else _committed_text(root, verification)[1]
+    )
     # A target-IV replan's first attempt is fed by its predecessor guide's head;
     # that head's reader-dependency rows bind the predecessor's cards, never the
     # replanned guide's, so they are resolved against the guide that owns them.

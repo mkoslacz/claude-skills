@@ -106,15 +106,15 @@ resumption act.
   `stall_window` and `next_attempt` in resume JSON. The decisions preserve spent rounds and grant
   no launch.
 - **`pre-verify-global-gate-resumption`.** When the same-head host gate stops a round before any
-  verification of the attempt exists, there is no blocked report to bind. The operator's
+  verification of the attempt, there is no blocked report to bind. The operator's
   `global-gate-resumption-v1` act then omits `Blocked verification`, or writes
   `none — pre-verify stop`, and binds the committed `Blocked terminal ledger` with its commit and
   SHA-256 beside `Latest implementation`. The ledger's frozen handover must record
-  `stop_reason: global gate`, `phase_at_stop: verify`, that implementation, its
-  verification-chain head and the act's failed global checks, and no verification of the attempt
-  may be committed. Pass the act as `--global-gate-resumption` to `observe` for the stopped
-  round's own row, then to `resume` and `repair-preflight`. No verdict is imported, every earlier
-  verified card is kept, and the next round re-evidences each unverified card; its reports name
-  the unchanged chain head and the act. A spent bound still needs a committed budget amendment
-  first, and the act then names the raised bound. An attempt with no verification-chain head on
-  its guide has no such act.
+  `stop_reason: global gate`, `phase_at_stop: verify`, that implementation, its verification-chain
+  head and the act's failed global checks, and no verification of the attempt may be committed.
+  Pass the act as `--global-gate-resumption` to `observe` for the stopped round's row, then to
+  `resume` and `repair-preflight`. No verdict is imported, every earlier verified card is kept, and
+  the next round re-evidences each unverified card; its reports name the unchanged head and the
+  act. A spent bound needs a committed budget amendment first. A guide's first attempt records head
+  `none`: `resume` and `repair-preflight` then take `--verification none`, or a replan's source
+  head.

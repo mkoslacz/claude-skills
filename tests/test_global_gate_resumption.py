@@ -1320,6 +1320,78 @@ class PreVerifyResumptionTests(TestCase):
             [ref], [r["decision"] for r in state["global_gate_resumptions"]]
         )
 
+    def test_a_first_attempts_stop_resumes_from_no_verification(self) -> None:
+        """Round 1 stops before any verification; `--verification none` resumes it."""
+        chain = Chain(self, cards=3)
+        recorded = {"stop": "global gate", "phase": "verify", "impl": IMPL1}
+        recorded.update(failed=PRE_VERIFY_CHECKS, head="none")
+        chain.write(
+            {IMPL1: chain.impl_text(1), TERMINAL: TERMINAL_TEXT.format(**recorded)}
+        )
+        chain.commit()
+        ref = chain.act(
+            "1340", 1, impl=IMPL1, failed=PRE_VERIFY_CHECKS, ledger=TERMINAL
+        )
+        record = global_gate_resumption.read(chain.root, ref)
+        self.assertEqual(
+            ("none", 1), (record["feedback"], record["implementation_order"])
+        )
+        paths = ("--root", chain.root, "--ledger", chain.ledger)
+        targets = [part for op in chain.ops for part in ("--target-subset", op)]
+        observe = (
+            f"observe --iter 1 --delivery-round 1 --phase verify --guide {GUIDE} "
+            "--round-cost 1 --progress stopped --gate none --terminator none"
+        )
+        previous = ("--previous", chain.snapshot0)
+        # Without the act the replay never sees the stop, and none is refused.
+        with self.assertRaisesRegex(round_close.RoundCloseError, "needs a pre-verify"):
+            chain.resume(None, "none")
+        act = ("--global-gate-resumption", ref)
+        code, out, err = cli(round_close, observe, *paths, *previous, *targets, *act)
+        self.assertEqual((0, ""), (code, err))
+        previous = ("--previous", snapshot(out))
+        chain.commit()
+        machine, state = chain.resume(ref, "none")
+        cards = [identity(card) for card in chain.cards]
+        self.assertEqual(
+            ("verify dirty", 1, 2, [], cards),
+            (
+                state["phase"],
+                state["spent_rounds"],
+                state["next_attempt"],
+                state["verified"],
+                state["repair_selection"],
+            ),
+        )
+        self.assertIsNone(machine.pointers.verification_chain_head)
+        self.assertEqual({}, dict(machine.cumulative_outcomes))
+        common = (*paths, "--guide", GUIDE, "--verification", "none")
+        pre = ("repair-preflight", *common, "--cards", "IMPL-1,IMPL-2,IMPL-3")
+        for tool in (round_evidence, round_close):
+            code, out, err = cli(tool, *pre, *act)
+            self.assertEqual((0, ""), (code, err))
+            self.assertEqual("none", json.loads(out)["inputs"]["verification"])
+        draft = chain.impl_text(2, None, ref)
+        self.assertEqual([], global_gate_resumption.report_errors(draft, chain.root))
+        everything = dict.fromkeys(chain.cards, "verified")
+        chain.round(2, failed=(), outcomes=everything, act=ref, feedback=None)
+        observe = observe.replace("1 --delivery-round 1", "2 --delivery-round 2")
+        observe = observe.replace("stopped", "clean")
+        code, _, err = cli(round_close, observe, *paths, *previous)
+        self.assertEqual((0, ""), (code, err))
+        chain.commit()
+        # A verification now heads the guide, so `none` names a moved-past head.
+        with self.assertRaisesRegex(round_close.RoundCloseError, "committed successor"):
+            chain.resume(ref, "none")
+        _, state = chain.resume(None, VERIFY2)
+        self.assertEqual(
+            ("verify clean", 2, sorted(cards)),
+            (state["phase"], state["spent_rounds"], state["verified"]),
+        )
+        self.assertEqual(
+            [ref], [r["decision"] for r in state["global_gate_resumptions"]]
+        )
+
     def test_a_spent_bound_needs_a_committed_approval(self) -> None:
         chain, previous = self.stopped(bound=2)
         spent = self.act(chain)

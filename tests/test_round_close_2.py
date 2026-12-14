@@ -1196,6 +1196,86 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual(digest, hashlib.sha256(goal.read_bytes()).digest())
         self.assertEqual(ledger, self.helper.ledger.read_bytes())
 
+    def test_a_replans_stopped_first_pass_resumes_from_its_replan_source(
+        self,
+    ) -> None:
+        """The global gate stops round 6, a replan's first pass, before verification."""
+        paths = build_replan_history(self.helper, bound=7, through_round_six=False)
+        g1 = identity(paths["g1"])
+        package = "\n".join(
+            line
+            for line in (self.root / self.helper.guide).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        i6 = paths["g1"].removesuffix(".md") + "-impl-report-20260101-1500.md"
+        (self.root / i6).write_text(
+            f"# Implementation report\n**Delivery round:** 6 of 7\n"
+            f"**Source:** `{g1}`, `none`\n{package}\n\n## Card results\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{g1}#IMPL-3` | implemented | fixture |\n"
+            f"| `{g1}#IMPL-4` | implemented | fixture |\n"
+        )
+        ledger = "docs/impl-guides/replan-ledger-20260101-1530.md"
+        (self.root / ledger).write_text(
+            gate.TERMINAL_TEXT.format(
+                stop="global gate",
+                phase="verify",
+                failed="quality gates",
+                impl=identity(i6),
+                head="none",
+            )
+        )
+        iv1 = identity(f"{paths['v4']}#IV-01")
+        iv2 = identity(f"{paths['v5']}#IV-02")
+        row = _ledger_row(5, 6, "verify — global gate", {iv1, iv2}, set(), set(), g1)
+        self.helper.ledger.write_text(
+            self.helper.ledger.read_text().replace(
+                "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
+            )
+        )
+        self.helper.commit()
+        bound = "".join(
+            f"**{label}:** `{path}`\n**{label} commit:** "
+            f"{git(self.root, 'log', '-1', '--format=%H', '--', path)}\n"
+            f"**{label} SHA256:** "
+            f"{hashlib.sha256((self.root / path).read_bytes()).hexdigest()}\n"
+            for label, path in (
+                ("Blocked terminal ledger", ledger),
+                ("Latest implementation", i6),
+            )
+        )
+        act = "docs/audits/operator-decisions-20260101-1540-resume.md"
+        (self.root / act).write_text(
+            "# Act\n\n## RESUME-01\n\n**Status:** approved\n"
+            f"**Kind:** global-gate-resumption-v1\n**Guide:** `{g1}`\n{bound}"
+            "**Failed global checks:** `quality gates`\n"
+            "**Operator message:** msg_0123-abcd — 2026-01-01T12:00:00Z — continue\n"
+            "**Scope:** same guide; all unverified cards; no imported verdicts\n"
+            "**Round bound:** 7\n"
+        )
+        self.helper.commit()
+        with self.assertRaisesRegex(subject.RoundCloseError, "first attempt"):
+            self.resume(paths["g1"], paths["v5"])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            machine, state = subject.resume_machine(
+                root=self.root,
+                guide=paths["g1"],
+                verification=paths["v5"],
+                ledger=self.helper.ledger,
+                global_gate_resumption=f"{act}#RESUME-01",
+            )
+        self.assertEqual(
+            ("verify dirty", 6, 7, [f"{g1}#IMPL-3", f"{g1}#IMPL-4"]),
+            (
+                state["phase"],
+                state["spent_rounds"],
+                state["next_attempt"],
+                state["repair_selection"],
+            ),
+        )
+        # The replan guide's own chain has no head yet; its source stays the feed.
+        self.assertIsNone(machine.pointers.verification_chain_head)
+
     def test_an_approved_amendment_admits_round_six_through_repair_preflight(
         self,
     ) -> None:

@@ -241,10 +241,11 @@ def _check_terminal_ledger(
             refuse(f"must record `{label}: {expected}` exactly once")
     source = close.source_field(implementation)
     order = close.DELIVERY_ROUND_FIELD.search(implementation)
+    # A guide's first attempt names chain head `none`.
     if (
         len(source) != 2
         or close.canonical_ref(source[0]) != record["guide"]
-        or "-verify-report-" not in source[1]
+        or not ("-verify-report-" in source[1] or source[1] == "none")
         or order is None
     ):
         refuse(
