@@ -329,6 +329,14 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 self.read(**override)
 
+    def test_a_record_with_an_empty_interpreter_section_is_refused_at_bind(
+        self,
+    ) -> None:
+        self.record = {**self.record, "pythons": {}}
+        self.write_record()
+        with self.assertRaisesRegex(ValueError, "empty pythons identity section"):
+            subject.bind(self.root, self.before, self.record_path, self.log)
+
     def test_changed_environment_sidecar_is_refused(self) -> None:
         environment_path = self.log.with_name(self.log.name + ".environment.json")
         original = environment_path.read_bytes()

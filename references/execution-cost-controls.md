@@ -386,6 +386,13 @@ python3 <resolved-toolkit>/tools/round_close.py observe --root <target-repositor
 python3 <resolved-toolkit>/tools/round_close.py resume --root <target-repository> --guide <guide> --verification <verification report> --ledger <ledger> --outcome <closing report> --outcome-accounting <accounting.json>
 ```
 
+## Compact orchestrator stdout
+
+`compact-orchestrator-stdout`: the orchestrator sends verbose gate, test and diff output to a scratch
+file outside the repository and reads only its tail (`tail -n 40`) plus the command's own exit status,
+because every printed line re-enters its cached context on each later turn. The full log stays on disk
+as the evidence; the gate's captured exit status stays its verdict.
+
 ## Planner pre-flight checks
 
 Before manual grep, run `python3 <resolved-toolkit>/tools/plan_facts.py --root . --source <source report>` once: `files` saves path-by-path location checks, `test_reach` saves test-module sweeps, `budgets` saves fixture and skill-size arithmetic, and `test_classes` saves opening large reached test modules.

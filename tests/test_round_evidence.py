@@ -9446,6 +9446,26 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
             ([record], []), evidence.full_gate_records(full_gate_section(record))
         )
 
+    def test_gate_run_without_python_records_the_running_interpreter(self) -> None:
+        # OP-06: a record with no interpreter is bound, then refused at reuse.
+        record = evidence.full_gate_run(
+            self.root, ["full regression"], ["sh", "check.sh"], log=self.next_log()
+        )
+        self.assertEqual([sys.executable], list(record["pythons"]))
+        self.assertEqual(
+            ([record], []), evidence.full_gate_records(full_gate_section(record))
+        )
+
+    def test_an_explicit_python_is_recorded_as_given_beside_no_other(self) -> None:
+        record = evidence.full_gate_run(
+            self.root,
+            ["full regression"],
+            ["sh", "check.sh"],
+            pythons=["python3.99"],
+            log=self.next_log(),
+        )
+        self.assertEqual(["python3.99"], list(record["pythons"]))
+
     def test_the_tools_the_gates_start_are_recorded_whenever_they_resolve(
         self,
     ) -> None:

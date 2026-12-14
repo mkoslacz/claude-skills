@@ -416,7 +416,9 @@ Only with `--goal`, **follow `references/goal-loop.md` (relative to this skill)*
    absent; its First guide, Parent cycle, severity floor, and Start profile equal the first guide's.
    On resume, validate and reuse it and its embedded condition; never overwrite, duplicate, or silently fork it.
 4. **Emit the activation-ready `/goal` condition** in a fenced block: standalone, the user pastes it;
-   a parent Review Cycle activates it directly in `run`.
+   a parent Review Cycle activates it directly in `run`. The condition names no model or vendor.
+5. **Emit the orchestrator launch or resume command** with explicit model and effort, never bare: the
+   pair `subfloor-orchestrator-delegation` resolves in `references/runtime-execution.md` for the active runtime.
 
 Inside the loop, impl-guide runs without `--goal` on IV, EFF, and full re-plan reports — never
 re-extract BC; they live immutably in the goal-doc. Copy Goal doc, First guide, Parent cycle, severity
@@ -647,6 +649,9 @@ condition below.
 - The guide's precision and independent verification carry the quality burden — the card leaves no
   design decisions to the executor
 - The card is not planning- or verification-related; those never go below `standard`
+
+**`high-tier-discipline`:** a well-specified execution card with deterministic tests starts on
+`standard`, even in core orchestration files; see `references/impl-guide-templates.md` → `## High-tier discipline`.
 
 **Default: `standard`** — when uncertain, keep `standard`. `high` needs a recorded `failed` (or
 `partial`) attempt on this same subject, or a named architectural reason; neither is a difficulty

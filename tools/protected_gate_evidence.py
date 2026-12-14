@@ -305,6 +305,11 @@ def bind(
     log_path = _canonical_path(log_path, "evidence path must be canonical")
     record_bytes, log = _external(root, record_path), _external(root, log_path)
     record = round_evidence._full_gate_record(_json(record_bytes))
+    _require(
+        bool(record["pythons"]),
+        "gate record has an empty pythons identity section; "
+        "re-run gate-run so it records the gate's interpreter (--python)",
+    )
     now = _now()
     _require(
         _instant(before.get("captured_at"))

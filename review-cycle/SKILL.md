@@ -24,8 +24,7 @@ those resolved paths.
 
 When the target has no lifecycle Markdown in either root and `docs/plumbrule/repo-conventions.md` does not exist, first run the one-time repository inventory in `references/repo-inventory.md`, before allocating anything.
 
-Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
-occurrences with those resolved directories before saving.
+In new output, replace legacy-form template paths with those directories.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.
@@ -62,7 +61,8 @@ explicit current-turn opt-in.
 create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
 
 **Runtime action declaration:** `coordination` / `advisory`. When resolving execution, use
-`references/runtime-execution.md` → `## Task-class routing policy` and `## Independent judgment routing`. Keep model selection there.
+`references/runtime-execution.md` → `## Task-class routing policy` and `## Independent judgment routing`. Keep model selection there;
+launch or resume the orchestrator with explicit model and effort (`subfloor-orchestrator-delegation`).
 Read `references/judgment-routing.md` for handoffs.
 
 ## Input
@@ -407,7 +407,7 @@ No byte ceiling: floor and round bound constrain scope; caps can reject legitima
 Each step needs a row: its tool, documented operator act, or gap owner `unowned — {finding ref}`.
 Every shipped tool needs a step.
 
-When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands.
+When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands; `## Compact orchestrator stdout` trims output.
 
 | Step of a round | Performed by |
 |---|---|
@@ -636,7 +636,7 @@ terminal-owner driver.
 - **External open-set movement.** Re-derive `O(n)` each iteration and compare with the immediately
   preceding observation, never emission-time `O(0)`.
 - **An entry artifact that plans nothing.** With no cards there is no delivery step: stop and
-  report rather than inventing scope, which is gate 3 arriving before the first iteration.
+  report, never inventing scope (gate 3, before iteration one).
 - **A card that fails twice.** The escalation ladder belongs to `start-impl` and its runtime
   adapter; the loop copies the outcome into the ledger and never re-decides a tier.
 

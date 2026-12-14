@@ -1230,6 +1230,26 @@ def performance_floor_contract(text: str) -> bool:
     return all(requirement in floor for requirement in PERFORMANCE_FLOOR_REQUIREMENTS)
 
 
+class CompactOrchestratorStdoutTests(unittest.TestCase):
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_skill_cites_the_rule_in_one_line_and_the_reference_owns_it(
+        self,
+    ) -> None:
+        # OP-06: verbose gate output goes to a scratch file; the reference owns the rule.
+        reference = (ROOT / "references" / "execution-cost-controls.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("\n## Compact orchestrator stdout\n", reference)
+        self.assertIn("`compact-orchestrator-stdout`", reference)
+        citing = [
+            line
+            for line in SKILL_PATH.read_text(encoding="utf-8").splitlines()
+            if "## Compact orchestrator stdout" in line
+        ]
+        self.assertEqual(1, len(citing))
+
+
 class CriticalPathContractTests(unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)

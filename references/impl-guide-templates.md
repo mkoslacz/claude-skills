@@ -63,3 +63,12 @@ finding can never reach a committed artifact as a three-digit ref.
 when two parallel agents would otherwise write the same file. Add the line only when it is true; an
 unmet requirement forces the card into its own guide execution wave rather than silently overlapping
 another agent.
+
+## High-tier discipline
+
+`high-tier-discipline` keeps `high` for open architectural, security or state-machine choices: the
+executor must pick a design, a trust boundary or a transition rule the card does not fix. A card that
+names its change, its files and a deterministic test per DoD bullet leaves none of those open, so it
+starts on `standard` even when its files are core orchestration (`tools/round_close.py`, the phase
+contract, an adapter). Touching a critical file is not an architectural choice; an unfixed design is.
+Evidence still escalates: a card that recorded `failed` or `partial` follows the retry ladder.

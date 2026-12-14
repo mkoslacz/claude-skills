@@ -1054,6 +1054,12 @@ def full_gate_run(
         # A gate started by an interpreter records that interpreter's
         # distributions too, or a changed virtual environment would pass.
         interpreters.append(command[0])
+    if not interpreters and FULL_GATE_PYTHON_NAME.fullmatch(
+        PurePosixPath(sys.executable).name
+    ):
+        # No --python and no interpreter starting the gate: record the running
+        # one, or the bound record is accepted now and refused at reuse.
+        interpreters.append(sys.executable)
     with _host_gate(
         f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}",
         lock_class,

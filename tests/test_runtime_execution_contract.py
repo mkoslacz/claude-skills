@@ -3558,6 +3558,30 @@ def unrecognised_reading_cards(guide_text: str) -> list[str]:
     return [card for card in sections if card in unrecognised_cards]
 
 
+def code_spans(path: Path) -> set[str]:
+    """Every inline code span of a Markdown file, read through CommonMark."""
+    return {
+        child.content
+        for token in MarkdownIt("commonmark").parse(path.read_text(encoding="utf-8"))
+        if token.type == "inline" and token.children
+        for child in token.children
+        if child.type == "code_inline"
+    }
+
+
+DEFAULT_ORCHESTRATOR_ROW = re.compile(
+    r"^\| (Claude Code|Codex) \| `([^`]+)` at `([^`]+)` \|$", re.MULTILINE
+)
+
+
+def default_orchestrators(reference: str) -> dict[str, tuple[str, str]]:
+    """The adapter's default orchestrator pair for each runtime, read from its table."""
+    return {
+        name: (model, effort)
+        for name, model, effort in DEFAULT_ORCHESTRATOR_ROW.findall(reference)
+    }
+
+
 def table_rows(body: str) -> dict[str, str]:
     """Markdown rows in `body`, keyed by first cell, valued by the rest joined.
 
@@ -7357,6 +7381,77 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → "
             "Opus 5.5 at `high` (`claude-opus-5-5`; `promoted`)",
         )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_three_cost_rules_live_in_their_owning_files_within_budget(
+        self,
+    ) -> None:
+        # OP-06: each rule is one named code span in the file that owns it.
+        for path, rule in (
+            ("references/runtime-execution.md", "subfloor-orchestrator-delegation"),
+            ("impl-guide/SKILL.md", "high-tier-discipline"),
+            ("references/execution-cost-controls.md", "compact-orchestrator-stdout"),
+            ("review-cycle/SKILL.md", "subfloor-orchestrator-delegation"),
+            ("impl-guide/SKILL.md", "subfloor-orchestrator-delegation"),
+        ):
+            with self.subTest(path=path, rule=rule):
+                self.assertIn(rule, code_spans(ROOT / path))
+        for skill in ("impl-guide", "review-cycle", "handover"):
+            with self.subTest(skill=skill):
+                size = (ROOT / skill / "SKILL.md").stat().st_size
+                self.assertLessEqual(size, 47_500)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_both_default_orchestrators_are_named_in_the_adapter_and_the_handover(
+        self,
+    ) -> None:
+        # OP-06 / ORCH-01: the adapter's table is the one source; the handover
+        # prints each literal launch form, so a pair removed from either fails.
+        reference = self.runtime_reference()
+        routes = default_orchestrators(reference)
+        self.assertEqual({"Claude Code", "Codex"}, set(routes))
+        (claude_model, claude_effort), (codex_model, codex_effort) = (
+            routes["Claude Code"],
+            routes["Codex"],
+        )
+        self.assertNotIn("fable", claude_model.casefold())
+        heading = self.advisory_heading(reference)
+        high = table_rows(section_body(reference, str(heading)))["`high`"]
+        self.assertIn(f"`{claude_model}`", high)
+        handover = (ROOT / "handover" / "SKILL.md").read_text(encoding="utf-8")
+        for form in (
+            f"claude --model {claude_model} --effort {claude_effort}",
+            f"codex -m {codex_model} -c model_reasoning_effort={codex_effort}",
+        ):
+            with self.subTest(form=form):
+                self.assertIn(f"`{form}`", handover)
+        self.assertIn(
+            codex_model, " ".join(code_spans(ROOT / "handover/SKILL.md")).split()
+        )
+        for pair in ("| Claude Code |", "| Codex |"):
+            with self.subTest(deleted=pair):
+                mutated = "\n".join(
+                    line for line in reference.splitlines() if not line.startswith(pair)
+                )
+                self.assertNotEqual(routes, default_orchestrators(mutated))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_vendor_neutral_skills_name_no_model_on_the_orchestrator_launch_line(
+        self,
+    ) -> None:
+        # Only handover prints the literal pairs; the other two stay neutral.
+        for skill in ("impl-guide", "review-cycle"):
+            text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+            line = next(
+                row
+                for row in text.splitlines()
+                if "subfloor-orchestrator-delegation" in row
+            )
+            with self.subTest(skill=skill):
+                self.assertFalse(contains_vendor_model(line))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_direct_admission_maps_both_runtimes_without_vendor_models(self) -> None:

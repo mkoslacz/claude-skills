@@ -702,6 +702,61 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 ),
             )
 
+    def test_each_default_orchestrator_admits_floor_judgment_owners_only(self) -> None:
+        # OP-06: an orchestrator's own pair is never the judgment pair. Its
+        # judgment owners are admitted at the floor and refused one step below.
+        contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text(
+            encoding="utf-8"
+        )
+        routes = {
+            "claude-code" if name == "Claude Code" else "codex": (model, effort)
+            for name, model, effort in re.findall(
+                r"^\| (Claude Code|Codex) \| `([^`]+)` at `([^`]+)` \|$",
+                contract,
+                re.MULTILINE,
+            )
+        }
+        self.assertEqual({"claude-code", "codex"}, set(routes))
+        floor_pair = {
+            "claude-code": ("claude-opus-5-5", "high"),
+            "codex": ("gpt-6.3-astra", "high"),
+        }
+        below_floor = {
+            "claude-code": [
+                ("claude-opus-5-5", "medium"),
+                ("claude-sonnet-5-5", "high"),
+            ],
+            "codex": [routes["codex"], ("gpt-6.3-astra", "low")],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = str(self.cli_catalogue(Path(directory), "codex-cli 0.157.1"))
+            for runtime, pairs in below_floor.items():
+                context = {
+                    **self.judged_context(
+                        required_reasoning_tier="high", start_profile="default"
+                    ),
+                    "execution_runtime": runtime,
+                    "catalogue": catalogue,
+                }
+
+                def call(pair: tuple[str, str], runtime: str = runtime) -> dict:
+                    return {
+                        "runtime": runtime,
+                        "model_evidence": model_evidence(),
+                        "selectors": {"model": pair[0], "effort": pair[1]},
+                    }
+
+                with self.subTest(runtime=runtime, owner="floor"):
+                    self.assertIsNone(
+                        _admit_judgment_pair(call(floor_pair[runtime]), context)
+                    )
+                for pair in pairs:
+                    with (
+                        self.subTest(runtime=runtime, owner=pair),
+                        self.assertRaises(JudgmentRefusal),
+                    ):
+                        _admit_judgment_pair(call(pair), context)
+
     def test_a_cli_catalogue_the_launch_cannot_reach_blocks_on_the_codex_preflight(
         self,
     ) -> None:
