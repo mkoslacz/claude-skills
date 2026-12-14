@@ -1,33 +1,23 @@
 #!/usr/bin/env python3
 """Share the host's cores between gate blocks through a pool of slots.
 
-`references/runtime-execution.md` `## Cross-invocation concurrency` rules that
-two full gate blocks never run at once, whatever checkout each sits in, because
-the cause is the host and not the tree. This module is how that executes: a
-pool of `slot_count()` advisory `flock` slot files beside `lock_path()`, held by
-the process that runs a whole block for exactly as long as that process lives.
-A `light` gate takes 1 slot, a `medium` gate 2 and a `heavy` gate all of them,
-so two heavy gates never overlap. Waiters queue in arrival order across classes.
+`references/runtime-execution.md` `## Cross-invocation concurrency` owns the rule that two
+full gate blocks never run at once, whatever checkout each sits in. A pool of `slot_count()`
+advisory `flock` slot files beside `lock_path()` is held by the process that runs a block, for
+as long as that process lives: a `light` gate takes 1 slot, a `medium` gate 2 and a `heavy`
+gate all of them. Waiters queue in arrival order across classes.
 
-The kernel owns each slot, so a normal exit, an exception, SIGINT, SIGTERM and
-SIGKILL all release it with the process; nothing here can be left behind as a
-durable lock, and the holder record written into a slot is diagnostic text
-for a waiter, never state anything reads back to decide a lifecycle question.
-A holder exports `HOLDER_ENVIRONMENT`; a gate the holder starts inherits it and
-counts the holder's slots as its own instead of waiting for its own ancestor,
-even from a sandbox that may only read the slot files. A waiter polls the slots
-itself, never a model, and gives up after a bound with a named refusal that
-says the gate did not run — a busy host is never a gate result.
+The kernel releases a slot on any exit, so no durable lock is left behind; the holder record
+in a slot is diagnostic text for a waiter, never lifecycle state. A gate a holder starts
+inherits `HOLDER_ENVIRONMENT` and counts the holder's slots as its own, even from a sandbox
+that may only read the slot files. A waiter polls the slots itself and gives up after a bound
+with a refusal saying the gate did not run: a busy host is never a gate result.
 
-A gate stays in its holder's process group, so a terminal's Ctrl-C, Ctrl-Backslash and
-Ctrl-Z reach it exactly as before, and a pager still works. A stop that reaches
-the holder ends the gate it started before the slots go (`spawn`): the gate
-first gets half of `STOP_GRACE_SECONDS` to end on a stop it received itself,
-then one SIGTERM, then SIGKILL — a stopped holder never keeps a slot without
-a bound — and the stop then ends the holder too. Processes that gate started
-itself, and a gate whose holder got SIGKILL, can outlive the slots.
-
-A targeted module run outside these launchers takes no slot.
+A gate stays in its holder's process group, so a terminal's Ctrl-C and Ctrl-Z reach it as
+before. A stop reaching the holder ends the gate first (`spawn`): half of
+`STOP_GRACE_SECONDS` to end itself, then SIGTERM, then SIGKILL, so a stopped holder never
+keeps a slot without a bound. Processes that gate started itself, and a gate whose holder got
+SIGKILL, can outlive the slots. A targeted module run outside these launchers takes no slot.
 """
 
 from __future__ import annotations

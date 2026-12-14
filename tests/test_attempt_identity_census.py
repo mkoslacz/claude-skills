@@ -31,10 +31,7 @@ OWNER_EXCLUSIONS: dict[str, tuple[str, ...] | int] = {
     "tools/attempt_identity.py": 0,
     "tools/lifecycle_gate_dispatch.py": 0,
     "tools/codex_thread.py": ("protected_dispatch_prompt",),
-    "tools/protected_runtime_record.py": (
-        "dispatch_binding_status",
-        "_dispatch_binding_errors",
-    ),
+    "tools/protected_runtime_record.py": ("_dispatch_binding_errors",),
     "tools/wave_driver.py": ("publish_bound_dispatch", "publish_agy_dispatch"),
     "tools/round_close.py": (
         "_refuse_successor_guide",
@@ -116,9 +113,6 @@ CLASSIFIED: dict[str, str] = {
     "tools/round_close.py:_attempt_successors": (
         "Builds report-supersession edges and delegates each same-attempt "
         "comparison to _same_attempt."
-    ),
-    "tools/round_close.py:_implementation_attempt_reports": (
-        "Projects the surviving report paths from _attempt_successors."
     ),
     "tools/round_close.py:_named_attempts": (
         "Extracts implementation-report references from Source and report "

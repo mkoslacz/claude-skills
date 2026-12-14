@@ -2277,6 +2277,44 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         self.assertEqual(records_root_existed, self.records_root.exists())
         self.assertFalse((self.records_root / "run-hunt").exists())
 
+    def test_a_non_object_execution_budget_is_refused_by_name_and_reserves_nothing(
+        self,
+    ) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        ledger = (self.root / "execution.md").read_bytes()
+        records_root_existed = self.records_root.exists()
+        shapes = (
+            (["x"], "launch needs exact execution_budget"),
+            ("x", "launch needs exact execution_budget"),
+            (7, "launch needs exact execution_budget"),
+            ({}, "feedback differs from the admitted attempt"),
+        )
+        for budget, refusal in shapes:
+            with self.subTest(budget=budget):
+                request = self.directory / "shape-budget.json"
+                request.write_text(json.dumps(budget), encoding="utf-8")
+                code, out, err = drive(
+                    "prepare",
+                    GUIDE_PATH,
+                    "1",
+                    self.base,
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--run-id",
+                    "run-shape",
+                    "--execution-budget",
+                    str(request),
+                    "--json",
+                )
+                self.assertEqual((2, ""), (code, out))
+                self.assertIn(f"INNER_REDISPATCH: {refusal}", err)
+                self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+                self.assertEqual(ledger, (self.root / "execution.md").read_bytes())
+                self.assertEqual(records_root_existed, self.records_root.exists())
+                self.assertFalse((self.records_root / "run-shape").exists())
+
     def test_prepare_provisions_each_native_writer_worktree_at_the_exact_base(
         self,
     ) -> None:

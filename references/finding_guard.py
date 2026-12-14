@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import ast
 import bisect
-import contextvars
 import hashlib
 import importlib
 import importlib.machinery
@@ -19,10 +18,9 @@ import stat
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -3619,13 +3617,6 @@ def analyze(root: Path) -> Analysis:
 # both platforms; a platform where it somehow were a real directory would fall
 # back to the ambient `core.hooksPath`, which is why the refusals above are
 # independent of this line rather than layered on it.
-#
-# The protected role path has a separate subprocess environment boundary from
-# ordinary guard operation.  Its caller-set `GIT_*` can redirect Git to another
-# directory, index, object store, or config file, while `PYTHON*` can change a
-# hook or helper interpreter.  The role-only context below removes that whole
-# surface without silently tightening ordinary operator-facing guard calls or
-# their legitimate `safe.directory` configuration.
 _HOST_GIT_CONFIG = (
     "-c",
     "core.fsmonitor=false",
@@ -3634,19 +3625,6 @@ _HOST_GIT_CONFIG = (
 )
 _HOST_GIT_ENVIRONMENT = {"GIT_NO_LAZY_FETCH": "1"}
 _ROLE_D2_TRUSTED_GIT_EXECUTABLE = Path("/usr/bin/git")
-
-
-@dataclass(frozen=True)
-class _RoleD2ProtectedGitBinding:
-    """The dispatcher-verified Git dir and worktree for one role capture."""
-
-    root: Path
-    git_dir: Path
-
-
-_ROLE_D2_PROTECTED_GIT: contextvars.ContextVar[_RoleD2ProtectedGitBinding | None] = (
-    contextvars.ContextVar("finding_guard_role_d2_protected_git", default=None)
-)
 
 
 def _role_d2_trusted_git_executable() -> str | None:
@@ -3665,51 +3643,6 @@ def _role_d2_trusted_git_executable() -> str | None:
     return str(_ROLE_D2_TRUSTED_GIT_EXECUTABLE)
 
 
-def _role_d2_protected_git_environment() -> dict[str, str]:
-    """Return the full environment allowlist for a protected role Git child."""
-
-    return {
-        "PATH": "/usr/bin:/bin",
-        "LC_ALL": "C",
-        "LANG": "C",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_ATTR_NOSYSTEM": "1",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_NO_LAZY_FETCH": "1",
-        "GIT_NO_REPLACE_OBJECTS": "1",
-    }
-
-
-@contextmanager
-def role_d2_protected_git_context(root: Path, git_dir: Path) -> Iterator[None]:
-    """Bind protected planner Git to one dispatcher-verified checkout.
-
-    Ordinary guard callers retain their operator-facing configuration and
-    ``safe.directory`` behavior.  The dispatcher passes the exact resolved
-    worktree and its normal or linked-worktree Git directory after rejecting a
-    local ``core.worktree``/bare mismatch.  A ``ContextVar`` keeps that
-    source-owned binding local to the task rather than mutating global state.
-    """
-
-    if not isinstance(root, Path) or not isinstance(git_dir, Path):
-        raise ValueError("role D2 protected Git binding requires Paths")
-    try:
-        bound_root = root.resolve(strict=True)
-        bound_git_dir = git_dir.resolve(strict=True)
-    except OSError as error:
-        raise ValueError("role D2 protected Git binding cannot be resolved") from error
-    if not bound_root.is_dir() or not bound_git_dir.is_dir():
-        raise ValueError("role D2 protected Git binding is not a directory")
-    token = _ROLE_D2_PROTECTED_GIT.set(
-        _RoleD2ProtectedGitBinding(bound_root, bound_git_dir)
-    )
-    try:
-        yield
-    finally:
-        _ROLE_D2_PROTECTED_GIT.reset(token)
-
-
 def _git(
     root: Path,
     *args: str,
@@ -3718,33 +3651,8 @@ def _git(
 ) -> subprocess.CompletedProcess[str] | str:
     """Run a git subcommand with a 60-second timeout, insulated from the target repository's executable configuration.
     target repository's executable configuration. Returns process output, timeout text or OS-error text; callers must reject str before reading process fields."""
-    protected = _ROLE_D2_PROTECTED_GIT.get()
-    executable = "git"
     environment = {**os.environ, **_HOST_GIT_ENVIRONMENT}
-    prefix: tuple[str, ...] = ()
-    command: list[str]
-    cwd: Path | None = None
-    if protected is not None:
-        trusted_git = _role_d2_trusted_git_executable()
-        if trusted_git is None:
-            return "trusted role D2 Git executable is unavailable"
-        try:
-            actual_root = root.resolve(strict=True)
-        except OSError:
-            return "protected role D2 Git root cannot be resolved"
-        if actual_root != protected.root:
-            return "protected role D2 Git root does not match its binding"
-        executable = trusted_git
-        environment = _role_d2_protected_git_environment()
-        prefix = (
-            "--no-replace-objects",
-            f"--git-dir={protected.git_dir}",
-            f"--work-tree={protected.root}",
-        )
-        command = [executable, *prefix, *_HOST_GIT_CONFIG, *config, *args]
-        cwd = protected.root
-    else:
-        command = [executable, *_HOST_GIT_CONFIG, *config, "-C", str(root), *args]
+    command = ["git", *_HOST_GIT_CONFIG, *config, "-C", str(root), *args]
     try:
         return subprocess.run(
             command,
@@ -3755,7 +3663,6 @@ def _git(
             input=stdin,
             shell=False,
             env=environment,
-            cwd=cwd,
         )
     except subprocess.TimeoutExpired:
         return f"git {args[0]} timed out (60s)"

@@ -43,6 +43,12 @@ from unittest import mock
 
 from tools import probe_runner
 
+
+def node_test_files(root: Path) -> list[Path]:
+    """Every Node test source under `root`, pruning what must never be read."""
+    return probe_runner._test_files(root, probe_runner.is_node_test_path)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "tools" / "probe_runner.py"
 GUARD_FILE = "references/finding_guard.py"
@@ -4903,7 +4909,7 @@ class NodeTestInventoryTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            files = probe_runner.node_test_files(root)
+            files = node_test_files(root)
             self.assertTrue(files)
 
             declarations = 0
@@ -5002,10 +5008,7 @@ class NodeTestInventoryTests(unittest.TestCase):
                 path.write_text(source, encoding="utf-8")
 
             self.assertEqual(
-                {
-                    path.relative_to(root).as_posix()
-                    for path in probe_runner.node_test_files(root)
-                },
+                {path.relative_to(root).as_posix() for path in node_test_files(root)},
                 set(sources),
             )
             self.assertEqual(
@@ -5034,7 +5037,7 @@ class NodeTestInventoryTests(unittest.TestCase):
                 probe_runner.node_test_inventory(root), {"suite/own.test.js"}
             )
             self.assertEqual(
-                [path.name for path in probe_runner.node_test_files(root)],
+                [path.name for path in node_test_files(root)],
                 ["own.test.js"],
             )
 
@@ -5053,7 +5056,7 @@ class NodeTestInventoryTests(unittest.TestCase):
             (root / "binary.test.js").write_bytes(b"test('\xff\xfe not utf-8');\n")
 
             self.assertEqual(
-                [path.name for path in probe_runner.node_test_files(root)],
+                [path.name for path in node_test_files(root)],
                 ["binary.test.js", "good.test.js"],
             )
             self.assertEqual(

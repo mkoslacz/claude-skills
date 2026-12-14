@@ -220,14 +220,6 @@ def parse_canonical_json(payload: str) -> Mapping[str, Any]:
     return value
 
 
-def dispatch_binding_status(record: object) -> str:
-    """Classify legacy ciphertext separately from a plaintext dispatch binding."""
-
-    if isinstance(record, Mapping) and record.get("schema") == BOUND_SCHEMA:
-        return "plaintext-bound"
-    return "legacy-native-opaque"
-
-
 def _dispatch_binding_errors(
     binding: object, *, expected_base: str | None, root: Path | None
 ) -> list[str]:
@@ -3154,25 +3146,6 @@ def emit_record(
         writer_native_path=writer_native_path,
         dispatch_calls_path=dispatch_calls_path,
         judgment_context=judgment_context,
-    )
-
-
-def validate_direct_record(
-    record: object,
-    *,
-    admitted_head: str | None = None,
-    full_envelope: Mapping[str, str] | None = None,
-    require_envelope: bool = False,
-    root: Path | None = None,
-) -> list[str]:
-    """Compatibility name for the production semantic validator."""
-
-    return validate_record(
-        record,
-        admitted_head=admitted_head,
-        full_envelope=full_envelope,
-        require_envelope=require_envelope,
-        root=root,
     )
 
 

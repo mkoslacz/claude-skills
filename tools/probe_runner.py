@@ -1064,11 +1064,6 @@ def read_grouping_selection(data: bytes, source: str | Path) -> dict[str, Any]:
     return parse_spec_bytes(data, source).selection
 
 
-def validate_spec_bytes(data: bytes, source: str | Path) -> tuple[str, ...]:
-    """Return schema/JSON refusals for managed preallocation without executing a probe."""
-    return tuple(parse_spec_bytes(data, source).errors)
-
-
 def spec_requirements(
     data: bytes, source: str | Path
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -1222,11 +1217,6 @@ def _test_files(root: Path, path_predicate: Callable[[Path], bool]) -> list[Path
             if path_predicate(candidate.relative_to(root)):
                 found.append(candidate)
     return found
-
-
-def node_test_files(root: Path) -> list[Path]:
-    """Every Node test source under `root`, pruning what must never be read."""
-    return _test_files(root, is_node_test_path)
 
 
 def _inventory(

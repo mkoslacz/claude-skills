@@ -2986,61 +2986,6 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_role_protected_git_context_strips_ambient_routing(self) -> None:
-        """Only the protected role context changes the guard's child boundary."""
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.init_git(root)
-            original_run = subprocess.run
-            child_environments: list[dict[str, str]] = []
-            commands: list[list[object]] = []
-
-            def captured_run(*args: object, **kwargs: object) -> object:
-                command = args[0]
-                self.assertIsInstance(command, list)
-                environment = kwargs.get("env")
-                self.assertIsInstance(environment, dict)
-                child_environments.append(dict(environment))
-                commands.append(command)
-                self.assertIs(kwargs.get("shell"), False)
-                self.assertEqual(kwargs.get("cwd"), root.resolve())
-                return original_run(*args, **kwargs)  # type: ignore[call-overload]
-
-            poisoned = {
-                "PATH": str(root / "fake-bin"),
-                "HOME": str(root / "hostile-home"),
-                "XDG_CONFIG_HOME": str(root / "hostile-xdg"),
-                "LD_PRELOAD": str(root / "hostile-loader.dylib"),
-                "DYLD_INSERT_LIBRARIES": str(root / "hostile-dyld.dylib"),
-                "GIT_DIR": str(root / ".git"),
-                "GIT_INDEX_FILE": str(root / "foreign.index"),
-                "GIT_WORK_TREE": str(root),
-                "GIT_CONFIG_GLOBAL": str(root / "foreign.gitconfig"),
-                "PYTHONHOME": str(root),
-                "PYTHONPATH": str(root),
-                "PYTHONSTARTUP": str(root / "foreign.py"),
-            }
-            with (
-                patch.dict(os.environ, poisoned, clear=False),
-                patch.object(GUARD.subprocess, "run", side_effect=captured_run),
-                GUARD.role_d2_protected_git_context(root, root / ".git"),
-            ):
-                result = GUARD._git(root, "rev-parse", "--is-inside-work-tree")
-
-            self.assertIsInstance(result, subprocess.CompletedProcess)
-            self.assertEqual(result.stdout.strip(), "true")
-            self.assertEqual(len(child_environments), 1)
-            environment = child_environments[0]
-            for name in poisoned:
-                self.assertNotEqual(environment.get(name), poisoned[name])
-            self.assertEqual(environment, GUARD._role_d2_protected_git_environment())
-            self.assertEqual(commands[0][0], str(GUARD._ROLE_D2_TRUSTED_GIT_EXECUTABLE))
-            self.assertIn("--no-replace-objects", commands[0])
-            self.assertIn(f"--git-dir={root.resolve() / '.git'}", commands[0])
-            self.assertIn(f"--work-tree={root.resolve()}", commands[0])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
     def test_normal_git_keeps_operator_environment_outside_role_context(self) -> None:
         """The protected boundary must not rewrite ordinary guard operation."""
 

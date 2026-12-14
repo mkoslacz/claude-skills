@@ -48,7 +48,8 @@ Commit one visible approval per file under `docs/audits/operator-decisions-*.md`
 Use positive decimal integers. Each new bound must strictly increase the preceding effective
 bound. The optional stall window must be at least 2 and cannot decrease. Omit it to keep the
 preceding value. Pass each committed path with `--budget-amendment` in order to both
-`round_close.py resume` and `round_close.py observe` on every replay. The original Goal and plan
+`round_close.py resume` and `round_close.py observe` on every replay; the same ordered paths go to
+the terminal owner context as `budget_amendments`. The original Goal and plan
 must still agree. Reissue the submitted Goal condition using the effective `N` and `N + 1`.
 
 For legacy editable packages only, one committed change replaces the positive

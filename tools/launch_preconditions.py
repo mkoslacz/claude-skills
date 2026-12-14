@@ -107,7 +107,6 @@ PROBE_TASK_CLASS = "probe"
 PROBE_TASK_CLASS_TIER = "economy"
 PROBE_SANDBOX = "read-only"
 VERIFICATION_TASK_CLASS = "verification"
-VERIFICATION_SANDBOX = "read-only"
 GUIDELESS_TASK_CLASSES = frozenset({PROBE_TASK_CLASS, VERIFICATION_TASK_CLASS})
 # Retained fast-tier contracts used this preference before effort pinning.
 FAST_TIER_EFFORT = "high"
@@ -2381,7 +2380,6 @@ CARDLESS_RUNG_SCHEMA = "cardless-rung-v1"
 RUNG_RUNTIME = "claude-code"
 CODEX_RUNG_RUNTIME = "codex"
 RUNG_SELECTORS = ("model", "model,effort")
-INTERFACE_LIMITATION = "the launch call carries no effort selector"
 _TASK_CLASS_SECTION = re.compile(
     r"^## Task-class routing policy\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
 )
@@ -3188,14 +3186,6 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 def head_sha(root: Path) -> str:
     return _git(root, "rev-parse", "HEAD").stdout.strip()
-
-
-def is_clean(root: Path) -> bool:
-    return _git(root, "status", "--porcelain").stdout.strip() == ""
-
-
-def is_ancestor(root: Path, candidate: str, target: str) -> bool:
-    return _git(root, "merge-base", "--is-ancestor", candidate, target).returncode == 0
 
 
 def resolves_to_commit(root: Path, revision: str) -> bool:

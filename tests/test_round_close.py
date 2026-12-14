@@ -4203,24 +4203,6 @@ Independent walk found the remaining product gap recorded below.
             ):
                 self.resume()
 
-    def test_supersession_needs_evidence_for_the_same_attempt(self) -> None:
-        old = "docs/impl-guides/g-impl-report-20260101-1000.md"
-        new = "docs/impl-guides/g-impl-report-20260101-1010.md"
-        body = f"**Source:** `{self.guide}`, `none`\n\n| `{self.guide}#IMPL-1` | implemented | recorded |\n"
-        successor = f"\n## Superseded report\n\nThis report supersedes `{old}` for the same delivery round and attempted cards.\n"
-        with self.assertRaisesRegex(subject.RoundCloseError, "delivery round"):
-            subject._implementation_attempt_reports(
-                [old, new], {old: body, new: body + successor}
-            )
-        for commit in ("a" * 40, "b" * 40):
-            verified = "**Result commit:** `" + commit + "`\n" + body
-            self.assertEqual(
-                [new],
-                subject._implementation_attempt_reports(
-                    [old, new], {old: verified, new: verified + successor}
-                ),
-            )
-
     def test_resume_requires_actual_protected_admission_not_report_prose(self) -> None:
         with self.assertRaisesRegex(subject.RoundCloseError, "resume:"):
             subject.resume_machine(

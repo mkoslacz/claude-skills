@@ -1388,15 +1388,6 @@ def _table_rows(table: str) -> list[tuple[str, ...]]:
     return rows
 
 
-def _record_cards(record: Mapping[str, Any]) -> list[str]:
-    """The cards a commit record names: its `cards` list, else its single `card`."""
-    named = record.get("cards")
-    if isinstance(named, list):
-        return named
-    card = record.get("card")
-    return [card] if isinstance(card, str) else []
-
-
 def cleared(state: str | None, rows: object, failed: Sequence[str]) -> bool:
     """`PASS`, no non-zero (or non-integer `test`) `Exit`, and a `test` per failed card.
 

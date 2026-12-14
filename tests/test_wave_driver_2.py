@@ -51,6 +51,13 @@ from tests.test_wave_driver import (
     tailed,
 )
 
+
+def outcome_launch_plan() -> tuple[str, ...]:
+    """The protected closing-outcome launch's fixed ordered steps."""
+
+    return subject.OUTCOME_LAUNCH_STEPS
+
+
 #: `launch-verify`'s route for a declared integration repair without its path.
 ADOPT_ROUTE = (
     f"{subject.LAUNCH_VERIFY_ROUTE} --integration-path P "
@@ -5130,7 +5137,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         )
         self.assertEqual(
             terminal_bases,
-            subject._collection_bases(terminal_path, error_prefix="WAVE_DRIVER_VERIFY"),
+            round_evidence._gap_collection_bases(
+                terminal_path, error_prefix="WAVE_DRIVER_VERIFY"
+            ),
         )
 
         receipt_path = self.directory / "receipt-bases.json"
@@ -5149,7 +5158,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         )
         self.assertEqual(
             receipt_bases,
-            subject._collection_bases(receipt_path, error_prefix="WAVE_DRIVER_VERIFY"),
+            round_evidence._gap_collection_bases(
+                receipt_path, error_prefix="WAVE_DRIVER_VERIFY"
+            ),
         )
 
         empty_path = self.directory / "no-bases.json"
@@ -5157,9 +5168,16 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             json.dumps({"terminal_records": [], "receipts": []}), encoding="utf-8"
         )
         self.assertEqual(
-            (), subject._collection_bases(empty_path, error_prefix="WAVE_DRIVER_VERIFY")
+            (),
+            round_evidence._gap_collection_bases(
+                empty_path, error_prefix="WAVE_DRIVER_VERIFY"
+            ),
         )
-        self.assertIsNone(subject._collection_expected_base(self.root, empty_path))
+        self.assertIsNone(
+            round_evidence._gap_collection_expected_base(
+                self.root, empty_path, error_prefix="WAVE_DRIVER_VERIFY"
+            )
+        )
 
         invalid_path = self.directory / "invalid-base.json"
         invalid_path.write_text(
@@ -5170,8 +5188,10 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             f"WAVE_DRIVER_VERIFY: --collection {invalid_path} has an invalid writer base; "
             f"{subject.next_step()}"
         )
-        with self.assertRaises(subject.WaveDriverError) as raised:
-            subject._collection_bases(invalid_path, error_prefix="WAVE_DRIVER_VERIFY")
+        with self.assertRaises(round_evidence.RoundEvidenceError) as raised:
+            round_evidence._gap_collection_bases(
+                invalid_path, error_prefix="WAVE_DRIVER_VERIFY"
+            )
         self.assertEqual(expected, str(raised.exception))
 
     def test_nonancestor_collection_bases_are_refused(self) -> None:
@@ -5197,8 +5217,8 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             f"WAVE_DRIVER_VERIFY: --collection {collection} has multiple writer bases; "
             f"{subject.next_step()}"
         )
-        with self.assertRaises(subject.WaveDriverError) as raised:
-            subject._ordered_collection_bases(
+        with self.assertRaises(round_evidence.RoundEvidenceError) as raised:
+            round_evidence._gap_ordered_collection_bases(
                 self.root, collection, heads, error_prefix="WAVE_DRIVER_VERIFY"
             )
 
@@ -7349,7 +7369,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 "payload",
                 "dispatch-calls",
             ),
-            subject.outcome_launch_plan(),
+            outcome_launch_plan(),
         )
         code, result, err = self.launch_outcome()
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
@@ -7358,7 +7378,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             [step["step"] for step in result["steps"] if step["step"] == "collect"],
         )
         self.assertEqual(
-            list(subject.outcome_launch_plan()),
+            list(outcome_launch_plan()),
             [step["step"] for step in result["steps"]],
         )
         self.assertEqual("skipped", result["steps"][0]["status"])

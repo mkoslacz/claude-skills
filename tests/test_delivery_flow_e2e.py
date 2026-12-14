@@ -2433,6 +2433,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         *,
         guide: str | None = None,
         accounting: dict[str, Any] | None = None,
+        budget_amendments: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         """Run the account-free terminal-owner protocol against this synthetic cycle."""
         from tools import terminal_owner
@@ -2463,6 +2464,8 @@ class DeliveryFlowFixture(unittest.TestCase):
         }
         if accounting is not None and accounting.get("rows"):
             spec["outcome_accounting"] = accounting
+        if budget_amendments:
+            spec["budget_amendments"] = list(budget_amendments)
         metadata = {
             "task_class": "verification",
             **self.terminal_runtime(records),

@@ -1481,21 +1481,6 @@ def _path_has_symlink_component(path: Path, root: Path) -> bool:
     return False
 
 
-def _same_repository_lease(
-    record: WorktreeRecord, identity: RepositoryIdentity
-) -> Lease | None:
-    """Return a typed lease for this repository before path/head validation.
-
-    Recovery must see an ambiguous duplicate owner even when one of its rows is otherwise
-    malformed.  Parsing it separately avoids accidentally treating a bad path as permission to
-    reclaim the other row for the same owner.
-    """
-    lease = Lease.from_reason(record.locked_reason or "")
-    if lease is None or lease.repository != identity.value:
-        return None
-    return lease
-
-
 def _managed_record_root(
     record: WorktreeRecord, identity: RepositoryIdentity, current_root: Path
 ) -> Path | None:
@@ -3935,7 +3920,6 @@ class ScratchWorkspace:
         self._reset_count = 0
         self._reset_failures = 0
         self._reset_duration_seconds = 0.0
-        self._last_reset_duration_seconds = 0.0
         self._child_start_count = 0
         self._active_measurement: subprocess.Popen[str] | None = None
         self.measurement_capture: MeasurementCapture | None = None
@@ -3991,11 +3975,6 @@ class ScratchWorkspace:
     def reset_duration_seconds(self) -> float:
         """Cumulative ``time.monotonic`` duration of reset attempts."""
         return self._reset_duration_seconds
-
-    @property
-    def last_reset_duration_seconds(self) -> float:
-        """Duration of the most recent reset attempt."""
-        return self._last_reset_duration_seconds
 
     @property
     def child_start_count(self) -> int:
@@ -4522,7 +4501,6 @@ class ScratchWorkspace:
             duration = time.monotonic() - started
             self._reset_count += 1
             self._reset_duration_seconds += duration
-            self._last_reset_duration_seconds = duration
             if failed:
                 self._reset_failures += 1
 

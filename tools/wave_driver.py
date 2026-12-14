@@ -2676,7 +2676,11 @@ def prepare(
         )
         raise WaveDriverError(detail + "; " + next_step(route)) from error
     # A round a pre-verify act resumes is its own attempt, apart from the stopped one.
-    resumes = (execution_budget or {}).get("feedback")
+    resumes = (
+        execution_budget.get("feedback")
+        if isinstance(execution_budget, Mapping)
+        else None
+    )
     if not inner_redispatch.resumed_act(
         root.resolve(),
         guide_path.resolve().relative_to(root.resolve()).as_posix(),
@@ -4515,14 +4519,6 @@ def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]
     ]
 
 
-def round_cards(
-    requested: Sequence[str], declared: Mapping[str, Any]
-) -> tuple[str, ...]:
-    """The cards a round's collect and readings cover: `--cards`, else the subset prepare declared."""
-
-    return tuple(requested) or tuple(declared.get("cards") or ())
-
-
 def collect_flags(
     cards: Sequence[str],
     closed_by: Sequence[str],
@@ -5622,20 +5618,6 @@ def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
     return result
 
 
-def _integration_receipt_heads(
-    root: Path, collections: Sequence[Path], *, error_prefix: str
-) -> list[str]:
-    from tools import round_evidence
-
-    try:
-        return round_evidence._gap_integration_receipt_heads(
-            root, collections, error_prefix=error_prefix
-        )
-    except round_evidence.RoundEvidenceError as error:
-        detail, route = untail(error)
-        raise WaveDriverError(detail + "; " + next_step(route)) from error
-
-
 def _collection_reached_head(
     root: Path,
     collections: Sequence[Path],
@@ -5659,58 +5641,6 @@ def _collection_integration_heads(
 ) -> list[str]:
     reached = _collection_reached_head(root, collections, error_prefix=error_prefix)
     return [reached] if reached is not None else []
-
-
-def _collection_bases(path: Path, *, error_prefix: str) -> tuple[str, ...]:
-    from tools import round_evidence
-
-    try:
-        return round_evidence._gap_collection_bases(path, error_prefix=error_prefix)
-    except round_evidence.RoundEvidenceError as error:
-        detail, route = untail(error)
-        raise WaveDriverError(detail + "; " + next_step(route)) from error
-
-
-def _ordered_collection_bases(
-    root: Path, path: Path, bases: Sequence[str], *, error_prefix: str
-) -> tuple[str, ...]:
-    from tools import round_evidence
-
-    try:
-        return round_evidence._gap_ordered_collection_bases(
-            root, path, bases, error_prefix=error_prefix
-        )
-    except round_evidence.RoundEvidenceError as error:
-        detail, route = untail(error)
-        raise WaveDriverError(detail + "; " + next_step(route)) from error
-
-
-def _collection_expected_base(root: Path, path: Path) -> str | None:
-    from tools import round_evidence
-
-    try:
-        return round_evidence._gap_collection_expected_base(
-            root, path, error_prefix="WAVE_DRIVER_VERIFY"
-        )
-    except round_evidence.RoundEvidenceError as error:
-        detail, route = untail(error)
-        raise WaveDriverError(detail + "; " + next_step(route)) from error
-
-
-def _lifecycle_overlap(root: Path, path: Path, base: str, reached: str) -> bool:
-    from tools import round_evidence
-
-    return round_evidence._gap_lifecycle_overlap(root, path, base, reached)
-
-
-def _receipt_covered_start(root: Path, path: Path, start: str, end: str) -> str:
-    from tools import round_evidence
-
-    try:
-        return round_evidence._gap_receipt_covered_start(root, path, start, end)
-    except round_evidence.RoundEvidenceError as error:
-        detail, route = untail(error)
-        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _collect_between_collections(
@@ -6367,17 +6297,6 @@ def _runs_prepared_after(
         except (OSError, json.JSONDecodeError, KeyError, TypeError, WaveDriverError):
             continue
     return later
-
-
-def same_attempt(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
-    """Whether two launch inputs declare one attempt's guide, feedback and context.
-
-    The feedback is the verification and its reader supplement. The context is
-    its content (`attempt_identity.attempt_context_digest`), never its path: a fresh
-    `repair-preflight` result written beside the first is the same context
-    (`pragmatic-review-report-v163.md#CR-01`). An unreadable one keeps its path.
-    """
-    return attempt_identity.same_dispatch(other, declared)
 
 
 def _attempt_collections(
@@ -9083,12 +9002,6 @@ class OutcomeLaunchInputs:
     codex_catalogue: Path | None = None
     timeout: float | None = None
     agy_listing: Path | None = None
-
-
-def outcome_launch_plan() -> tuple[str, ...]:
-    """The protected closing-outcome launch's fixed ordered steps."""
-
-    return OUTCOME_LAUNCH_STEPS
 
 
 def _require_later_observation(

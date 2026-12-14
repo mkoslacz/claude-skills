@@ -413,7 +413,7 @@ def _same_subject(old: dict[str, Any], new: dict[str, Any]) -> None:
         or new["orchestrator_runtime"] != old["orchestrator_runtime"]
     ):
         raise ValueError("terminal recovery: root or runtime changed")
-    for field in ("guide", "verification", "ledger", "outcomes"):
+    for field in ("guide", "verification", "ledger", "outcomes", "budget_amendments"):
         if spec.get(field) != prior.get(field):
             raise ValueError(f"terminal recovery: {field} changed")
     if not round_close._is_ancestor(

@@ -15,6 +15,14 @@ from tools import concurrent_test_run as runner
 from tools import gate_depth
 
 
+def all_members(root: Path) -> list[str]:
+    """Return Python and Node members in the whole-repository universe."""
+
+    return gate_depth.discover_python_modules(root) + [
+        f"node:{path}" for path in gate_depth.discover_node_suites(root)
+    ]
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 GATE_POINT_FILES = {
@@ -117,7 +125,7 @@ class GateDepthReaderTests(unittest.TestCase):
         self.assertTrue(
             all(
                 member.startswith("node:")
-                for member in gate_depth.all_members(ROOT)
+                for member in all_members(ROOT)
                 if member.startswith("node:")
             )
         )

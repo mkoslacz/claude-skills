@@ -18,6 +18,7 @@ from tests.test_wave_driver import (
     launch_entries,
     stage_task,
 )
+from tools import round_evidence
 from tools import wave_driver as subject
 
 
@@ -878,13 +879,19 @@ class WaveDriverRouteTests(unittest.TestCase):
 
         self.assertEqual(
             fixture.base,
-            subject._collection_expected_base(
-                fixture.root, collection(later_head, fixture.base)
+            round_evidence._gap_collection_expected_base(
+                fixture.root,
+                collection(later_head, fixture.base),
+                error_prefix="WAVE_DRIVER_VERIFY",
             ),
         )
-        with self.assertRaisesRegex(subject.WaveDriverError, "multiple writer bases"):
-            subject._collection_expected_base(
-                fixture.root, collection(later_head, fork_head)
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "multiple writer bases"
+        ):
+            round_evidence._gap_collection_expected_base(
+                fixture.root,
+                collection(later_head, fork_head),
+                error_prefix="WAVE_DRIVER_VERIFY",
             )
 
     def test_target_iv_replan_initial_feedback_resolves_only_with_unspent_verification(
@@ -1244,10 +1251,10 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual(
             (True, False),
             (
-                subject._lifecycle_overlap(
+                round_evidence._gap_lifecycle_overlap(
                     root, case["second"], case["r2"], case["later"]
                 ),
-                subject._lifecycle_overlap(
+                round_evidence._gap_lifecycle_overlap(
                     root, case["second"], case["r2"], git(root, "rev-parse", "HEAD")
                 ),
             ),

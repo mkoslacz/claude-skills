@@ -62,7 +62,6 @@ SOURCE_SUFFIXES = frozenset(
 PYTHON_SUFFIXES = frozenset({".py"})
 HASH_COMMENT_SUFFIXES = frozenset({".bash", ".ex", ".exs", ".rb", ".sh", ".zsh"})
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
-HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 SECTION = re.compile(
     r"(?ms)^## Diff review evidence\s*\n+```json\s*\n(.*?)\n```\s*(?=\n## |\Z)"
 )

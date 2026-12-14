@@ -420,16 +420,6 @@ def _briefs(
     ]
 
 
-def _brief_metrics(
-    routes: Sequence[tuple[LiveSource, tuple[str, ...]]],
-) -> tuple[list[dict[str, object]], int]:
-    """Return the canonical launch plan and source bytes delivered to its briefs."""
-
-    briefs = _briefs(routes)
-    prompt_bytes = sum(source.byte_count * len(clusters) for source, clusters in routes)
-    return briefs, prompt_bytes
-
-
 def _payload(
     *,
     consumer: str,

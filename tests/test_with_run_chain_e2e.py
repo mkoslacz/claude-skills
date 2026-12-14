@@ -685,7 +685,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         self.assertEqual(
             sorted((delegated_base, native_base)),
             sorted(
-                wave_driver._collection_bases(
+                round_evidence._gap_collection_bases(
                     collection, error_prefix="WAVE_DRIVER_VERIFY"
                 )
             ),

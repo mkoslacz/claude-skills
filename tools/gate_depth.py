@@ -21,8 +21,6 @@ from types import MappingProxyType
 
 DEPTHS = ("fast", "wave", "full")
 SHALLOW_DEPTHS = ("fast", "wave")
-NODE_SUITE_GLOB = "design-prototype/tools/test/**/*.test.js"
-
 # A depth selects its own members and every shallower depth's members.  The
 # non-cumulative form was measured and was wrong: `fast` held 18 modules and
 # `wave` 12 with intersection 0, so a wave-boundary gate skipped every module
@@ -377,14 +375,6 @@ def test_reach(
     return {"default": default, "new": sorted(set(default) - excluded)}
 
 
-def all_members(root: Path) -> list[str]:
-    """Return Python and Node members in the whole-repository universe."""
-
-    return discover_python_modules(root) + [
-        f"node:{path}" for path in discover_node_suites(root)
-    ]
-
-
 def members_for_depth(depth: str, root: Path) -> list[str]:
     """Resolve the whole-repository membership, including Node suites."""
 
@@ -399,14 +389,3 @@ def node_suites_for_depth(depth: str, root: Path) -> list[str]:
 
     _validate_depth(depth)
     return discover_node_suites(root) if depth == "full" else []
-
-
-def declared_members(
-    *, declaration: Mapping[str, frozenset[str]] | None = None
-) -> Iterable[tuple[str, str]]:
-    """Yield explicit shallow entries for documentation and contract tests."""
-
-    selected = PYTHON_DEPTH_MEMBERS if declaration is None else declaration
-    for depth in SHALLOW_DEPTHS:
-        for member in sorted(selected.get(depth, ())):
-            yield member, depth

@@ -496,5 +496,152 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
         )
 
 
+class TerminalOwnerBudgetAmendmentTests(unittest.TestCase):
+    """The terminal owner replays a cycle under the approvals `resume` takes.
+
+    The Goal binds 1 round and the clean verification records `1 of 2`, so the
+    replay holds only once a committed approval raises the effective bound.
+    """
+
+    def setUp(self) -> None:
+        repository = tempfile.TemporaryDirectory()
+        self.addCleanup(repository.cleanup)
+        self.fixture = base.CleanClosingFixture(Path(repository.name))
+        self.fixture.add_outcome(second=True)
+        self.root = self.fixture.root.resolve()
+        self.record(2)
+
+    def record(self, recorded: int) -> None:
+        for artifact in self.root.rglob("*.md"):
+            artifact.write_text(
+                artifact.read_text()
+                .replace(
+                    "**Delivery round:** 1 of 2", f"**Delivery round:** 1 of {recorded}"
+                )
+                .replace("**Round bound:** 2", "**Round bound:** 1")
+            )
+        self.fixture.commit("Goal bound 1")
+
+    def approve(
+        self, path: str, bound: int, *, commit: bool = True, goal: str = ""
+    ) -> str:
+        text = round_tests.budget_decision(bound).replace(
+            "docs/impl-guides/first-guide-goal.md", goal or self.fixture.goal
+        )
+        self.fixture.write(
+            path, text.replace("docs/impl-guides/first-guide.md", self.fixture.guide)
+        )
+        if commit:
+            self.fixture.commit(f"approve {path}")
+        return path
+
+    def spec(self, *amendments: str, **extra: object) -> dict:
+        spec = {
+            "schema": subject.ROLE,
+            "root": str(self.root),
+            "guide": self.fixture.guide,
+            "verification": self.fixture.verification,
+            "ledger": self.fixture.ledger.relative_to(self.fixture.root).as_posix(),
+            "outcomes": [self.fixture.outcome, self.fixture.second_outcome],
+        }
+        if amendments:
+            spec["budget_amendments"] = list(amendments)
+        return {"terminal_owner": {**spec, **extra}}
+
+    def resumed(self, *amendments: str) -> tuple:
+        spec = self.spec(*amendments)["terminal_owner"]
+        return round_close.resume_machine(
+            root=self.root,
+            guide=spec["guide"],
+            verification=spec["verification"],
+            ledger=self.root / spec["ledger"],
+            outcomes=spec["outcomes"],
+            budget_amendments=amendments,
+        )
+
+    def test_an_approval_lets_the_terminal_replay_reach_the_state_it_owes(self) -> None:
+        approval = self.approve("docs/audits/operator-decisions-budget.md", 2)
+        machine, summary = subject._subject(self.spec(approval))
+        self.assertEqual(
+            ("success", 1, 2, [approval]),
+            (
+                machine.phase.value,
+                summary["spent_rounds"],
+                summary["round_bound"],
+                summary["budget_amendments"],
+            ),
+        )
+        self.assertEqual(
+            self.resumed(approval)[1]["round_bound"], summary["round_bound"]
+        )
+        spec = self.spec(approval)["terminal_owner"]
+        self.assertIn(
+            approval, subject._source_paths(self.root, machine, summary, spec)
+        )
+        for context in (self.spec(), self.spec(budget_amendments=[])):
+            with self.assertRaisesRegex(
+                round_close.RoundCloseError,
+                "verification needs a Delivery round within its recorded bound "
+                "and the current package bound",
+            ):
+                subject._subject(context)
+
+    def test_an_unusable_approval_is_refused_with_the_reason_resume_gives(self) -> None:
+        cases = {
+            "lowering": self.approve("docs/audits/operator-decisions-low.md", 1),
+            "another package": self.approve(
+                "docs/audits/operator-decisions-foreign.md",
+                2,
+                goal="docs/impl-guides/other-goal.md",
+            ),
+        }
+        draft = "docs/audits/operator-decisions-draft.md"
+        cases["uncommitted"] = self.approve(draft, 2, commit=False)
+        for name, path in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(round_close.RoundCloseError) as resume:
+                    self.resumed(path)
+                with self.assertRaises(round_close.RoundCloseError) as terminal:
+                    subject._subject(self.spec(path))
+                self.assertIn(path, str(resume.exception))
+                self.assertEqual(str(resume.exception), str(terminal.exception))
+
+    def test_a_malformed_value_is_refused_by_name_before_any_replay(self) -> None:
+        for value in (
+            "docs/audits/operator-decisions-budget.md",
+            [""],
+            [1],
+            {"a": "b"},
+            None,
+        ):
+            with (
+                self.subTest(value=value),
+                patch.object(round_close, "resume_machine") as replay,
+                self.assertRaisesRegex(
+                    ValueError, "budget_amendments must be a list of non-empty strings"
+                ),
+            ):
+                subject._subject(self.spec(budget_amendments=value))
+            replay.assert_not_called()
+
+    def test_approvals_replay_in_order_and_the_second_raises_the_bound_again(
+        self,
+    ) -> None:
+        self.record(3)
+        first = self.approve("docs/audits/operator-decisions-first.md", 2)
+        second = self.approve("docs/cycle-state/review-cycle-decisions-second.md", 3)
+        refusal = "verification needs a Delivery round within its recorded bound"
+        with self.assertRaisesRegex(round_close.RoundCloseError, refusal):
+            subject._subject(self.spec(first))
+        machine, summary = subject._subject(self.spec(first, second))
+        self.assertEqual(
+            ("success", 3, [first, second]),
+            (machine.phase.value, summary["round_bound"], summary["budget_amendments"]),
+        )
+        self.assertEqual(self.resumed(first, second)[1]["round_bound"], 3)
+        with self.assertRaisesRegex(round_close.RoundCloseError, "greater than 3"):
+            subject._subject(self.spec(second, first))
+
+
 if __name__ == "__main__":
     unittest.main()

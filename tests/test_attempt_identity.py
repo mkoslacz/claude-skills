@@ -340,21 +340,6 @@ class DispatchTests(unittest.TestCase):
             attempt_identity.same_dispatch(resumed, {**resumed, "run_id": "w2"}), True
         )
 
-    def test_wave_driver_returns_the_owners_value(self) -> None:
-        pairs = [
-            (self.BASE, self.BASE),
-            ({**self.BASE, "run_id": "x"}, self.BASE),
-            ({**self.BASE, "guide": "docs/impl-guides/h.md"}, self.BASE),
-            ({}, {}),
-            ({"attempt_context": "a.json"}, {"attempt_context": "b.json"}),
-        ]
-        for other, declared in pairs:
-            with self.subTest(other=other):
-                self.assertEqual(
-                    wave_driver.same_attempt(other, declared),
-                    attempt_identity.same_dispatch(other, declared),
-                )
-
 
 class AttemptRunsTests(unittest.TestCase):
     def test_includes_same_wave_first_pass_and_excludes_current_and_other_context(

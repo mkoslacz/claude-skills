@@ -530,6 +530,22 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
         )
         self.assertFalse(self.claim_path.exists())
 
+    def test_a_replacement_cannot_change_the_budget_amendments(self):
+        self.abort()
+        replacement = self.replacement(name="amended")
+        context = json.loads(replacement.read_text())
+        context["terminal_owner"]["budget_amendments"] = [
+            "docs/audits/operator-decisions-budget.md"
+        ]
+        replacement.write_text(json.dumps(context))
+        code, _, errors = self.recover(replacement)
+        self.assertEqual(1, code)
+        self.assertEqual(
+            "round close blocked: terminal recovery: budget_amendments changed\n",
+            errors,
+        )
+        self.assertFalse(self.claim_path.exists())
+
     def test_documentation_head_advance_requires_and_accepts_fresh_integration(self):
         original, calls = self.abort()
         replacement = self.replacement()

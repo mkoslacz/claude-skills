@@ -6021,37 +6021,6 @@ class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
                 "the live managed leases could not be read (registry unreadable)",
             )
 
-    def test_same_repository_lease_keeps_only_this_repository(self) -> None:
-        """A foreign or unparsable reason yields None; this repository's yields the lease."""
-        lease = self._lease()
-        mine = scratch_workspace.WorktreeRecord(
-            path=self.temp_root / "mine",
-            head=self.base_sha,
-            locked_reason=lease.to_reason(),
-            fields={},
-        )
-        self.assertEqual(
-            scratch_workspace._same_repository_lease(mine, self.identity), lease
-        )
-        unparsable = scratch_workspace.WorktreeRecord(
-            path=self.temp_root / "other",
-            head=self.base_sha,
-            locked_reason="not json",
-            fields={},
-        )
-        self.assertIsNone(
-            scratch_workspace._same_repository_lease(unparsable, self.identity)
-        )
-        foreign = scratch_workspace.WorktreeRecord(
-            path=self.temp_root / "foreign",
-            head=self.base_sha,
-            locked_reason=self._foreign_lease().to_reason(),
-            fields={},
-        )
-        self.assertIsNone(
-            scratch_workspace._same_repository_lease(foreign, self.identity)
-        )
-
     def test_lease_state_reports_unprovable_rather_than_reclaimable(self) -> None:
         """A PID this process may not signal is never classified as stale."""
         lease = self._lease(pid=os.getpid())

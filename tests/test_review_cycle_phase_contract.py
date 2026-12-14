@@ -27,6 +27,23 @@ from tests.test_skill_behaviour import (
 )
 
 
+def invocation_interface_gate_open(
+    *,
+    interface_cards: frozenset[str],
+    independently_verified_cards: frozenset[str],
+    phase_contract_tests_green: bool,
+) -> bool:
+    """Open the target signatures only on independent closure plus green tests."""
+
+    for card in interface_cards | independently_verified_cards:
+        CONTRACT._exact_ref(card, prefix="IMPL-")
+    return (
+        bool(interface_cards)
+        and phase_contract_tests_green
+        and interface_cards <= independently_verified_cards
+    )
+
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "references" / "review-cycle-phase-contract.py"
 SPEC = importlib.util.spec_from_file_location(
@@ -3722,7 +3739,7 @@ class ContractShapeTests(unittest.TestCase):
         no other route — so both directions are asserted and neither can be
         satisfied by deleting the field.
         """
-        gate_open = CONTRACT.invocation_interface_gate_open(
+        gate_open = invocation_interface_gate_open(
             interface_cards=CARDS,
             independently_verified_cards=CARDS,
             phase_contract_tests_green=True,
@@ -3775,20 +3792,20 @@ class ContractShapeTests(unittest.TestCase):
         self,
     ) -> None:
         self.assertFalse(
-            CONTRACT.invocation_interface_gate_open(
+            invocation_interface_gate_open(
                 interface_cards=CARDS,
                 independently_verified_cards=frozenset({CARD_A}),
                 phase_contract_tests_green=True,
             )
         )
         self.assertFalse(
-            CONTRACT.invocation_interface_gate_open(
+            invocation_interface_gate_open(
                 interface_cards=CARDS,
                 independently_verified_cards=CARDS,
                 phase_contract_tests_green=False,
             )
         )
-        gate_open = CONTRACT.invocation_interface_gate_open(
+        gate_open = invocation_interface_gate_open(
             interface_cards=CARDS,
             independently_verified_cards=CARDS,
             phase_contract_tests_green=True,
@@ -7938,17 +7955,6 @@ class OpenSetAndLineageTests(unittest.TestCase):
             )
         self.assertEqual(subject.__dict__, state_before)
 
-    def test_newly_entered_legacy_ref_fires_scope_gate(self) -> None:
-        legacy = "docs/audits/legacy.md#CR-09"
-        snapshot = CONTRACT.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=frozenset({SOURCE_OP_01}),
-            current_open=frozenset({SOURCE_OP_01, legacy}),
-            target_subset=frozenset({SOURCE_OP_01}),
-        )
-        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "outside target lineage"):
-            snapshot.reject_entered_legacy(frozenset({legacy}))
-
 
 class OutcomeAndTerminalTests(unittest.TestCase):
     def combined_machine(self) -> object:
@@ -10603,7 +10609,7 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         self.assertNotIn(FORWARD_ENTRY_PROJECTION, subject.pointers.root_sources)
         self.assertIsNone(subject.pointers.effect_source)
         self.assertFalse(
-            CONTRACT.invocation_interface_gate_open(
+            invocation_interface_gate_open(
                 interface_cards=FORWARD_INTERFACE_CARDS,
                 independently_verified_cards=frozenset(),
                 phase_contract_tests_green=True,

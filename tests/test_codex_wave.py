@@ -2781,7 +2781,9 @@ class CodexWavePruneTests(unittest.TestCase):
         self.root = _prune_repository_fixture(self.directory)
 
     def worktree_paths(self) -> set[str | None]:
-        return {entry.get("worktree") for entry in subject._worktree_entries(self.root)}
+        return {
+            entry.get("worktree") for entry in wave_driver._worktree_entries(self.root)
+        }
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_missing_upstream_ref_names_the_upstream_option(self) -> None:

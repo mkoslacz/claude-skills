@@ -181,13 +181,14 @@ EFFECT_ATTEMPT_CONTEXT_STEPS = (
     "resume-cycle-complete",
     "terminal",
 )
-#: The combined B-13 replay: no `launch-outcome` or `terminal`, whose owners take
-#: no budget amendment, so the cycle ends at `resume`'s own `cycle_complete`.
+#: The combined B-13 replay: no `launch-outcome`, and a terminal owner replaying
+#: the cell's own committed budget approval.
 PRE_VERIFY_RESUMPTION_STEPS = (
     *THROUGH_TERMINAL[:8],
     "outcome-publication",
     "observe-outcome",
     "resume-cycle-complete",
+    "terminal",
 )
 B13_SOURCE = "docs/audits/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost.md"
 PRE_VERIFY_PROVENANCE = (
@@ -766,14 +767,8 @@ class ChainCensusTests(unittest.TestCase):
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
-        # The amended-budget replay ends at `resume`'s own `cycle_complete`.
         self.assertEqual(
-            {"pre-verify-resumption": "resume-cycle-complete"},
-            {
-                cell.shape: cell.steps[-1]
-                for cell in CHAIN_MATRIX
-                if cell.steps[-1] != "terminal"
-            },
+            [], [cell.shape for cell in CHAIN_MATRIX if cell.steps[-1] != "terminal"]
         )
         self.assertTrue(
             all(
@@ -1604,6 +1599,16 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
                 completed["spent_rounds"],
                 completed["open_below_floor_ivs"],
             ),
+        )
+        self.terminal_cell(
+            path,
+            repaired,
+            (outcome,),
+            (
+                self.records / run_id / "collect.json",
+                self.records / f"verify-{path}-resumed" / "collect-final.json",
+            ),
+            budget_amendments=(approval,),
         )
         records = base._step_records(self.class_step_log) + base._step_records(
             self.test_step_log

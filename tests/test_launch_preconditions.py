@@ -24,8 +24,6 @@ import tools.launch_preconditions as launch_preconditions
 from tools import context_packet, round_close, round_evidence, wave_driver
 from tools.launch_preconditions import (
     head_sha,
-    is_ancestor,
-    is_clean,
     main,
     overlapping_paths,
     ownership_errors,
@@ -38,6 +36,20 @@ from tools.launch_preconditions import (
 
 from tests.claude_model_fixture import retained_calibration, write_cache
 from tools.refusal_route import next_step
+
+
+def is_clean(root: Path) -> bool:
+    return launch_preconditions._git(root, "status", "--porcelain").stdout.strip() == ""
+
+
+def is_ancestor(root: Path, candidate: str, target: str) -> bool:
+    return (
+        launch_preconditions._git(
+            root, "merge-base", "--is-ancestor", candidate, target
+        ).returncode
+        == 0
+    )
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_PATH = ROOT / "tools" / "launch_preconditions.py"

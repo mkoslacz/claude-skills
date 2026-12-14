@@ -580,6 +580,13 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     if "stop" in spec:
         raise ValueError("terminal owner: a context stop is not operator gate evidence")
     root = Path(spec["root"]).resolve()
+    amendments = spec.get("budget_amendments", [])
+    if not isinstance(amendments, list) or not all(
+        isinstance(path, str) and path for path in amendments
+    ):
+        raise ValueError(
+            "terminal owner: budget_amendments must be a list of non-empty strings"
+        )
     machine, summary = round_close.resume_machine(
         root=root,
         guide=spec["guide"],
@@ -587,6 +594,7 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         ledger=root / spec["ledger"],
         outcomes=spec.get("outcomes", ()),
         outcome_accounting=spec.get("outcome_accounting"),
+        budget_amendments=amendments,
     )
     contract = round_close._phase_contract()
     outcomes = spec.get("outcomes", ())
@@ -639,6 +647,7 @@ def _source_paths(
             | set(summary.get("outcome_evidence_paths", ()))
             | decision_paths
             | set(summary.get("closed_after_stop", {}).values())
+            | set(summary.get("budget_amendments", ()))
             | {
                 machine.terminal_package_context.goal_doc,
                 machine.pointers.current_guide,

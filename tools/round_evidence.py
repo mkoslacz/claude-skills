@@ -6681,13 +6681,6 @@ def _gap_collection_reached_head(
     return reached
 
 
-def _gap_collection_integration_heads(
-    root: Path, collections: Sequence[Path], *, error_prefix: str
-) -> list[str]:
-    reached = _gap_collection_reached_head(root, collections, error_prefix=error_prefix)
-    return [reached] if reached is not None else []
-
-
 def _gap_collection_bases(path: Path, *, error_prefix: str) -> tuple[str, ...]:
     try:
         collection = json.loads(path.read_text(encoding="utf-8"))

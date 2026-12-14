@@ -1573,35 +1573,6 @@ def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
     return result.returncode == 0
 
 
-def _is_patch_equivalent(root: Path, commit: str, upstream: str) -> bool:
-    """True when ``git cherry`` prints no ``+`` line for ``commit`` against ``upstream``."""
-
-    lines = [
-        line
-        for line in _git(root, "cherry", upstream, commit).splitlines()
-        if line.strip()
-    ]
-    return bool(lines) and all(line.startswith("-") for line in lines)
-
-
-def _worktree_entries(root: Path) -> list[dict[str, str]]:
-    """Parse ``git worktree list --porcelain`` into one dict per worktree."""
-
-    entries: list[dict[str, str]] = []
-    current: dict[str, str] = {}
-    for line in _git(root, "worktree", "list", "--porcelain").splitlines():
-        if not line:
-            if current:
-                entries.append(current)
-                current = {}
-            continue
-        key, _, value = line.partition(" ")
-        current.setdefault(key, value)
-    if current:
-        entries.append(current)
-    return entries
-
-
 PARKED_BRANCH_PREFIXES = ("wip/", "codex/", "feat/")
 
 
@@ -1633,7 +1604,7 @@ def prune_writers(
     }
     dispositions: list[PruneDisposition] = []
 
-    for entry in _worktree_entries(root):
+    for entry in wave_driver._worktree_entries(root):
         raw_path = entry.get("worktree")
         if not raw_path:
             continue
@@ -1669,7 +1640,7 @@ def prune_writers(
                 )
             )
             continue
-        if _is_ancestor(root, commit, upstream) or _is_patch_equivalent(
+        if _is_ancestor(root, commit, upstream) or wave_driver._is_patch_equivalent(
             root, commit, upstream
         ):
             if not dry_run:
@@ -1696,7 +1667,7 @@ def prune_writers(
 
     checked_out = {
         entry["branch"].removeprefix("refs/heads/")
-        for entry in _worktree_entries(root)
+        for entry in wave_driver._worktree_entries(root)
         if "branch" in entry
     }
     branch_list = _git(
@@ -1711,7 +1682,7 @@ def prune_writers(
         name, commit = line.split(" ", 1)
         if name in checked_out:
             continue
-        if _is_ancestor(root, commit, upstream) or _is_patch_equivalent(
+        if _is_ancestor(root, commit, upstream) or wave_driver._is_patch_equivalent(
             root, commit, upstream
         ):
             if not dry_run:

@@ -1815,23 +1815,6 @@ class VerificationInvocation:
     command: str
 
 
-def invocation_interface_gate_open(
-    *,
-    interface_cards: frozenset[str],
-    independently_verified_cards: frozenset[str],
-    phase_contract_tests_green: bool,
-) -> bool:
-    """Open the target signatures only on independent closure plus green tests."""
-
-    for card in interface_cards | independently_verified_cards:
-        _exact_ref(card, prefix="IMPL-")
-    return (
-        bool(interface_cards)
-        and phase_contract_tests_green
-        and interface_cards <= independently_verified_cards
-    )
-
-
 def plan_implementation_invocation(
     *,
     route: ImplementationRoute | str,
@@ -3648,14 +3631,6 @@ class IterationSnapshot:
             # digest argument, so a caller can never supply one.
             open_set_digest=_open_set_digest(open_set),
         )
-
-    def reject_entered_legacy(self, legacy_open: frozenset[str]) -> None:
-        unexpected = self.entered & legacy_open
-        if unexpected:
-            raise ScopeViolation(
-                f"entered({self.iteration}) contains refs outside target lineage: "
-                + ", ".join(sorted(unexpected))
-            )
 
     def render(self) -> str:
         def shown(name: str, values: frozenset[str]) -> str:
@@ -6249,18 +6224,11 @@ class DeliveryPhaseMachine:
     ) -> None:
         """Route a verifier admission block into an exact same-guide repair.
 
-        A verifier that cannot establish protected admission has no semantic
-        verification result to accept.  Its immutable blocked report is still
-        the exact feedback head for the repair mandated by ``start-impl``.
-
-        The route serves a repair round exactly as it serves a guide's first
-        verification.  What may never be re-classified is the report being
-        routed, not the chain head that report would land on: a report that
-        **is** the accepted verification-chain head is refused here, while a
-        blocked report of the current latest implementation is already proven
-        a new attempt by the guide, implementation, order, card-set and
-        freshness checks below.  A repeat of a report this route already
-        carried is refused as a stale artifact path, so it can never spend a
+        A verifier that cannot establish protected admission has no semantic result to
+        accept; its immutable blocked report is the exact feedback head for the repair
+        `start-impl` mandates. What may never be re-classified is the report being
+        routed: one that **is** the accepted chain head is refused, and a repeat of a
+        report this route already carried is refused as stale, so it never spends a
         second delivery round.
         """
 

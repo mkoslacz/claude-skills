@@ -3994,25 +3994,6 @@ class _ClosingOutcomeReplay:
         }
 
 
-def replay_closing_outcomes(
-    *,
-    root: Path,
-    machine: Any,
-    outcomes: Sequence[str],
-    accounting: Mapping[str, Any] | None,
-    current_cycle_cost: int,
-    observation_commit: str | None,
-) -> dict[str, Any]:
-    """Replay independently admitted closing reports through the ordinary queue."""
-    history = _ClosingOutcomeReplay(root, outcomes, accounting)
-    history.replay(
-        machine,
-        current_cycle_cost=current_cycle_cost,
-        observation_commit=observation_commit,
-    )
-    return history.summary()
-
-
 def _replay_outcome_group(
     *,
     root: Path,
@@ -4975,9 +4956,6 @@ def _entering_accounting(
             )
         )
     return tuple(result)
-
-
-IMPL_GUIDE_NAME = re.compile(r"-impl-guide-\d{8}-\d{4}\.md$")
 
 
 IMPLEMENTATION_REPORT_PATTERNS = (
@@ -9033,14 +9011,6 @@ def _attempt_successors(
         _same_attempt(old, path, texts, root=root)
         successors[old] = path
     return successors
-
-
-def _implementation_attempt_reports(
-    paths: Sequence[str], texts: Mapping[str, str]
-) -> list[str]:
-    """One report per attempt: every replaced report dropped for its replacement."""
-    replaced = _attempt_successors(paths, texts)
-    return [path for path in paths if path not in replaced]
 
 
 @dataclass(frozen=True)

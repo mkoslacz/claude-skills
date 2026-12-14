@@ -45,6 +45,7 @@ from tests.claude_model_fixture import evidence as model_evidence, write_cache
 from tools import context_packet
 from tools.protected_runtime_record import (
     ADAPTERS,
+    BOUND_SCHEMA,
     ClaudeNativeRecordAdapter,
     CodexNativeRecordAdapter,
     JudgmentRefusal,
@@ -54,7 +55,6 @@ from tools.protected_runtime_record import (
     _NativeRecordAdapter,
     _require_judgment_floor,
     canonical_json,
-    dispatch_binding_status,
     emit_record,
     native_runtimes,
     preflight_and_launch,
@@ -65,6 +65,15 @@ from tools.protected_runtime_record import (
     validate_record_bytes,
 )
 from tools.worker_terminal_record import CommittedReport, committed_report_errors
+
+
+def dispatch_binding_status(record: object) -> str:
+    """Classify legacy ciphertext separately from a plaintext dispatch binding."""
+
+    if isinstance(record, Mapping) and record.get("schema") == BOUND_SCHEMA:
+        return "plaintext-bound"
+    return "legacy-native-opaque"
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
