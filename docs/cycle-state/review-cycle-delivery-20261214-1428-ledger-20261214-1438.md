@@ -13,3 +13,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | b14-r1-w1 | launch:23f0b51df4f4880b57356f9b4281c55202b6fa84852daf9b55ccf0b10100472f |
 | docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md | initial | 1 | 1 | repair | 1 | Agent 1,Agent 2 | b14-r1-w1-repair1 | launch:d1efe3eca0003561215d6e8e9d9f6216395c8dd2372ec968a899b4f389b67944 |
+| docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428.md | docs/impl-guides/b14-swiftpm-guardian-and-gitlink-impl-guide-20261214-1428-verify-report-20261214-1653.md | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | b14-r2-w1 | launch:06de9fa74f6f16767599c69c23accfe3c8aca2e05b4989bd671b9119568ecbf9 |
