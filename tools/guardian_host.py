@@ -22,7 +22,10 @@ SESSION_TARGET = f"={SESSION}"
 THREAD_OPTION = "@plumbrule-thread"
 MARKER = "PLUMBRULE_GUARDIAN"
 UUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
-ID = re.compile(r"[0-9a-f]{16}")
+MESSAGE_ID_BYTES = 8
+ID = re.compile(rf"[0-9a-f]{{{MESSAGE_ID_BYTES * 2}}}")
+BINDING = re.compile(r"[0-9a-f]{64}")
+INBOX_NAME = re.compile(rf"{BINDING.pattern}\.{ID.pattern}|[0-9a-f]{{32}}\.tmp")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 EFFORT = re.compile(r"[a-z][a-z0-9-]*")
 DANGER = "danger-full-access"
@@ -480,7 +483,7 @@ def _open_message(directory: int, name: str, root: str, host: Host) -> dict[str,
         host,
         client,
         message["client_runtime"],
-        name[-16:],
+        name.partition(".")[2],
         message["kind"],
         message["text"],
         phase,
@@ -495,7 +498,7 @@ def _claim(directory: int, root: str, host: Host) -> bool:
     prefix = host.binding + "."
     invalid = False
     for name in os.listdir(directory):
-        if not re.fullmatch(r"[0-9a-f]{64}\.[0-9a-f]{16}|[0-9a-f]{32}\.tmp", name):
+        if not INBOX_NAME.fullmatch(name):
             continue
         info = os.stat(name, dir_fd=directory, follow_symlinks=False)
         if stat.S_ISREG(info.st_mode) and time.time() - info.st_mtime >= LIFETIME:
@@ -552,7 +555,7 @@ def _exchange(
     command = args[0]
     prefix = host.binding + "."
     if command == "send":
-        request = secrets.token_hex(8)
+        request = secrets.token_hex(MESSAGE_ID_BYTES)
         name = prefix + request
         message = _message(
             root,
@@ -593,17 +596,13 @@ def _exchange(
         args[2],
         args[3],
         "reply",
-        secrets.token_hex(8),
+        secrets.token_hex(MESSAGE_ID_BYTES),
     )
     _publish(directory, name, response)
 
 
 def run(arguments: list[str]) -> int:
-    if (
-        len(arguments) < 3
-        or arguments[0] != "--root"
-        or any(token.endswith(";") for token in arguments)
-    ):
+    if len(arguments) < 3 or arguments[0] != "--root" or arguments[1].endswith(";"):
         _refuse("expected --root ROOT and a fixed command")
     root = _root(arguments[1])
     args = arguments[2:]
@@ -616,9 +615,13 @@ def run(arguments: list[str]) -> int:
             pass
         case ["receive", "--wait"]:
             pass
-        case ["send", _, kind, text] if kind in REPLIES and text.strip():
+        case ["send", binding, kind, text] if (
+            BINDING.fullmatch(binding) and kind in REPLIES and text.strip()
+        ):
             pass
-        case ["read", _, request] if ID.fullmatch(request):
+        case ["read", binding, request] if BINDING.fullmatch(binding) and ID.fullmatch(
+            request
+        ):
             pass
         case ["reply", request, kind, text] if (
             ID.fullmatch(request) and kind in REPLIES.values() and text.strip()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -299,6 +300,9 @@ class GuardianHostTests(unittest.TestCase):
         self.assertEqual(result, 2)
         self.assertEqual(run.call_count, 0)
         self.assertEqual(len(error_output.getvalue().splitlines()), 1)
+        unsafe_root = self.root.rename(self.base / "toolkit;")
+        status, calls, _, _ = self.invoke(["has-session"], root=unsafe_root.resolve())
+        self.assertEqual((status, calls), (2, []))
 
     def test_set_thread_refuses_an_already_recorded_different_thread(self) -> None:
         status, calls, _, stderr = self.invoke(
@@ -565,7 +569,12 @@ class SharedGuardianTests(unittest.TestCase):
     def attach(self) -> str:
         self.sessions.append(SESSION)
         self.invoke(self.guardian, "bind")
-        return self.invoke(self.client, "start").split()[-1]
+        binding = hashlib.sha256(self.pane[-1].encode()).hexdigest()
+        self.assertEqual(
+            self.invoke(self.client, "start"),
+            f"guardian: attached\ncodex {GUARDIAN} {binding}",
+        )
+        return binding
 
     def test_spawn_uses_own_observation_and_only_a_proven_narrower_mapping(
         self,
@@ -670,7 +679,10 @@ class SharedGuardianTests(unittest.TestCase):
         self.calls.clear()
         for config in ('{"guardian":{"runtime":"claude"}}', "{"):
             self.config.write_text(config)
-            self.assertTrue(self.invoke(self.client, "start").endswith(binding))
+            self.assertEqual(
+                self.invoke(self.client, "start"),
+                f"guardian: attached\ncodex {GUARDIAN} {binding}",
+            )
         for index, bad in enumerate(
             ("wrong", "%2", "100", "1", "sh", str(self.home), "", "")
         ):
@@ -834,6 +846,40 @@ class SharedGuardianTests(unittest.TestCase):
             json.loads(self.invoke(self.guardian, "receive"))["text"], "restrict"
         )
 
+    def test_semicolons_are_data_only_in_the_message_argument(self) -> None:
+        binding = self.attach()
+        self.calls.clear()
+        for args in (
+            ["send;", binding, "report", "text"],
+            ["send", binding + ";", "report", "text"],
+            ["send", binding, "report;", "text"],
+            ["send", binding, "report", "   "],
+            ["send", binding, "report", "text", ";"],
+            ["read", binding + ";", "0" * 16],
+            ["read", binding, "0" * 16 + ";"],
+        ):
+            self.invoke(self.client, *args, refuse=True)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.inbox.exists())
+        text = " \n/rename wrong; touch sentinel;"
+        request = self.invoke(self.client, "send", binding, "report", text)
+        self.assertEqual(
+            json.loads(self.invoke(self.guardian, "receive"))["text"], text
+        )
+        self.calls.clear()
+        for args in (
+            ["reply", request + ";", "notice", "text"],
+            ["reply", request, "notice;", "text"],
+            ["reply", request, "notice", "   "],
+            ["reply", request, "notice", "text", ";"],
+        ):
+            self.invoke(self.guardian, *args, refuse=True)
+        self.assertEqual(self.calls, [])
+        self.invoke(self.guardian, "reply", request, "notice", ";")
+        result = json.loads(self.invoke(self.client, "read", binding, request))
+        self.assertEqual(result["text"], ";")
+        self.assertEqual(list(self.inbox.iterdir()), [])
+
     def test_only_the_expected_response_can_be_consumed_once(self) -> None:
         binding = self.attach()
         foreign = runtime_record(self.home, self.root, "codex", FOREIGN)
@@ -843,6 +889,7 @@ class SharedGuardianTests(unittest.TestCase):
             ("report", "notice"),
         ):
             req = self.invoke(self.client, "send", binding, kind, "data")
+            self.assertRegex(req, r"\A[0-9a-f]{16}\Z")
             self.assertEqual(self.invoke(self.client, "read", binding, req), "")
             self.invoke(self.guardian, "reply", req, reply, "too early", refuse=True)
             self.assertEqual(
@@ -857,6 +904,8 @@ class SharedGuardianTests(unittest.TestCase):
             self.invoke(foreign, "read", binding, req, refuse=True)
             self.invoke(self.client, "read", binding, "0" * 16, refuse=True)
             result = json.loads(self.invoke(self.client, "read", binding, req))
+            self.assertRegex(result["id"], r"\A[0-9a-f]{16}\Z")
+            self.assertNotEqual(result["id"], req)
             self.assertEqual(
                 (result["re"], result["recipient"], result["sender"], result["kind"]),
                 (req, CALLER, GUARDIAN, reply),
@@ -902,6 +951,17 @@ class SharedGuardianTests(unittest.TestCase):
         self.invoke(self.client, "send", binding, "report", "late", refuse=True)
         self.invoke(self.client, "read", binding, req, refuse=True)
         self.assertEqual(self.invoke(self.guardian, "receive"), "")
+
+    def test_expiry_skips_names_outside_the_wire_format(self) -> None:
+        binding = self.attach()
+        self.invoke(self.guardian, "receive")
+        unrelated = {f"{binding}.{'a' * width}" for width in (15, 17)}
+        for name in unrelated | {f"{binding}.{'a' * 16}", "a" * 32 + ".tmp"}:
+            path = self.inbox / name
+            path.touch(mode=0o600)
+            os.utime(path, (1, 1))
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+        self.assertEqual({path.name for path in self.inbox.iterdir()}, unrelated)
 
     def test_symlinks_expiration_and_replay_are_refused(self) -> None:
         binding = self.attach()

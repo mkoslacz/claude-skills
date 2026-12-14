@@ -860,7 +860,12 @@ else:
                         ("question", "answer"),
                         ("report", "notice"),
                     ):
-                        body = "data\n/rename wrong; touch sentinel"
+                        body = (
+                            "console.log(1);"
+                            if kind == "report"
+                            else "data\n/rename wrong; touch sentinel"
+                        )
+                        response = "received;" if kind == "report" else "response"
                         if mode and kind != "report":
                             call(client, "send", binding, kind, body, refuse=True)
                             continue
@@ -906,13 +911,13 @@ else:
                             delivered["header"],
                             f"plumbrule-guardian/1 {kind} from={CALLER} id={request}",
                         )
-                        call(host, "reply", request, reply, "response")
+                        call(host, "reply", request, reply, response)
                         result = json.loads(call(client, "read", binding, request))
                         self.assertEqual(
                             result["header"],
                             f"plumbrule-guardian/1 {reply} from={GUARDIAN} re={request}",
                         )
-                        self.assertEqual(result["text"], "response")
+                        self.assertEqual(result["text"], response)
                         self.assertEqual(list(inbox.iterdir()), [])
                     self.assertFalse((self.root / "sentinel").exists())
             calls = [json.loads(line) for line in log.read_text().splitlines()]
