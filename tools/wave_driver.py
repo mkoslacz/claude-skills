@@ -6093,7 +6093,9 @@ def final_readings(
     return rows, transcript
 
 
-def target_gate_arguments(clone: Path, log: Path, gate: Sequence[str]) -> list[str]:
+def target_gate_arguments(
+    clone: Path, log: Path, gate: Sequence[str], overlays: Sequence[str] = ()
+) -> list[str]:
     """`round_evidence.py gate-run`'s arguments for a target repository's own gate."""
 
     return [
@@ -6106,6 +6108,7 @@ def target_gate_arguments(clone: Path, log: Path, gate: Sequence[str]) -> list[s
         "python3",
         "--log",
         str(log),
+        *gate_gitlink_check_arguments(overlays),
         "--",
         *gate,
     ]
@@ -6123,6 +6126,12 @@ class GateGitlink(str):
         instance = super().__new__(cls, path)
         instance.revision = revision
         return instance
+
+
+def gate_gitlink_check_arguments(overlays: Sequence[str]) -> list[str]:
+    return [
+        f"--check-gitlink={path}" for path in overlays if isinstance(path, GateGitlink)
+    ]
 
 
 def _gate_overlay_message(path: str, detail: str, recovery: str) -> str:
@@ -8531,6 +8540,7 @@ def close_round(
                     "python3",
                     "--log",
                     str(log.directory / f"{name}.log"),
+                    *gate_gitlink_check_arguments(gate_overlays),
                     "--",
                     *gate,
                 ],
@@ -8579,7 +8589,10 @@ def close_round(
             gate_argv = [
                 *evidence,
                 *target_gate_arguments(
-                    clone, log.directory / "target-gate.log", inputs.target_gate
+                    clone,
+                    log.directory / "target-gate.log",
+                    inputs.target_gate,
+                    gate_overlays,
                 ),
             ]
             step, _ = log.command(name, gate_argv, cwd=root)

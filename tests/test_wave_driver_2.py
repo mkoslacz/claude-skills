@@ -229,10 +229,13 @@ class CloseRoundTests(base.StubToolkitFixture):
             in {
                 "test_close_round_final_gate_uses_pinned_gitlink",
                 "test_close_round_final_gate_refuses_dirty_gitlink",
+                "test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings",
             }
         ):
             self.gitlink = "gitlink with spaces"
             self.gitlink_revision = base.stage_gate_gitlink(self.root, self.gitlink)
+            if self._testMethodName.endswith("_parameters"):
+                base.stage_gitlink_module(self.root, self.gitlink)
         reading = self.READING
         if (
             self._testMethodName
@@ -1053,7 +1056,8 @@ class CloseRoundTests(base.StubToolkitFixture):
     def test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings(
         self,
     ) -> None:
-        code, result, err = self.close_round("--final")
+        self._use_real_round_close()
+        code, result, err = self.close_round("--final", "--gate-overlay", self.gitlink)
         self.assertEqual(0, code, (result, err))
         self.assertEqual(0, self.names(result).count("install"))
         self.assertEqual(
@@ -1077,6 +1081,9 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             ["tools/concurrent_test_run.py"], gates[0][gates[0].index("--") + 2 :]
         )
+        for argv in gates:
+            self.assertIn(f"--check-gitlink={self.gitlink}", argv[: argv.index("--")])
+        self.assertEqual("pinned", (Path(clone) / self.gitlink / "value").read_text())
         script = (directory / "quality-gates.sh").read_text()
         self.assertEqual(
             subject.QUALITY_GATE_COMMANDS,
@@ -1461,6 +1468,12 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         return patch.object(subject.StepLog, "command", new=command)
 
+    def _use_real_round_close(self) -> None:
+        delegate = self.toolkit / "tools" / "round_close.py"
+        self.assertEqual(STUB, delegate.read_text())
+        delegate.unlink()
+        delegate.symlink_to(ROOT / "tools" / "round_close.py")
+
     def _exercise_final_gitlink_gate(
         self,
         *,
@@ -1468,11 +1481,9 @@ class CloseRoundTests(base.StubToolkitFixture):
         host: str = "clean",
         integrated: bool = False,
         unrelated: str = "",
+        transport: str = "global",
     ) -> None:
-        delegate = self.toolkit / "tools" / "round_close.py"
-        self.assertEqual(STUB, delegate.read_text())
-        delegate.unlink()
-        delegate.symlink_to(ROOT / "tools" / "round_close.py")
+        self._use_real_round_close()
         if integrated:
             for name in ("A", "B"):
                 worktree = self.run_dir / "worktrees" / name
@@ -1520,12 +1531,16 @@ class CloseRoundTests(base.StubToolkitFixture):
             return original(log, name, argv, cwd=cwd, artifact=artifact, parse=parse)
 
         script = base.pinned_gate_script(
-            self.gitlink, self.gitlink_revision, dirty=dirty
+            self.gitlink,
+            self.gitlink_revision,
+            dirty=dirty,
+            hidden_write=dirty and transport != "global",
         )
-        git_config = self.root.parent / "gate.gitconfig"
-        git_config.write_text("[diff]\n\tignoreSubmodules = all\n")
+        environment = base.gitlink_gate_config(
+            self.root.parent / "gate.gitconfig", transport
+        )
         with (
-            patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(git_config)),
+            patch.dict(os.environ, environment),
             patch.object(subject.StepLog, "command", new=command),
         ):
             code, result, err = self.close_round(
@@ -1569,6 +1584,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             )
             error = Path(f"{step['log']}.err").read_text()
             self.assertIn("the gate (exit 0) changed the checkout", error)
+            self.assertFalse((directory / "target-gate.record.json").exists())
         else:
             self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
             self.assertEqual([self.gitlink], result["gate_overlays"])
@@ -1606,6 +1622,34 @@ class CloseRoundTests(base.StubToolkitFixture):
 
     def test_close_round_final_gate_refuses_dirty_gitlink(self) -> None:
         self._exercise_final_gitlink_gate(dirty=True, host="advanced")
+
+    def test_close_round_final_gitlink_accepts_clean_gate_with_inherited_count(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(
+            host="advanced", integrated=True, transport="count"
+        )
+
+    def test_close_round_final_gitlink_refuses_dirty_gate_with_inherited_count(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(
+            dirty=True, host="advanced", integrated=True, transport="count"
+        )
+
+    def test_close_round_final_gitlink_accepts_clean_gate_with_inherited_parameters(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(
+            host="advanced", integrated=True, transport="parameters"
+        )
+
+    def test_close_round_final_gitlink_refuses_dirty_gate_with_inherited_parameters(
+        self,
+    ) -> None:
+        self._exercise_final_gitlink_gate(
+            dirty=True, host="advanced", integrated=True, transport="parameters"
+        )
 
     def test_close_round_final_gitlink_integrates_pending_writers_with_dirty_host(
         self,

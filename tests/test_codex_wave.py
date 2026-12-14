@@ -1507,6 +1507,7 @@ class CloseFixture:
         *,
         manual_reading: bool = False,
         gitlinks: Sequence[str] = (),
+        gitlink_module: str = "",
     ) -> None:
         self.case = case
         self.cards = cards
@@ -1515,6 +1516,8 @@ class CloseFixture:
             path: wave_tests.stage_gate_gitlink(self.wave.root, path)
             for path in gitlinks
         }
+        if gitlink_module:
+            wave_tests.stage_gitlink_module(self.wave.root, gitlink_module)
         if manual_reading:
             text = self.wave.guide.read_text(encoding="utf-8")
             self.wave.guide.write_text(
@@ -1928,15 +1931,23 @@ class CodexWaveCloseTests(unittest.TestCase):
         self,
     ) -> None:
         relative = "vendor/quoted [link]"
-        for source, dirty in (
-            ("clean", False),
-            ("dirty", False),
-            ("advanced", False),
-            ("advanced", True),
+        for source, dirty, transport in (
+            ("clean", False, "global"),
+            ("dirty", False, "global"),
+            ("advanced", False, "global"),
+            ("advanced", True, "global"),
+            ("advanced", False, "count"),
+            ("advanced", True, "count"),
+            ("advanced", False, "parameters"),
+            ("advanced", True, "parameters"),
         ):
-            with self.subTest(source=source, dirty=dirty):
+            with self.subTest(source=source, dirty=dirty, transport=transport):
                 fixture = CloseFixture(
-                    self, cards=("IMPL-1",), manual_reading=True, gitlinks=(relative,)
+                    self,
+                    cards=("IMPL-1",),
+                    manual_reading=True,
+                    gitlinks=(relative,),
+                    gitlink_module=relative if transport == "parameters" else "",
                 )
                 producing = fixture.producing_commits()
                 integrated_file = fixture.root / "a.py"
@@ -1965,13 +1976,19 @@ class CodexWaveCloseTests(unittest.TestCase):
                     "--gate-command",
                     sys.executable,
                     "-c",
-                    wave_tests.pinned_gate_script(relative, revision, dirty=dirty),
+                    wave_tests.pinned_gate_script(
+                        relative,
+                        revision,
+                        dirty=dirty,
+                        hidden_write=dirty and transport != "global",
+                    ),
                 )
-                git_config = fixture.wave.directory / "gate.gitconfig"
-                git_config.write_text("[diff]\n\tignoreSubmodules = all\n")
+                environment = wave_tests.gitlink_gate_config(
+                    fixture.wave.directory / "gate.gitconfig", transport
+                )
                 output, errors = io.StringIO(), io.StringIO()
                 with (
-                    patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(git_config)),
+                    patch.dict(os.environ, environment),
                     redirect_stdout(output),
                     redirect_stderr(errors),
                 ):
@@ -1986,6 +2003,7 @@ class CodexWaveCloseTests(unittest.TestCase):
                 )
                 if dirty:
                     self.assertEqual(1, status)
+                    self.assertFalse((directory / "target-gate.record.json").exists())
                     self.assertEqual(
                         "codex wave close blocked: CODEX_WAVE_TARGET_GATE: "
                         "gate-run did not return its evidence record: round evidence "

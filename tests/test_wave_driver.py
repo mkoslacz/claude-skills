@@ -364,7 +364,34 @@ def stage_gate_gitlink(root: Path, relative: str, content: str = "pinned") -> st
     return revision
 
 
-def pinned_gate_script(relative: str, revision: str, *, dirty: bool = False) -> str:
+def stage_gitlink_module(root: Path, relative: str) -> None:
+    (root / ".gitmodules").write_text(
+        '[submodule "elsewhere"]\n'
+        f"  path = {relative}\n"
+        "  url = file:///not-a-source-for-this-gate\n"
+        "  ignore = all\n",
+        encoding="utf-8",
+    )
+    git(root, "add", ".gitmodules")
+
+
+def gitlink_gate_config(config: Path, transport: str) -> dict[str, str]:
+    config.write_text("[diff]\n\tignoreSubmodules = all\n", encoding="utf-8")
+    environment = {"GIT_CONFIG_GLOBAL": str(config)}
+    if transport == "count":
+        environment.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="diff.ignoreSubmodules",
+            GIT_CONFIG_VALUE_0="all",
+        )
+    elif transport == "parameters":
+        environment["GIT_CONFIG_PARAMETERS"] = "'submodule.elsewhere.ignore=all'"
+    return environment
+
+
+def pinned_gate_script(
+    relative: str, revision: str, *, dirty: bool = False, hidden_write: bool = False
+) -> str:
     return (
         "import pathlib, subprocess; "
         f"nested = pathlib.Path({relative!r}); value = nested / 'value'; "
@@ -374,6 +401,11 @@ def pinned_gate_script(relative: str, revision: str, *, dirty: bool = False) -> 
         "assert subprocess.check_output(['git', '-C', str(nested), 'rev-parse', 'HEAD'], text=True).strip() == expected; "
         "assert subprocess.check_output(['git', '-C', str(nested), 'rev-parse', '--symbolic-full-name', 'HEAD'], text=True).strip() == 'HEAD'; "
         + ("value.write_text('gate changed the gitlink'); " if dirty else "")
+        + (
+            "assert not subprocess.check_output(['git', 'status', '--porcelain=v1', '--untracked-files=all']); "
+            if hidden_write
+            else ""
+        )
         + "print('observed pinned overlay')"
     )
 
@@ -400,14 +432,7 @@ class GitlinkGateOverlayTests(unittest.TestCase):
                 self.root, "nested/a [link]", "second"
             ),
         }
-        (self.root / ".gitmodules").write_text(
-            '[submodule "elsewhere"]\n'
-            "  path = nested/a [link]\n"
-            "  url = file:///not-a-source-for-this-gate\n"
-            "  ignore = all\n",
-            encoding="utf-8",
-        )
-        git(self.root, "add", ".gitmodules")
+        stage_gitlink_module(self.root, "nested/a [link]")
         git(self.root, "commit", "--quiet", "-m", "tracked gitlinks")
         for relative in links:
             nested = self.root / relative

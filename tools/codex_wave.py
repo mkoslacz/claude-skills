@@ -2029,7 +2029,9 @@ def _close_final(
     wave_driver.apply_gate_overlays(root, clone, gate_overlays)
     gate = _run_tool(
         "round_evidence.py",
-        tuple(wave_driver.target_gate_arguments(clone, log, target_gate)),
+        tuple(
+            wave_driver.target_gate_arguments(clone, log, target_gate, gate_overlays)
+        ),
     )
     try:
         gate_record = json.loads(gate.stdout)
