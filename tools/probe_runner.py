@@ -3199,7 +3199,7 @@ def _managed_swift_failure(step: _RunStep) -> str:
     for line in reversed(lines):
         # Apple's shim can fail to refresh its cache and still run the tests.
         if has_failed_case and re.fullmatch(
-            r"xcrun: error: couldn't create cache file '[^']+/xcrun_db-[^']+' \(errno=Operation not permitted\)",
+            r"(?:xcrun|swift): error: couldn't create cache file '[^']+/xcrun_db-[^']+' \(errno=Operation not permitted\)",
             line,
         ):
             continue

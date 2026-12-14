@@ -5537,25 +5537,26 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
     def test_swift_write_refusal_requires_failed_exit_and_an_actual_diagnostic(
         self,
     ) -> None:
-        argv = ("xcrun", "--no-cache", "swift", "test")
         notice = "xcrun: note: xcrun_db = '/outside/xcrun_db'"
-        failure = "xcrun: error: couldn't create cache file '/outside/xcrun_db-random' (errno=Operation not permitted)"
-        for output, status in (
-            (notice, 1),
-            (failure, 0),
-            (f"{failure}\nTest Case '-[Example.FooTests testReal]' failed.", 1),
-        ):
-            self.assertEqual(
-                probe_runner._managed_swift_failure(
-                    probe_runner._RunStep(argv, output, status)
-                ),
-                "",
-            )
-        refusal = probe_runner._managed_swift_failure(
-            probe_runner._RunStep(argv, failure, 1)
-        )
-        self.assertIn("swift-tool-write-refused:", refusal)
-        self.assertIn(failure, refusal)
+        for argv in (("xcrun", "--no-cache", "swift", "test"), ("swift", "test")):
+            with self.subTest(tool=argv[0]):
+                failure = f"{argv[0]}: error: couldn't create cache file '/outside/xcrun_db-random' (errno=Operation not permitted)"
+                for output, status in (
+                    (notice, 1),
+                    (failure, 0),
+                    (f"{failure}\nTest Case '-[Example.FooTests testReal]' failed.", 1),
+                ):
+                    self.assertEqual(
+                        probe_runner._managed_swift_failure(
+                            probe_runner._RunStep(argv, output, status)
+                        ),
+                        "",
+                    )
+                refusal = probe_runner._managed_swift_failure(
+                    probe_runner._RunStep(argv, failure, 1)
+                )
+                self.assertIn("swift-tool-write-refused:", refusal)
+                self.assertIn(failure, refusal)
 
     def test_partial_xctest_output_does_not_hide_a_managed_tool_failure(self) -> None:
         fixtures = (
