@@ -1991,13 +1991,12 @@ class CodexWaveCloseTests(unittest.TestCase):
                     result = json.loads(output.getvalue())
                     self.assertEqual(0, result["wave_gate_exit"])
                     self.assertEqual(0, result["tier_honouring_exit"])
-                    self.assertIn(
-                        (result["head"], ["a.py"]),
-                        [
-                            (receipt["final_head"], receipt["actual_changed_paths"])
-                            for receipt in result["collected"]["receipts"]
-                        ],
-                    )
+                    integration_paths = [
+                        receipt["actual_changed_paths"]
+                        for receipt in result["collected"]["receipts"]
+                        if receipt["final_head"] == result["head"]
+                    ]
+                    self.assertEqual([[integrated_file.name]], integration_paths)
                     self.assertEqual(
                         [relative],
                         result["final"]["gate_overlays"],
