@@ -136,6 +136,7 @@ def _caller() -> Caller:
     ):
         _refuse("coordinates unobservable")
     context: dict[str, Any] = {}
+    permission_mode: Any = None
     model = effort = ""
     identities = []
     with files[0].open(encoding="utf-8") as source:
@@ -149,6 +150,8 @@ def _caller() -> Caller:
             elif not row.get("isSidechain"):
                 if row.get("type") == "user":
                     context = row
+                    if "permissionMode" in row:
+                        permission_mode = row["permissionMode"]
                 if row.get("type") == "assistant":
                     model = row["message"]["model"]
                     effort = os.getenv("CLAUDE_EFFORT") or row.get("effort", "")
@@ -171,7 +174,7 @@ def _caller() -> Caller:
             context.get("model", ""),
             context.get("effort", ""),
         )
-    mode = context["permissionMode"]
+    mode = permission_mode
     if context.get("sessionId") != address or mode not in (
         "default",
         "acceptEdits",

@@ -994,6 +994,31 @@ class SharedGuardianTests(unittest.TestCase):
         self.assertEqual(self.invoke(self.guardian, "receive"), "")
         self.assertEqual(list(self.inbox.iterdir()), [])
 
+    def test_claude_caller_retains_permission_mode_across_tool_result_user_rows(
+        self,
+    ) -> None:
+        env = runtime_record(
+            self.home, self.root, "claude", CALLER, mode="bypassPermissions"
+        )
+        transcript = self.home / f".claude/projects/example/{CALLER}.jsonl"
+        with transcript.open("a", encoding="utf-8") as stream:
+            stream.write(
+                json.dumps(
+                    {
+                        "type": "user",
+                        "cwd": str(self.root),
+                        "sessionId": CALLER,
+                        "toolUseResult": {"stdout": "ok"},
+                    }
+                )
+                + "\n"
+            )
+        with mock.patch.dict(os.environ, env, clear=True):
+            caller = guardian_host.observe_caller()
+        self.assertEqual(caller.runtime, "claude")
+        self.assertEqual(caller.address, CALLER)
+        self.assertEqual(caller.mode, "bypassPermissions")
+
 
 if __name__ == "__main__":
     unittest.main()
