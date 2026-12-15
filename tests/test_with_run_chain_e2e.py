@@ -381,7 +381,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             agent["prompt"],
             directory,
             "with-run-writer",
-            assistant_text="fixture writer complete",
+            assistant_text="\n".join(
+                [*(f"{card}: OK" for card in agent["cards"]), "Terminal state: complete"]
+            ),
             model=agent["model"],
             effort=agent["effort"],
         )
