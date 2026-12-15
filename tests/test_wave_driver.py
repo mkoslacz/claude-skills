@@ -649,6 +649,53 @@ def brief_section(brief: str, heading: str) -> str:
     return brief[start:] if end == -1 else brief[start:end]
 
 
+def gate_cli_pairs() -> list[tuple[list[str], list[str], str]]:
+    """Paired admitted/refused gate argv and the expected refused operator."""
+
+    operators = (
+        "&&",
+        "||",
+        ";",
+        "|",
+        "|&",
+        "&",
+        ">",
+        ">>",
+        "<",
+        "<<",
+        "<<<",
+        "2>&1",
+        "1>&2",
+        "&>",
+        "&>>",
+    )
+    shells = [
+        [shell] for shell in ("sh", "bash", "zsh", "/bin/sh", "/bin/bash", "/bin/zsh")
+    ] + [["/usr/bin/env", shell] for shell in ("sh", "bash", "zsh")]
+    script = "echo first && echo second"
+    pairs = [
+        (["echo", f"{operator}literal"], ["echo", operator], operator)
+        for operator in operators
+    ]
+    pairs.extend(
+        ([*shell, *options, script, ">"], [*shell, ">", *options, script], ">")
+        for shell in shells
+        for options in (["-c"], ["-lc"], ["-ec"], ["-euo", "pipefail", "-c"])
+    )
+    pairs.extend(
+        ([*plain], [*plain, "&&"], "&&")
+        for plain in (
+            ["echo", "single"],
+            ["echo", "test;", "a&&b", ">log", "'&&'"],
+            ["env", "NAME=value", "sh", "-c", script],
+            ["/usr/bin/env", "node", "gen.js"],
+            ["python3", "-c", script],
+            ["node", "-e", script],
+        )
+    )
+    return pairs
+
+
 def drive(*argv: str, environ: dict[str, str] | None = None) -> tuple[int, str, str]:
     """Run the shipped CLI, so the published invocation is what is measured.
 
@@ -3499,6 +3546,50 @@ class NativeRecordRetentionTests(GitFixture):
             events.append(self.result_event(f"worker-{index}"))
         (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
         return subject.retain_workflow_records(self.run_dir, self.workflow)
+
+    def test_retain_validates_the_snapshot_even_when_the_source_finishes_reading(
+        self,
+    ) -> None:
+        first_source, first_raw, _meta = self.transcript(
+            "worker-0",
+            self.calls[0]["arguments"]["prompt"],
+            launcher_return="The jobs are still running.",
+        )
+        events = [self.result_event("worker-0")]
+        for index, call in enumerate(self.calls[1:], start=1):
+            identity = f"worker-{index}"
+            self.transcript(identity, call["arguments"]["prompt"])
+            events.append(self.result_event(identity))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        report = self.writer_report(self.calls[0]["arguments"]["prompt"])
+        later_reply = {
+            "type": "assistant",
+            "message": {
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": report}],
+            },
+        }
+        complete_raw = first_raw + (json.dumps(later_reply) + "\n").encode()
+        read_bytes = Path.read_bytes
+
+        def finish_after_read(path: Path) -> bytes:
+            snapshot = read_bytes(path)
+            if path == first_source:
+                path.write_bytes(complete_raw)
+            return snapshot
+
+        with (
+            patch.object(Path, "read_bytes", finish_after_read),
+            self.assertRaisesRegex(
+                subject.WaveDriverError, "WAVE_DRIVER_WRITER_REPORT"
+            ),
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(complete_raw, first_source.read_bytes())
+        self.assertFalse(any(Path(call["record"]).exists() for call in self.calls))
+        subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(complete_raw, Path(self.calls[0]["record"]).read_bytes())
 
     def test_retain_refuses_a_native_reply_that_is_no_workstream_report(self) -> None:
         valid = self.writer_report(self.calls[0]["arguments"]["prompt"])

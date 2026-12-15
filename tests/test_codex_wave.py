@@ -1800,27 +1800,29 @@ class CodexWaveCloseTests(unittest.TestCase):
             patch.object(subject, "_close_final", return_value={}) as final,
             redirect_stdout(io.StringIO()),
         ):
-            for gate, refused in (
-                (["--gate-command", "node", "gen.js", "&&", "npm", "test"], True),
-                (["--gate-command", "bash", ">", "-c", "x"], True),
-                (["--gate-command", "sh", "-c", "node gen.js && npm test"], False),
-                (["--gate-command", "node", "gen.js", "&&x", "npm"], False),
-            ):
+            for admitted, refused, token in wave_tests.gate_cli_pairs():
                 phase.reset_mock()
                 final.reset_mock()
-                with self.subTest(gate=gate), redirect_stderr(io.StringIO()) as error:
-                    if refused:
-                        with self.assertRaises(SystemExit) as exit_code:
-                            subject.main([*close, *gate])
-                        self.assertEqual(2, exit_code.exception.code)
-                        self.assertIn("CODEX_WAVE_GATE_COMMAND", error.getvalue())
-                        phase.assert_not_called()
-                        final.assert_not_called()
-                    else:
-                        self.assertEqual(0, subject.main([*close, *gate]))
-                        self.assertEqual(
-                            gate[1:], final.call_args.kwargs["target_gate"]
-                        )
+                with (
+                    self.subTest(refused=refused),
+                    redirect_stderr(io.StringIO()) as error,
+                ):
+                    with self.assertRaises(SystemExit) as exit_code:
+                        subject.main([*close, "--gate-command", *refused])
+                    self.assertEqual(2, exit_code.exception.code)
+                    self.assertIn("CODEX_WAVE_GATE_COMMAND:", error.getvalue())
+                    self.assertIn(
+                        f"bare {token!r} reaches {refused[0]!r}", error.getvalue()
+                    )
+                    phase.assert_not_called()
+                    final.assert_not_called()
+                with self.subTest(admitted=admitted):
+                    self.assertEqual(
+                        0, subject.main([*close, "--gate-command", *admitted])
+                    )
+                    phase.assert_called_once()
+                    final.assert_called_once()
+                    self.assertEqual(admitted, final.call_args.kwargs["target_gate"])
 
     def test_final_close_forwards_argv_runs_selected_readings_and_keeps_gate_evidence(
         self,

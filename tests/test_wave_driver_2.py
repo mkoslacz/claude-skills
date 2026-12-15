@@ -6043,6 +6043,33 @@ class GateCommandShapeTests(unittest.TestCase):
     )
     CLUSTERS = (["-c"], ["-lc"], ["-ec"], ["-euo", "pipefail", "-c"])
 
+    def test_close_round_cli_routes_paired_gate_argv_before_provisioning(self) -> None:
+        close = ("close-round", "1", "run-1", "--final", "--gate-command")
+        with (
+            patch.object(subject, "_records_root", return_value=Path("waves")) as root,
+            patch.object(subject, "close_round", return_value={"status": "ok"}) as run,
+        ):
+            for admitted, refused, token in base.gate_cli_pairs():
+                with self.subTest(refused=refused):
+                    root.reset_mock()
+                    run.reset_mock()
+                    code, out, error = drive(*close, shlex.join(refused))
+                    self.assertEqual((2, ""), (code, out))
+                    self.assertIn("WAVE_DRIVER_GATE_COMMAND:", error)
+                    self.assertIn(f"bare {token!r} reaches {refused[0]!r}", error)
+                    root.assert_not_called()
+                    run.assert_not_called()
+                with self.subTest(admitted=admitted):
+                    code, out, error = drive(*close, shlex.join(admitted))
+                    self.assertEqual(
+                        (0, {"status": "ok"}, ""), (code, json.loads(out), error)
+                    )
+                    root.assert_called_once()
+                    run.assert_called_once()
+                    self.assertEqual(
+                        tuple(admitted), run.call_args.kwargs["inputs"].target_gate
+                    )
+
     def test_every_bare_operator_in_a_plain_argv_is_refused_beside_its_neighbour(
         self,
     ) -> None:

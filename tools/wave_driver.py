@@ -3115,13 +3115,18 @@ def prepare(
 # --- workflow record retention ---------------------------------------------------------
 
 
-def _jsonl_rows(path: Path) -> list[dict[str, Any]]:
+def _jsonl_rows(path: Path, *, snapshot: bytes | None = None) -> list[dict[str, Any]]:
     try:
+        contents = (
+            path.read_text(encoding="utf-8")
+            if snapshot is None
+            else snapshot.decode("utf-8")
+        )
         return [
             row
             # A JSONL record ends only at "\n"; str.splitlines() would also split
             # on the U+2028 and U+2029 that JSON keeps raw inside strings.
-            for line in path.read_text(encoding="utf-8").split("\n")
+            for line in contents.split("\n")
             if line.strip()
             for row in [json.loads(line)]
             if isinstance(row, dict)
@@ -3323,19 +3328,21 @@ def _require_writer_report(
 
     if not cards:
         return
-    problem = ""
+    problem = "no completed final reply"
     try:
-        statuses, terminal = workflow_codex._executor_report_lines(
-            _workflow_final_text(rows), cards, require_complete=False
-        )
+        if _workflow_transcript_complete(rows):
+            statuses, terminal = workflow_codex._executor_report_lines(
+                _workflow_final_text(rows), cards, require_complete=False
+            )
+            missing = [card for card in cards if card not in statuses]
+            if missing:
+                problem = "missing card status " + ", ".join(missing)
+            elif not terminal:
+                problem = "missing terminal state"
+            else:
+                return
     except ValueError as error:
         problem = untail(error)[0]
-    else:
-        missing = [card for card in cards if card not in statuses]
-        if missing:
-            problem = "missing card status " + ", ".join(missing)
-        elif not terminal:
-            problem = "missing terminal state"
     if problem:
         raise WaveDriverError(
             f"WAVE_DRIVER_WRITER_REPORT: {agent} returned no workstream report for "
@@ -3492,7 +3499,7 @@ def retain_workflow_records(
                 continue
             identity = identity_match.group(1)
             raw = path.read_bytes()
-            rows = _jsonl_rows(path)
+            rows = _jsonl_rows(path, snapshot=raw)
             # A transcript binds by its first user record that carries a generated
             # prompt, never by a later one; one relayed before the task carries none.
             launched: dict[str, int] = {}
@@ -3831,7 +3838,7 @@ def retain_workflow_records(
             else:
                 _require_writer_report(
                     agent,
-                    _jsonl_rows(chosen[0]),
+                    _jsonl_rows(chosen[0], snapshot=chosen[1]),
                     declared_cards.get(agent, ()),
                     run_dir.name,
                 )
