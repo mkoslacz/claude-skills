@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.91] - 2026-12-15
+
+### Fixed
+
+- Retained the latest observed `permissionMode` across trailing `tool_result` `user` rows in `tools/guardian_host.py::_caller`, fixing `GUARDIAN_HOST_REFUSED: coordinates unobservable` on every non-first Claude Code tool call (`gh-login`, `gh-owner`, `send ... report`) introduced in `16.12.90` (`OP-02`), with a regression test in `tests/test_guardian_host.py`.
+
 ## [16.12.90] - 2026-12-14
 
 Package B-14 delivers all 3 operator findings (`OP-01`–`OP-03`), independently verified across five delivery rounds and confirmed with 3/3 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261214-1315-b14-swiftpm-guardian-and-gitlink.md`, terminal ledger `c7f5f3ee`). Full local gate passes 7,434 tests across 195 modules (`SKILL.md` max `47,484 B / 48,000 B`; orchestration code `4,414,199 B / 4,420,000 B`).
