@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b15-gate-command-writer-report-and-headroom-impl-guide-20261215-0040.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | b15-r1-w1 | launch:98f7cb36bea9580e0f8660ee2b4e7537c421d0f59c6084b1824da2f33c99a923 |
+| docs/impl-guides/b15-gate-command-writer-report-and-headroom-impl-guide-20261215-0040.md | docs/impl-guides/b15-gate-command-writer-report-and-headroom-verify-report-20261215-0927.md | 1 | 0 | planned | 1 | Agent 1 | b15-r2-w1 | launch:631e12ee7cee15b8ba56ec2f583b4990fcdfbc1a63d3e2d87102fc0aa2059bf8 |
