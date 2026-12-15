@@ -364,14 +364,15 @@ a malformed inventory exits 1. Write the inventory outside the checkout, one ent
 
 ### Protected dispatch payload
 
-Apply `same-head-gate-before-verify` to every verification dispatch. In consumer repositories
-it covers sandbox gates, browser/Chrome/Playwright, SwiftPM/Xcode, external volumes and prior
-sandbox `NOT RUN`. After the report and staged-role commits, use `protected_gate_evidence.py snapshot`
-at that HEAD, run the full published host gate with `round_evidence.py gate-run`, then use
-`protected_gate_evidence.py bind` on the record and complete log. Attach the descriptor to
+Apply `same-head-gate-before-verify` to every verification dispatch. For any consumer
+repository, apply it when the gate exercises the sandbox, needs browser/Chrome/Playwright,
+SwiftPM/Xcode or an external volume, or previously reported sandbox `NOT RUN`.
+After the implementation report and staged-role commits, run `protected_gate_evidence.py snapshot`
+at that HEAD, `round_evidence.py gate-run` for the published full host gate, then
+`protected_gate_evidence.py bind` on its record and complete log. Attach the descriptor to
 `protected_dispatch.envelope.same_head_gate_evidence`; repeat all three steps if HEAD moves or
-binding fails. The record supplies mechanical evidence. The verifier retains judgment and its
-publication gate. For commands and reader checks, see `references/full-measurements.md` →
+binding fails. The record supplies mechanical evidence; the fresh verifier retains its judgment
+and publication gate. See `references/full-measurements.md` →
 `### Fresh same-HEAD gate evidence when the gate exercises the sandbox`.
 
 Generate and bind the protected prompt. `python3
@@ -394,11 +395,10 @@ The shell is `read-only`; `plumbrule_admission` derives native facts before judg
 for measurements. Test sandbox/host capabilities before launch and refuse source/Git/toolkit
 outputs. The host owns publication; terminal owners require admission first.
 
-**Verification uplift** (`no-manual-verifier-uplift`): `tools/codex_thread.py --task-class verification`
-resolves through `protected_pair` to Astra at `high` for `standard/default`, `standard/promoted` and
-`high/default`, and to Astra at `xhigh` for `high/promoted`. The launching orchestrator omits `--model`
-and `--effort`, or passes exactly the resolved pair, and never `--effort xhigh` above that floor;
-`xhigh` stays for planning, `high/promoted` cards and Step 2's retry escalation.
+For `no-manual-verifier-uplift`, `tools/codex_thread.py --task-class verification` uses `protected_pair`:
+Astra `high` for `standard/default`, `standard/promoted` and `high/default`; Astra `xhigh` for
+`high/promoted`. Omit `--model` and `--effort` or pass that exact pair. Reserve `xhigh` for planning,
+`high/promoted` cards and Step 2's retry escalation.
 
 `tools/protected_runtime_record.py --dispatch-calls <calls.json> --launch-context
 <launch-context.json>` copies that binding into a `direct-protected-admission-v2` record floored by
