@@ -1019,6 +1019,27 @@ class SharedGuardianTests(unittest.TestCase):
         self.assertEqual(caller.address, CALLER)
         self.assertEqual(caller.mode, "bypassPermissions")
 
+    def test_claude_guardian_accepts_semver_pane_current_command_and_refuses_shell(
+        self,
+    ) -> None:
+        self.sessions.append(SESSION)
+        marker = "claude-" + "a" * 32
+        self.pane[4] = "2.1.339"
+        self.pane[6] = marker
+        self.guardian = dict(
+            runtime_record(self.home, self.root, "claude", GUARDIAN),
+            TMUX_PANE="%1",
+            PLUMBRULE_GUARDIAN=marker,
+        )
+        self.invoke(self.guardian, "bind")
+        binding = hashlib.sha256(self.pane[-1].encode()).hexdigest()
+        self.assertEqual(
+            self.invoke(self.client, "start"),
+            f"guardian: attached\nclaude {GUARDIAN} {binding}",
+        )
+        self.pane[4] = "zsh"
+        self.invoke(self.client, "start", refuse=True)
+
 
 if __name__ == "__main__":
     unittest.main()

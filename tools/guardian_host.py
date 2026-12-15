@@ -308,8 +308,13 @@ def _host(root: str, caller: Caller, bind: bool = False) -> Host | None:
     panes = _tmux("list-panes", "-s", "-t", f"{SESSION_TARGET}:", "-F", PANE)
     if panes.returncode or len(panes.stdout.splitlines()) != 1:
         _refuse("ambiguous or unavailable pane")
-    session, pane, pid, dead, runtime, directory, marker, recorded = (
+    session, pane, pid, dead, command, directory, marker, recorded = (
         panes.stdout.removesuffix("\n").split("\t")
+    )
+    runtime = marker.partition("-")[0]
+    valid_command = command == runtime or (
+        runtime == "claude"
+        and bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?", command))
     )
     if (
         not re.fullmatch(r"\$[0-9]+", session)
@@ -317,6 +322,7 @@ def _host(root: str, caller: Caller, bind: bool = False) -> Host | None:
         or not re.fullmatch(r"[1-9][0-9]*", pid)
         or dead != "0"
         or runtime not in RUNTIMES
+        or not valid_command
         or directory != root
         or not re.fullmatch(runtime + "-[0-9a-f]{32}", marker)
     ):

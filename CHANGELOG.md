@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.92] - 2026-12-15
+
+Package B-15 delivers all 5 operator findings (`OP-01`–`OP-05`), independently verified across two delivery rounds on calibrated `gpt-6.3-astra:high` and confirmed with 5/5 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261214-2335-b15-gate-command-writer-report-and-headroom.md`, terminal ledger `62ca4b01`), combined with the `tools/guardian_host.py::_host` fix for live Claude Code semver `pane_current_command` titles. Net production diff is subtractive (`-1,478` lines across 42 files; orchestration code `~4,376,700 B / 4,420,000 B`, reclaiming `~43 KB` headroom).
+
+### Added
+
+- Shared fail-closed `--gate-command` shell-operator validator (`WAVE_DRIVER_GATE_COMMAND` in `tools/wave_driver.py`, `CODEX_WAVE_GATE_COMMAND` in `tools/codex_wave.py`) refusing bare `&&`, `||`, `;`, `|`, `>`, `2>&1`, and related operators unless explicitly wrapped in `sh -c` / `bash -c` (`#OP-01`).
+- Structured workstream-report gate (`WAVE_DRIVER_WRITER_REPORT`, reusing `workflow_codex._executor_report_lines`) for native Claude Workflow writers with snapshot-atomic transcript retention before `close-round` commits (`#OP-02`).
+- `no-manual-verifier-uplift` guidance in `references/runtime-execution.md` so Codex orchestrators let `tools/protected_codex.py::protected_pair` select the calibrated `gpt-6.3-astra:high` verifier floor instead of manually forcing `--effort xhigh` (`#OP-04`).
+
+### Changed
+
+- Removed the contradictory pre-`prepare` `"once per agent"` reservation step 4 from the numbered pre-close sequence in `references/execution-cost-controls.md` (`#OP-03`).
+- Reclaimed `~43 KB` of orchestration code headroom across `tools/` and `references/*.py` while keeping `ORCHESTRATION_CODE_CAP_BYTES = 4_420_000` unchanged (`#OP-05`).
+
+### Fixed
+
+- Resolved `runtime` from the `PLUMBRULE_GUARDIAN` tmux marker prefix and accepted Claude Code's semver `pane_current_command` title (e.g. `2.1.339`) in `tools/guardian_host.py::_host` while continuing to refuse shell fallbacks (`sh`/`zsh`), fixing `GUARDIAN_HOST_REFUSED: guardian collision` on live Claude guardians.
+
 ## [16.12.91] - 2026-12-15
 
 ### Fixed
