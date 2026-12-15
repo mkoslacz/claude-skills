@@ -3065,6 +3065,40 @@ class HuntDispatchContractTests(unittest.TestCase):
         )
 
 
+class PreCloseSequenceContractTests(unittest.TestCase):
+    """`wave_driver.py prepare` owns the wave's reservation, so none precedes it."""
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_no_reservation_fence_precedes_prepare_and_steps_run_contiguously(
+        self,
+    ) -> None:
+        from markdown_it import MarkdownIt
+
+        text = (
+            Path(budget.__file__).resolve().parents[1]
+            / "references"
+            / "execution-cost-controls.md"
+        ).read_text(encoding="utf-8")
+        section = text.split("\n## Pre-close sequence\n", 1)[1].split("\n## ", 1)[0]
+        tokens = MarkdownIt().parse(section)
+        fences = [tok.content for tok in tokens if tok.type == "fence"]
+        prepare = next(i for i, f in enumerate(fences) if "wave_driver.py prepare" in f)
+        self.assertEqual(
+            [],
+            [
+                f
+                for f in fences[:prepare]
+                if "inner_redispatch.py" in f and "--reserve" in f
+            ],
+        )
+        steps = [
+            int(tok.info)
+            for tok in tokens
+            if tok.type == "list_item_open" and tok.markup == "."
+        ]
+        self.assertEqual(list(range(1, 7)), steps)
+
+
 class InRoundImplementObservationTests(RedispatchFixture):
     """`pragmatic-review-report-v107.md#CR-01`/`#CR-02`: the consumer shape.
 

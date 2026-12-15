@@ -7424,6 +7424,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ("references/execution-cost-controls.md", "compact-orchestrator-stdout"),
             ("review-cycle/SKILL.md", "subfloor-orchestrator-delegation"),
             ("impl-guide/SKILL.md", "subfloor-orchestrator-delegation"),
+            ("references/runtime-execution.md", "no-manual-verifier-uplift"),
         ):
             with self.subTest(path=path, rule=rule):
                 self.assertIn(rule, code_spans(ROOT / path))

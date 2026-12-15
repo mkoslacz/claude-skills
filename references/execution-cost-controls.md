@@ -352,26 +352,23 @@ python3 <resolved-toolkit>/tools/round_close.py package-preflight --root <target
 python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --root <target-repository> --wave <N>
 ```
 
-4. `inner_redispatch.py` reserves the wave's dispatch in the committed ledger, once per agent.
-
-```text
-python3 <resolved-toolkit>/tools/inner_redispatch.py --root <target-repository> --guide <guide> --wave <N> --agent <agent> --request <request.json> --reserve
-```
-
-5. `wave_driver.py prepare` renders the briefs, the calls and `launch.workflow.js` in the run directory.
+4. `wave_driver.py prepare` makes the wave's single batch reservation, then renders the briefs, the calls
+   and `launch.workflow.js` in the run directory. Reserve nothing before it: a prior
+   `inner_redispatch.py --reserve` makes it refuse `dispatch already reserved`, because that command serves
+   only the direct or Codex routes that never call `prepare`.
 
 ```text
 python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --root <target-repository> --execution-budget <request.json> --run-id <run-id>
 ```
 
-6. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
+5. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
    tool and the args below, in epoch milliseconds read at that moment; the script reads no clock.
 
 ```text
 {"launchedAt": <epoch milliseconds at launch>}
 ```
 
-7. `close-round --final` retains, commits and closes the last wave and runs the official gates.
+6. `close-round --final` retains, commits and closes the last wave and runs the official gates.
 
 ```text
 python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final

@@ -400,6 +400,13 @@ facts before judgment. For `plumbrule_workspace`, use `references/managed-probe-
 for measurements, `references/full-measurements.md`. Test actual sandbox/host powers before launch;
 refuse source/Git/toolkit outputs. Host owns publication; terminal owners use this route
 and require admission before publication.
+
+**Verification uplift** (`no-manual-verifier-uplift`): `tools/codex_thread.py --task-class verification`
+resolves through `protected_pair` to Astra at `high` for `standard/default`, `standard/promoted` and
+`high/default`, and to Astra at `xhigh` for `high/promoted`. The launching orchestrator omits `--model`
+and `--effort`, or passes exactly the resolved pair, and never `--effort xhigh` above that floor;
+`xhigh` stays for planning, `high/promoted` cards and Step 2's retry escalation.
+
 `tools/protected_runtime_record.py --dispatch-calls <calls.json> --launch-context
 <launch-context.json>` copies that binding into a `direct-protected-admission-v2` record floored by
 that same launch context; without the flag a Claude pair meets only the runtime floor, and a Codex
