@@ -3555,6 +3555,7 @@ class NativeRecordRetentionTests(GitFixture):
             self.calls[0]["arguments"]["prompt"],
             launcher_return="The jobs are still running.",
         )
+        first_source = first_source.resolve()
         events = [self.result_event("worker-0")]
         for index, call in enumerate(self.calls[1:], start=1):
             identity = f"worker-{index}"
