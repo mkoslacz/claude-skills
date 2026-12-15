@@ -364,42 +364,35 @@ a malformed inventory exits 1. Write the inventory outside the checkout, one ent
 
 ### Protected dispatch payload
 
-Apply `same-head-gate-before-verify` to every verification dispatch. For any consumer
-repository, apply it when the gate exercises the sandbox, needs browser/Chrome/Playwright,
-SwiftPM/Xcode or an external volume, or previously reported sandbox `NOT RUN`.
-After the implementation report and staged-role commits, take
-`protected_gate_evidence.py snapshot` at that exact HEAD, run the published full gate on the ordinary
-host with `round_evidence.py gate-run`, then bind the record and complete log with
-`protected_gate_evidence.py bind`. Put the descriptor in the existing
-`protected_dispatch.envelope.same_head_gate_evidence` before launch. A changed HEAD or failed bind
-requires a new snapshot → host gate → bind.
-The host record supplies mechanical evidence only; the fresh verifier retains its judgment and
-publication gate. The command shapes and reader checks remain owned by
-`references/full-measurements.md` → `### Fresh same-HEAD gate evidence when the gate exercises the sandbox`.
+Apply `same-head-gate-before-verify` to every verification dispatch. In consumer repositories
+it covers sandbox gates, browser/Chrome/Playwright, SwiftPM/Xcode, external volumes and prior
+sandbox `NOT RUN`. After the report and staged-role commits, use `protected_gate_evidence.py snapshot`
+at that HEAD, run the full published host gate with `round_evidence.py gate-run`, then use
+`protected_gate_evidence.py bind` on the record and complete log. Attach the descriptor to
+`protected_dispatch.envelope.same_head_gate_evidence`; repeat all three steps if HEAD moves or
+binding fails. The record supplies mechanical evidence. The verifier retains judgment and its
+publication gate. For commands and reader checks, see `references/full-measurements.md` →
+`### Fresh same-HEAD gate evidence when the gate exercises the sandbox`.
 
-The prompt a protected verifier receives is generated and bound, never transcribed. `python3
+Generate and bind the protected prompt. `python3
 <resolved-toolkit>/tools/context_packet.py protected-payload --context <launch-context.json>
 --output <prompt.txt> --binding-output <binding.json>` reads the launch context's
-`protected_dispatch` request — schema `protected-dispatch-request-v1`: the target `root`,
-`toolkit_root`, `expected_base`, the ordered `source_paths` tuple, the mechanical `envelope` and
-the `instruction` — refuses a target checkout that is not clean at `expected_base`, and writes
-the complete plaintext payload: the canonical full prefix, a JSON dispatch envelope naming each
-source path with its byte count and digest, and the task, which directs the reviewer to open
-every exact original after native admission. Beside it goes the `protected-payload-binding-v1`
-record: payload byte count and SHA-256, envelope, instruction and protocol digests, the exact
-source tuple, and `native_message: opaque`. `tools/codex_thread.py --task-class verification`
-generates both; optional `--prompt-file <prompt.txt> --payload-binding <binding.json>` receives
-the same validation. Host/role admission precedes reads. Before dispatch, recompute both:
-changed inputs, truncated prefix, altered ordered source tuple or missing/mismatched binding
-refuse by name before thread creation. Send once; retain `dispatch_payload_binding`.
+`protected_dispatch` request (`protected-dispatch-request-v1`): `root`, `toolkit_root`,
+`expected_base`, ordered `source_paths`, `envelope`, `instruction`. It requires a clean checkout at
+`expected_base` and writes the canonical prefix, JSON envelope with source byte counts and digests,
+and task to read each original after host/role admission. The `protected-payload-binding-v1` record
+holds the payload size and SHA-256, envelope, instruction and protocol digests, source tuple and
+`native_message: opaque`. `tools/codex_thread.py --task-class verification` generates both, or
+validates `--prompt-file <prompt.txt> --payload-binding <binding.json>` by recomputing both.
+Refuse changed inputs, a truncated prefix, changed source tuple or absent/stale binding before
+thread creation. Send once and retain `dispatch_payload_binding`.
 Use `/impl-verify <guide> <implementation-report>` (report owns the attempted subset) and context
 `before_verifier: <readiness.json>` per `references/report-draft-preflight.md` before dispatch.
-Generated envelopes add the host bridge; runtime rules follow. `--resolve --task-class
-verification` enumerates, not admits. Shell stays `read-only`; `plumbrule_admission` derives native
-facts before judgment. For `plumbrule_workspace`, use `references/managed-probe-worktrees.md`;
-for measurements, `references/full-measurements.md`. Test actual sandbox/host powers before launch;
-refuse source/Git/toolkit outputs. Host owns publication; terminal owners use this route
-and require admission before publication.
+Generated envelopes add the host bridge. `--resolve --task-class verification` only enumerates.
+The shell is `read-only`; `plumbrule_admission` derives native facts before judgment. See
+`references/managed-probe-worktrees.md` for `plumbrule_workspace` and `references/full-measurements.md`
+for measurements. Test sandbox/host capabilities before launch and refuse source/Git/toolkit
+outputs. The host owns publication; terminal owners require admission first.
 
 **Verification uplift** (`no-manual-verifier-uplift`): `tools/codex_thread.py --task-class verification`
 resolves through `protected_pair` to Astra at `high` for `standard/default`, `standard/promoted` and
