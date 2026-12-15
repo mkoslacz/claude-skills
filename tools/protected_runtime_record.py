@@ -197,9 +197,7 @@ def parse_canonical_json(payload: str) -> Mapping[str, Any]:
 
     try:
         value = json.loads(
-            payload,
-            object_pairs_hook=_duplicate_free,
-            parse_constant=_reject_constant,
+            payload, object_pairs_hook=_duplicate_free, parse_constant=_reject_constant
         )
     except _DuplicateKey as error:
         raise ProtectedAdmissionError(
@@ -535,10 +533,7 @@ def validate_record(
             )
             try:
                 _writer_provenance(
-                    repository,
-                    provenance,
-                    expected_base,
-                    recorded_from=recorded_from,
+                    repository, provenance, expected_base, recorded_from=recorded_from
                 )
             except (WorkerReceiptError, UnicodeDecodeError) as error:
                 errors.append(
@@ -869,8 +864,7 @@ def _selector_value(call: Mapping[str, Any], selector: str) -> object:
     """The model or effort a call names: its parameters first, `{name}_selector` second."""
 
     raw = call.get(
-        "accepted_parameters",
-        call.get("parameters", call.get("selectors", {})),
+        "accepted_parameters", call.get("parameters", call.get("selectors", {}))
     )
     value: object = raw.get(selector) if isinstance(raw, Mapping) else None
     if value is None:
@@ -881,10 +875,7 @@ def _selector_value(call: Mapping[str, Any], selector: str) -> object:
 def _explicit_selector(call: Mapping[str, Any], coordinate: str) -> bool:
     """Require a selector accepted by the chosen call, not a runtime default."""
 
-    selector = {
-        "accepted_model": "model",
-        "accepted_effort": "effort",
-    }.get(coordinate)
+    selector = {"accepted_model": "model", "accepted_effort": "effort"}.get(coordinate)
     if selector is None:
         return True
     value = _selector_value(call, selector)
@@ -996,10 +987,7 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
         floor = _judgment_floor(runtime, envelope, contract)
     except ValueError as error:
         raise JudgmentRefusal(str(error)) from error
-    pair = (
-        str(_selector_value(call, "model")),
-        str(_selector_value(call, "effort")),
-    )
+    pair = (str(_selector_value(call, "model")), str(_selector_value(call, "effort")))
     named = (envelope.get("model"), envelope.get("effort"))
     if any(named) and named != pair:
         raise JudgmentRefusal("protected judgment launch differs from envelope pair")
@@ -1158,10 +1146,7 @@ def preflight_launch(
 
 
 def preflight_and_launch(
-    inventory: object,
-    launch: Any,
-    *,
-    selected_call: str | None = None,
+    inventory: object, launch: Any, *, selected_call: str | None = None
 ) -> dict[str, Any]:
     """Run preflight exactly once and invoke ``launch`` only after admission."""
 
@@ -1309,8 +1294,7 @@ def _nested(value: object, *path: str) -> object:
 
 
 def _issued(
-    records: Sequence[Mapping[str, Any]],
-    resolve: Callable[[Mapping[str, Any]], object],
+    records: Sequence[Mapping[str, Any]], resolve: Callable[[Mapping[str, Any]], object]
 ) -> tuple[str | None, str | None]:
     """Return the first accepted coordinate and the instant it was issued.
 
@@ -1420,11 +1404,7 @@ def _claude_transcript_writers(
         else "blocked"
     )
     return [
-        {
-            "joined_at": joined_at,
-            "owner": str(owner),
-            "terminal_state": terminal_state,
-        }
+        {"joined_at": joined_at, "owner": str(owner), "terminal_state": terminal_state}
     ]
 
 
@@ -1870,9 +1850,7 @@ class _NativeRecordAdapter:
         return writers
 
     def _validate_groups(
-        self,
-        groups: Sequence[Sequence[Mapping[str, Any]]],
-        coordinates: frozenset[str],
+        self, groups: Sequence[Sequence[Mapping[str, Any]]], coordinates: frozenset[str]
     ) -> None:
         pass
 
@@ -2027,9 +2005,7 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
         return super().read_verifier(path)
 
     def _validate_groups(
-        self,
-        groups: Sequence[Sequence[Mapping[str, Any]]],
-        coordinates: frozenset[str],
+        self, groups: Sequence[Sequence[Mapping[str, Any]]], coordinates: frozenset[str]
     ) -> None:
         if WRITER_COORDINATE not in coordinates:
             self._require_fresh_turns(groups[1:])
@@ -2743,9 +2719,7 @@ def read_launch_calibration(runtime: str, native_path: Path) -> tuple[str, str] 
 
 
 def verify_launch_calibration(
-    runtime: str,
-    request: LaunchCalibrationRequest,
-    toolkit_root: Path | None = None,
+    runtime: str, request: LaunchCalibrationRequest, toolkit_root: Path | None = None
 ) -> LaunchCalibration:
     """Re-derive one row's tier from its launch evidence, or say why not.
 

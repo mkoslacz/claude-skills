@@ -55,8 +55,7 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 SUMMARY_REFERENCE_PATH = "references/change-summary.md"
 SUMMARY_REFERENCE = Path(__file__).resolve().parents[1] / SUMMARY_REFERENCE_PATH
 CREATE_TABLE = re.compile(
-    r"\bCREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+\S+?\s*\(",
-    re.IGNORECASE,
+    r"\bCREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+\S+?\s*\(", re.IGNORECASE
 )
 SQL_COLUMN = re.compile(
     r'^\s*(?P<name>`[^`]+`|"[^"]+"|\[[^\]]+\]|[A-Za-z_][\w$]*)\s+'
@@ -107,10 +106,7 @@ class Change:
 
 
 def _git(
-    root: Path,
-    *args: str,
-    env: dict[str, str] | None = None,
-    check: bool = True,
+    root: Path, *args: str, env: dict[str, str] | None = None, check: bool = True
 ) -> subprocess.CompletedProcess[bytes]:
     command = [
         "git",
@@ -462,11 +458,7 @@ def summary_refusals(summary: Any) -> list[str]:
     usage = qa_depth.get("usage")
     if classification in ("B", "C") and not (isinstance(usage, str) and usage.strip()):
         refusals.append(f"class {classification} needs a usage reading")
-    elif classification in ("B", "C") and usage not in (
-        "active",
-        "dormant",
-        "unknown",
-    ):
+    elif classification in ("B", "C") and usage not in ("active", "dormant", "unknown"):
         refusals.append("usage must be active, dormant or unknown")
     expected_depth: str | None = None
     if classification == "A":
@@ -551,10 +543,7 @@ def _markdown_cell(value: Any) -> str:
 
 
 def _render_summary_rows(rows: Sequence[Any]) -> list[str]:
-    rendered = [
-        "| Role | Where | Action | Expected result |",
-        "|---|---|---|---|",
-    ]
+    rendered = ["| Role | Where | Action | Expected result |", "|---|---|---|---|"]
     for row in rows:
         where = str(row["where"])
         for key in ("staging", "vault"):
@@ -714,11 +703,7 @@ def _legacy_lifecycle_reason(
         )
     except ValueError as error:
         warnings.append(
-            {
-                "path": change.path,
-                "kind": "lifecycle-unparseable",
-                "reason": str(error),
-            }
+            {"path": change.path, "kind": "lifecycle-unparseable", "reason": str(error)}
         )
         return "reader could not classify committed lifecycle Markdown"
     if role is not finding_guard.StagedRole.UNKNOWN:
@@ -727,11 +712,7 @@ def _legacy_lifecycle_reason(
 
 
 def _cut_reason(
-    root: Path,
-    change: Change,
-    base: str,
-    head: str,
-    warnings: list[dict[str, Any]],
+    root: Path, change: Change, base: str, head: str, warnings: list[dict[str, Any]]
 ) -> str | None:
     if change.path.startswith(finding_guard.TOOLKIT_ROOT):
         return "toolkit lifecycle root"
@@ -856,12 +837,7 @@ def _new_tree(root: Path, base: str, head: str, kept: list[dict[str, Any]]) -> s
 def _branch_exists(root: Path, branch: str) -> bool:
     return (
         _git(
-            root,
-            "show-ref",
-            "--verify",
-            "--quiet",
-            f"refs/heads/{branch}",
-            check=False,
+            root, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False
         ).returncode
         == 0
     )
@@ -900,12 +876,7 @@ def _build_refusals(
 
 
 def build_export(
-    root: Path,
-    base: str,
-    head: str,
-    branch: str,
-    message_file: Path,
-    update: bool,
+    root: Path, base: str, head: str, branch: str, message_file: Path, update: bool
 ) -> tuple[dict[str, list[dict[str, Any]]], str]:
     root = root.resolve(strict=True)
     plan = plan_export(root, base, head)
@@ -920,13 +891,7 @@ def build_export(
     commit_args = ["commit-tree", tree, "-p", old_tip, "-F", str(message_file)]
     new_commit = _git(root, *commit_args).stdout.decode("ascii").strip()
     if update:
-        _git(
-            root,
-            "update-ref",
-            f"refs/heads/{branch}",
-            new_commit,
-            old_tip,
-        )
+        _git(root, "update-ref", f"refs/heads/{branch}", new_commit, old_tip)
     else:
         _git(root, "branch", "--no-track", branch, new_commit)
     return plan, new_commit
@@ -1003,10 +968,7 @@ def main(argv: list[str] | None = None) -> int:
                     "summary needs --root, --base and at least one --guide"
                 )
             skeleton = _summary_from_repository(
-                arguments.root,
-                arguments.base,
-                arguments.head,
-                arguments.guide,
+                arguments.root, arguments.base, arguments.head, arguments.guide
             )
             print(json.dumps(skeleton, ensure_ascii=False, indent=2, sort_keys=True))
             print()

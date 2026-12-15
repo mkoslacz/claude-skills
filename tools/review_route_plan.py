@@ -294,9 +294,7 @@ def _live_sources(
             continue
         observed.append(
             LiveSource(
-                path=path,
-                sha256=hashlib.sha256(data).hexdigest(),
-                byte_count=len(data),
+                path=path, sha256=hashlib.sha256(data).hexdigest(), byte_count=len(data)
             )
         )
     return observed, errors

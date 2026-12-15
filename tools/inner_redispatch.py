@@ -153,10 +153,7 @@ class InnerRedispatchError(ValueError):
 
 def _git(root: Path, *args: str, optional: bool = False) -> str:
     result = subprocess.run(
-        ["git", "-C", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
     )
     if result.returncode and not optional:
         raise InnerRedispatchError(
@@ -428,9 +425,7 @@ def _safe_cell(value: object) -> bool:
 
 
 def _workflow_launch(
-    prompts: Sequence[str],
-    since: float,
-    matcher: Callable[[str], bool] | None = None,
+    prompts: Sequence[str], since: float, matcher: Callable[[str], bool] | None = None
 ) -> Path | None:
     """A Claude Workflow transcript written since *since* whose task is a prompt."""
     if not prompts and matcher is None:
@@ -536,10 +531,7 @@ def _refused_prepare_evidence(run: Path, dispatch: str, since: float) -> str | N
 
 
 def _launch_evidence(
-    run: Path,
-    reservation: Sequence[str],
-    ledger: str,
-    since: float | None = None,
+    run: Path, reservation: Sequence[str], ledger: str, since: float | None = None
 ) -> str | None:
     """Why *run* is not *reservation*'s never-launched prepared run, or ``None``.
 
@@ -864,9 +856,7 @@ def _pending_attempt(
     )
     for path, report in sorted(
         round_close._head_texts(
-            root,
-            round_close.IMPLEMENTATION_REPORT_PATTERNS,
-            implementation_only=True,
+            root, round_close.IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
         ).items()
     ):
         sources = round_close.source_field(report)
@@ -971,13 +961,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     Code proves the quoted item came from the supplied native user record; the
     operator and caller own the semantic interpretation of its bounded grant.
     """
-    required_fields = {
-        "record",
-        "feedback",
-        "additional",
-        "native",
-        "message",
-    }
+    required_fields = {"record", "feedback", "additional", "native", "message"}
     if not isinstance(request, Mapping) or set(request) not in (
         required_fields,
         required_fields | {"report"},
@@ -1002,10 +986,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     # Any attempt whose recorded cap is spent: the initial one, or a later one
     # keyed by its exact (guide, feedback) pair, read as its dispatch reads it.
     feedback, own_head, _first_pass = _attempt_feedback(
-        root,
-        guide_path,
-        guide_text,
-        attempt_identity.record_value(request, "feedback"),
+        root, guide_path, guide_text, attempt_identity.record_value(request, "feedback")
     )
     record = _relative(root, request["record"])
     committed = _git(root, "show", f"HEAD:{record}")
@@ -1256,10 +1237,7 @@ def eff_replan_feedback(root: Path, guide: str, guide_text: str, feedback: str) 
     from tools import round_close
     from tools.report_preflight import _guard
 
-    if not _feedback_source(
-        round_close.source_field(guide_text),
-        feedback,
-    ):
+    if not _feedback_source(round_close.source_field(guide_text), feedback):
         return False
     text = _committed_lifecycle_text(root, "HEAD", feedback, optional=True)
     try:
@@ -1515,10 +1493,7 @@ def admit(
     request = _exact_request(request)
     record = _relative(root, request["record"])
     feedback, own_head, replan_first_pass = _attempt_feedback(
-        root,
-        guide_path,
-        guide_text,
-        attempt_identity.record_value(request, "feedback"),
+        root, guide_path, guide_text, attempt_identity.record_value(request, "feedback")
     )
     from tools import round_close
 

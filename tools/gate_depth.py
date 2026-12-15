@@ -27,11 +27,7 @@ SHALLOW_DEPTHS = ("fast", "wave")
 # the worker gate before it had run, and the seeded-defect comparison recorded
 # that as its own miss row.
 CUMULATIVE_DEPTHS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        "fast": ("fast",),
-        "wave": ("fast", "wave"),
-        "full": DEPTHS,
-    }
+    {"fast": ("fast",), "wave": ("fast", "wave"), "full": DEPTHS}
 )
 
 # These memberships are a declaration, not a derived result: nothing here reads
@@ -199,9 +195,7 @@ def validate_declaration(
 
 
 def depth_for_module(
-    module: str,
-    *,
-    declaration: Mapping[str, frozenset[str]] | None = None,
+    module: str, *, declaration: Mapping[str, frozenset[str]] | None = None
 ) -> str:
     """Resolve one Python member; absence from shallow lists means ``full``."""
 
@@ -215,10 +209,7 @@ def depth_for_module(
 
 
 def modules_for_depth(
-    depth: str,
-    root: Path,
-    *,
-    declaration: Mapping[str, frozenset[str]] | None = None,
+    depth: str, root: Path, *, declaration: Mapping[str, frozenset[str]] | None = None
 ) -> list[str]:
     """Select Python modules for a depth, refusing malformed declarations."""
 
@@ -280,9 +271,7 @@ def _lane_modules(value: ast.expr | None) -> set[str] | None:
 
 
 def test_reach(
-    root: Path,
-    changed_paths: Iterable[str],
-    messages: Iterable[str] = (),
+    root: Path, changed_paths: Iterable[str], messages: Iterable[str] = ()
 ) -> dict[str, list[str]]:
     """Return the test modules reached by changed paths and source messages.
 

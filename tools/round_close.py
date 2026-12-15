@@ -1951,10 +1951,7 @@ def _validate_observation_targets(
     typed = frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6]))
     try:
         snapshot = contract.IterationSnapshot.derive(
-            iteration=0,
-            previous_open=None,
-            current_open=current,
-            target_subset=typed,
+            iteration=0, previous_open=None, current_open=current, target_subset=typed
         )
         contract.validate_observation_targets(
             open_set=snapshot.open_set,
@@ -2031,12 +2028,7 @@ def _stage_rank(value: str) -> int | None:
 
 
 def stage_row(
-    *,
-    stages: Path,
-    guide: str,
-    implementation: str,
-    verification: str,
-    outcome: str,
+    *, stages: Path, guide: str, implementation: str, verification: str, outcome: str
 ) -> dict[str, Any]:
     """Validate the row's own status cells, then move the guide's stages forward.
 
@@ -2054,12 +2046,7 @@ def stage_row(
         ("outcome-review", outcome),
     ):
         _require_stage_status(value, column=column)
-    values = (
-        f"`{guide}`",
-        implementation,
-        verification,
-        outcome,
-    )
+    values = (f"`{guide}`", implementation, verification, outcome)
     by_column = dict(zip(STAGE_COLUMNS, values, strict=True))
     columns = _table_columns(stages, STAGE_HEADER, step="stage-row")
     try:
@@ -2107,11 +2094,7 @@ def stage_row(
                     f"; {next_step(NEXT_STAGE_ROW)}"
                 )
     written = append_row(
-        stages,
-        STAGE_HEADER,
-        cells,
-        identity=None if moved else 0,
-        step="stage-row",
+        stages, STAGE_HEADER, cells, identity=None if moved else 0, step="stage-row"
     )
     return {"schema": "round-close-stage-row-v1", "guide": guide, "stages": written}
 
@@ -2263,11 +2246,7 @@ def _committed_blob(root: Path, head: str, path: PhysicalPath, *, label: str) ->
 
 
 def committed_ledger_cost(
-    ledger: Path,
-    *,
-    spent_rounds: int,
-    package: Mapping[str, Any],
-    current_guide: str,
+    ledger: Path, *, spent_rounds: int, package: Mapping[str, Any], current_guide: str
 ) -> dict[str, Any]:
     """Bind a resumed cost to one unchanged ledger and current package in Git."""
 
@@ -2884,8 +2863,7 @@ def replay(
             bootstrap_pointers=bootstrap,
             resume_scope=resume_scope,
             evidence=contract.CommittedLedgerCostEvidence(
-                resume_scope=resume_scope,
-                **committed_cost,
+                resume_scope=resume_scope, **committed_cost
             ),
             terminal_context=terminal_context,
         )
@@ -3434,10 +3412,7 @@ def verification_measurement_errors(
         return []
     try:
         _attempt_path, implementation_text = _attempt_report(
-            root,
-            implementation,
-            guide_id=canonical_ref(guide),
-            previous=previous,
+            root, implementation, guide_id=canonical_ref(guide), previous=previous
         )
         corrections = attempt_measurement_corrections(
             root, guide, previous or "none", implementation_text
@@ -3451,10 +3426,7 @@ def verification_measurement_errors(
     except (RoundCloseError, ValueError) as error:
         return [str(error)]
     violation = contract.measurement_check_violation(
-        corrections,
-        artifact.verifications,
-        checked,
-        dependencies_checked,
+        corrections, artifact.verifications, checked, dependencies_checked
     )
     return [violation] if violation is not None else []
 
@@ -3736,10 +3708,7 @@ def _outcome_accounting(
     ledger: str | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
     """Retain cumulative accounting independently of transition-local pointers."""
-    retained: dict[str, Any] = {
-        "schema": ACCOUNTING_SCHEMA,
-        "rows": [],
-    }
+    retained: dict[str, Any] = {"schema": ACCOUNTING_SCHEMA, "rows": []}
     if supplied is None:
         return {}, [], retained
     if (
@@ -4265,11 +4234,7 @@ def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]
 
 
 def chain_closing_evidence(
-    root: Path,
-    *,
-    guide: str,
-    verification: str,
-    budget_amendments: Sequence[str] = (),
+    root: Path, *, guide: str, verification: str, budget_amendments: Sequence[str] = ()
 ) -> tuple[tuple[str, ...], dict[str, Any] | None]:
     """The committed closing outcomes and retained accounting an effect chain replays.
     Read each effect segment’s committed closing outcome and its single cumulative accounting candidate from HEAD."""
@@ -4300,10 +4265,7 @@ def chain_closing_evidence(
             root, segment.source_head
         ).items():
             source = canonical_ref(_unquoted(_field(text, "Source report")) or "")
-            found[path] = (
-                roots.index(source) if source in roots else len(roots),
-                text,
-            )
+            found[path] = (roots.index(source) if source in roots else len(roots), text)
     outcomes = tuple(sorted(found, key=lambda path: (found[path][0], path)))
     guard = report_preflight._guard()
     emitted = {
@@ -5097,10 +5059,7 @@ def _report_path(reports: Mapping[str, str], path: str) -> str | None:
 
 
 def _committed_supersession(
-    root: Path,
-    path: str,
-    text: str,
-    committed_reports: Mapping[str, str],
+    root: Path, path: str, text: str, committed_reports: Mapping[str, str]
 ) -> str | None:
     """Read a strict declaration, or one proven legacy declaration from HEAD."""
     try:
@@ -5144,10 +5103,7 @@ def committed_supersession(root: Path, path: str, text: str) -> str | None:
 
 
 def _scan_supersession(
-    root: Path,
-    path: str,
-    text: str,
-    committed_reports: Mapping[str, str],
+    root: Path, path: str, text: str, committed_reports: Mapping[str, str]
 ) -> str | None:
     """Lenient repository scan: invalid claims are ignored, never raised."""
     current = _report_path(committed_reports, path)
@@ -6236,9 +6192,7 @@ def _refuse_replan_forks(
     """A replan source head ends its guide and starts exactly one successor guide."""
     _refuse_verification_successor(root, head)
     for candidate in _tracked(
-        root,
-        "docs/impl-guides/*.md",
-        "docs/plumbrule/impl-guides/*.md",
+        root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md"
     ):
         text = lifecycle_paths.read_artifact(
             root, lifecycle_paths.physical_path(root, candidate)
@@ -6339,10 +6293,7 @@ def _guide_segments(
                     and pending_attempt.guide == guide_id
                     and predecessor[3] is not None
                 )
-                for candidate in _tracked(
-                    root,
-                    *IMPLEMENTATION_REPORT_PATTERNS,
-                ):
+                for candidate in _tracked(root, *IMPLEMENTATION_REPORT_PATTERNS):
                     candidate_text = lifecycle_paths.read_artifact(
                         root, lifecycle_paths.physical_path(root, candidate)
                     )
@@ -6716,10 +6667,7 @@ def _prospective_ledger_text(
         return _committed_text(root, path)[1]
     head = git(root, "observe/ledger", "rev-parse", "HEAD")
     committed = _committed_blob(
-        root,
-        head,
-        lifecycle_paths.physical_path(root, path),
-        label="observe/ledger",
+        root, head, lifecycle_paths.physical_path(root, path), label="observe/ledger"
     ).decode("utf-8")
     current = ledger.read_text(encoding="utf-8")
     if current != committed:
@@ -6766,12 +6714,7 @@ def _own_command(*arguments: object) -> str:
 
 
 def _handover_route(
-    contract: Any,
-    blocked: Any,
-    command: str,
-    *,
-    root: Path,
-    report: str | None = None,
+    contract: Any, blocked: Any, command: str, *, root: Path, report: str | None = None
 ) -> str | None:
     """The exact command of the route ``blocked`` names, ``command`` the caller's own.
 
@@ -7015,9 +6958,7 @@ def resume_machine(
         stopped=first_stop,
     )
     _refuse_scoped_outcomes(
-        root,
-        outcomes,
-        (link[0] for segment in segments for link in segment.links),
+        root, outcomes, (link[0] for segment in segments for link in segment.links)
     )
 
     acts: dict[str, dict[str, Any]] = {}
@@ -7053,12 +6994,7 @@ def resume_machine(
     for ref, verify_text, implementation, impl_text in resumption_links:
         act = acts_by_ref[ref]
         impl_source = tuple(map(canonical_ref, source_field(impl_text)))
-        verify_source = tuple(
-            map(
-                canonical_ref,
-                source_field(verify_text),
-            )
-        )
+        verify_source = tuple(map(canonical_ref, source_field(verify_text)))
         feedback = act["report"] or _act_feedback(act)
         if impl_source != (act["guide"], feedback) or verify_source != (
             act["guide"],
@@ -7166,8 +7102,7 @@ def resume_machine(
     numbers = iter(number for blocked_act, number in numbered if blocked_act is None)
     segments = [
         replace(
-            segment,
-            links=tuple((*link[:4], next(numbers)) for link in segment.links),
+            segment, links=tuple((*link[:4], next(numbers)) for link in segment.links)
         )
         for segment in segments
     ]
@@ -7219,10 +7154,7 @@ def resume_machine(
         committed_rows = rows if _prospective_observation is None else rows[:-1]
         snapshot_history = _historical_outcome_snapshots(root, ledger, committed_rows)
         if _prospective_observation is not None:
-            snapshot_history[int(_prospective_observation[0])] = (
-                opened,
-                AFTER_HEAD,
-            )
+            snapshot_history[int(_prospective_observation[0])] = (opened, AFTER_HEAD)
         historical_opened = snapshot_history[int(rows[-1][1][0])][0]
     # An automatic terminator the oracle returns while replaying the ledger (a
     # stall, a scope gate) is the cycle's own terminal truth, not a replay defect:
@@ -8094,14 +8026,9 @@ def resume_machine(
             machine.pointers.current_guide,
             canonical_ref(machine.pointers.verification_chain_head or "none"),
         ]
-        for candidate in _tracked(
-            root,
-            *IMPLEMENTATION_REPORT_PATTERNS,
-        ):
+        for candidate in _tracked(root, *IMPLEMENTATION_REPORT_PATTERNS):
             text = lifecycle_paths.read_artifact(
-                root,
-                lifecycle_paths.physical_path(root, candidate),
-                encoding="utf-8",
+                root, lifecycle_paths.physical_path(root, candidate), encoding="utf-8"
             )
             if not _is_implementation_report(candidate, text):
                 continue
@@ -8605,10 +8532,7 @@ def cited_source_reports(path: str, text: str) -> frozenset[str]:
 
 
 def cycle_membership(
-    root: Path,
-    sources: frozenset[str],
-    parent_cycle: str,
-    goal_doc: str | None = None,
+    root: Path, sources: frozenset[str], parent_cycle: str, goal_doc: str | None = None
 ) -> Callable[[str], bool]:
     """The one predicate that attributes an open ref to a Review Cycle.
 
@@ -8882,10 +8806,7 @@ def _continued_initial_attempt(
         cutoff_rows = budget._rows(cutoff_text)
         cutoff_grants = budget._amendments(cutoff_text)
         head_text = _read_git(
-            root,
-            "supersession/head-ledger",
-            "show",
-            f"{head}:{ledger}",
+            root, "supersession/head-ledger", "show", f"{head}:{ledger}"
         )
         head_rows, head_grants = budget._rows(head_text), budget._amendments(head_text)
         if (
@@ -8951,9 +8872,7 @@ def _same_attempt(
     ):
         try:
             expected = expected_previous_head(
-                root,
-                guide=source_field(texts[old])[0],
-                report=old,
+                root, guide=source_field(texts[old])[0], report=old
             )
         except RoundCloseError as error:
             detail, route = step_route(str(error), None)
@@ -9065,11 +8984,7 @@ def _unadmitted_writer_deviation_records(
             report_preflight._visible(text), "## Deviations from plan"
         )
         records.extend(
-            {
-                "card": deviation["card"],
-                "report": path,
-                "deviation": deviation["line"],
-            }
+            {"card": deviation["card"], "report": path, "deviation": deviation["line"]}
             for deviation in round_evidence.unadmitted_writer_deviations(
                 "\n".join(section)
             )
@@ -9712,9 +9627,7 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
             goal_file = None
         goal_text = (
             lifecycle_paths.read_artifact(
-                root,
-                lifecycle_paths.physical_path(root, goal_doc),
-                encoding="utf-8",
+                root, lifecycle_paths.physical_path(root, goal_doc), encoding="utf-8"
             )
             if goal_file is not None
             else None
@@ -9770,9 +9683,7 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
         )
     else:
         goal_text = lifecycle_paths.read_artifact(
-            root,
-            lifecycle_paths.physical_path(root, goal_doc),
-            encoding="utf-8",
+            root, lifecycle_paths.physical_path(root, goal_doc), encoding="utf-8"
         )
         roots = source_field(goal_text, "Source reports")
         outcomes = _tracked(
@@ -9784,9 +9695,7 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
         for source in roots:
             for outcome in outcomes:
                 outcome_text = lifecycle_paths.read_artifact(
-                    root,
-                    lifecycle_paths.physical_path(root, outcome),
-                    encoding="utf-8",
+                    root, lifecycle_paths.physical_path(root, outcome), encoding="utf-8"
                 )
                 if canonical_ref(
                     _unquoted(_field(outcome_text, "Source report")) or ""
@@ -10118,8 +10027,7 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     kit = commands.add_parser(
-        "report-kit",
-        help="generate the single report author's brief and launch script",
+        "report-kit", help="generate the single report author's brief and launch script"
     )
     kit.add_argument("--root", type=Path, default=Path.cwd())
     kit.add_argument("--guide", type=Path, required=True)

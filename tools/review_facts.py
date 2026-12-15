@@ -100,8 +100,7 @@ def _measures(params: str, skip: tuple[str, ...] = ()) -> tuple[int, int]:
             current_part = ""
             continue
         nesting_depth = max(
-            0,
-            nesting_depth + (character in "([{<") - (character in ")]}>"),
+            0, nesting_depth + (character in "([{<") - (character in ")]}>")
         )
         current_part += character
     filtered_parts = [

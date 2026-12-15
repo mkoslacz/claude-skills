@@ -1,55 +1,38 @@
 #!/usr/bin/env python3
 """Count the git processes a test module spawns, and refuse to call a non-measurement zero.
 
-This is the executable form of the git-process observable emitted with
-`docs/audits/operator-findings-20260825-0016-cutover-and-speed.md#OP-03`. Read it
-here rather than re-deriving a recipe: a future `outcome-review` runs this module
-and gets a number in the same units as the emission, or an error, and never a
-silent `0`.
+The executable form of the git-process observable emitted with
+`docs/audits/operator-findings-20260825-0016-cutover-and-speed.md#OP-03`: a future
+`outcome-review` runs this module and gets a number in the same units as the emission, or an
+error, never a silent `0`.
 
-**Why the recorded recipe had to be replaced.** It said to put a directory
-holding a counting `git` first on `PATH`. A sibling card in the same package then
-made `tests/__init__.py` — the suite's single entry point — prepend a shim
-directory of its own unless the leading `PATH` entry already satisfies
-`inherited_git_shim()`, which checks two conditions the recipe never mentions: a
-basename starting `plumbrule-suite-git-`, and `git` present as an executable
-*symlink*. A plain counting directory fails both, the suite's own shim goes in
-front of it, and the log stays empty. Measured on the delivered tree: the recipe
-verbatim reports **0** against an emission of **2,950**, and `0` is exactly the
-reading a total elimination would produce. The adapted `PATH` recipe reports
-**672** for the same run. A reading whose failure mode is indistinguishable from
-a perfect fix is a defect of the finding, not of the implementation.
+**Why the recorded recipe was replaced.** It said to put a counting `git` first on `PATH`; a
+sibling card then made `tests/__init__.py` prepend its own shim unless the leading entry satisfies
+`inherited_git_shim()` (a basename starting `plumbrule-suite-git-`, and `git` an executable
+*symlink*). A plain counting directory fails both and the log stays empty: the recipe reported
+**0** against an emission of **2,950**, the reading a total elimination would produce (the adapted
+`PATH` recipe reports **672**). A reading whose failure is indistinguishable from a perfect fix is
+a defect of the finding.
 
-**Why this counts in-process instead.** A `PATH` shim measures whatever happens
-to resolve `git` first, so it is displaced by any future change to how the suite
-prepares its environment — the failure above, again. This module counts at the
-`subprocess.Popen` construction seam inside the very interpreter that runs the
-tests, which no entry-point change can move, and which is unaffected by any other
-process on the machine: a run under contention from unrelated work counts its own
-spawns and nothing else.
+**Why this counts in-process.** A `PATH` shim measures whatever resolves `git` first. This module
+counts at the `subprocess.Popen` construction seam inside the interpreter running the tests, which
+no entry-point change moves and no other process affects.
 
-**Why it cannot report a zero it did not measure.** Before the tests run, the
-census spawns its own `git --version` canary through the ordinary call path and
-requires the counter to observe it. It then requires the loaded modules to
-collect at least one test, to pass, and to have been observed spawning *something*
-during the measured window: a module that replaces `subprocess.Popen` and does not
-restore it would otherwise leave a live canary and a dead window, and a module
-that spawns no process at all is not a subject of a process-count observable in
-the first place. The guard cannot tell those two apart, and deliberately refuses
-both rather than reporting the `0` they share. Any of these raises `CensusError`
-and exits `2`. Exceeding the target exits `1`. Only a proven-live count exits `0`.
+**Why it cannot report a zero it did not measure.** Before the tests run it spawns its own `git
+--version` canary through the ordinary call path and requires the counter to observe it. It then
+requires the loaded modules to collect at least one test, to pass, and to be observed spawning
+*something* in the window: a module that replaces `subprocess.Popen` without restoring it leaves a
+live canary and a dead window, and a module spawning no process is no subject of a process-count
+observable. The guard refuses both rather than report the `0` they share. Any of these raises
+`CensusError` and exits `2`; exceeding the target exits `1`; only a proven-live count exits `0`.
 
-**The boundary this seam does not reach**, stated so nobody has to rediscover it:
-a git process spawned by `os.posix_spawn`, `os.execv` or `os.system` directly, or
-spawned by a *child* of this interpreter, is not counted. For the module this
-observable names, every git call is an in-process `subprocess.run`, and the count
-this module reports is cross-checked against the adapted `PATH` recipe, which has
-no such boundary.
+**Boundary**: a git process spawned by `os.posix_spawn`, `os.execv` or `os.system` directly, or by
+a *child* of this interpreter, is not counted. For the module this observable names every git call
+is an in-process `subprocess.run`, and the count is cross-checked against the adapted `PATH`
+recipe, which has no such boundary.
 
-**The test count travels beside the process count** because the two move
-independently: the same package that consolidated the fan-out also cut
-`tests/test_context_packet.py` from 56 tests to 38, so a process count alone
-cannot separate fewer spawns from fewer tests.
+The test count travels beside the process count because the two move independently (the same
+package cut `tests/test_context_packet.py` from 56 tests to 38).
 
 Usage::
 
@@ -254,8 +237,7 @@ def _load_suite(modules: Sequence[str]) -> unittest.TestSuite:
 
 
 def run_census(
-    modules: Sequence[str] = DEFAULT_MODULES,
-    stream: IO[str] | None = None,
+    modules: Sequence[str] = DEFAULT_MODULES, stream: IO[str] | None = None
 ) -> CensusResult:
     """Measure the git processes `modules` spawn, or raise `CensusError`.
 

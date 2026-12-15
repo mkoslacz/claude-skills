@@ -201,17 +201,16 @@ GATE_COMMANDS = MappingProxyType(
             ),
             "toolkit",
         ),
-        # OP-01 (`…-0800-gate-readers-run-whole.md`): every reader carries the
-        # selector, not just the one that was split first. The selector is a
-        # *question* — "which declared class does this gate want?" — and a module
-        # that answers nothing runs whole in both gates, exactly as it did before.
-        # So adding it here is inert until that module declares, which is what lets
-        # the mechanism land in one wave and the six splits proceed in parallel in
-        # the next. It is also what makes the staged-subject binding below derivable:
-        # a command that asks the question is a command whose sweeps can be narrowed.
-        # IMPL-5 (round-12 package): split by reader class so neither shard bounds the
-        # whole-tree wall clock on its own; `unittest` accepts multiple module names in
-        # one invocation, so both shards run under this one gate.
+        # OP-01 (`…-0800-gate-readers-run-whole.md`): every reader carries the selector, not just
+        # the one split first. The selector is a *question* ("which declared class does this gate
+        # want?") and a module that answers nothing runs whole in both gates, so adding it is
+        # inert until the module declares, which let the mechanism land in one wave and the six
+        # splits proceed in parallel. It also makes the staged-subject binding derivable: a
+        # command that asks the question can have its sweeps narrowed.
+        #
+        # IMPL-5 (round-12 package): split by reader class so neither shard bounds the whole-tree
+        # wall clock on its own; `unittest` accepts multiple module names in one invocation, so
+        # both shards run under this one gate.
         GateId.FINDING_READER: GateCommand(
             (
                 _PYTHON,
@@ -238,45 +237,34 @@ GATE_COMMANDS = MappingProxyType(
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
-        # OP-02, decided as "keep all three, and say why" — the reason is recorded
-        # here, beside the invocation that pays for it.
-        # `docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-02`
-        # measured this module running three times for one staged artifact (864 s,
-        # 1,508 s and 1,711 s): the authoring agent's self-check, this staged-role
-        # gate, and the whole-tree gate in `tools/concurrent_test_run.py`.
+        # OP-02, decided as "keep all three, and say why".
+        # `docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-02` measured this
+        # module running three times for one staged artifact (864 s, 1,508 s and 1,711 s): the
+        # authoring agent's self-check, this staged-role gate and the whole-tree gate in
+        # `tools/concurrent_test_run.py`.
         #
-        # This gate reads neither of the other two verdicts, and no cache is added
-        # here, because the reuse is forbidden rather than merely unattractive.
-        # `references/protected-delivery-evidence.md` `## Whole-block evidence reuse`
-        # closes with the exact exception this gate is: "Each verifier still stages
-        # only its own report and independently runs that report's derived reader;
-        # that gate is never reused." The same section reruns a block on any "live or
-        # time-sensitive input", and the index this gate reads is one of those.
+        # This gate reads neither of the other verdicts and adds no cache, because reuse is
+        # forbidden: `references/protected-delivery-evidence.md` `## Whole-block evidence reuse`
+        # closes with this gate's exact exception ("Each verifier still stages only its own report
+        # and independently runs that report's derived reader; that gate is never reused") and
+        # reruns a block on any "live or time-sensitive input", which the index is. The passes
+        # also read different subjects: the self-check an editable, usually unstaged report; this
+        # gate the exact stage-0 blob; the whole-tree gate a tree after the wave integrates every
+        # other worker's commits. "Same verdict on one unchanged tree" was a round in which
+        # nothing moved, not a property to assume.
         #
-        # The three passes do not share a subject either. The self-check reads the
-        # report while it is still editable and usually unstaged; this gate reads the
-        # exact stage-0 blob, the only state in which a staged-but-uncommitted report
-        # is visible at all; the whole-tree gate runs after the wave integrates every
-        # other worker's commits, over a tree this gate never saw. The measured "same
-        # verdict on one unchanged tree" was a round in which nothing moved between
-        # the three — not a property this dispatcher may assume in general.
+        # What was cut is the cost of a pass, not the number of passes: OP-01 memoises the corpus
+        # history walk in `tests/test_report_content_contract.py`, and OP-01 of
+        # `…-1405-staged-gate-runs-whole-modules.md` cut it again here. Each test declares which
+        # gate runs it; the selector asks for the per-artifact class (the only one that can say
+        # anything about a newly staged file) and corpus sweeps and reader-mutation controls stay
+        # on the whole-tree gate. A test declaring nothing runs in BOTH, never neither. Measured
+        # at `c466267`: 252 tests, 151.4 s, of which 78 account for 126.3 s of the 135.9 s
+        # per-test time; this selection runs 192 of them in 18.2 s.
         #
-        # What was cut is the cost of a pass, not the number of passes: OP-01 memoises
-        # the corpus history walk in `tests/test_report_content_contract.py`.
-        #
-        # OP-01 of `…-1405-staged-gate-runs-whole-modules.md` then cut the pass again,
-        # and this is where that cut is made. The module's tests declare, each on
-        # itself, which gate runs them; the selector below asks for the per-artifact
-        # class — the only class that can say anything about a newly staged file —
-        # while the corpus sweeps and reader-mutation controls stay on the whole-tree
-        # gate, which runs the module with no selector and therefore runs all of it.
-        # A test declaring nothing runs in BOTH, never neither. Measured over this
-        # module at `c466267`: 252 tests, 151.4 s wall clock, of which 78 tests account
-        # for 126.3 s of the 135.9 s of per-test time. This selection runs 192 of them
-        # in 18.2 s.
-        # IMPL-5 (round-12 package): same split, same reason as FINDING_READER above.
-        # `docs/audits/pragmatic-review-report-v73.md#CR-01` split `_2` once more by
-        # whole TestCase into `_3`; every test still runs once under this one gate.
+        # IMPL-5 (round-12 package): same split as FINDING_READER above;
+        # `docs/audits/pragmatic-review-report-v73.md#CR-01` split `_2` once more by whole
+        # TestCase into `_3`, and every test still runs once under this one gate.
         GateId.REPORT_READER: GateCommand(
             (
                 _PYTHON,
@@ -299,17 +287,15 @@ GATE_COMMANDS = MappingProxyType(
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
-        # OP-03 (round-14 package, `F-56`): a staged guide is admitted without ever
-        # running the one reader that reconciles a card's `#### Scope` against its
-        # `**Gate reader:**` field, so the defect only ever reached a committed and
-        # therefore unrepairable artifact. The reader joins the gate `StagedRole.
-        # GUIDE_PACKAGE` already selects, as a second WHOLE MODULE beside the runtime
-        # reader — the same shape round 12's shard split uses. Naming a qualified
-        # `Class.test` target here instead was measured and rejected: every derivation
-        # over this table (`_markdown_reader_modules`, `gate_reader_modules`) reads a
-        # module name out of `argv` and imports it, and a class path is not importable.
-        # The narrowing that keeps this module off an unrelated staged role is the
-        # module's own declared gate classes, not a narrower `argv`.
+        # OP-03 (round-14 package, `F-56`): a staged guide was admitted without running the one
+        # reader that reconciles a card's `#### Scope` against its `**Gate reader:**` field, so
+        # the defect reached a committed, unrepairable artifact. The reader joins the gate
+        # `StagedRole.GUIDE_PACKAGE` selects as a second WHOLE MODULE beside the runtime reader
+        # (round 12's shard shape). A qualified `Class.test` target was measured and rejected:
+        # every derivation over this table (`_markdown_reader_modules`, `gate_reader_modules`)
+        # imports a module name read out of `argv`, and a class path is not importable. The
+        # module's own declared gate classes, not a narrower `argv`, keep it off an unrelated
+        # staged role.
         GateId.RUNTIME_READER: GateCommand(
             (
                 _PYTHON,
@@ -428,23 +414,19 @@ def commands_for_gate_ids(
 ) -> tuple[GateCommand, ...]:
     """Validate and bind the whole set before returning any command.
 
-    The table is closed and toolkit-owned. ``target_root`` and ``staged_paths`` are
-    the only values substituted into it, and only for commands that explicitly
-    receive target or staged identity. The defaults keep the in-process API useful
-    for callers that exercise the command table without a staged repository.
+    The table is closed and toolkit-owned. ``target_root`` and ``staged_paths`` are the only
+    values substituted into it, and only for commands that explicitly receive target or staged
+    identity; the defaults keep the in-process API usable without a staged repository.
 
-    ``staged_paths`` reaches every command that **declares the scope selector**, and
-    reaches it through `env`, not `argv`: `_argv_sha256` digests `argv` alone, so the
-    executed-gate transcript is unchanged both by this binding and by the six
-    selector overlays added beside it — deliberately, and not by accident.
+    ``staged_paths`` reaches every command that **declares the scope selector**, through `env`,
+    not `argv`: `_argv_sha256` digests `argv` alone, so the executed-gate transcript is unchanged
+    by this binding and by the six selector overlays beside it, deliberately.
 
-    OP-01 (`…-0800-gate-readers-run-whole.md`): the binding used to read
-    ``if gate is GateId.REPORT_READER``, a named exception that made the seventh
-    reader special and every future reader unreachable without editing this line.
-    It is derived now: a command asking which declared class the gate wants is a
-    command whose sweeps can be narrowed to the staged subject, so it receives it.
-    No gate is named here, which means deleting a gate's name from this source
-    cannot change which commands are bound — there is no name to delete.
+    OP-01 (`…-0800-gate-readers-run-whole.md`): the binding used to read ``if gate is
+    GateId.REPORT_READER``, a named exception that made the seventh reader special. It is derived
+    now: a command asking which declared class the gate wants can have its sweeps narrowed to the
+    staged subject. No gate is named, so deleting a gate's name cannot change which commands are
+    bound.
     """
 
     resolved: list[Any] = []
@@ -1573,24 +1555,16 @@ def staged_paths_match_dispatch(
 ) -> frozenset[str]:
     """Refuse a staged index that carries more than the dispatcher's admission.
 
-    OP-02 (`…-1112-round-21-package.md`): `F-94` froze a superseded guide because
-    it stayed staged across two unrelated invocations — the dispatcher refused it
-    once, the guide was never unstaged, and a later, unrelated `git commit` swept
-    it in. Nothing read the index against what the dispatcher had actually
-    admitted, so the rule stayed prose in `CLAUDE.md` and
-    `references/review-lifecycle.md` with no guard behind it.
+    OP-02 (`…-1112-round-21-package.md`): `F-94` froze a superseded guide because it stayed staged
+    across two unrelated invocations and a later `git commit` swept it in; nothing read the index
+    against what the dispatcher had admitted, so the rule stayed prose in `CLAUDE.md` and
+    `references/review-lifecycle.md`.
 
-    ``admitted_paths`` is the exact subject a caller is about to commit under —
-    the paths a plan already validated and selected gates for. This re-reads the
-    index directly and independently of any already-computed plan, so it also
-    catches a path staged by an earlier, wholly separate invocation that never
-    reached this one's plan at all. Sibling of `tests/gate_scope.py`'s
-    `staged_subject_paths`: both refuse a set they did not themselves derive
-    rather than trusting it, and name every offending path instead of a count
-    that would hide which file it is.
-
-    An empty index has nothing to compare against the admission and is never a
-    surplus; a path present in both sets is ordinary, admitted work.
+    ``admitted_paths`` is the exact subject a caller is about to commit under. This re-reads the
+    index directly, independently of any computed plan, so it also catches a path staged by an
+    earlier, separate invocation. Sibling of `tests/gate_scope.py`'s `staged_subject_paths`: both
+    refuse a set they did not derive and name every offending path rather than a count. An empty
+    index is never a surplus; a path in both sets is ordinary admitted work.
     """
 
     entries, errors = _GUARD_MODULE._staged_status(root)
@@ -1938,24 +1912,20 @@ _CAPTURE_EXECUTION = False
 def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     """Run the targeted gate of a staged plan, locking only the whole-suite fallback.
 
-    The selected test modules run whole through `tools/concurrent_test_run.py
-    --module`: every test module of the target once a staged path is not a
-    `.py` file or is a package `__init__.py` (`runs_every_test_module`), else
-    `gate_depth.test_reach`'s `default` half. Then the
-    readers the staged paths select run, their corpus sweeps narrowed to those
-    paths through `STAGED_SUBJECT_ENVIRONMENT`. Returns the first non-zero
-    status, else 0; a plan that selects nothing passes and says so, except for
-    the inline form, which refuses a staged Python path that selects no test
-    module: a gate that ran nothing over it is no gate.
+    The selected test modules run whole through `tools/concurrent_test_run.py --module`: every
+    test module of the target once a staged path is not a `.py` file or is a package `__init__.py`
+    (`runs_every_test_module`), else `gate_depth.test_reach`'s `default` half. Then the readers
+    the staged paths select run, their corpus sweeps narrowed to those paths through
+    `STAGED_SUBJECT_ENVIRONMENT`. Returns the first non-zero status, else 0; a plan selecting
+    nothing passes and says so, except the inline form, which refuses a staged Python path that
+    selects no test module (a gate that ran nothing over it is no gate).
 
-    The import reach misses a test that reads, runs or fingerprints a staged
-    file by path and one the `tests` package reaches without an import. Measured
-    (`docs/audits/pragmatic-review-report-v148.md#CR-01`): it missed three tests
-    the release gate then failed (16.12.37, 16.12.43, 16.12.49), each through a
-    staged non-`.py` path or `tests/__init__.py`. Operator decision D11-B runs
-    every module for those staged sets only, priced at +19.0 s per P1 commit,
-    and leaves a `.py` file named by path and a tool's own imports to the
-    release gate.
+    The import reach misses a test that reads, runs or fingerprints a staged file by path and one
+    the `tests` package reaches without an import
+    (`docs/audits/pragmatic-review-report-v148.md#CR-01`: three tests the release gate then
+    failed, 16.12.37, 16.12.43, 16.12.49). Operator decision D11-B runs every module for those
+    staged sets only, at +19.0 s per P1 commit, and leaves a `.py` file named by path and a tool's
+    own imports to the release gate.
     """
 
     staged = tuple(item.path for item in plan.evidence)

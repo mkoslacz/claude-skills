@@ -105,31 +105,20 @@ SWIFT_TERMINAL_CASE = re.compile(
     r"^Test Case .*\b(?:passed|failed)(?: \([^()\r\n]*\))?\.?$"
 )
 
-# A `node:test` identity is the *title string* of a `test(...)`/`it(...)` call,
-# never an identifier, so it is read out of the source rather than derived from
-# a naming convention the way `TEST_DEFINITION` derives a Python method name.
+# A `node:test` identity is the *title string* of a `test(...)`/`it(...)` call, never an
+# identifier, so it is read out of the source rather than derived from a naming convention as
+# `TEST_DEFINITION` derives a Python method name.
 #
-# Anchored to a statement start — leading whitespace only, optionally `await`
-# and one of the runner's own modifiers — because the loose form matches far too
-# much: `[^\s](test|it)\s*\(` finds the `it(` inside `split('…')` and the
-# `.test(` of a bare `RegExp.prototype.test` call, both of which would plant a
-# name in the inventory that no runner will ever report. The separate awaited
-# receiver form admits literal `await t.test(...)` titles while still excluding
-# ordinary predicate calls such as `PATTERN.test(...)`.
+# Anchored to a statement start (leading whitespace only, optionally `await` and one of the
+# runner's modifiers), because the loose form matches the `it(` inside `split('…')` and a bare
+# `RegExp.prototype.test` call, planting names no runner reports. The separate awaited receiver
+# form admits literal `await t.test(...)` titles while excluding predicate calls such as
+# `PATTERN.test(...)`. `\s*` after the paren spans a newline, which is what makes the repository's
+# multi-line form (title, options, async body on separate lines) enumerable.
 #
-# `\s*` after the paren spans a newline, which is what makes the multi-line form
-# the repository actually uses enumerable:
-#
-#     test(
-#       'the outer Node test bound fails by name and escalates to a …',
-#       { timeout: 30000 },
-#       async () => { … },
-#     );
-#
-# Measured over the committed tree: 40 files, 365 statement-start declarations,
-# 364 static titles — the one gap is a template literal carrying `${…}`, which
-# `_node_test_names` drops because its title is not knowable without executing
-# the suite, and executing it is exactly what this enumeration may not cost.
+# Measured over the committed tree: 40 files, 365 statement-start declarations, 364 static titles;
+# the gap is a template literal carrying `${…}`, which `_node_test_names` drops because its title
+# is not knowable without executing the suite.
 NODE_TEST_DEFINITION = re.compile(
     r"^[ \t]*(?:await[ \t]+)?(?:test|it)(?:\.(?:only|skip|todo))?[ \t]*\(\s*"
     r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)",
@@ -434,15 +423,12 @@ class Result:
     baseline_scenario_result: tuple[int, int, tuple[str, ...]] | None = None
     baseline_steps: tuple[_RunStep, ...] = ()
     mutation_steps: tuple[_RunStep, ...] = ()
-    # "measured" or "inherited" once this probe reached a baseline at all —
-    # set on every outcome that used one, including a refusal, so a reader
-    # of the printed table can always tell where the number came from
-    # (`report`). That includes a refusal that lands *after* the baseline is
-    # in hand but before (or during) the mutated run — `payload-inert:` and
-    # `mutation-failed:` in `measure()` are exactly that shape, and both
-    # carry it. Empty only when this probe never reached a baseline at all:
-    # a validation/containment refusal, or the baseline run itself failing
-    # or not collecting (`baseline-uncollected:`).
+    # "measured" or "inherited" once this probe reached a baseline at all, set on every outcome
+    # that used one, including a refusal (`report`), so a reader of the printed table can tell
+    # where the number came from. That covers a refusal landing after the baseline is in hand
+    # (`payload-inert:` and `mutation-failed:` in `measure()`). Empty only when the probe never
+    # reached a baseline: a validation/containment refusal, or the baseline run failing or not
+    # collecting (`baseline-uncollected:`).
     baseline_source: str = ""
     # True once this probe's own restore was independently confirmed
     # byte-for-byte against the snapshot `measure` took before mutating
@@ -1129,10 +1115,7 @@ def method_name(test: str) -> str:
     else:
         method = identity.rsplit(".", 1)[-1]
     if dataset_separator:
-        key = re.match(
-            r"""(#\d+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""",
-            dataset,
-        )
+        key = re.match(r"""(#\d+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""", dataset)
         if key:
             dataset = key.group(1)
     return f"{method}{dataset_separator}{dataset}".strip()
@@ -1316,9 +1299,7 @@ def _node_tap_title_and_directive(tail: str) -> tuple[str, str | None]:
     return _unescape_js_title(tail[: directive.start()]), directive.group("value")
 
 
-def _node_tap_records(
-    lines: list[str],
-) -> tuple[list[_NodeTapRecord], str]:
+def _node_tap_records(lines: list[str]) -> tuple[list[_NodeTapRecord], str]:
     """Parse Node's TAP result blocks without treating diagnostics as results."""
     records: list[_NodeTapRecord] = []
     for index, line in enumerate(lines):
@@ -1739,19 +1720,13 @@ def ran_count(output: str | Run) -> str:
 def temp_root_containment(root: Path) -> str:
     """The `temp-root-contained:` sentence, or empty when the temp root is outside.
 
-    Read from the environment this process will hand the probe command, in the
-    same order Python itself reads it: `TMPDIR`, then `TMP`/`TEMP`, then
-    `tempfile.gettempdir()`. This function establishes only whether that root
-    resolves inside the probe root; the caller separately observes whether any
-    test reddened. It cannot tell whether an empty result means the subject
-    needed temporary storage outside a Git work tree or the predicted failure
-    did not occur. A probe with the former requirement may request
-    `run-probes --capability external-temporary-storage`.
-
-    Both sides are resolved before they are compared, for the same reason
-    `containment_refusal` resolves them: a temporary root that is a symlink into
-    the worktree is inside it, whatever the path reads like. A path that cannot
-    be resolved names nothing, so nothing is claimed about it.
+    Read from the environment handed to the probe command, in Python's own order: `TMPDIR`, then
+    `TMP`/`TEMP`, then `tempfile.gettempdir()`. It establishes only whether that root resolves
+    inside the probe root; the caller observes whether any test reddened, and an empty result
+    cannot say whether the subject needed temporary storage outside a Git work tree or the
+    predicted failure did not occur (such a probe may request `run-probes --capability
+    external-temporary-storage`). Both sides are resolved first, as `containment_refusal` does,
+    since a symlink into the worktree is inside it; an unresolvable path names nothing.
     """
     raw = os.environ.get("TMPDIR") or os.environ.get("TMP") or os.environ.get("TEMP")
     candidate = Path(raw) if raw else Path(tempfile.gettempdir())
@@ -1998,9 +1973,7 @@ def command_argv(
     return "", segments
 
 
-def scenario_command_argv(
-    probe: Probe,
-) -> tuple[str, tuple[tuple[str, ...], ...]]:
+def scenario_command_argv(probe: Probe) -> tuple[str, tuple[tuple[str, ...], ...]]:
     if probe.scenario_identity is None or probe.scenario_count is None:
         return "command-refused: scenario command needs a declared scenario", ()
     refusal, segments = _lex_command(probe.command)
@@ -2280,23 +2253,18 @@ def _atomic_write(
 ) -> None:
     """Replace the target's contents in one step, never truncating it in place.
 
-    `Path.write_bytes` opens the target for truncation, so between the open and
-    the write the file is empty on disk — and if the runner dies in that
-    interval, it stays empty. `os.replace` is atomic within a filesystem, so a
-    reader (including the probe's own command) sees either the whole old file or
-    the whole new one and never a partial state. The temporary file is created
-    in the target's own directory so the rename cannot cross a filesystem, and
-    the target's mode is carried over, because `mkstemp` creates `0600` and a
-    restore that silently disarmed an executable would be a state the runner
-    created just as much as wrong bytes would.
+    `Path.write_bytes` truncates on open, so a runner dying mid-write leaves an empty file;
+    `os.replace` is atomic within a filesystem, so a reader (the probe's own command included)
+    sees the whole old file or the whole new one. The temporary is created in the target's
+    directory so the rename cannot cross a filesystem, and the target's mode is carried over,
+    because `mkstemp` creates `0600` and a restore that disarmed an executable is a state the
+    runner created.
 
-    The temporary is announced to the window for the length of that interval.
-    Cleaning it in `except BaseException` covers every ending that unwinds this
-    frame, and a signal is the one that does not: `_on_signal` re-raises with
-    `os.kill`, so the process dies inside the handler and never returns here.
-    The target is fine in that instant — the replace has not happened, so the
-    snapshot is still what is on disk — but an orphan `.{target}.XXXXXX.probe`
-    left in the tree is a state the runner created just the same.
+    The temporary is announced to the window for that interval. `except BaseException` covers
+    every exit that unwinds this frame; a signal does not, since `_on_signal` re-raises with
+    `os.kill` and the process dies inside the handler. The target is fine then (the replace has
+    not happened), but an orphan `.{target}.XXXXXX.probe` in the tree is also a state the runner
+    created.
     """
     handle, temporary = tempfile.mkstemp(
         dir=str(target.parent), prefix=f".{target.name}.", suffix=".probe"
@@ -2322,32 +2290,24 @@ def _atomic_write(
 class _MutationWindow:
     """The interval in which the target carries bytes the runner wrote.
 
-    Every exit from the interval — normal completion, an exception, `SIGTERM`,
-    `SIGINT` — goes through `close`, which stops the command, drops any
-    temporary an interrupted write left behind, and then restores the snapshot.
-    `close` runs its body once, so the signal path and the `finally` path cannot
-    fight: whichever runs first does the work and the other returns.
+    Every exit (normal completion, an exception, `SIGTERM`, `SIGINT`) goes through `close`, which
+    stops the command, drops any temporary an interrupted write left, then restores the snapshot.
+    `close` runs its body once, so the signal path and the `finally` path cannot fight.
 
-    Order inside `close` is load-bearing. The command is stopped **before** the
-    restore, because a command that writes to the target itself would otherwise
-    be free to overwrite the restored bytes a millisecond after they land. The
-    signal path kills with `SIGKILL` and reaps with raw `os.waitpid` rather than
-    `Popen.wait`/`communicate`: the handler runs on the main thread while that
-    same thread is blocked inside `communicate`, and re-entering either of those
-    can deadlock on `Popen`'s own lock — a deadlock here would mean the restore
-    never happens, which is the failure being fixed.
+    Order inside `close` is load-bearing. The command is stopped **before** the restore, or a
+    command writing to its own target could overwrite the restored bytes. The signal path kills
+    with `SIGKILL` and reaps with raw `os.waitpid`: the handler runs on the main thread while it
+    is blocked inside `communicate`, and re-entering `Popen.wait`/`communicate` can deadlock on
+    `Popen`'s lock, so the restore would never happen.
 
-    "Runs its body once" needs two flags rather than one, because a signal can
-    arrive *during* that body: `_closing` says the restore has started and
-    `_closed` says it has landed, and only the pair can tell those apart. With a
-    single flag set on entry, a second signal read the window as already closed,
-    restored the default disposition and killed the process while the first
-    restore was still in flight — leaving the mutated bytes on the target, since
-    `_atomic_write` writes a temporary and only then replaces.
+    "Once" needs two flags, because a signal can arrive *during* the body: `_closing` says the
+    restore has started and `_closed` that it has landed. With one flag set on entry, a second
+    signal read the window as closed, restored the default disposition and killed the process
+    mid-restore, leaving mutated bytes (`_atomic_write` writes a temporary and only then
+    replaces).
 
-    Installing handlers requires the main thread. Off it, `signal.signal` raises
-    `ValueError` and the window degrades to the `finally` path alone, which is
-    still bounded by the command timeout.
+    Handlers need the main thread; off it `signal.signal` raises `ValueError` and the window
+    degrades to the `finally` path alone, still bounded by the command timeout.
     """
 
     def __init__(self, target: Path, snapshot: bytes, mode: int) -> None:
@@ -2481,12 +2441,11 @@ class _MutationWindow:
 
     def _on_signal(self, number: int, frame: FrameType | None) -> None:
         if self._closing and not self._closed:
-            # This handler interrupted a close that has not finished restoring.
-            # Delivering now would kill the process on top of the runner's own
-            # bytes, so the signal is recorded and the interrupted frame
-            # delivers it once the tree is back. Waiting here instead would
-            # deadlock: a signal handler runs on the thread it interrupted, so
-            # that frame cannot make progress while this one spins.
+            # This handler interrupted a close that has not finished restoring. Delivering now
+            # would kill the process on top of the runner's own bytes, so the signal is recorded
+            # and the interrupted frame delivers it once the tree is back. Waiting here would
+            # deadlock: a handler runs on the thread it interrupted, so that frame cannot progress
+            # while this one spins.
             self._pending = number
             return
         self.close()
@@ -2568,19 +2527,14 @@ def _restore_divergence(target: Path, snapshot: bytes, mode: int) -> str:
 class _Windowed:
     """What one probe's mutation window produced, before the tree is re-read.
 
-    Nothing in here is a verdict yet, and that is the whole point. Returning a
-    `Result` from inside the window is what let five exits skip the read-back
-    below it: a probe whose command destroyed its own target reported
-    `refused / mutation-failed`, the tree stayed destroyed, no
-    `tree-left-mutated:` reason was emitted, and the next probe was measured
-    against the corrupted tree and printed as `green-control`
+    Nothing in here is a verdict yet. Returning a `Result` from inside the window let five exits
+    skip the read-back: a probe whose command destroyed its own target reported `refused /
+    mutation-failed`, no `tree-left-mutated:` was emitted, and the next probe measured the
+    corrupted tree as `green-control`
     (`docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-04`).
-
-    So `refusal` is the reason as measured *inside* the window, and it says
-    nothing about the tree. `clean_tail` is the claim about the tree that only a
-    read-back may add — the old messages asserted `carries no probe mutation`
-    unconditionally, and asserted it in the very case where the file had been
-    deleted.
+    So `refusal` is the reason as measured *inside* the window and says nothing about the tree,
+    and `clean_tail` is the tree claim only a read-back may add (the old messages asserted
+    `carries no probe mutation` even when the file had been deleted).
     """
 
     refusal: str = ""
@@ -2844,23 +2798,19 @@ def _inside_the_window(
             baseline_count = measured_count
             baseline = _probe_failures(probe, baseline_run.test_output)
         baseline_source = "measured"
-    # The replacement is done on bytes, not on decoded text. `validate` reads
-    # the target with universal newlines, so on a CRLF file a multi-line
-    # payload can match there and match nothing at all in the bytes actually
-    # on disk; writing the decoded text back would then either rewrite every
-    # line ending or apply no change while still reporting a measurement.
-    # Refusing here keeps the inert-payload rule true of what is written
-    # rather than of what was read.
+    # The replacement is done on bytes, not decoded text. `validate` reads the target with
+    # universal newlines, so on a CRLF file a multi-line payload can match there and nowhere in
+    # the bytes on disk; writing decoded text back would rewrite every line ending or apply no
+    # change while still reporting a measurement. Refusing keeps the inert-payload rule true of
+    # what is written.
     mutated = snapshot.replace(
         probe.payload_old.encode("utf-8"), probe.payload_new.encode("utf-8"), 1
     )
     if mutated == snapshot:
-        # The baseline above was already reached — measured or inherited — so it
-        # is visible on the refusal too, per the invariant on the field itself: a
-        # refusal after the baseline is in hand still says where the number came
-        # from. No tree claim rides along: nothing was written here, but "nothing
-        # was written" is not the same statement as "the tree is as we found it",
-        # and only `measure`'s read-back can make the second one.
+        # The baseline above was reached (measured or inherited), so it is visible on the refusal
+        # too, per the invariant on the field. No tree claim rides along: "nothing was written
+        # here" is not "the tree is as we found it", and only `measure`'s read-back can make the
+        # second.
         return _Windowed(
             refusal=(
                 "payload-inert: applying this payload leaves "
@@ -3229,25 +3179,17 @@ def _run(
 ) -> Run:
     """Run one probe command under a bound, reporting failure rather than raising.
 
-    The command is started from an argument list and never through a shell
-    (`command_argv`), so a metacharacter in the spec is an argument rather than a
-    second statement, and `--root` bounds what the probe can write in fact and
-    not only in the docstring.
+    The command is started from an argument list, never through a shell (`command_argv`), so a
+    metacharacter in the spec is an argument and `--root` bounds what the probe can write in fact.
 
-    It still gets its own session, and the rationale is no longer the shell. The
-    direct child is a test runner, and a test runner forks: `unittest` starts
-    subprocesses, an `npm` script starts node, a fixture starts whatever it
-    measures. Killing only the pid this function holds would leave those alive —
-    still able to write to a target the runner has already restored — so
-    `_terminate` and `_MutationWindow._stop_command` signal the whole group. The
-    fixture that clobbers its target from a surviving grandchild is what measures
-    it.
+    It still gets its own session: the direct child is a test runner, and a runner forks
+    (`unittest` subprocesses, an `npm` script's node, a fixture's subject). Killing only this pid
+    would leave those alive and able to write to a restored target, so `_terminate` and
+    `_MutationWindow._stop_command` signal the whole group.
 
-    Each `&&` segment is run in turn under one shared deadline, because the
-    bound exists to bound the *window*, not one process inside it, and a chain
-    that renewed the bound per segment would be unbounded in the only sense that
-    matters. Their outputs are concatenated: `reported_test_count` already sums
-    the `Ran N tests` lines of a chained command.
+    Each `&&` segment runs in turn under one shared deadline, because the bound is on the
+    *window*, and a per-segment bound would be unbounded in the only sense that matters. Outputs
+    are concatenated: `reported_test_count` sums the `Ran N tests` lines of a chained command.
     """
     managed_temp = _MANAGED_TEMP.get()
     if probe is not None and probe.scenario_identity is not None:
@@ -3471,11 +3413,7 @@ def _terminate(process: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
 
 
 def _escaped(
-    probe: Probe,
-    target: Path,
-    snapshot: bytes | None,
-    mode: int,
-    error: BaseException,
+    probe: Probe, target: Path, snapshot: bytes | None, mode: int, error: BaseException
 ) -> Result:
     """Turn an exception that escaped one probe into that probe's verdict.
 

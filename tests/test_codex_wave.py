@@ -1742,6 +1742,86 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
         self.assertEqual(["python3", "-c", "print(7)"], parsed.gate_command)
 
+    def test_final_close_refuses_each_bare_shell_operator_and_admits_its_sh_wrapper(
+        self,
+    ) -> None:
+        for operator in sorted(subject.wave_driver.GATE_COMMAND_OPERATORS):
+            refused = ["node", "gen.js", operator, "npm", "test"]
+            admitted = (
+                ["node", "gen.js", f"{operator}x", "npm", "test"],
+                ["sh", "-c", f"node gen.js {operator} npm test"],
+                ["/usr/bin/env", "bash", "-euo", "pipefail", "-c", operator],
+            )
+            with self.subTest(operator=operator):
+                with self.assertRaises(subject.CodexWaveError) as error:
+                    subject.close_steps(
+                        integration=True, final=True, target_gate=refused
+                    )
+                self.assertTrue(
+                    str(error.exception).startswith(
+                        f"CODEX_WAVE_GATE_COMMAND: --gate-command runs no shell, so bare {operator!r} reaches 'node'"
+                    )
+                )
+                self.assertTrue(
+                    str(error.exception).endswith(
+                        "--gate-command sh -c '<command && command>'"
+                    )
+                )
+                for target in admitted:
+                    self.assertEqual(
+                        "target-gate",
+                        subject.close_steps(
+                            integration=True, final=True, target_gate=target
+                        )[-2],
+                    )
+
+    def test_close_cli_runs_no_phase_for_a_bare_operator_and_passes_an_sh_wrapper(
+        self,
+    ) -> None:
+        close = [
+            "close",
+            "--guide",
+            "g.md",
+            "--wave",
+            "1",
+            "--base",
+            "b" * 40,
+            "--integration",
+            "--integration-base",
+            "c" * 40,
+            "--records",
+            "r",
+            "--worktrees",
+            "w",
+            "--final",
+        ]
+        with (
+            patch.object(subject, "close_integration", return_value={}) as phase,
+            patch.object(subject, "_close_final", return_value={}) as final,
+            redirect_stdout(io.StringIO()),
+        ):
+            for gate, refused in (
+                (["--gate-command", "node", "gen.js", "&&", "npm", "test"], True),
+                (["--gate-command", "bash", ">", "-c", "x"], True),
+                (["--gate-command", "sh", "-c", "node gen.js && npm test"], False),
+                (["--gate-command", "node", "gen.js", "&&x", "npm"], False),
+            ):
+                phase.reset_mock()
+                final.reset_mock()
+                with self.subTest(gate=gate), redirect_stderr(io.StringIO()) as error:
+                    if refused:
+                        with self.assertRaises(SystemExit) as exit_code:
+                            subject.main([*close, *gate])
+                        self.assertEqual(2, exit_code.exception.code)
+                        self.assertIn("CODEX_WAVE_GATE_COMMAND", error.getvalue())
+                        phase.assert_not_called()
+                        final.assert_not_called()
+                    else:
+                        self.assertEqual(0, subject.main([*close, *gate]))
+                        self.assertEqual(
+                            gate[1:], final.call_args.kwargs["target_gate"]
+                        )
+
     def test_final_close_forwards_argv_runs_selected_readings_and_keeps_gate_evidence(
         self,
     ) -> None:

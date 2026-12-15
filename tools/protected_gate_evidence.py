@@ -239,10 +239,7 @@ def _compact_state(state: Mapping[str, Any]) -> dict[str, Any]:
         "head": state["head"],
         "physical_checkout_sha256": _digest(
             worker_terminal_record.canonical_json(
-                {
-                    "cwd": state["canonical_cwd"],
-                    "git_dir": state["worktree_git_dir"],
-                }
+                {"cwd": state["canonical_cwd"], "git_dir": state["worktree_git_dir"]}
             ).encode("utf-8")
         ),
         "tracked_input_count": len(inputs),

@@ -118,8 +118,7 @@ def meta(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 _SPAWN_AGENT_MODEL_LINE = re.compile(
-    r"^\s*-\s+`([^`]+)`\s*:.*?Reasoning efforts:\s*([^.\n]+)",
-    re.MULTILINE,
+    r"^\s*-\s+`([^`]+)`\s*:.*?Reasoning efforts:\s*([^.\n]+)", re.MULTILINE
 )
 
 

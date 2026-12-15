@@ -56,6 +56,14 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "live",
         "restores a readable local nested worktree containing the recorded commit",
     ),
+    ("_require_writer_report", "WAVE_DRIVER_WRITER_REPORT:"): (
+        "live",
+        "refuses a writer transcript before any record is retained; its Next: re-runs close-round once the writer returned its workstream report",
+    ),
+    ("require_plain_gate_command", "WAVE_DRIVER_GATE_COMMAND:"): (
+        "live",
+        "refuses a gate argv before any run directory exists; its Next: re-runs close-round with the chain wrapped as sh -c",
+    ),
     "validate_gate_overlays": (
         "live",
         "supplies a valid existing path or restores the source index pin",

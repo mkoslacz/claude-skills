@@ -235,11 +235,7 @@ def read_live_catalogue(path: Path, timeout: float) -> dict[str, Any]:
 
 def _git(root: Path, *arguments: str) -> str:
     result = subprocess.run(
-        ["git", *arguments],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
     )
     if result.returncode:
         raise CodexWaveError(
@@ -807,10 +803,7 @@ def launch_wave(
                 },
                 "error": str(error),
                 **(
-                    {
-                        "owner": thread_id,
-                        "joined_at": started_at,
-                    }
+                    {"owner": thread_id, "joined_at": started_at}
                     if thread_id is not None and started_at is not None
                     else {}
                 ),
@@ -1009,11 +1002,7 @@ def _close_journal_path(records: Path, wave: int) -> Path:
 
 
 def _close_journal_binding(
-    guide: Path,
-    wave: int,
-    base: str,
-    cards: Sequence[str] | None,
-    runtime: str,
+    guide: Path, wave: int, base: str, cards: Sequence[str] | None, runtime: str
 ) -> dict[str, Any]:
     return {
         "guide": str(guide.resolve()),
@@ -1198,11 +1187,7 @@ def _run_tool(
     """Run one shipped gate as its own command, so its exit status is the result."""
 
     return subprocess.run(
-        [
-            sys.executable,
-            str(TOOLKIT_ROOT / "tools" / module),
-            *arguments,
-        ],
+        [sys.executable, str(TOOLKIT_ROOT / "tools" / module), *arguments],
         input=stdin,
         capture_output=True,
         check=False,
@@ -1251,12 +1236,7 @@ def close_wave(
             "CODEX_WAVE_CLOSE_MESSAGES: pass one --message-file per agent in plan order"
         )
     journal_path, journal = _load_close_journal(
-        records,
-        guide=guide,
-        wave=wave,
-        base=base,
-        cards=cards,
-        runtime=runtime,
+        records, guide=guide, wave=wave, base=base, cards=cards, runtime=runtime
     )
     applied = _require_journal_prefix(root, base, journal)
     writers: list[ClosedWriter] = []
@@ -1434,12 +1414,7 @@ def close_integration(
             head, wave=wave
         )
     journal_path, journal = _load_close_journal(
-        records,
-        guide=guide,
-        wave=wave,
-        base=base,
-        cards=cards,
-        runtime=runtime,
+        records, guide=guide, wave=wave, base=base, cards=cards, runtime=runtime
     )
     try:
         actual_commits = _git(
@@ -1802,9 +1777,7 @@ def _parser() -> argparse.ArgumentParser:
         help="repeat once per plan-order agent; each brief must carry full-prefix",
     )
     parser.add_argument(
-        "--sandbox",
-        choices=("read-only", "workspace-write"),
-        default="workspace-write",
+        "--sandbox", choices=("read-only", "workspace-write"), default="workspace-write"
     )
     parser.add_argument(
         "--service-tier",
@@ -1920,7 +1893,7 @@ def _close_parser() -> argparse.ArgumentParser:
     close.add_argument(
         "--gate-command",
         nargs=argparse.REMAINDER,
-        help="target gate argv for --final; place this option last",
+        help="target gate argv for --final, run without a shell; place this option last and wrap a chain as sh -c '<command && command>'",
     )
     close.add_argument(
         "--integration-base", help="the HEAD recorded before the integrator's writes"
@@ -1961,6 +1934,15 @@ def close_steps(
         raise CodexWaveError("CODEX_WAVE_FINAL: --gate-command requires --final")
     if not final and gate_overlays:
         raise CodexWaveError("CODEX_WAVE_FINAL: --gate-overlay requires --final")
+    argv = list(target_gate or ())
+    operator = wave_driver.validate_gate_command(argv)
+    if operator is not None:
+        raise CodexWaveError(
+            f"CODEX_WAVE_GATE_COMMAND: --gate-command runs no shell, so bare {operator!r} "
+            f"reaches {argv[0]!r} as a literal argument and the chain after it never runs; "
+            "run the chain through an explicit shell as the last option: "
+            "--gate-command sh -c '<command && command>'"
+        )
     steps = (
         ["capture", "integration-commit", "wave-gate", "tier-honouring"]
         if integration

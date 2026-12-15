@@ -8,7 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from tools import skill_payload_budget as budget
+from tools import skill_payload_budget as budget, wave_driver
 from tools.skill_payload_budget import (
     HARD_CAP_BYTES,
     HEADROOM_FLOOR_BYTES,
@@ -620,6 +620,36 @@ class HeadroomRuleTests(unittest.TestCase):
             exit_code, _out, err = self.run_main(directory)
             self.assertEqual(1, exit_code)
             self.assertIn("4420001 B, over the 4420000 B cap", err)
+
+
+class RefusalRenderingTests(unittest.TestCase):
+    """IMPL-5: the byte-saving merges and route constants render the strings they replaced."""
+
+    def test_a_merged_refusal_and_every_route_constant_render_the_base_strings(
+        self,
+    ) -> None:
+        driver = wave_driver.DRIVER
+        prepare = f"{driver} prepare <guide> <wave> <base> --run-id <new run id>"
+        self.assertEqual(prepare, wave_driver.NEXT_PREPARE)
+        self.assertEqual(
+            f"{driver} prepare <guide> <wave> <base> --orchestrator-runtime "
+            "antigravity --agy-models <saved agy models listing>",
+            wave_driver.NEXT_PREPARE_AGY,
+        )
+        self.assertEqual(
+            f"{driver} close-round <wave> <run-id> --final --skip readings=REASON",
+            wave_driver.NEXT_CLOSE_SKIP_READINGS,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory) / "run-1"
+            run.mkdir()
+            (run / wave_driver.LAUNCH_INPUT_NAME).write_text("[]", encoding="utf-8")
+            with self.assertRaises(wave_driver.WaveDriverError) as malformed:
+                wave_driver.retain_workflow_records(run, run)
+            self.assertEqual(
+                f"WAVE_DRIVER_RETAIN: malformed launch artifacts; Next: {prepare}",
+                str(malformed.exception),
+            )
 
 
 if __name__ == "__main__":

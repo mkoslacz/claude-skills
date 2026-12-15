@@ -257,11 +257,7 @@ def _member_refusal(role: str, name: str, code: str, detail: str) -> AgyModelRef
 
 
 def render_plan(
-    role: str,
-    run: str,
-    base: str,
-    listing: str,
-    members: Sequence[Mapping[str, Any]],
+    role: str, run: str, base: str, listing: str, members: Sequence[Mapping[str, Any]]
 ) -> dict[str, Any]:
     """One `agy-swarm-launch-plan-v1` for *role* from the members its caller hands it.
 

@@ -49,13 +49,9 @@ except ImportError as missing:  # pragma: no cover - measured as a subprocess
     raise SystemExit(1) from missing
 
 
-# Every way an artifact `_discover` finds can be invisible to Git under the
-# name discovery produced. The tuple *is* the partial-reach message's cause
-# list, so a route with no clause here — and a clause with no route — fails
-# `test_a_partially_reached_corpus_is_refused_and_names_the_gap` on a count
-# rather than waiting for a reader to notice the message is short one cause
-# (`IV-14`: the third was reached by that finding's own reproduction and
-# misdescribed by the two the message named).
+# Every way an artifact `_discover` finds can be invisible to Git under the name discovery produced.
+# The tuple is the partial-reach message's cause list: a route with no clause, or a clause with no
+# route, fails `test_a_partially_reached_corpus_is_refused_and_names_the_gap` (`IV-14`).
 PARTIAL_REACH_CAUSES = (
     "a symlinked artifact directory",
     "a filename Git stores in a different Unicode normalisation",
@@ -73,16 +69,10 @@ GITLINK_MODE = "160000"
 _UNSAFE_FILTER_NAME = re.compile(r"[=\s\x00-\x1f\x7f]")
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_HEADING = "## Finding decisions"
-# The two roots a lifecycle artifact may physically sit under, and the one
-# identity it has either way. A repository the toolkit newly enters puts its
-# artifacts under `docs/plumbrule/`, where they stop competing with the
-# project's own documentation; a repository that already carries them under the
-# bare `docs/` keeps them there, because every committed artifact is immutable
-# and a physical move would rewrite the 900 frozen artifacts that cite them.
-# Both roots resolve and neither is rewritten: `_canonical_artifact_path` folds
-# the toolkit root onto the bare one for *identity only*, so a ref written
-# either way names the same finding while every path this module hands to a
-# subprocess stays the real one on disk.
+# The two roots a lifecycle artifact may physically sit under, with one identity either way. A newly
+# entered repository uses `docs/plumbrule/`; one already carrying artifacts under the bare `docs/` keeps
+# them, because committed artifacts are immutable. `_canonical_artifact_path` folds the toolkit root onto
+# the bare one for identity only, so every path handed to a subprocess stays the real one on disk.
 ARTIFACT_KINDS = ("audits", "impl-guides")
 TOOLKIT_ROOT = "docs/plumbrule/"
 ARTIFACT_ROOTS = tuple(
@@ -151,11 +141,9 @@ LEGACY_SOURCE_BULLET = re.compile(r"^-\s+Source:\s*(?P<value>.*?)\s*$")
 CARD_FIELD = re.compile(r"^\*\*[^*\n]+:\*\*")
 SOURCE_FIELD = re.compile(r"^\*\*Source:\*\*")
 SEVERITY_HEADINGS = frozenset({"sev", "severity"})
-# The emitting report's own minute stamp is the only date this module reads: no
-# Git call, no filesystem time, no clock. A path without one prints `—` rather
-# than a date invented from an mtime a fresh checkout rewrites. `open` shows the
-# date rather than a computed age so the same tree prints the same table on any
-# day — the operator reads staleness off the column and the run stays testable.
+# The emitting report's own minute stamp is the only date read: no Git call, filesystem time or clock.
+# A path without one prints `—`, and `open` shows the date rather than an age, so the same tree prints
+# the same table on any day.
 REPORT_STAMP = re.compile(r"-(\d{4})(\d{2})(\d{2})-\d{4}(?=[^/]*\.md$)")
 UNKNOWN_CELL = "—"
 # CommonMark has three bullet markers and renders them identically; a scanner
@@ -176,37 +164,22 @@ PLAIN_REF = re.compile(
 GROUPED_REF = re.compile(
     rf"`(?P<path>{ARTIFACT_PATH_PART}[^`]+\.md)#\{{(?P<ids>[^}}]+)\}}`"
 )
-# The abbreviated form: a source ref that repeats only the ID, taking its path
-# from a full ref earlier on the same reader-visible line. It is deliberately
-# backticked with the `#` against the opening backtick, because the safety of
-# reading `#ID` as identity at all rests on backticks keeping prose out — the
-# corpus spells every unbackticked `#ID` in prose and none of them as a ref.
-# For the same reason the antecedent may only be a `GROUPED_REF` or a
-# `BACKTICK_REF`: admitting a bare `PLAIN_REF` as the path source would let
-# unbackticked text mint a ref after all, which is the accept-what-should-
-# refuse direction of the very argument this form relies on.
+# The abbreviated form: a source ref repeating only the ID, taking its path from a full ref earlier on
+# the same reader-visible line. It is backticked with the `#` against the opening backtick because
+# backticks keep prose out of identity. The antecedent may only be a `GROUPED_REF` or `BACKTICK_REF`: a
+# bare `PLAIN_REF` would let unbackticked text mint a ref.
 CONTINUATION_REF = re.compile(rf"`#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`")
-# A near-miss ref: `.md#ID` whose leading text is not a recognised
-# `docs/audits/` or `docs/impl-guides/` path — most often a path elided with
-# `…` to shorten a long filename in prose. `_pattern_refs` correctly does not
-# resolve it (nothing anywhere names the dropped root), but that silence reads
-# as "zero refs, zero problems" to a caller that only checks counts, so the
-# operator is handed a much later set-inequality error that never names the
-# one cell it could not read. This names it instead.
+# A near-miss ref: `.md#ID` whose leading text is no recognised `docs/audits/` or `docs/impl-guides/`
+# path, usually one elided with `…`. `_pattern_refs` rightly does not resolve it, but that silence reads
+# as zero refs to a caller checking counts, so this names the cell.
 UNREADABLE_REF_LIKE = re.compile(
     rf"(?P<lead>[^\s`]*\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})\b"
 )
-# A physical line that opens a new block rather than continuing the previous
-# one. Antecedent scope is the *logical* line — every physical line a reader
-# sees as one — because a `**Source:**` line long enough to be worth
-# abbreviating is exactly the line long enough to soft-wrap, and four committed
-# guides already wrap theirs. Scoping to the physical line would refuse (or
-# worse, silently drop) the shape the abbreviation exists to serve.
-#
-# Fence and indented-code syntax is deliberately absent: the parser has already
-# decided which lines a reader sees as code and `_drop_quoted` has removed
-# them before any of this runs, so recognising a fence here would be a second
-# fence grammar in the one module that owns none.
+# A physical line that opens a new block rather than continuing the previous one. Antecedent scope is
+# the *logical* line, since a `**Source:**` line worth abbreviating is long enough to soft-wrap (four
+# committed guides wrap theirs). Fence and indented-code syntax is absent on purpose: the parser has
+# decided which lines are code and `_drop_quoted` removed them before this runs, so recognising a fence
+# here would be a second fence grammar.
 BLOCK_OPENER = re.compile(
     r"^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}(?:[ \t]|$)|>|\|)"
 )
@@ -226,12 +199,9 @@ WORD_CHARACTER = re.compile(r"\w")
 # is a live reference, so both are removed — marker and content together —
 # before a cell is read for naming or for residue.
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-# A delimiter is exactly two tildes. Longer runs are different Markdown
-# syntax (most importantly the `~~~` fence literal our own guides discuss),
-# and taking a two-character slice out of one can pair two unrelated code
-# examples across an entire document and erase live lifecycle rows between
-# them. The lookarounds retain the existing multi-line span while making the
-# delimiter boundary explicit.
+# A delimiter is exactly two tildes. Longer runs are other Markdown syntax (the `~~~` fence literal our
+# guides discuss), and a two-character slice of one could pair unrelated code examples across a document
+# and erase live rows. The lookarounds keep the multi-line span.
 STRIKETHROUGH = re.compile(r"(?<!~)~~(?!~).*?(?<!~)~~(?!~)", re.DOTALL)
 # Every heading this module parses for identity. `_swallowed_lifecycle` reads
 # the set to tell a report whose content a fence ate from a document that
@@ -339,20 +309,14 @@ def _canonical_artifact_path(path: str) -> str:
 
 
 class Compared(NamedTuple):
-    """The three quantities a base comparison actually has, kept apart.
+    """The three quantities a base comparison has, kept apart.
 
-    One number used to stand for all three — `reachable`, the artifacts Git can
-    see *or* reported changed — and it fed both the non-vacuity rule and the
-    success line. Because `tracked` is full on any healthy tree that number
-    measures **Git visibility**, never what the comparison visited, so a clean
-    tree printed `compared 620 of 620 artifacts against the base` while the
-    comparison loop visited zero paths (`IV-12`).
-
-    `visited` is what `_silent_downgrades` and the immutability loop actually
-    walked (`changed & current`); `git_visible` is what was in scope and
-    tracked (`tracked & current`); `discovered` is what `_discover` found. The
-    rule still reads the union of the first two against the third — that is a
-    real hollow-`ok` route and is kept — but the line now reports each of them.
+    One number (`reachable`, artifacts Git can see *or* reported changed) fed both the non-vacuity rule
+    and the success line; on a healthy tree it measured Git visibility, so a clean tree printed
+    `compared 620 of 620 artifacts` while the loop visited zero (`IV-12`). `visited` is what
+    `_silent_downgrades` and the immutability loop walked (`changed & current`), `git_visible` what was in
+    scope and tracked (`tracked & current`), `discovered` what `_discover` found. The rule reads the union
+    of the first two against the third, and the line reports each.
     """
 
     visited: int
@@ -549,27 +513,12 @@ class MarkdownReaderRoute(StrEnum):
     FULL_NO_CACHE_V2 = "full-no-cache-v2"
 
 
-# The document is read by an implementation of CommonMark. Nothing in this
-# module parses Markdown structure any more, and that absence is the point.
-#
-# `_visible_lines` collected seven findings across four cycles and every one was
-# the same shape: a rule of ours reading a code block differently from a
-# renderer. Each round replaced one local rule with a better local rule. The
-# last of them made the opener test strictly smaller and provably spec-conformant
-# on 32 of 32 cases against this very library, and the seventh payload existed
-# anyway — because the missing piece was a *container model* (a closer is bounded
-# by its containing block, not by its opener), which no line rule supplies. So
-# the question is handed to the parser, and afterwards there is no fence-parsing
-# code of this repository's own left to be wrong.
-# The preset is a name of ours and therefore pinned by an assertion rather than
-# by this line: `MarkdownIt()` already *means* `commonmark`, so the spelling
-# reddens nothing on its own (`IV-07`). It is exported so an oracle can read it
-# instead of restating it, and
-# `test_the_parser_is_configured_as_the_commonmark_preset` compares the
-# configured parser against the library's own preset, which is the half that
-# fails when someone reaches for `gfm-like`, `js-default` or `zero`. That
-# comparison is now also what `_BLOCK_ONLY` below is measured against, in
-# configuration and over the whole corpus.
+# The document is read by an implementation of CommonMark; nothing in this module parses Markdown
+# structure. `_visible_lines` collected seven findings across four cycles, each a rule of ours reading a
+# code block differently from a renderer, and no line rule supplies the missing container model, so the
+# parser owns the question. `PRESET` is pinned by
+# `test_the_parser_is_configured_as_the_commonmark_preset` against the library's own preset (`IV-07`), and
+# `_BLOCK_ONLY` below is measured against it.
 PRESET = "commonmark"
 _COMMONMARK = MarkdownIt(PRESET)
 
@@ -593,13 +542,10 @@ def _disable_inline(parser: MarkdownIt) -> None:
     parser.core.ruler.disable("inline")
 
 
-# The reader's own parser. A second instance rather than a rule disabled on the
-# shared one, because disabling a rule on `_COMMONMARK` would (correctly) redden
-# the assertion that pins it against the library's `commonmark`, and that pin is
-# what every rule in this module rests on. The two are not assumed to agree:
-# `test_both_parsers_read_every_tracked_document_identically` runs
-# `_read_markdown` over every tracked `*.md` with each instance and compares the
-# whole of what it returns, which is the assertion that makes this safe.
+# The reader's own parser: a second instance, because disabling a rule on the shared `_COMMONMARK` would
+# redden the assertion pinning it to the library's `commonmark`.
+# `test_both_parsers_read_every_tracked_document_identically` compares both instances' whole
+# `_read_markdown` result over every tracked `*.md`.
 _BLOCK_ONLY = MarkdownIt(PRESET)
 _disable_inline(_BLOCK_ONLY)
 
@@ -731,36 +677,21 @@ def split_optimization_observer_output(output: str) -> tuple[str, int]:
     return "".join(retained), counts[0]
 
 
-# The block types whose contents CommonMark does **not** parse as Markdown, so
-# no line inside one can carry lifecycle identity. That is the meaning; the
-# names are the parser's list of such types, not a judgement of ours.
+# The block types whose contents CommonMark does **not** parse as Markdown, so no line inside one can
+# carry lifecycle identity. The names are the parser's list of such types.
 #
-# The set used to say "the two block types CommonMark shows a reader as code",
-# which was false in a reachable way (`IV-02`): an `html_block` opening `<pre`,
-# `<script`, `<style` or `<textarea` renders preformatted and one opening
-# `<!--` renders invisibly, and a `## Card verification` table inside an HTML
-# comment was visible to the guard while the renderer emitted no `<h2>` at all
-# — a card closed from text no reader is ever shown, in a corpus that already
-# carries 25 comment blocks under `docs/impl-guides/`.
+# The set once read "the two block types shown as code", false in a reachable way (`IV-02`): an
+# `html_block` opening `<pre`, `<script`, `<style`, `<textarea` or `<!--` renders preformatted or
+# invisibly, so a `## Card verification` table inside an HTML comment was visible to the guard while the
+# renderer emitted no `<h2>`.
 #
-# **Not inverted, and that is a decision rather than an omission.** Deriving
-# quoted-ness from the renderer would mean rendering every document twice and
-# mapping HTML back to source lines, which is a rule of ours about HTML instead
-# of a rule of ours about Markdown — the same shape one level up. The names
-# stay; what changed is that nothing now *asserts* them from memory. Two sweeps
-# hold the set from both sides over every tracked `*.md`: a renderer
-# differential fails when a type missing here leaves quoted text live, and
-# `test_no_line_a_reader_is_shown_is_quoted` fails when a type listed here
-# swallows a line the parser handed to an `inline` token. A block type this set
-# forgets is a failing test, not a silent closure.
-#
-# `code_block` is the 4-column indented block, which the retired scanner did
-# not model at all. Measured over the 450 tracked `*.md` at this commit,
-# `html_block` moves 25 lines live→quoted in 4 files — every one of them a
-# single-line `<!-- start-impl-record-evidence: … -->` marker — 0 lines
-# quoted→live, and all 364 discovered artifacts parse to byte-identical
-# handoffs, findings, downgrade refs, cards, projections, decisions,
-# discharges, effects, results, verifications and errors.
+# **Not inverted, by decision**: deriving quoted-ness from the renderer would mean rendering every document
+# twice and mapping HTML back to source lines, a rule of ours about HTML instead of Markdown. Two sweeps
+# over every tracked `*.md` hold the set from both sides: a renderer differential fails when a missing type
+# leaves quoted text live, and `test_no_line_a_reader_is_shown_is_quoted` fails when a listed type swallows
+# a line the parser handed to an `inline` token. `code_block` is the 4-column indented block the retired
+# scanner did not model; `html_block` moves 25 lines live to quoted in 4 files, all single-line
+# `<!-- start-impl-record-evidence: … -->` markers, and no artifact's parse changes.
 QUOTED_BLOCKS = frozenset({"fence", "code_block", "html_block"})
 # `_read_markdown`'s second result: line index → first line of the block that
 # quotes it.
@@ -769,8 +700,7 @@ Quoted = Mapping[int, int]
 
 @_observed_reader
 def _read_markdown(
-    content: str,
-    inline_blocks: list[tuple[int, int]] | None = None,
+    content: str, inline_blocks: list[tuple[int, int]] | None = None
 ) -> tuple[list[str], dict[int, int]]:
     """Split a document into lines and say which of them a reader sees as code.
     Uses markdown-it's line map and quote tokens for absolute document ranges; optional inline ranges come from the same parse."""
@@ -803,28 +733,20 @@ def _mask_reader_invisible(match: re.Match[str]) -> str:
     return "".join("\n" if character == "\n" else " " for character in match.group())
 
 
-def _reader_visible(
-    content: str,
-) -> tuple[list[str], list[str], dict[int, int]]:
+def _reader_visible(content: str) -> tuple[list[str], list[str], dict[int, int]]:
     """One reader-facing representation for every identity-producing parser.
 
-    CommonMark still owns block structure: `_read_markdown` first decides which
-    source lines belong to fences, indented code, and HTML blocks, and supplies
-    inline-token ranges from that same pass. A backtick run opens a code span
-    only when it is not escaped by an odd run of preceding backslashes and the
-    next run of the same length closes it inside that inline block. Inside a
-    code span, backslashes are literal. HTML comments and strikethrough inside
-    the span stay literal. This step masks
-    only HTML comments and Markdown strikethrough outside code spans, replacing
-    every non-newline character with a space. Joining and splitting uses only
-    the `\n` boundaries `StateBlock` already produced, and the equality
-    assertion makes preserving source-line positions part of the function's
-    contract.
+    CommonMark still owns block structure: `_read_markdown` decides which lines belong to fences, indented
+    code and HTML blocks and supplies inline-token ranges from that pass. A backtick run opens a code span
+    only when not escaped by an odd run of backslashes and closed by the next run of the same length inside
+    that inline block; inside a span backslashes are literal and HTML comments and strikethrough stay
+    literal. This step masks only HTML comments and strikethrough outside code spans, replacing every
+    non-newline character with a space, and joins and splits only on the `\n` boundaries `StateBlock`
+    produced, so source-line positions are preserved (an equality assertion makes that part of the contract).
 
-    Every parser below receives this same `visible` line array. A hidden ref
-    therefore cannot mint or close state through a table parser while the
-    visible ref beside it remains available, and `_naming_mentions` reuses this
-    representation instead of maintaining a second masking rule.
+    Every parser below receives this same `visible` line array, so a hidden ref cannot mint or close state
+    through a table parser while the visible ref beside it remains, and `_naming_mentions` reuses it instead
+    of keeping a second masking rule.
     """
     needs_inline_mask = "<!--" in content or "~~" in content
     inline_blocks: list[tuple[int, int]] | None = [] if needs_inline_mask else None
@@ -952,20 +874,11 @@ def _drop_quoted(lines: list[str], quoted: Quoted) -> list[str]:
 def _visible_lines(content: str) -> list[str]:
     """`_drop_quoted` over a document, for a caller that holds one.
 
-    It takes **content**, and there is no line-list entry point beside it.
-    The retired signature took an already-split list and rejoined it with
-    `"\\n"`, which did not re-read the caller's split so much as *replace* it:
-    `str.splitlines()` discards the separator it broke on, so each of the eight
-    breaks CommonMark does not recognise came back as a real newline and the
-    retired line model was fully alive here (`IV-01`, measured 8 for 8 — the
-    production path returns `[]` where the helper returned `['## Handoff']`).
-    Two entry points were two line models, and the `CR-05` documented-template
-    gate read the second one: five Handoff bullets joined by U+2028 reported
-    all five fields to that gate while the parser read one field and the
-    artifact was INACTIVE, verbatim the failure the gate exists to prevent.
-
-    So the parser owns the split at every entry point, and a caller holding
-    lines has to say what document it means before it can ask.
+    It takes **content**, with no line-list entry point beside it: the retired signature rejoined an
+    already-split list with `"\\n"`, and since `str.splitlines()` discards the separator it broke on, each of
+    the eight breaks CommonMark does not recognise came back as a real newline (`IV-01`, measured 8 for 8).
+    The `CR-05` documented-template gate read that second line model and counted five U+2028-joined Handoff
+    bullets as five fields while the parser read one. The parser owns the split at every entry point.
     """
     _source, visible, quoted = _reader_visible(content)
     return _drop_quoted(visible, quoted)
@@ -1073,12 +986,9 @@ def _swallowed_lifecycle(lines: list[str], quoted: Quoted) -> str:
     ]
     live = [(index, line) for index, line in headings if index not in quoted]
     swallowed = [(index, line) for index, line in headings if index in quoted]
-    # Naming a *fence* is a fact here, not an assumption, and it is worth
-    # stating why: every lifecycle heading is column-anchored, and every line
-    # of the other quoting block carries four or more columns of indentation by
-    # construction, so an indented code block can never contain one. Measured
-    # over the 447 tracked `*.md`: 43 quoted lifecycle headings, all 43 in a
-    # fence, 0 lines of any `code_block` starting at column 0 with content.
+    # Naming a *fence* is a fact: every lifecycle heading is column-anchored and every line of an indented
+    # code block carries four or more columns of indentation, so that block can never contain one. Measured
+    # over 447 tracked `*.md`: 43 quoted lifecycle headings, all in a fence.
     if not live:
         if not swallowed:
             return ""
@@ -1485,17 +1395,11 @@ def _scope_open_refs(lines: list[str], scope: str) -> set[str]:
 def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     """Collect finding rows plus the cards an `IV-nn` row actually names.
 
-    Only a row whose first cell is a valid finding ID creates identity. Of
-    those, only an `IV-nn` row — the identity the contract has always required
-    for a reopening — feeds the mention set (`downgrade_refs`) that
-    `_silent_downgrades` checks, and only from a cell that *is* the card's ref
-    or bare ID rather than prose containing it. Any column still counts,
-    because committed reports name cards in a Card, Source or Location cell;
-    what no longer counts is a Problem cell that mentions the ID in a
-    sentence, or a `CR-nn` row that never claimed to be a regression at all.
-    Both used to license a silent reopening: `open` derives closure from rows,
-    so the downgrade simply vanished. Prose inside `## Findings`, header and
-    separator lines, and malformed rows create no identity and carry nothing.
+    Only a row whose first cell is a valid finding ID creates identity. Only an `IV-nn` row (the identity a
+    reopening requires) feeds `downgrade_refs`, and only from a cell that *is* the card's ref or bare ID, in
+    any column; a Problem cell mentioning the ID in a sentence, or a `CR-nn` row, no longer counts, because
+    each licensed a silent reopening. Prose in `## Findings`, headers, separators and malformed rows create
+    no identity.
     """
     severity_column: int | None = None
     columns: list[str] = []
@@ -1976,25 +1880,12 @@ def _parse_outcomes(
 ) -> dict[str, str]:
     """Record one outcome per card, refusing an artifact that judges its own.
 
-    An outcome table in the artifact that *mints* the card records nothing.
-    The contract says twice that only an **independent** `verified` outcome
-    closes a finding, and until this refusal existed the separation was not
-    enforced even at the level of two files: one `docs/impl-guides/guide.md`
-    minting `### IMPL-01:` and carrying a `## Card verification` row for it
-    closed its source finding, `check` exited 0 and `open` printed `0 / 1`,
-    with no implementation report and no second artifact anywhere.
-
-    It is the same refusal `_parse_decisions` already makes, for the same
-    reason it makes it. A rejection's "only remaining structural safeguard …
-    is that the decision lives in its own artifact instead of the guide that
-    plans around it" — and that argument was never applied to the verification
-    that closes ordinary work, which is the wider hole of the two. `##
-    Card results` is refused symmetrically: a guide that reports implementing
-    its own cards is the same collapse one step earlier, and leaving it legal
-    would only move the self-judgement to the table nobody thought to check.
-
-    The refused row records no outcome, so the refusal cannot double as the
-    closure it refuses — the finding stays open and `check` exits non-zero.
+    An outcome table in the artifact that *mints* the card records nothing: only an **independent**
+    `verified` outcome closes a finding. Before this refusal one `docs/impl-guides/guide.md` minting
+    `### IMPL-01:` with a `## Card verification` row closed its source finding with no implementation report
+    and no second artifact. It is the refusal `_parse_decisions` already makes (a decision lives in its own
+    artifact, not the guide that plans around it), and `## Card results` is refused symmetrically. The
+    refused row records no outcome, so the finding stays open and `check` exits non-zero.
     """
     minted = {card.key for card in artifact.cards}
     outcomes: dict[str, str] = {}
@@ -2008,15 +1899,10 @@ def _parse_outcomes(
             if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
         ]
         if not refs:
-            # An abbreviated first cell (`guide.md#IMPL-01`, or a bare `IMPL-01`)
-            # matches no ref pattern, so the row would record no outcome and the
-            # card would stay open against an immutable report. The only error a
-            # reader then sees names the *Handoff* — the block that was written
-            # correctly — or, when Scope is abbreviated too, nothing at all.
-            # `_parse_decisions` has refused a bare ID by name since it existed;
-            # this is that same refusal at the other identity-bearing table. A
-            # first cell naming no card ID is a header, a separator or prose, and
-            # still creates nothing.
+            # An abbreviated first cell (`guide.md#IMPL-01`, a bare `IMPL-01`) matches no ref pattern, so the row
+            # would record no outcome and the card would stay open against an immutable report, with an error naming
+            # the *Handoff* instead. `_parse_decisions` has refused a bare ID by name since it existed; this is that
+            # refusal at the other identity-bearing table. A first cell naming no card ID creates nothing.
             named = sorted(
                 token for token in _bare_ids(cells[0]) if CARD_ID.fullmatch(token)
             )
@@ -2099,30 +1985,20 @@ def _parse_repair_invocations(lines: list[str], artifact: Artifact) -> None:
             artifact.repair_invocations.append((where, tuple(tokens[2].split(","))))
 
 
-def _parse_attempted_card_subset(
-    lines: list[str],
-) -> tuple[set[str] | None, list[str]]:
+def _parse_attempted_card_subset(lines: list[str]) -> tuple[set[str] | None, list[str]]:
     """Read the implementation report's attempted-card declaration and its problems.
 
-    A small legacy fixture often contains only ``## Card results`` and is still
-    useful to parser tests, so the contract is activated by a real Summary
-    section.  Once that section exists, omission, duplication, a repeated ref,
-    a finding ref and a path the ref grammar cannot resolve are each a field
-    problem rather than an inferred subset.
+    A legacy fixture with only ``## Card results`` stays useful to parser tests, so a real Summary section
+    activates the contract; then omission, duplication, a repeated ref, a finding ref and a path the ref
+    grammar cannot resolve are field problems, not an inferred subset.
 
-    The declared set is the resolved card refs and nothing else. A card ID the
-    grammar does not resolve — bare, or a `#IMPL-n` with no full ref before it —
-    is prose: the toolkit's own reports follow their exact refs with prose that
-    repeats those IDs or names a card the round deferred, so it is neither read
-    as a card nor refused. A declaration written *only* that way parses to an
-    incomplete set, which the three-way equality already refuses.
+    The declared set is the resolved card refs only: a bare ID, or a `#IMPL-n` with no full ref before it,
+    is prose (reports repeat IDs or name a deferred card), so it is neither read nor refused; a declaration
+    written only that way parses to an incomplete set the three-way equality refuses.
 
-    The problems are returned, never appended to `Artifact.errors`: the field
-    became a contract after reports had been committed with other shapes of it,
-    so they bind only a report that is not committed history, and `analyze` —
-    which reads every committed report — must stay able to derive the graph from
-    them. `_attempted_card_set_errors` is the one place that turns them into a
-    refusal.
+    The problems are returned, never appended to `Artifact.errors`: reports committed with other shapes of
+    the field stay derivable by `analyze`, and `_attempted_card_set_errors` is the one place that turns them
+    into a refusal.
     """
 
     # Review/source reports also use ``## Summary``. The attempted-card
@@ -2147,12 +2023,9 @@ def _parse_attempted_card_subset(
             "## Summary: implementation report must contain exactly one "
             "Attempted card subset field"
         ]
-    # A field value that soft-wraps onto the next physical line is still one
-    # logical line to a reader — `references/version-display.md`'s
-    # display-target rule says so explicitly elsewhere in this toolkit — so
-    # every non-blank continuation up to the next block opener joins the
-    # start line before the (now `DOTALL`) pattern reads the value back out,
-    # rather than losing everything past the first physical line.
+    # A field value that soft-wraps onto the next physical line is still one logical line
+    # (`references/version-display.md`'s display-target rule), so every non-blank continuation up to the next
+    # block opener joins the start line before the `DOTALL` pattern reads it.
     index = match_indices[0]
     block_lines = [summary[index]]
     for line in summary[index + 1 :]:
@@ -2335,12 +2208,10 @@ def _parse_effects(lines: list[str], artifact: Artifact) -> None:
                 "(finding, observable, read how, value at emission)"
             )
             continue
-        # More than four cells means a literal bar inside a cell, which CommonMark
-        # reads as a column separator: the published `Value at emission` is then a
-        # fragment of the `Read how` command and no outcome review can re-read it.
-        # The count travels to `guard_changes` instead of erroring here, because
-        # every committed report predates this rule and is immutable — only the
-        # artifact a run can still edit is refused.
+        # More than four cells means a literal bar inside a cell, which CommonMark reads as a column separator,
+        # leaving `Value at emission` a fragment of the `Read how` command. The count travels to `guard_changes`
+        # rather than erroring here, because every committed report predates this rule and is immutable; only an
+        # editable artifact is refused.
         if len(cells) > 4:
             artifact.effect_row_cells[ref] = len(cells)
         empty = [
@@ -2397,13 +2268,9 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
             errors.append(f"{relative}: {error_type}")
         return artifact
     raw, lines, quoted = _reader_visible(content)
-    # The swallowed-report error travels on the same unconditional channel as
-    # `unreadable`, not on `artifact.errors`, and for the same reason: `analyze`
-    # reports `artifact.errors` only for an artifact that is active or carries a
-    # Handoff, and a swallowed report is provably neither — `## Handoff` is a
-    # lifecycle heading, so if none survives the fence then `_parse_handoff`
-    # finds none either. Putting it on `artifact.errors` would file the report of
-    # a silence into the one channel that silence suppresses.
+    # The swallowed-report error travels on the same unconditional channel as `unreadable`, not
+    # `artifact.errors`: `analyze` reports those only for an active or Handoff-carrying artifact, and a
+    # swallowed report is neither (no `## Handoff` survives the fence).
     swallowed = _swallowed_lifecycle(raw, quoted)
     if swallowed and errors is not None:
         errors.append(f"{relative}: {swallowed}")
@@ -2442,32 +2309,19 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
 def _discover(root: Path) -> tuple[list[Path], list[str]]:
     """Enumerate every lifecycle artifact, refusing symlinks.
 
-    A committed file→symlink typechange (the `T` this module's `_changed_paths`
-    now tracks) makes a guarded artifact's effective content the symlink's
-    target — content this checker never reads or guards. Checking
-    `path.is_symlink()` here closes the case at discovery, before any base is
-    chosen, so both `check` and `open` fail loudly even with no Git history at
-    all; a target byte-identical to legitimate content is rejected too, since
-    the guard cannot tell a benign symlink from a mutable escape hatch.
+    A committed file→symlink typechange (the `T` `_changed_paths` tracks) makes a guarded artifact's content
+    the symlink's target, which this checker never reads. `path.is_symlink()` closes that at discovery,
+    before any base is chosen, so `check` and `open` fail even with no Git history; a benign symlink is
+    rejected too, since the guard cannot tell it from a mutable escape hatch.
 
-    Both artifact roots are walked: the bare `docs/<kind>/` a repository the
-    toolkit already lives in keeps, and the `docs/plumbrule/<kind>/` a
-    repository it newly enters is born under. A repository carrying both is
-    legal and discovers both. What is refused is a *collision* — two files
-    whose canonical identity is the same, one under each root — because a ref
-    resolves to one finding and two files cannot both be it.
+    Both roots are walked: the bare `docs/<kind>/` and `docs/plumbrule/<kind>/`; a repository carrying both
+    discovers both. A *collision* (two files of one canonical identity, one per root) is refused, because a
+    ref resolves to one finding.
 
-    There is no second, retained-out side. A path-part retention boundary
-    (`archive`) and its fixpoint re-admission pass lived here and were removed:
-    every route into it is refused by this module's own immutability guard. An
-    artifact only reaches an `archive` path by being moved there, and
-    `guard_changes` rejects a committed rename of a committed artifact with
-    `committed lifecycle artifact is immutable; write a new file` — so the
-    boundary's operator instruction ("move a chain across when it is closed")
-    could never be carried out, `find docs -type d -name archive` returned
-    nothing, and the deferral it bounded could not happen. Nothing here reads
-    content, so discovery stays derivable from a fresh clone with no stored
-    decision, no manifest and no age input.
+    There is no retained-out side: the `archive` path-part boundary and its re-admission pass were removed
+    because every route into it is refused by the immutability guard (a committed rename is refused as
+    immutable), so its "move a chain across when closed" instruction could never be carried out. Nothing
+    here reads content, so discovery needs no stored decision, manifest or age.
     """
     paths: list[Path] = []
     errors: list[str] = []
@@ -2540,33 +2394,23 @@ def _parse_one(argument: tuple[str, str]) -> _ParsedArtifact:
     return _ParsedArtifact(artifact, tuple(errors), observer.canonical_parser_calls)
 
 
-# Below this many artifacts the pool costs more than it saves: on this host a
-# spawned child pays its own interpreter start and `markdown_it` import before
-# it parses anything, while the corpus this guard actually reads is ~950 files
-# whose block tokenisation dominates everything else. The number is a cost
-# route, never a selection: both routes parse *every* discovered artifact, and
-# the serial one below is what runs for a small root — which is most of this
-# suite's own temporary corpora.
+# Below this many artifacts the pool costs more than it saves: a spawned child pays its own interpreter
+# start and `markdown_it` import first. The number is a cost route, never a selection: both routes parse
+# *every* discovered artifact, and the serial one runs for a small root, which is most of this suite's
+# temporary corpora.
 _PARALLEL_PARSE_MINIMUM = 64
 
 
 def _child_can_import_this_module() -> bool:
     """Whether a spawned child can resolve `_parse_one` by name.
 
-    `spawn` pickles a task as its module name plus qualname and imports that
-    module in the child. Three cases reach here: this file run as a script,
-    where `spawn` re-imports it by path and the name is never looked up; an
-    ordinary `references.finding_guard` import, which a child resolves from the
-    `sys.path` it inherits; and a file loader that registers this module under
-    a name of its own — `tests/support.py`'s `load_guard` does exactly that,
-    once per suite — which no fresh interpreter can find.
-
-    Measured before this existed, on the third case over the live corpus: the
-    pool started, every child died with `ModuleNotFoundError` and printed its
-    traceback, and the run took 30.1 s to reach the answer the serial route
-    produces in 20.0 s. The resolution below deliberately does **not** consult
-    `sys.modules`, because the aliased module is registered there and would
-    answer for the child.
+    `spawn` pickles a task as module name plus qualname and imports that module in the child. Three cases
+    reach here: this file run as a script (re-imported by path, name never looked up); an ordinary
+    `references.finding_guard` import, resolved from the inherited `sys.path`; and a file loader that
+    registers the module under its own name (`tests/support.py`'s `load_guard`), which no fresh interpreter
+    can find. On the third the pool started, every child died with `ModuleNotFoundError`, and the run took
+    30.1 s against 20.0 s serially. The resolution deliberately does **not** consult `sys.modules`, where the
+    aliased module is registered and would answer for the child.
     """
 
     if __name__ == "__main__":
@@ -2587,28 +2431,16 @@ def _child_can_import_this_module() -> bool:
 def _parse_corpus(root: Path, discovered: Sequence[Path]) -> list[_ParsedArtifact]:
     """Parse the whole corpus, across processes where that pays for itself.
 
-    The artifacts are independent of one another — nothing a parse reads comes
-    from another artifact — so the only things a fan-out has to preserve are
-    result order and output. `ProcessPoolExecutor.map` yields in argument
-    order, so the derivation downstream sees the same list it always saw, and
-    `_parse_one` is the identical function on both routes.
+    Artifacts are independent, so a fan-out only has to preserve result order and output:
+    `ProcessPoolExecutor.map` yields in argument order and `_parse_one` is the same function on both routes.
+    A pool that cannot start, or whose children die, falls back to the serial route rather than failing the
+    run (a host that cannot spawn is no reason to check less); an exception *raised by a parse* is not
+    caught, as it would not be serially.
 
-    A pool that cannot start, or one whose children die, falls back to the
-    serial route rather than failing the run: the whole-corpus parse is not
-    negotiable, and a host that cannot spawn is not a reason to check less. An
-    exception *raised by a parse* is not caught here, because it would not have
-    been caught serially either.
-
-    **A child never opens a pool of its own.** `spawn` — the default start
-    method on this macOS host — re-imports the caller's `__main__` in every
-    child, so a caller that runs `analyze` at module level with no
-    `if __name__ == "__main__":` guard would have each child re-run it and open
-    its own pool, and so on. Measured while building this: an unguarded probe
-    script was still multiplying processes at 120 s and had to be killed, while
-    the same derivation through `python3 -c` (no `__file__`, so nothing is
-    re-imported) took 5.8 s. `parent_process()` bounds that to one serial parse
-    per child instead of an exponential fan-out; the guard is not a fix for an
-    unguarded caller, which Python's own documented rule already forbids.
+    **A child never opens a pool of its own.** `spawn` re-imports the caller's `__main__` in every child, so
+    a caller running `analyze` at module level without an `if __name__ == "__main__":` guard multiplies
+    processes (an unguarded probe was still growing at 120 s). `parent_process()` bounds that to one serial
+    parse per child; it is not a fix for an unguarded caller.
     """
 
     arguments = [(str(root), str(path)) for path in discovered]
@@ -2716,21 +2548,13 @@ def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
 def _attempted_card_set_errors(artifact: Artifact) -> list[str]:
     """Refuse a new implementation report whose attempted-card set is not exact.
 
-    The prospective validator: the declaration's own field problems, then the
-    three sets — `Attempted card subset`, Card results and Handoff Scope — which
-    must be identical whatever the report's invocation. It binds a report that
-    is **not committed history** — untracked, staged-new, a draft, or a
-    Handoff-less stub committed inactive and completed later — and nothing
-    else, because the field became a contract after implementation reports had
-    been committed with other shapes of it, and a report active at HEAD is
-    immutable: refusing one would leave `check` red with no legal edit, the
-    deadlock `_effect_cell_count_errors` names. So `analyze` never calls this;
-    `effective_attempted_cards` enumerates every caller and what each one
-    decides with it.
-
-    The Card results/Handoff Scope pair is not only checked here: that half is
-    `_validate_scope`'s own role check and still binds every report, committed
-    or not.
+    The prospective validator: the declaration's own field problems, then the three sets (`Attempted card
+    subset`, Card results and Handoff Scope), which must be identical whatever the invocation. It binds only
+    a report that is **not committed history** (untracked, staged-new, a draft, or a Handoff-less stub),
+    because a report active at HEAD is immutable and refusing one would leave `check` red with no legal edit
+    (the deadlock `_effect_cell_count_errors` names). `analyze` never calls this;
+    `effective_attempted_cards` enumerates every caller. The Card results/Handoff Scope pair is also
+    `_validate_scope`'s role check, which binds every report.
     """
 
     attempted = artifact.attempted_card_subset
@@ -2834,27 +2658,15 @@ def _validate_scope(
 ) -> list[str]:
     """Validate the Handoff Scope against finding and card inventories.
 
-    The precedence chain `card_sources or card_results or card_verifications or
-    projections or decisions` picks the first non-empty of the five roles and uses
-    it as the expected Scope — an implicit assumption that an artifact holds one role,
-    never more than one. An artifact mixing two roles (e.g., source findings and
-    results in the same document) would have its later tables exempt from Scope
-    validation. No such artifact has been measured in the wild, and all templates
-    enforce single-role structure, so a check that errors on multi-role artifacts
-    is deliberately not implemented: when and if a measured case appears, this is
-    where that check belongs.
+    The chain `card_sources or card_results or card_verifications or projections or decisions` takes the
+    first non-empty of the five roles as the expected Scope, assuming one role per artifact; a mixed
+    artifact would have its later tables exempt. None was measured and all templates enforce one role, so
+    no multi-role check is implemented; this is where it would belong.
 
-    A ref mismatch used to print two full sorted lists of long paths and leave
-    the reader to diff them by eye — the shorter list is not necessarily the
-    correctly-written one, and nothing named which table produced either side.
-    `_scope_ref_mismatch` replaces that with the set difference and the role
-    that owns each half, so the message blames the actual unreadable cell
-    instead of whichever side happened to be shorter.
-
-    Scope may abbreviate a ref the same way a card `**Source:**` line may, so
-    this is one of the two places an unresolvable abbreviation is surfaced —
-    the other being `_parse_cards`. Reporting it from every row parser too
-    would name the same cell several times.
+    A ref mismatch prints `_scope_ref_mismatch`'s set difference and the role owning each half, naming the
+    unreadable cell instead of two sorted lists of paths to diff by eye. Scope may abbreviate a ref as a
+    card `**Source:**` line may, so this and `_parse_cards` are the two places an unresolvable abbreviation
+    is surfaced; reporting it from every row parser would name one cell several times.
     """
     scope = artifact.handoff.get("Scope", "")
     errors: list[str] = []
@@ -2945,22 +2757,14 @@ def _discharge_errors(
 ) -> list[str]:
     """Re-derive every precondition a `discharged` row claims.
 
-    The row asserts two facts about the graph, and both are checked here rather
-    than trusted: the finding's planned work already landed, and each other
-    named card cannot legally reach `verified`. So each cited ref must be a real
-    card planning *this* finding, exactly one of them must already carry a
-    `verified` outcome, each other one must have run and stopped short
-    (`RESIDUE_OUTCOMES`), and every planning card the row does not name must be
-    verified too. One operator decision can foreclose several cards of one
-    finding — measured as a 12-card finding whose config-split decision left one
-    card `failed` and one `partial` — so the row names every such card rather
-    than one. The last rule is what keeps the carve-out narrower than the
-    no-override rule it excepts: a card that could still converge and simply has
-    not been re-verified yet is ordinary open work, and admitting it would turn
-    the row into a general escape hatch. A finding no guide plans is refused
-    outright and pointed back at `rejected`, which already closes it. What the
-    checker cannot read is *why* the named cards cannot converge — that is the
-    reason cell, and it is the author's, like every other filled cell here.
+    The row asserts two facts, both checked rather than trusted: the finding's planned work already landed,
+    and each other named card cannot legally reach `verified`. Each cited ref must be a real card planning
+    *this* finding, exactly one must already be `verified`, each other must have run and stopped short
+    (`RESIDUE_OUTCOMES`), and every planning card the row does not name must be verified too (one decision
+    can foreclose several cards, measured as a 12-card finding). The last rule keeps the carve-out narrower
+    than the no-override rule it excepts: a card that could still converge is ordinary open work. A finding
+    no guide plans is refused and pointed back at `rejected`. *Why* the named cards cannot converge is the
+    author's reason cell.
     """
     errors: list[str] = []
     if finding not in planned:
@@ -3023,23 +2827,13 @@ def _one_card_discharge(
 ) -> list[str]:
     """Admit a one-ref discharge for a finding a single card plans and cannot close.
 
-    The multi-ref rule assumes one card carried the finding's substance beside
-    the cards that cannot converge. A finding planned by **one** card whose DoD
-    pinned a value later rounds legitimately moved has no `verified` card to
-    name, and every other decision word refuses it — `rejected` because an
-    active guide plans it, `landed` because a card planned it, and the multi-ref
-    `discharged` because no named card is `verified`. Measured as `…-2115.md#OP-01`: `codex_grants: 2`
-    became 4 across rounds 2–5, so the card can never reach `verified` and only a
-    revert of committed work would make it.
-
-    Both preconditions are re-derived here from the graph and neither is read
-    from the row: the count of cards planning the finding, and the sole card's
-    own recorded outcome. `partial` is the one admissible state — it says the
-    card ran and converged as far as it can. `failed` and `blocked` are ordinary
-    open work, `not checked` is an abstention that settles nothing on its own
-    (the same reading `_silent_downgrades` takes of it, which is why a card
-    recorded `not checked` in one round and `partial` in a later one still
-    qualifies), and `verified` closes the finding without any decision row.
+    The multi-ref rule assumes one card carried the substance beside the cards that cannot converge. A
+    finding planned by **one** card whose DoD pinned a value later rounds legitimately moved
+    (`…-2115.md#OP-01`: `codex_grants: 2` became 4 across rounds 2-5) has no `verified` card to name, and
+    every other decision word refuses it. Both preconditions are re-derived from the graph, not the row: the
+    count of cards planning the finding and the sole card's own outcome. `partial` is the one admissible
+    state; `failed` and `blocked` are open work, `not checked` is an abstention (so `not checked` then
+    `partial` still qualifies, as in `_silent_downgrades`), and `verified` closes the finding without any row.
     """
     (card_ref,) = cited
     if card_ref not in cards:
@@ -3123,20 +2917,12 @@ def _closed_by_verification(
 def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     """Drop refused refs from `artifact.decisions` — the one mutation point.
 
-    This is the module's only in-place rewrite of a parsed artifact, and the
-    rule behind it is not visible from any call site: **a refusal never
-    doubles as the closure it refuses.** A decision row that `analyze` turns
-    down — because it conflicts with a live card, because its `landed`
-    delivery commit does not resolve or exceeds its inline-repair bound, or
-    because its discharge preconditions do not hold — must record no decision
-    at all, or the derivation carries the finding as closed on the strength of
-    the row that was just rejected.
-
-    It takes an iterable rather than one ref because the three refusals do not
-    have the same shape: the conflict path refuses a whole set at once, while
-    the `landed` and discharge paths refuse one ref per iteration of their own
-    loop. Order is rebuilt in place and never through a set, because
-    `artifact.decisions` is a list whose order is consumed downstream.
+    This is the module's only in-place rewrite of a parsed artifact: **a refusal never doubles as the
+    closure it refuses.** A decision row `analyze` turns down (a conflict with a live card, an unresolvable
+    or over-bound `landed` delivery commit, failing discharge preconditions) must record no decision, or the
+    finding is carried as closed on the strength of the rejected row. It takes an iterable because the
+    conflict path refuses a whole set while `landed` and discharge refuse one ref per iteration; order is
+    rebuilt in place, never through a set, because `artifact.decisions` is consumed in order.
     """
     dropped = set(refused)
     if not dropped:
@@ -3367,28 +3153,17 @@ def _inline_repair_errors(
 def analyze(root: Path) -> Analysis:
     """Derive the whole lifecycle graph from the artifacts under `root`.
 
-    Parse every discovered artifact, index the active ones, then check what no
-    single artifact can see on its own: that every card's source finding
-    exists, that every outcome, projection and decision names something real,
-    that a verification covers every card in the guide it verifies, and that a
-    decision closes only work no active guide plans.
+    Parse every discovered artifact, index the active ones, then check what no single artifact can see:
+    every card's source finding exists, every outcome, projection and decision names something real, a
+    verification covers every card of its guide, and a decision closes only work no active guide plans.
 
-    It also *mutates* what it parsed, which is the one thing about this
-    function a caller cannot infer from its signature: a refused decision row
-    is stripped from `artifact.decisions` through `_strip_decisions`, so the
-    refusal cannot double as the closure it refuses. That rewrite happens at
-    exactly one place now; it used to happen at three, each restating the same
-    rule in its own inline comment, buried in the module's longest function.
+    It also *mutates* what it parsed: a refused decision row is stripped from `artifact.decisions` through
+    `_strip_decisions` (the one place), so the refusal cannot double as the closure it refuses.
 
-    It parses the **whole corpus**: every artifact `_discover` enumerates, with
-    no retained-out side. A path-part retention boundary was tried here and
-    removed — see `_discover` — so there is no subset of the committed corpus
-    this derivation silently drops. `_parse_corpus` spreads that parse across
-    processes on a large root, which changes what it *costs* and nothing else:
-    the same artifacts, in the same order, through the same `_parse_one`.
+    It parses the **whole corpus** `_discover` enumerates, with no retained-out side (see `_discover`);
+    `_parse_corpus` spreads the parse across processes on a large root, which changes only its cost.
 
-    Returns the artifacts as parsed-and-adjusted, plus every error found. It
-    writes nothing to disk and no state anywhere else.
+    Returns the artifacts as parsed-and-adjusted plus every error found; writes nothing to disk.
     """
     discovered, discover_errors = _discover(root)
     parsed = _parse_corpus(root, discovered)
@@ -3503,16 +3278,12 @@ def analyze(root: Path) -> Analysis:
             for finding_ref in artifact.decisions
             if finding_ref not in finding_keys
         )
-        # A rejection closes unplanned work. Letting one override a live card
-        # would make it a silent way to drop planned work, which is the loss the
-        # lifecycle exists to prevent, so the conflict is an error on both sides.
-        # A `discharged` row is the one declared exception, and it buys the
-        # exemption only by re-deriving below what it claims about the graph.
-        # `_abandoned_findings` is not a second exception but a truer reading of
-        # the rule's own word: a card every guide left terminal and non-verified
-        # is not work an active guide plans. A `landed` row also agrees with
-        # planning `open` reads closed by verification, in either order, so a
-        # later `verified` never revokes it; a rejection it contradicts stays.
+        # A rejection closes unplanned work. Letting one override a live card would silently drop planned work,
+        # so the conflict is an error on both sides. A `discharged` row is the one declared exception, and it buys
+        # the exemption only by re-deriving what it claims about the graph. `_abandoned_findings` is a truer
+        # reading of the rule's own word, not a second exception: a card every guide left terminal and
+        # non-verified is not planned work. A `landed` row agrees with planning `open` reads closed by
+        # verification, in either order, so a later `verified` never revokes it; a rejection it contradicts stays.
         conflicted = [
             finding_ref
             for finding_ref in artifact.decisions
@@ -3581,48 +3352,27 @@ def analyze(root: Path) -> Analysis:
                 )
     errors.extend(_inline_repair_errors(root, active, delivered))
     return Analysis(
-        artifacts,
-        errors,
-        finding_aliases=aliases,
-        resolved_findings=resolved_findings,
+        artifacts, errors, finding_aliases=aliases, resolved_findings=resolved_findings
     )
 
 
-# Every one of this module's Git calls runs *inside the audited project*, whose
-# configuration and attributes the target's author controls. Git turns several
-# of those into program execution during operations this module performs purely
-# to read: `core.fsmonitor` on any index refresh, `core.hooksPath` and the
-# default `.git/hooks/` on `post-index-change`, a `filter.<driver>.clean`
-# whenever a stat-dirty path is re-hashed, and — in a partial-clone repository —
-# `core.sshCommand` / `remote.<name>.uploadpack` when a missing blob is fetched
-# lazily. All five were measured executing during `check` on this machine
-# (CR-01, third cycle: v13 closed the `core.fsmonitor` instance alone).
+# Every Git call of this module runs *inside the audited project*, whose configuration and attributes its
+# author controls. Git turns several into program execution during operations done purely to read:
+# `core.fsmonitor` on index refresh, `core.hooksPath` and `.git/hooks/` on `post-index-change`,
+# `filter.<driver>.clean` when a stat-dirty path is re-hashed, and in a partial clone `core.sshCommand` /
+# `remote.<name>.uploadpack` on a lazy fetch. All five were measured executing during `check` (CR-01,
+# third cycle).
 #
-# **This is deny-by-default, not a list of the keys that are known to matter.**
-# The list is the design that already failed twice: each Git release may add a
-# surface, and the previous comment here reasoned that "the executable hook is
-# the one thing worth closing" while four other mechanisms were live. So the
-# two entries below are *class* closures — `core.hooksPath` covers every hook
-# name at once, including the ones a future Git adds, and it reaches a
-# submodule's hooks too because `-c` propagates through `GIT_CONFIG_PARAMETERS`
-# — and `GIT_NO_LAZY_FETCH` in `_HOST_GIT_ENVIRONMENT` closes the whole
-# lazy-fetch transport class without naming a single transport key. What cannot
-# be closed by configuration is *refused* instead, in `guard_changes`: a guarded
-# path carrying a `filter` attribute, a driver name `-c` cannot express, and a
-# nested repository under a guarded tree each end the run by name.
+# **Deny by default, not a list of known keys**: a list failed twice as Git added surfaces. The two
+# entries below close whole classes: `core.hooksPath` covers every hook name and reaches a submodule's
+# hooks through `GIT_CONFIG_PARAMETERS`; `GIT_NO_LAZY_FETCH` in `_HOST_GIT_ENVIRONMENT` closes the
+# lazy-fetch transport class. What configuration cannot close is *refused* in `guard_changes`: a guarded
+# path with a `filter` attribute, a driver name `-c` cannot express, and a nested repository under a
+# guarded tree.
 #
-# `os.devnull` is the portable spelling (`/dev/null`, `nul` on Windows) and this
-# module is not platform-gated. What the override needs is only that the value
-# is not a directory holding hook scripts, which is true of the null device on
-# both platforms; a platform where it somehow were a real directory would fall
-# back to the ambient `core.hooksPath`, which is why the refusals above are
-# independent of this line rather than layered on it.
-_HOST_GIT_CONFIG = (
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    f"core.hooksPath={os.devnull}",
-)
+# `os.devnull` is the portable spelling; the override needs only a value that is not a directory of hook
+# scripts, and the refusals above are independent of this line.
+_HOST_GIT_CONFIG = ("-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}")
 _HOST_GIT_ENVIRONMENT = {"GIT_NO_LAZY_FETCH": "1"}
 _ROLE_D2_TRUSTED_GIT_EXECUTABLE = Path("/usr/bin/git")
 
@@ -3644,10 +3394,7 @@ def _role_d2_trusted_git_executable() -> str | None:
 
 
 def _git(
-    root: Path,
-    *args: str,
-    config: Sequence[str] = (),
-    stdin: str | None = None,
+    root: Path, *args: str, config: Sequence[str] = (), stdin: str | None = None
 ) -> subprocess.CompletedProcess[str] | str:
     """Run a git subcommand with a 60-second timeout, insulated from the target repository's executable configuration.
     target repository's executable configuration. Returns process output, timeout text or OS-error text; callers must reject str before reading process fields."""
@@ -3702,19 +3449,11 @@ def _default_base(root: Path) -> tuple[str | None, list[str]]:
 def _resolve_base(root: Path, base: str) -> tuple[str | None, list[str]]:
     """Resolve an explicit `--base` to the commit object it names, once.
 
-    `_changed_paths` and `_active_at_ref` both take `base` as a bare
-    revision argument to `git diff` / `git show`. Resolving it here — via
-    `git rev-parse --verify`, the same primitive `_default_base` already
-    uses for `HEAD` — proves the value is a real commit before either
-    downstream call site ever sees it, so neither is the first place an
-    operator-typed string meets a `git` invocation that reads a revision
-    positionally (CR-06). `main`'s leading-dash rejection already refuses
-    an option-shaped `--base` before this function runs, but
-    `--end-of-options` keeps this call's own safety independent of that
-    ordering rather than resting on it: a value that still manages to
-    start with `-` is read as literal revision text, not an option to
-    `rev-parse` itself, and fails as "not a valid object name" instead of
-    being silently consumed.
+    `_changed_paths` and `_active_at_ref` take `base` as a bare revision for `git diff` / `git show`.
+    Resolving it with `git rev-parse --verify` (as `_default_base` does for `HEAD`) proves it a real commit
+    before either call site sees it (CR-06). `main`'s leading-dash rejection refuses an option-shaped `--base`
+    earlier, but `--end-of-options` keeps this call safe independently of that ordering: a value starting
+    with `-` fails as "not a valid object name" instead of being consumed as an option.
     """
     resolved = _git(
         root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"
@@ -3805,13 +3544,7 @@ def _staged_status(root: Path) -> tuple[tuple[_IndexStatus, ...], list[str]]:
     if errors:
         return (), errors
     status = _git(
-        root,
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-        "--",
-        ".",
+        root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."
     )
     if isinstance(status, str):
         return (), [status]
@@ -4249,8 +3982,7 @@ def _ordered_gates(gates: Iterable[GateId], root: Path) -> tuple[GateId, ...]:
 
 
 def derive_staged_gate_plan(
-    root: Path,
-    requested_paths: Sequence[str] | None = None,
+    root: Path, requested_paths: Sequence[str] | None = None
 ) -> StagedGatePlan:
     """Derive a gate plan from the index; execute nothing and persist nothing.
 
@@ -4405,11 +4137,7 @@ def derive_staged_gate_plan(
                 shape = "evidence text blob"
                 reason = "recognized script syntax"
         selected_gates.extend(_gates_for_path_role(entry.path, role))
-        if role in (
-            StagedRole.UNKNOWN,
-            StagedRole.AMBIGUOUS,
-            StagedRole.DOCUMENTATION,
-        ):
+        if role in (StagedRole.UNKNOWN, StagedRole.AMBIGUOUS, StagedRole.DOCUMENTATION):
             safe_superset = True
 
         if entry.source_path is not None:
@@ -4438,27 +4166,15 @@ def derive_staged_gate_plan(
 def _worktree_prefix(root: Path) -> tuple[str, list[str]]:
     """Where `--root` sits inside the Git work tree, as a path prefix.
 
-    `git diff --name-only` and `git status --porcelain` both print
-    **repository-root-relative** paths, while `_discover` and `parse_artifact`
-    produce paths relative to `--root`. The two namespaces are the same string
-    only when `--root` *is* the work-tree root. Below it they never intersect,
-    so `current.get(path)` was `None` for every changed artifact and
-    `artifact.path not in changed` was always true: the silent-downgrade guard
-    and the Handoff guard compared nothing and `check` printed `ok` (v12
-    `CR-03`), while the immutability guard — which resolves repo-root-relative
-    — still fired, so the failure was partial and easy to miss.
+    `git diff --name-only` and `git status --porcelain` print **repository-root-relative** paths, while
+    `_discover` and `parse_artifact` produce `--root`-relative ones; the namespaces coincide only when
+    `--root` is the work-tree root. Below it they never intersect, so the silent-downgrade and Handoff guards
+    compared nothing and `check` printed `ok` (v12 `CR-03`) while the immutability guard still fired.
 
-    Normalising was chosen over refusing a non-root `--root`. Refusing is
-    simpler and would also be loud, but `open-threads/SKILL.md` runs
-    `check --root <root>` for each operator-named repository root, which need
-    not be a work-tree root, so refusing would retire a shipped flow to fix a
-    bookkeeping bug. The prefix is resolved once here and every reported path
-    is rewritten into `--root`'s namespace; nothing downstream has to remember
-    which namespace it is holding.
-
-    `--show-prefix` prints the empty string at the work-tree root and
-    `sub/dir/` below it, always with a trailing slash. Only the newline is
-    stripped: a directory name may legitimately end in a space.
+    Normalising was chosen over refusing a non-root `--root`: `open-threads/SKILL.md` runs
+    `check --root <root>` for operator-named roots that need not be work-tree roots. The prefix is resolved
+    once and every reported path is rewritten into `--root`'s namespace. `--show-prefix` prints `""` at the
+    root and `sub/dir/` below it; only the newline is stripped, since a directory name may end in a space.
     """
     prefix = _git(root, "rev-parse", "--show-prefix")
     if isinstance(prefix, str):
@@ -4497,22 +4213,14 @@ def _tracked_artifacts(root: Path) -> tuple[set[str], list[str]]:
 def _under_root(paths: set[str], prefix: str) -> set[str]:
     """Rewrite repository-root-relative paths into `--root`'s namespace.
 
-    **Only `git diff` and `git status` output belongs here.** One tool, two
-    conventions, and the next reader will not expect it: `diff --name-only` and
-    `status --porcelain` print repo-root-relative paths whatever `-C` says,
-    while `ls-files` prints cwd-relative ones — so under `git -C <root>` the
-    tracked set is already in this namespace. Rewriting it too stripped the
-    prefix a second time and dropped every path, emptying the tracked half of
-    the reach set under any `--root` below the work-tree root. On a clean tree
-    that half is the *only* input, so a healthy repository hard-failed the
-    non-vacuity rule and stopped `open-threads` (`IV-01`, `IV-03`).
+    **Only `git diff` and `git status` output belongs here.** `diff --name-only` and `status --porcelain`
+    print repo-root-relative paths whatever `-C` says, while `ls-files` prints cwd-relative ones, so under
+    `git -C <root>` the tracked set is already in this namespace; rewriting it stripped the prefix twice,
+    dropped every path and hard-failed the non-vacuity rule on a healthy tree (`IV-01`, `IV-03`).
 
-    A path outside the prefix is dropped rather than kept: `_discover` never
-    saw it, so there is no artifact to compare it against, and keeping it would
-    put a path from the other namespace into a set every downstream guard reads
-    as `--root`-relative. The `diff`/`status` calls are already pathspec-scoped
-    to `<root>/docs/…`, so in practice nothing is dropped — the filter is what
-    makes that a fact rather than an assumption.
+    A path outside the prefix is dropped: `_discover` never saw it, and keeping it would put a path of the
+    other namespace into a set every guard reads as `--root`-relative. The calls are pathspec-scoped to
+    `<root>/docs/…`, so in practice nothing is dropped; the filter makes that a fact.
     """
     if not prefix:
         return set(paths)
@@ -4594,30 +4302,16 @@ def _silent_downgrades(
 ) -> list[str]:
     """Reject a downgrade of a committed-`verified` card no finding row names.
 
-    Closure unions outcomes across reports without ordering, so a later
-    `failed`, `partial`, or `blocked` outcome cannot reopen an already closed
-    finding on its own. The base comparison supplies the order the union
-    lacks: a changed report that downgrades a card an unchanged committed
-    report marked `verified` must carry each regression in a `## Findings`
-    row — an `IV-nn` row naming the downgraded card in a cell that *is* that
-    card's exact `path#IMPL-nn` ref or bare ID, the forms committed reports
-    use, in any column. Accepting any finding row at all licensed a second,
-    unnamed regression; accepting a mention anywhere in the row licensed a
-    report whose only tie to the regression was an incidental ID inside an
-    unrelated row's prose, and accepting any finding ID licensed a report
-    carrying no `IV-nn` identity at all — every loss is silent, because
-    `open` derives closure from rows alone. A card ID is unique only within
-    its own guide, so a bare ID stops naming anything once a report's
-    downgrades span more than one guide: a single bare `IMPL-1` row would
-    license `guideA#IMPL-1` and `guideB#IMPL-1` together, one of the two
-    always unnamed. The bare form is
-    therefore accepted only for the single-guide case, which is what
-    committed reports use today; a report downgrading cards across more than
-    one guide must name each by its exact `path#IMPL-nn` ref. `not checked`
-    is absent on purpose — abstaining from a check contradicts nothing, and
-    demanding a finding there would punish an honest partial-coverage report.
-    Only changed artifacts are named, so the error is always fixable in the
-    file being written.
+    Closure unions outcomes without ordering, so a later `failed`, `partial` or `blocked` cannot reopen a
+    closed finding alone. The base comparison supplies the order: a changed report that downgrades a card an
+    unchanged committed report marked `verified` must carry each regression in a `## Findings` row, an
+    `IV-nn` row naming the card in a cell that *is* its exact `path#IMPL-nn` ref or bare ID, in any column.
+    Accepting any finding row, a mention anywhere in a row, or any finding ID each licensed an unnamed
+    regression, and every loss is silent because `open` derives closure from rows alone. A card ID is unique
+    only within its guide, so the bare form is accepted only for the single-guide case (committed reports use
+    it); a report downgrading across more than one guide names each by exact ref. `not checked` is absent on
+    purpose: abstaining contradicts nothing. Only changed artifacts are named, so the error is always fixable
+    in the file being written.
     """
     closed = _verified_card_refs(
         artifact for artifact in analysis.artifacts if artifact.path not in changed
@@ -4676,33 +4370,23 @@ def _committed_verified_card_refs(
 ) -> tuple[set[str], list[str]]:
     """Card refs a report active at HEAD marked `verified`, read at HEAD.
 
-    The history a `/start-impl` repair recommendation is judged against, with
-    one answer for every `--base` and every working tree: the reports
-    `_active_at_head` calls immutable, at their committed bytes. It was once
-    every active artifact outside `changed`, and `changed` follows `--base`, so
-    a base older than the verifying report dropped that report and the same
-    inadmissible recommendation passed `check --base HEAD~1` while `--base
-    HEAD` and draft preflight refused it
+    The history a `/start-impl` repair recommendation is judged against, one answer for every `--base` and
+    working tree: the reports `_active_at_head` calls immutable, at their committed bytes. It was once every
+    active artifact outside `changed`, so a base older than the verifying report passed an inadmissible
+    recommendation that `--base HEAD` and draft preflight refused
     (`docs/audits/latest-changes-review-20260928-1654.md#LCR-01`).
 
-    Nothing uncommitted is history: an untracked or staged report, or a
-    Handoff-less stub committed first and completed since (inactive at HEAD),
-    so the report under check never justifies itself. A working-tree edit of a
-    committed report cannot rewrite history either: its HEAD blob is read. A
-    committed `verified` stays history when a later report re-measures the
-    card, because closure is the optimistic union and only an `IV-nn` row
-    carries the regression. The same-attempt `## Superseded report` rule names
-    implementation reports, which record no `verified` rows, and a verification's
-    `Source reports` restatement, whose rows are its original's byte for byte.
+    Nothing uncommitted is history (untracked, staged, or a Handoff-less stub since completed), and a
+    working-tree edit of a committed report cannot rewrite it: its HEAD blob is read. A committed `verified`
+    stays history when a later report re-measures the card, because closure is the optimistic union and only
+    an `IV-nn` row carries the regression. The `## Superseded report` rule names implementation reports,
+    which record no `verified` rows, and a verification's `Source reports` restatement repeats its original's
+    rows byte for byte.
 
-    `current` is the caller's parse of the working tree: a file whose bytes
-    hash to its HEAD blob reuses that parse, in memory and with no checkout
-    filter. A file that matches only once CRLF becomes LF holds the blob's
-    exact bytes (an `autocrlf` or `eol=crlf` checkout), so those bytes are
-    parsed without asking Git, and skipped when they have no
-    `## Card verification` section to verify anything; measured, one
-    `cat-file` per such file cost 48 s where reuse cost 0.3 s. Only a file that
-    is missing or edited costs a `cat-file`.
+    `current` is the caller's parse of the working tree: a file whose bytes hash to its HEAD blob reuses that
+    parse, and one matching only after CRLF becomes LF parses those exact bytes without Git, skipped when it
+    has no `## Card verification` section (one `cat-file` per such file cost 48 s against 0.3 s). Only a
+    missing or edited file costs a `cat-file`.
     """
     head, errors = _default_base(root)
     if errors or head is None:
@@ -4758,25 +4442,15 @@ def repair_invocation_refusals(
 ) -> list[str]:
     """Refuse a `/start-impl` repair the phase contract's admission would refuse.
 
-    Admission (`required_implementation_cards`) selects the latest measured
-    partial/failed/blocked rows; the dirty routing set is the cumulative union,
-    in which a card a committed report verified stays closed. A report that
-    re-measures such a card `partial` beside a still-dirty one therefore has a
-    routing set smaller than its admitted repair, and publishing the routing set
-    as the command hands the next session a command the contract refuses.
-    Measured on Asystent's 1146 head, where replay rendered the routing set
-    `{IMPL-122,IMPL-126,IMPL-127}` as the terminal ledger's `repair_cards` and
-    the handover then treated it as the repair, against the admitted
-    `{IMPL-122,IMPL-126,IMPL-127,IMPL-129}` that report 1146's own command
-    named. This rule keeps a report from making the same substitution; replay
-    now records admission itself. Every repairable row belongs to the attempt:
-    no tool passes declared-scope changes, and a legal chain never lets an
-    attempted dirty card abstain, so this report's own rows are that selection. When
-    every one of them is a card a committed report verified, nothing is dirty
-    and only the target-IV replan may follow.
+    Admission (`required_implementation_cards`) selects the latest measured partial/failed/blocked rows; the
+    dirty routing set is the cumulative union, in which a card a committed report verified stays closed. A
+    report re-measuring such a card `partial` beside a still-dirty one has a routing set smaller than its
+    admitted repair, so publishing it as the command hands the next session one the contract refuses
+    (Asystent's 1146 head: replay rendered `{IMPL-122,IMPL-126,IMPL-127}` against the admitted set that adds
+    `IMPL-129`). Every repairable row belongs to the attempt, so this report's own rows are that selection;
+    when all are cards a committed report verified, nothing is dirty and only the target-IV replan may follow.
 
-    Pure over parsed state; the caller scopes it to reports that are not
-    committed history, because a committed report is immutable.
+    Pure over parsed state; the caller scopes it to reports that are not committed history.
     """
     if not artifact.repair_invocations:
         return []
@@ -4828,10 +4502,7 @@ def repair_invocation_refusals(
 
 
 def _repair_invocation_errors(
-    root: Path,
-    changed: set[str],
-    current: dict[str, Artifact],
-    prefix: str,
+    root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
 ) -> list[str]:
     """`repair_invocation_refusals` over changed reports that are not history.
 
@@ -4871,22 +4542,16 @@ def _repair_invocation_errors(
 def _active_at_head(root: Path, prefix: str, path: str) -> bool | str:
     """Whether `path` is committed history — the prospective rules' one scope.
 
-    "Can the author still fix it?" has one answer for every `--base`, and it is
-    the immutability guard's own: a path *active* at HEAD is immutable history,
-    and anything else is still editable — absent from HEAD, or committed only as
-    a Handoff-less stub, which `_active_at_ref` reads as inactive and the guard
-    therefore lets its author complete. Mere presence at HEAD was wider than
-    that rationale: a stub committed first and completed later carried any
-    malformed field past both rules. `_effect_cell_count_errors`,
-    `_attempted_subset_errors`, `_repair_invocation_errors`,
-    `derive_staged_gate_plan` and draft preflight all ask it here, so no two of
-    them can drift apart on what "new" means.
+    "Can the author still fix it?" has one answer for every `--base`, the immutability guard's own: a path
+    *active* at HEAD is immutable history; anything else is editable, absent from HEAD or committed only as a
+    Handoff-less stub, which `_active_at_ref` reads as inactive. Mere presence at HEAD was wider, and let a
+    stub completed later carry a malformed field past both rules. `_effect_cell_count_errors`,
+    `_attempted_subset_errors`, `_repair_invocation_errors`, `derive_staged_gate_plan` and draft preflight
+    all ask it, so none can drift on what "new" means.
 
-    `prefix` is `--root`'s place in the work tree (`_worktree_prefix`), because
-    `HEAD:<path>` resolves from the work-tree root. A git that never answered
-    returns its error string, never a "not committed": reading silence as absence
-    would refuse an immutable artifact, and reading it as presence would wave a
-    new one through.
+    `prefix` is `--root`'s place in the work tree (`_worktree_prefix`), since `HEAD:<path>` resolves from its
+    root. A git that never answered returns its error string, never "not committed": silence as absence would
+    refuse an immutable artifact, and as presence would wave a new one through.
     """
 
     active, errors = _active_at_ref(root, "HEAD", f"{prefix}{path}")
@@ -4923,19 +4588,14 @@ def _attempted_subset_errors(
 ) -> list[str]:
     """Refuse a new implementation report whose attempted-card set is not exact.
 
-    The scope is "not committed history" — not active at HEAD — exactly as
-    `_effect_cell_count_errors`'s is and for the same measured reason: `changed`
-    is relative to the caller's `--base`, so a base older than a committed report
-    would put an immutable file back in scope. HEAD is looked up only for an
-    artifact the pure validator already refuses, so a clean corpus costs no Git
-    call at all.
+    The scope is "not committed history" (not active at HEAD), as `_effect_cell_count_errors`'s is and for
+    the same reason: `changed` follows `--base`, so a base older than a committed report would put an
+    immutable file back in scope. HEAD is looked up only for an artifact the pure validator already refuses,
+    so a clean corpus costs no Git call.
 
-    `prefix` is `None` when there is no HEAD at all — an unborn repository or a
-    root outside Git, where bare `check` skips the base comparison. Nothing is
-    committed there, so every report is new and every refusal stands. `check`
-    enforces this, and so do `open`, `cards` and `closed` when given `--base`,
-    through `guard_changes`; base-free they stay lenient derivations of whatever
-    the artifacts say.
+    `prefix` is `None` when there is no HEAD (an unborn repository or a root outside Git): nothing is
+    committed, so every report is new and every refusal stands. `check`, and `open`, `cards` and `closed`
+    given `--base`, enforce this through `guard_changes`; base-free they stay lenient derivations.
     """
 
     errors: list[str] = []
@@ -4961,27 +4621,19 @@ def _effect_cell_count_errors(
 ) -> list[str]:
     """Refuse an expected-effects row the reader does not split into four cells.
 
-    `_parse_effects` records the count and raises nothing, because the rule is
-    prospective: measured at this rule's own commit, 63 committed reports carried
-    such a row, every one of them immutable, so an unconditional refusal would
+    `_parse_effects` records the count and raises nothing, because the rule is prospective: 63 committed
+    reports carried such a row at this rule's commit, all immutable, so an unconditional refusal would
     deadlock `check` with no legal repair.
 
-    The scope is therefore **not being active at HEAD** (`_active_at_head`), not
-    membership of `changed`, and the difference is not cosmetic: `changed` is
-    relative to the caller's `--base`, so a base older than a committed report
-    puts that report back in scope and the guard refuses an artifact nobody may
-    legally edit. Measured on this repository — `check --base 1f99533^` refused
-    `…-0418-boundary-package.md#OP-07`, committed and immutable, over a six-cell
-    row, while `--base HEAD` passed. Being active at HEAD answers the only
-    question this rule has, "can the author still fix it?", the way the
-    immutability guard does and the same way for every base; an inactive stub
-    committed first is still being written.
+    The scope is **not being active at HEAD** (`_active_at_head`), not membership of `changed`: `changed`
+    follows `--base`, so a base older than a committed report put it back in scope (`check --base 1f99533^`
+    refused `…-0418-boundary-package.md#OP-07` over a six-cell row, while `--base HEAD` passed). Being active
+    at HEAD answers "can the author still fix it?" the way the immutability guard does, for every base; an
+    inactive stub is still being written.
 
-    A bar inside a code span is still a column separator to CommonMark, so the
-    subject is the rendered cell count and never a character search: the
-    `…-1922.md#OP-05` row published `prior to)[^.]{0,80}(launch` as its value at
-    emission, and `outcome-review` then compared a later tree against a fragment
-    of the regex that was supposed to read it.
+    A bar inside a code span is still a column separator to CommonMark, so the subject is the rendered cell
+    count, never a character search: the `…-1922.md#OP-05` row published `prior to)[^.]{0,80}(launch` as its
+    value at emission, a fragment of the regex meant to read it.
     """
     errors: list[str] = []
     for path in sorted(changed):
@@ -5082,28 +4734,19 @@ def _namespace_error(
 ) -> list[str]:
     """Refuse a changed set the `--root` rewrite lost artifacts out of.
 
-    `_reach_error` is a floor over the *outcome* and explicitly does not buy
-    this: `tracked` holds reach at `C == T` whatever the changed half does, so
-    the v12 `CR-03` namespace mismatch reintroduced in-process returns `[]` with
-    a full-looking count and exit 0 while the silent-downgrade and immutability
-    guards compare nothing (`IV-12`, measured `compared 3 of 3`).
+    `_reach_error` is a floor over the *outcome* and does not buy this: `tracked` holds reach at `C == T`
+    whatever the changed half does, so the v12 `CR-03` namespace mismatch reintroduced in-process returned
+    `[]` with a full-looking count and exit 0 (`IV-12`, measured `compared 3 of 3`).
 
-    So this reads the invariant directly instead of a symptom. `_changed_paths`
-    prints repository-root-relative paths and is pathspec-scoped to `<root>/docs`,
-    and `_under_root` rewrites them into `--root`'s namespace by stripping
-    `prefix`. Therefore an artifact is in the visited set **exactly when** its
-    repository-root spelling is in the raw output — an identity that holds by
-    construction whenever the rewrite is correct, and one this function can
-    check without a second Git call. It is not a coverage claim and not a
-    threshold: any disagreement means the rewrite dropped or kept a path it
-    should not have, and every guard downstream of it is comparing the wrong
-    set.
+    So this reads the invariant, not a symptom. `_changed_paths` prints repo-root-relative paths
+    pathspec-scoped to `<root>/docs` and `_under_root` strips `prefix`, so an artifact is in the visited set
+    **exactly when** its repo-root spelling is in the raw output, an identity that holds by construction
+    whenever the rewrite is correct and needs no second Git call. It is not a coverage claim or a threshold:
+    any disagreement means the rewrite dropped or kept a path it should not.
 
-    The one direction it deliberately does not read is a raw path that never
-    carried `prefix` at all — `diff.relative=true`'s shape. That is closed at
-    its call site by `--no-relative` (`IV-09`/`IV-10`), and reading it here
-    would refuse a legitimate tree: a work-tree-root artifact whose path string
-    happens to equal a `--root`-relative one is a real, if unusual, layout.
+    It deliberately does not read a raw path that never carried `prefix` (`diff.relative=true`'s shape),
+    closed at its call site by `--no-relative` (`IV-09`/`IV-10`): reading it here would refuse a legitimate
+    work-tree-root artifact whose path equals a `--root`-relative one.
     """
     if not prefix:
         # `_under_root` is the identity here, so the invariant is vacuous
@@ -5127,19 +4770,12 @@ def _namespace_error(
 def _nested_repositories(root: Path) -> tuple[list[str], list[str]]:
     """Gitlinks Git tracks under the guarded trees, `--root`-relative.
 
-    A submodule under `docs/audits/` or `docs/impl-guides/` carries its own
-    configuration, and `_HOST_GIT_CONFIG`'s `-c` overrides only reach it
-    because Git republishes them through `GIT_CONFIG_PARAMETERS` — a
-    propagation rule this module does not own and cannot pin. Measured: a
-    submodule-declared `filter.<driver>.clean` executed during the parent's
-    own `status` while the guard printed `ok` and exited 0. So the guarded
-    trees refuse a nested repository by name rather than recursing into a
-    second configuration domain whose surfaces this module would then have to
-    enumerate — which is the design this whole file rejects.
-
-    Nothing else changes: a submodule anywhere *else* in the target is not
-    the guard's business and is never listed here, because the pathspec is
-    the same two directories every other call site uses.
+    A submodule under `docs/audits/` or `docs/impl-guides/` carries its own configuration, and
+    `_HOST_GIT_CONFIG`'s `-c` overrides reach it only through Git's `GIT_CONFIG_PARAMETERS` republication,
+    which this module does not own. Measured: a submodule-declared `filter.<driver>.clean` executed during the
+    parent's `status` while the guard printed `ok`. The guarded trees therefore refuse a nested repository by
+    name rather than enumerate a second configuration domain. A submodule elsewhere in the target is not the
+    guard's business and is never listed (the pathspec is the same two directories every call uses).
     """
     listed = _git(root, "ls-files", "-z", "--stage", "--", *ARTIFACT_PATHSPECS)
     if isinstance(listed, str):
@@ -5159,32 +4795,21 @@ def _nested_repositories(root: Path) -> tuple[list[str], list[str]]:
 def _declared_filter_drivers(root: Path) -> tuple[tuple[str, ...], list[str]]:
     """Per-call `-c` overrides that disable every checkout filter the target declares.
 
-    Measured, with the marker cleared *after* fixture setup so the fixture's own
-    `git add` cannot forge the result: a driver attached only to **non-guarded**
-    paths still executes during this module's `status`, whenever a guarded path
-    is stat-dirty at the same time (`src/* filter=pwn` with both `src/…` and
-    `docs/audits/…` touched — the ordinary state of every lifecycle round, since
-    the round writes its own report). Touching either side alone does not
-    reproduce it. That is why the path-attribute refusal in `guard_changes` is
-    not sufficient on its own and this neutralisation exists beside it.
+    Measured with the marker cleared *after* fixture setup: a driver attached only to **non-guarded** paths
+    still executes during this module's `status` whenever a guarded path is stat-dirty at the same time
+    (`src/* filter=pwn` with both `src/…` and `docs/audits/…` touched, the ordinary state of every lifecycle
+    round). That is why the path-attribute refusal in `guard_changes` is not sufficient alone.
 
-    Why it is sound rather than the correctness trap neutralisation usually is:
-    disabling a driver makes Git hash the working tree *raw*, so a path whose
-    committed blob was produced by that driver reads as modified. For guarded
-    paths that would be a fabricated immutability verdict — which is exactly
-    why `guard_changes` **refuses** a guarded path carrying a `filter` attribute
-    before this config is ever used. By the time a run proceeds, no guarded path
-    has a driver, so this changes nothing the guard reads; the only paths it can
-    misjudge are ones outside the `docs/audits`/`docs/impl-guides` pathspec,
-    whose modified-ness the guard never looks at. It writes nothing: these are
-    argv words for one call.
+    It is sound rather than a correctness trap: disabling a driver makes Git hash the working tree *raw*,
+    which would fabricate an immutability verdict for a guarded path, which is why `guard_changes`
+    **refuses** a guarded path carrying a `filter` attribute first. By the time a run proceeds no guarded
+    path has a driver, so this changes nothing the guard reads; it only affects paths outside the
+    `docs/audits`/`docs/impl-guides` pathspec. It writes nothing: the result is argv words for one call.
 
-    An empty result is the common case and the `returncode == 1` one: `git
-    config --get-regexp` exits 1 when nothing matches, which is "none declared",
-    not a failure. The read follows `include.path` like any config read, so a
-    target pointing it at a FIFO wedges this call — but every other `_git` call
-    in this module already parses the same configuration, so the bound is the
-    helper's existing 60-second timeout and the exposure is not new.
+    An empty result is the common case and the `returncode == 1` one (`git config --get-regexp` exits 1 for
+    no match, "none declared"). The read follows `include.path` like any config read, so a FIFO target wedges
+    it, but every other `_git` call parses the same configuration and the helper's 60-second timeout is the
+    bound.
     """
     listed = _git(
         root,
@@ -5240,37 +4865,24 @@ def _filter_attributed_paths(
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Guarded paths whose `filter` attribute makes this guard's reading unsound.
 
-    `git check-attr` resolves attributes and executes nothing — measured, which
-    is what lets it run before the first `diff`/`status` rather than after the
-    damage. Paths are fed NUL-delimited on standard input and are
-    `--root`-relative, the namespace `_tracked_artifacts` and `_discover` both
-    already produce; `git -C <root>` resolves them against `--root`.
+    `git check-attr` resolves attributes and executes nothing, so it can run before the first
+    `diff`/`status`. Paths are fed NUL-delimited on standard input and are `--root`-relative, the namespace
+    `_tracked_artifacts` and `_discover` produce.
 
-    **A `filter` attribute on a guarded path is refused, not neutralised, and
-    the refusal is the point of this function.** A clean filter rewrites what
-    Git stores, so the committed blob is no longer the artifact — measured with
-    a constant-output driver on `docs/audits/*`: `_active_at_ref`'s
-    `git show <base>:<path>` read that constant, parsed it as an artifact with
-    no Handoff, concluded the path "was not active at base", and skipped the
-    immutability guard entirely. A rewritten committed report then printed
-    `finding guard: ok` and exited 0, against a control that exits 1 — the exact
-    scenario `test_rewriting_a_committed_report_is_refused` exists to catch. The
-    information is not recoverable by any reading: the clean side is lossy and
-    `git show` can only hand back what was stored. Refusing is therefore the
-    only correct answer, and neutralising the driver here would instead
+    **A `filter` attribute on a guarded path is refused, not neutralised.** A clean filter rewrites what Git
+    stores, so the committed blob is no longer the artifact: with a constant-output driver on
+    `docs/audits/*`, `_active_at_ref` read that constant as an artifact with no Handoff, concluded the path
+    "was not active at base" and skipped the immutability guard, so a rewritten committed report printed
+    `finding guard: ok` (`test_rewriting_a_committed_report_is_refused`). The clean side is lossy and
+    `git show` can only return what was stored, so refusing is the only correct answer; neutralising would
     manufacture a *false* immutability error on every filtered path.
 
-    Scoped to attributes, not to configuration, so an ordinary git-lfs machine
-    is untouched: a global `filter.lfs.*` declaration attaches to nothing under
-    `docs/audits/**` unless the target's own `.gitattributes` says so, and a
-    config-scoped refusal would have failed that machine for no reason.
+    Scoped to attributes, not configuration, so an ordinary git-lfs machine is untouched (a global
+    `filter.lfs.*` attaches to nothing under `docs/audits/**` unless the target's `.gitattributes` says so).
 
-    The residual this cannot see, stated rather than implied: attributes are
-    read from the working tree, so a target that committed a filtered blob and
-    then deleted the attribute leaves a base blob no attribute names. Git has no
-    way to ask "what were this path's attributes at `<base>`" that does not read
-    a tree the same target authored, so that case is out of reach of attribute
-    inspection altogether rather than being an omission here.
+    Out of reach, stated rather than implied: attributes are read from the working tree, so a target that
+    committed a filtered blob and then deleted the attribute leaves a base blob no attribute names, and Git
+    cannot ask what a path's attributes were at `<base>` without reading a tree the target authored.
     """
     if not paths:
         return [], []
@@ -5329,12 +4941,10 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(changed_errors)
     # Only `raw_changed` is repo-root-relative; `tracked` already is not.
     changed = _under_root(raw_changed, prefix)
-    # Three sets, not one. `visited` is what the loop below walks and what
-    # `_silent_downgrades` reads; `git_visible` is what Git can see at all;
-    # their union against `current` is what the non-vacuity rule tests. The
-    # union used to be all three, and on a healthy tree `git_visible` is full,
-    # so the union could never fall below `current` for a reason `visited`
-    # alone would have made obvious (`IV-12`).
+    # Three sets: `visited` is what the loop below walks and `_silent_downgrades` reads; `git_visible` is
+    # what Git can see; their union against `current` is what the non-vacuity rule tests. The union once held
+    # all three, and on a healthy tree `git_visible` is full, so it could never fall below `current`
+    # (`IV-12`).
     visited = set(current) & changed
     git_visible = set(current) & tracked
     reachable = visited | git_visible
@@ -5734,20 +5344,12 @@ def _first_committed_citation(
 ) -> tuple[str | None, list[str]]:
     """The first committed ref naming a path this migration would move.
 
-    Ordered by citing path and then by position in it, so the same corpus names
-    the same citation on every run and on every machine. The subject is the
-    committed blob rather than the working tree: what cannot be repaired after
-    a move is the text Git has already frozen.
-
-    The raw cited path is what matters, never the canonical one — a committed
-    ref already written as `docs/plumbrule/audits/x.md` names where the file is
-    *going* and the move makes it right, while `docs/audits/x.md` names where it
-    is now and the move makes it wrong. Reading the canonical form here would
-    conflate the two and refuse the migration it is meant to allow.
-
-    The scan is the raw committed bytes, with no reader-visible masking: a path
-    named inside a fenced example goes just as stale as one named in a live row,
-    and for an operation that moves files the wider reading is the safe one.
+    Ordered by citing path then position, so the same corpus names the same citation on every machine. The
+    subject is the committed blob, since what cannot be repaired after a move is the text Git has frozen. The
+    raw cited path matters, never the canonical one: a ref already written `docs/plumbrule/audits/x.md` names
+    where the file is *going* and is right after the move, while `docs/audits/x.md` becomes wrong. The scan is
+    the raw committed bytes with no reader-visible masking, since a path in a fenced example goes just as
+    stale and the wider reading is safe for an operation that moves files.
     """
 
     errors: list[str] = []
@@ -5773,19 +5375,12 @@ def _first_committed_citation(
 def migrate_to_toolkit_root(root: Path) -> Migration:
     """Move this repository's artifacts under `docs/plumbrule/`, or say why not.
 
-    Opt-in and nothing else's business: no skill, no gate and no other command
-    in this module calls it, so an ordinary run never moves a file. It is the
-    escape for the repository that adopted the toolkit before the toolkit had
-    its own root, and it is honest about the repositories it cannot serve —
-    every committed lifecycle artifact is immutable, so a committed citation of
-    a path that moves can never be repaired, and the migration refuses rather
-    than leaving a frozen ref pointing at nothing.
-
-    The whole move is decided first and executed second, so a half-migrated
-    corpus is impossible. A destination that is already occupied needs no check
-    of its own: the occupying file is an artifact under the toolkit root with
-    the moving file's identity, which is exactly the collision `_discover`
-    refuses above, and a second check here would only restate it worse.
+    Opt-in: no skill, gate or other command calls it, so an ordinary run never moves a file. It serves a
+    repository that adopted the toolkit before it had its own root, and refuses when it cannot: every
+    committed lifecycle artifact is immutable, so a committed citation of a moving path could never be
+    repaired. The whole move is decided first and executed second, so a half-migrated corpus is impossible.
+    An occupied destination needs no check of its own: the occupant is the collision `_discover` already
+    refuses.
     """
 
     discovered, discover_errors = _discover(root)
@@ -5827,8 +5422,7 @@ def migrate_to_toolkit_root(root: Path) -> Migration:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command",
-        choices=("check", "open", "closed", "cards", "gate-plan", "migrate"),
+        "command", choices=("check", "open", "closed", "cards", "gate-plan", "migrate")
     )
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
@@ -5873,12 +5467,9 @@ def main() -> int:
         print(f"ERROR: --root {root} is not an existing directory", file=sys.stderr)
         return 1
     if args.base is not None and not args.base.strip():
-        # An empty or whitespace-only --base must not silently read as "no
-        # base" — that path skips the default-to-HEAD logic below *and* the
-        # no-HEAD warning (args.base is not None), producing a fully silent
-        # hollow "ok" with every Git-backed guard disabled. Checked before
-        # `analyze` runs, mirroring the --root validation above, so a CI step
-        # that fails to set its output cannot be mistaken for a clean gate.
+        # An empty or whitespace-only --base must not read as "no base": that skips the default-to-HEAD logic and
+        # the no-HEAD warning, giving a silent hollow "ok" with every Git-backed guard disabled. Checked before
+        # `analyze`, like the --root validation above.
         print(
             "ERROR: --base must not be empty or whitespace-only; omit --base "
             "to use the default",
@@ -5886,14 +5477,10 @@ def main() -> int:
         )
         return 1
     if args.base is not None and args.base.startswith("-"):
-        # CR-06: an option-shaped --base (e.g. `--output=/tmp/x`) reaches
-        # `git diff … <base>` and `git show "{base}:{path}"` with no `--`
-        # terminator, so git reads it as an option to itself rather than a
-        # revision — measured writing an operator-chosen file via `git
-        # diff --output=…` while the guard still printed a hollow "ok".
-        # A real Git revision never starts with `-`, so refusing one here
-        # is not a functionality loss; checked before `analyze` runs,
-        # alongside the --root and empty-`--base` validations above.
+        # CR-06: an option-shaped --base (`--output=/tmp/x`) reaches `git diff … <base>` and
+        # `git show "{base}:{path}"` with no `--` terminator, so git reads it as its own option (measured writing
+        # a chosen file via `git diff --output=…`). A real revision never starts with `-`; checked before
+        # `analyze`, beside the --root and empty-`--base` validations.
         print(
             "ERROR: --base must not start with '-'; a real Git revision "
             "never does, and an option-shaped value can be misread as a "
@@ -5920,8 +5507,7 @@ def main() -> int:
     if args.command == "migrate":
         if args.base is not None:
             print(
-                "ERROR: migrate moves files and does not accept --base",
-                file=sys.stderr,
+                "ERROR: migrate moves files and does not accept --base", file=sys.stderr
             )
             return 1
         migration = migrate_to_toolkit_root(root)
@@ -5955,12 +5541,9 @@ def main() -> int:
             base, base_errors = _default_base(root)
             errors.extend(base_errors)
             if base is None and not base_errors:
-                # No HEAD — an unborn repository or a root outside Git — means
-                # nothing is committed, so every report is new. The base
-                # comparison has nothing to compare with, but the attempted-card
-                # contract is not a comparison and still binds every report here.
-                # `open`, `cards` and `closed` never reach this branch: they stay
-                # lenient derivations of whatever the artifacts say.
+                # No HEAD (an unborn repository or a root outside Git) means nothing is committed, so every report is
+                # new. The base comparison has nothing to compare, but the attempted-card contract is not a comparison
+                # and still binds every report here. `open`, `cards` and `closed` never reach this branch.
                 errors.extend(
                     _attempted_subset_errors(
                         root,
@@ -5992,23 +5575,17 @@ def main() -> int:
             # never a comparison against a commit.
             _print_cards(analysis)
         else:
-            # The open count rides on the one command every lifecycle step already
-            # runs, so open work stays visible without a separate checkpoint. The
-            # analysis is already built; `open` remains the detailed listing.
+            # The open count rides on the one command every lifecycle step already runs, so open work stays visible
+            # without a separate checkpoint; `open` remains the detailed listing.
             #
-            # `ok` is never bare: what the base comparison actually reached is named
-            # on the same line, so a run that checked nothing cannot look like a run
-            # that checked everything and found nothing. The clause is appended
-            # after the closing bracket, leaving the counts inside it byte-stable
-            # for anything already reading them.
+            # `ok` is never bare: what the base comparison reached is named on the same line, so a run that checked
+            # nothing cannot look like one that found nothing. The clause follows the closing bracket, leaving the
+            # counts inside it byte-stable.
             #
-            # Three numbers rather than one ratio (`IV-12`). `compared N of N
-            # artifacts against the base` was true of Git visibility and read as a
-            # claim about work done: on a clean tree it said 620 of 620 while the
-            # comparison loop visited zero paths. Reporting `visited` *alone* would
-            # be the opposite error — an empty repository and an ordinary clean tree
-            # would both print 0, which four tests read as legitimate — so it is
-            # reported beside the other two, never as a replacement.
+            # Three numbers rather than one ratio (`IV-12`): `compared N of N artifacts` was true of Git visibility
+            # but read as work done (620 of 620 while zero paths were visited). `visited` alone would make an empty
+            # repository and a clean tree both print 0, which four tests read as legitimate, so it is reported beside
+            # the other two.
             if analysis.compared is None:
                 reach = "; base comparison skipped"
             else:

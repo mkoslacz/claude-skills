@@ -318,8 +318,7 @@ def _protected_envelope_fields(
         return []
     start = starts[0] + 1
     end = next(
-        (i for i in range(start, len(lines)) if lines[i].startswith("## ")),
-        len(lines),
+        (i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines)
     )
     return [
         (index, match["value"].strip())
@@ -675,8 +674,7 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
                     )
             elif any(
                 re.match(
-                    r"\s*`[^`\s]+\.md#(?:CR|LCR|IV)-\d+`\s+—\s+[abc]:\s*\S",
-                    clause,
+                    r"\s*`[^`\s]+\.md#(?:CR|LCR|IV)-\d+`\s+—\s+[abc]:\s*\S", clause
                 )
                 is None
                 for clause in clause_texts
@@ -1192,10 +1190,7 @@ def _dod_reading_command(bullet: str) -> str | None:
         return None
     marker = opening[1]
     command_and_tail = stripped[opening.end() :]
-    closing = re.search(
-        rf"(?<!\x60){re.escape(marker)}(?!\x60)",
-        command_and_tail,
-    )
+    closing = re.search(rf"(?<!\x60){re.escape(marker)}(?!\x60)", command_and_tail)
     if closing is None:
         return None
     command = command_and_tail[: closing.start()].strip()
@@ -2034,11 +2029,7 @@ def source_reports_errors(text: str, *, root: Path, artifact_path: str) -> list[
 
 
 def wave_gate_status_errors(
-    text: str,
-    *,
-    root: Path,
-    artifact_path: str,
-    guide: str,
+    text: str, *, root: Path, artifact_path: str, guide: str
 ) -> list[str]:
     """Read one admissible gate status for every execution wave in the guide."""
     from tools import tier_honouring, wave_driver
@@ -2178,10 +2169,7 @@ def implementation_readiness_errors(
     if guide_text is not None:
         errors.extend(
             wave_gate_status_errors(
-                text,
-                root=root,
-                artifact_path=artifact_path,
-                guide=guide_text,
+                text, root=root, artifact_path=artifact_path, guide=guide_text
             )
         )
     try:
@@ -3281,8 +3269,7 @@ def draft_errors(
         implementation_report = None
         if root is not None:
             named = re.search(
-                r"[^\s`,;()]+\.md",
-                _field(moment_lines, "Implementation report") or "",
+                r"[^\s`,;()]+\.md", _field(moment_lines, "Implementation report") or ""
             )
             implementation_report = named[0] if named else ""
         try:

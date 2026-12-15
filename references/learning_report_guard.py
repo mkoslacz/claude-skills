@@ -242,20 +242,14 @@ def validate_document(
         if not re.fullmatch(r"Entry [1-9][0-9]*", label):
             defects.append(
                 _defect(
-                    learning,
-                    index + 1,
-                    "entry-label",
-                    f"unsupported label {label!r}",
+                    learning, index + 1, "entry-label", f"unsupported label {label!r}"
                 )
             )
             continue
         if label in labels:
             defects.append(
                 _defect(
-                    learning,
-                    index + 1,
-                    "duplicate-entry-label",
-                    f"duplicate {label}",
+                    learning, index + 1, "duplicate-entry-label", f"duplicate {label}"
                 )
             )
             continue

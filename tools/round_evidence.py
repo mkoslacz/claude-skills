@@ -1571,12 +1571,7 @@ def full_gate_reuse(
             root, result["head"], implementation_report
         )
         text = blob_at(root, result["head"], report_path).decode("utf-8")
-    except (
-        GitReadFailed,
-        LifecyclePathError,
-        RoundEvidenceError,
-        UnicodeDecodeError,
-    ):
+    except (GitReadFailed, LifecyclePathError, RoundEvidenceError, UnicodeDecodeError):
         reasons.append(
             f"implementation report {implementation_report} is not committed at "
             f"{result['head']}"
@@ -1655,9 +1650,7 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
     integration_waves = {
         int(match.group(1))
         for match in re.finditer(
-            r"^### Guide execution wave (\d+)\b[^\n]*— Integration\s*$",
-            plan,
-            re.M,
+            r"^### Guide execution wave (\d+)\b[^\n]*— Integration\s*$", plan, re.M
         )
     }
     if wave not in declared_waves:
@@ -1729,8 +1722,7 @@ def outside_ownership(boundaries: Sequence[str], paths: Sequence[str]) -> list[s
 
 
 def integration_boundary(
-    ownership: Mapping[str, Sequence[str]],
-    declared: Sequence[str] = (),
+    ownership: Mapping[str, Sequence[str]], declared: Sequence[str] = ()
 ) -> list[str]:
     """The unnamed writer's boundary: the wave's admitted plan, the record, the
     mandatory integration outputs, and whatever else this round declares.
@@ -2111,11 +2103,7 @@ def unadmitted_writer_acts(
 
 
 def ownership_diagnosis(
-    guide: str,
-    wave: int,
-    owner: str | None,
-    agent: str | None,
-    outside: Sequence[str],
+    guide: str, wave: int, owner: str | None, agent: str | None, outside: Sequence[str]
 ) -> dict[str, Any]:
     """Name the writer, the unadmitted paths, the cards naming them, and the repair.
 
@@ -2586,14 +2574,7 @@ def repair_measurement_corrections(
             physical = physical_path(root, actual)
             target = root / physical
             additions = (
-                git(
-                    root,
-                    "log",
-                    "--diff-filter=A",
-                    "--format=%H",
-                    "--",
-                    physical,
-                )
+                git(root, "log", "--diff-filter=A", "--format=%H", "--", physical)
                 .decode()
                 .splitlines()
             )
@@ -2914,9 +2895,7 @@ def immutable_reader(correction: Mapping[str, str]) -> str | None:
     return path if lifecycle_record(path) else None
 
 
-def immutable_readers(
-    corrections: Sequence[Mapping[str, str]],
-) -> list[dict[str, str]]:
+def immutable_readers(corrections: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
     """Each admitted in-artifact reader, named before any writer runs."""
     named = {
         (correction["adjudication"], correction["card"], path): None
@@ -3759,10 +3738,7 @@ def repair_dispatch_context(
             ):
                 raise ValueError("attempt context has no exact card set")
             pending_attempt = attempt_identity.report_identity(
-                (
-                    canonical_ref(inputs["guide"]),
-                    canonical_ref(inputs["verification"]),
-                ),
+                (canonical_ref(inputs["guide"]), canonical_ref(inputs["verification"])),
                 inputs["supplement"],
                 (canonical_ref(card) for card in attempt_cards),
             )
@@ -4004,10 +3980,7 @@ def resolve_delegated_pair(
 
 
 def admit_capability(
-    runtime: object,
-    capability: str,
-    *,
-    orchestrator_runtime: object | None = None,
+    runtime: object, capability: str, *, orchestrator_runtime: object | None = None
 ) -> RuntimeEntry:
     """Admit *capability* on *runtime* against the declared capability floor.
 
@@ -4470,11 +4443,7 @@ def _resumed_by_act(
 
 
 def writer_budget_scope(
-    root: Path,
-    guide: Path,
-    identity: str,
-    request: object,
-    verification: str | None,
+    root: Path, guide: Path, identity: str, request: object, verification: str | None
 ) -> None:
     """Check a writer's budget before prepare reserves and again in declare."""
     if not isinstance(request, Mapping):
@@ -4651,10 +4620,7 @@ def declare(
                 + message
             )
             route = ROUTE_SUCCESSOR_GUIDE
-        raise OwnershipRefusal(
-            f"{message}; {next_step(route)}",
-            refusal,
-        )
+        raise OwnershipRefusal(f"{message}; {next_step(route)}", refusal)
     if "## Measurement corrections" in guide_text:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         defects = measurement_correction_errors(
@@ -4721,10 +4687,7 @@ def declare(
             detail, next_route = untail(error, ROUTE_DECLARE)
             raise RoundEvidenceError(f"{detail}; {next_step(next_route)}") from error
         model, effort = writer_launch_pair(call)
-        routing: dict[str, Any] = {
-            "requested_model": model,
-            "requested_effort": effort,
-        }
+        routing: dict[str, Any] = {"requested_model": model, "requested_effort": effort}
         if entry.runtime_family == "claude":
             from tools.delegated_routing import RoutingRefusal, validate_request
 
@@ -5089,11 +5052,7 @@ def declare(
 
 
 def start_native(
-    root: Path,
-    declaration: Path,
-    agent: str,
-    *,
-    continue_admission: bool = False,
+    root: Path, declaration: Path, agent: str, *, continue_admission: bool = False
 ) -> dict[str, Any]:
     """Admit a native writer's first start or continue its retained admission."""
     from tools import codex_native, inner_redispatch, wave_driver, writer_checks
@@ -6022,12 +5981,7 @@ def generate_round(
         else:
             manifest["agent"] = name
         receipt = collect_receipts(
-            [manifest],
-            produced_base,
-            "isolated",
-            [record],
-            paths,
-            root=root,
+            [manifest], produced_base, "isolated", [record], paths, root=root
         )[0]
         manifests.append(manifest)
         records.append({**record, "expected_base": produced_base})
@@ -6047,11 +6001,11 @@ def generate_round(
             + "; "
             + next_step(ROUTE_COLLECT_INTEGRATION)
         )
-    # The existing consumer, not this generator, decides whether the union and the
-    # delivered bytes are complete; integration paths receive no exemption. Each receipt
-    # already passed one-owner normalization. Across repeated dispatches, overlapping
-    # paths are legal only for a proven delivery chain; distinct planned agents still
-    # cannot claim the same output. The two-owner writer/integrator allowance is unchanged.
+    # The existing consumer, not this generator, decides whether the union and the delivered bytes
+    # are complete; integration paths receive no exemption. Each receipt already passed one-owner
+    # normalization. Across repeated dispatches, overlapping paths are legal only for a proven
+    # delivery chain; distinct planned agents still cannot claim one output. The two-owner
+    # writer/integrator allowance is unchanged.
     adopted_claims = {(row["writer"], row["path"]) for row in adoptions}
     claims: dict[str, list[int]] = {}
     for index, manifest in enumerate(manifests):
@@ -6081,10 +6035,7 @@ def generate_round(
                         + next_step(ROUTE_COLLECT_CARDS)
                     )
     validate_writer_provenance(
-        root,
-        receipts,
-        admitted_head=admitted_head,
-        manifest={"workers": manifests},
+        root, receipts, admitted_head=admitted_head, manifest={"workers": manifests}
     )
     result = {
         "manifest": {"workers": manifests},
@@ -6112,12 +6063,11 @@ def generate_round(
         )
     if closed_norm:
         result["closed"] = closed_norm
-    # OP-05 (round-17 package): the declaration came from argv and survived nowhere, so a
-    # retained collection could not say what widened its own admission. It is recorded as
-    # passed, whether or not a writer produced those paths: an unused declaration is the
-    # one a reviewer most needs to see. The key stays conditional because
-    # `tests/test_round_evidence.py` asserts the exact four-key result of a `collect` run
-    # carrying no declaration.
+    # OP-05 (round-17 package): the declaration came from argv and survived nowhere, so a retained
+    # collection could not say what widened its own admission. It is recorded as passed, whether
+    # or not a writer produced those paths, because an unused declaration is the one a reviewer
+    # most needs to see. The key stays conditional: `tests/test_round_evidence.py` asserts the
+    # exact four-key result of a `collect` run carrying no declaration.
     if adoptions:
         result["integration_adoption"] = adoptions
     if unadmitted_blocks:
@@ -6535,8 +6485,7 @@ def _gap_integration_receipt_heads(
             collection = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise RoundEvidenceError(
-                f"{error_prefix}: --collection {path}: {error}"
-                + "; "
+                f"{error_prefix}: --collection {path}: {error}; "
                 + next_step(
                     f"{ROUND_GAP_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
                 )
@@ -6566,8 +6515,7 @@ def _gap_integration_receipt_heads(
             head = receipt.get("final_head") if receipt is not None else None
             if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
                 raise RoundEvidenceError(
-                    f"{error_prefix}: --collection {path} has no integration receipt for {owner}"
-                    + "; "
+                    f"{error_prefix}: --collection {path} has no integration receipt for {owner}; "
                     + next_step()
                 )
             heads.append(head)
@@ -6581,8 +6529,7 @@ def _gap_integration_receipt_heads(
     ]
     if len(latest) != 1:
         raise RoundEvidenceError(
-            f"{error_prefix}: --collection integration receipts do not form one ancestry chain"
-            + "; "
+            f"{error_prefix}: --collection integration receipts do not form one ancestry chain; "
             + next_step()
         )
     return latest
@@ -6602,8 +6549,7 @@ def _gap_collection_reached_head(
             collection = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise RoundEvidenceError(
-                f"{error_prefix}: --collection {path}: {error}"
-                + "; "
+                f"{error_prefix}: --collection {path}: {error}; "
                 + next_step(
                     f"{ROUND_GAP_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
                 )
@@ -6634,8 +6580,7 @@ def _gap_collection_reached_head(
         }
         if owners - by_owner.keys():
             raise RoundEvidenceError(
-                f"{error_prefix}: --collection {path} is missing writer receipts"
-                + "; "
+                f"{error_prefix}: --collection {path} is missing writer receipts; "
                 + next_step()
             )
         writer_receipts = [
@@ -6648,16 +6593,14 @@ def _gap_collection_reached_head(
                 or FULL_SHA.fullmatch(writer_head) is None
             ):
                 raise RoundEvidenceError(
-                    f"{error_prefix}: --collection {path} has an invalid writer head"
-                    + "; "
+                    f"{error_prefix}: --collection {path} has an invalid writer head; "
                     + next_step()
                 )
             if writer_head != reached and not _gap_is_ancestor(
                 root, reached, writer_head
             ):
                 raise RoundEvidenceError(
-                    f"{error_prefix}: --collection writer head {writer_head} does not descend from {reached}"
-                    + "; "
+                    f"{error_prefix}: --collection writer head {writer_head} does not descend from {reached}; "
                     + next_step(
                         _gap_driver(
                             "prepare", "<guide>", "<the wave of that writer>", reached
@@ -6687,8 +6630,7 @@ def _gap_collection_reached_head(
         ]
         if len(latest) != 1:
             raise RoundEvidenceError(
-                f"{error_prefix}: --collection writer receipts do not form one sequential reach from {reached}"
-                + "; "
+                f"{error_prefix}: --collection writer receipts do not form one sequential reach from {reached}; "
                 + next_step()
             )
         reached = str(latest[0]["final_head"])
@@ -6700,8 +6642,7 @@ def _gap_collection_bases(path: Path, *, error_prefix: str) -> tuple[str, ...]:
         collection = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RoundEvidenceError(
-            f"{error_prefix}: --collection {path}: {error}"
-            + "; "
+            f"{error_prefix}: --collection {path}: {error}; "
             + next_step(
                 f"{ROUND_GAP_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
             )
@@ -6726,8 +6667,7 @@ def _gap_collection_bases(path: Path, *, error_prefix: str) -> tuple[str, ...]:
     named = tuple(sorted(str(value) for value in bases))
     if any(FULL_SHA.fullmatch(base) is None for base in named):
         raise RoundEvidenceError(
-            f"{error_prefix}: --collection {path} has an invalid writer base"
-            + "; "
+            f"{error_prefix}: --collection {path} has an invalid writer base; "
             + next_step()
         )
     return named
@@ -6740,8 +6680,7 @@ def _gap_ordered_collection_bases(
         return ()
     ordered = tuple(
         sorted(
-            bases,
-            key=lambda base: (int(git(root, "rev-list", "--count", base)), base),
+            bases, key=lambda base: (int(git(root, "rev-list", "--count", base)), base)
         )
     )
     if any(
@@ -6749,8 +6688,7 @@ def _gap_ordered_collection_bases(
         for earlier, later in zip(ordered, ordered[1:], strict=False)
     ):
         raise RoundEvidenceError(
-            f"{error_prefix}: --collection {path} has multiple writer bases"
-            + "; "
+            f"{error_prefix}: --collection {path} has multiple writer bases; "
             + next_step()
         )
     return ordered
@@ -7028,14 +6966,12 @@ def round_gaps(
         if include_trailing_gap:
             if not bases or reached is None:
                 raise RoundEvidenceError(
-                    f"{error_prefix}: --collection {path} has no readable base or head"
-                    + "; "
+                    f"{error_prefix}: --collection {path} has no readable base or head; "
                     + next_step()
                 )
             if not _gap_is_ancestor(root, bases[-1], reached):
                 raise RoundEvidenceError(
-                    f"{error_prefix}: --collection {path} does not reach its base"
-                    + "; "
+                    f"{error_prefix}: --collection {path} does not reach its base; "
                     + next_step()
                 )
         records.append((index, path, bases, reached))
@@ -7052,11 +6988,7 @@ def round_gaps(
     result: list[Path] = []
 
     def append_gap(
-        start: str,
-        end: str,
-        index: int,
-        *,
-        within_collection: bool = False,
+        start: str, end: str, index: int, *, within_collection: bool = False
     ) -> None:
         if start == end:
             return
@@ -7171,14 +7103,12 @@ def round_gaps(
                 continue
             if not _gap_is_ancestor(root, reach, current_reached):
                 raise RoundEvidenceError(
-                    f"{error_prefix}: collections overlap or are not in one ancestry line"
-                    + "; "
+                    f"{error_prefix}: collections overlap or are not in one ancestry line; "
                     + next_step()
                 )
             if not overlap and not _gap_is_ancestor(root, reach, current[2][0]):
                 raise RoundEvidenceError(
-                    f"{error_prefix}: collection {current[1]} starts before the previous collection reaches {reach}"
-                    + "; "
+                    f"{error_prefix}: collection {current[1]} starts before the previous collection reaches {reach}; "
                     + next_step(
                         _gap_driver(
                             "prepare", "<guide>", f"<the wave of {current[1]}>", reach
@@ -7188,8 +7118,7 @@ def round_gaps(
             reach = current_reached
         if not _gap_is_ancestor(root, reach, head):
             raise RoundEvidenceError(
-                f"{error_prefix}: last collection head {reach} is not an ancestor of --head {head}"
-                + "; "
+                f"{error_prefix}: last collection head {reach} is not an ancestor of --head {head}; "
                 + next_step(
                     f"{ROUND_GAP_OUTCOME_ROUTE} --head <a commit descending from {reach}>"
                 )
@@ -7233,8 +7162,7 @@ def round_gaps(
                         if original_index == 0:
                             raise RoundEvidenceError(
                                 f"{error_prefix}: first collection does not descend from "
-                                f"attempt base {previous}"
-                                + "; "
+                                f"attempt base {previous}; "
                                 + next_step(
                                     _gap_driver(
                                         "prepare",
@@ -7246,8 +7174,7 @@ def round_gaps(
                             )
                         raise RoundEvidenceError(
                             f"{error_prefix}: collections have no sequential base "
-                            f"between {previous} and {next_base}"
-                            + "; "
+                            f"between {previous} and {next_base}; "
                             + next_step(
                                 _gap_driver(
                                     "prepare",
@@ -7272,13 +7199,11 @@ def round_gaps(
                 elif not _gap_is_ancestor(root, previous, earlier):
                     if include_trailing_gap:
                         raise RoundEvidenceError(
-                            f"{error_prefix}: collection {path} writer bases do not align with previous reach {previous}"
-                            + "; "
+                            f"{error_prefix}: collection {path} writer bases do not align with previous reach {previous}; "
                             + next_step()
                         )
                     raise RoundEvidenceError(
-                        f"{error_prefix}: collection {path} has multiple writer bases"
-                        + "; "
+                        f"{error_prefix}: collection {path} has multiple writer bases; "
                         + next_step()
                     )
             start = _gap_receipt_covered_start(root, path, start, later)
@@ -7297,13 +7222,7 @@ def round_gaps(
 
 
 def gap_collection(
-    root: Path,
-    guide: str,
-    wave: int,
-    base: str,
-    head: str,
-    owner: str,
-    output: Path,
+    root: Path, guide: str, wave: int, base: str, head: str, owner: str, output: Path
 ) -> Path:
     """Capture and collect one integration-only range without replacing evidence."""
 
@@ -7412,9 +7331,7 @@ def admitted_state(
     # The capability floor, live: an admission reads a *verifier's* own native
     # record, and verification never leaves the orchestrator's own runtime.
     launch = admit_capability(
-        runtime,
-        "verification",
-        orchestrator_runtime=orchestrator_runtime,
+        runtime, "verification", orchestrator_runtime=orchestrator_runtime
     ).adapter.read_verifier(native)
     head = git(root, "rev-parse", "HEAD").decode().strip()
     writers = collection_reaches(
@@ -7423,10 +7340,7 @@ def admitted_state(
     return {
         "canonical_cwd": str(root.resolve()),
         **(
-            {
-                "execution_runtime": runtime,
-                "orchestrator_runtime": orchestrator_runtime,
-            }
+            {"execution_runtime": runtime, "orchestrator_runtime": orchestrator_runtime}
             if orchestrator_runtime is not None
             else {}
         ),

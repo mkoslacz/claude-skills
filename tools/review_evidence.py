@@ -82,9 +82,7 @@ def canonical_json(value: object) -> str:
 
 def _git_bytes(root: Path, *arguments: str) -> bytes:
     result = subprocess.run(
-        ["git", "-C", str(root), *arguments],
-        capture_output=True,
-        check=False,
+        ["git", "-C", str(root), *arguments], capture_output=True, check=False
     )
     if result.returncode:
         stderr = result.stderr.decode("utf-8", "replace").strip()
@@ -593,9 +591,7 @@ def _validate_against(
         if not isinstance(item, Mapping):
             raise ReviewEvidenceError("comment decision must be an object")
         _exact_keys(
-            item,
-            {"path", "start", "lines", "judgment", "decision"},
-            "comment decision",
+            item, {"path", "start", "lines", "judgment", "decision"}, "comment decision"
         )
         path = str(item["path"])
         metrics = changed_sources.get(path)
@@ -687,17 +683,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             value = measure(args.root, args.base, args.head)
         elif args.command == "build":
             decisions = _load_object(args.decisions, label="decisions")
-            _exact_keys(
-                decisions,
-                {"judgments", "comment_decisions"},
-                "decisions",
-            )
+            _exact_keys(decisions, {"judgments", "comment_decisions"}, "decisions")
             measurement = measure(args.root, args.base, args.head)
-            value = {
-                "schema": RECORD_SCHEMA,
-                "measurement": measurement,
-                **decisions,
-            }
+            value = {"schema": RECORD_SCHEMA, "measurement": measurement, **decisions}
             _validate_shape(value)
             _validate_against(value, measurement)
         elif args.command == "validate":

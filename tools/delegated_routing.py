@@ -621,11 +621,7 @@ def _claude_session_descends(descendant: str, ancestor: str) -> bool:
 
 
 def executor_choice_proof(
-    *,
-    guide: Path,
-    tier: str,
-    call: Mapping[str, Any],
-    record: Path | None = None,
+    *, guide: Path, tier: str, call: Mapping[str, Any], record: Path | None = None
 ) -> dict[str, str] | None:
     """Bind a cross-runtime writer to the operator's active cycle invocation.
 
@@ -1173,10 +1169,7 @@ def effort_at_or_above(
 
 
 def terminal_card_statuses(
-    path: Path,
-    runtime: str,
-    metadata: Mapping[str, Any] | None,
-    cards: Sequence[str],
+    path: Path, runtime: str, metadata: Mapping[str, Any] | None, cards: Sequence[str]
 ) -> Mapping[str, str] | None:
     """Read statuses through the record's executor or native child report route."""
     if runtime != "codex" or metadata is None:

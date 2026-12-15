@@ -502,15 +502,7 @@ def refresh(*, timeout: float = 45.0, force: bool = False) -> dict[str, Any]:
     environment.pop("CLAUDE_EFFORT", None)
     try:
         result = subprocess.run(
-            [
-                binary,
-                "-p",
-                "--model",
-                model,
-                "--max-turns",
-                "1",
-                "Reply with OK.",
-            ],
+            [binary, "-p", "--model", model, "--max-turns", "1", "Reply with OK."],
             capture_output=True,
             text=True,
             timeout=timeout,

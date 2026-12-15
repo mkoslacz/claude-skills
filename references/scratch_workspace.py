@@ -1203,18 +1203,16 @@ _REGISTRY_LOCAL = threading.local()
 def _registry_transaction(identity: RepositoryIdentity) -> Iterator[None]:
     """Serialize this helper's registry mutations without creating lifecycle state.
 
-    The kernel-held advisory lock is attached to the existing Git common directory, not a
-    marker or lockfile.  It disappears with the file descriptor (including after a crash),
-    while Git's worktree registry and typed lock reason remain the only durable authority.
-    The process-local RLock also closes the gap between independent descriptors in threads.
+    The kernel-held advisory lock is attached to the existing Git common directory, not a marker
+    or lockfile; it disappears with the file descriptor (a crash included), while Git's worktree
+    registry and typed lock reason stay the only durable authority. The process-local RLock closes
+    the gap between independent descriptors in threads.
 
-    A thread that already holds this transaction can reach here again reentrantly — the
-    installed SIGINT/SIGTERM handler's own `close()` call, fired while the interrupted
-    thread is still inside an earlier `_registry_transaction` block further up its own
-    stack.  BSD `flock` treats every `open()` as an independent lock even within one
-    process, so a naive nested `os.open` + `flock(LOCK_EX)` here would block on the lock
-    this very thread is already holding and deadlock forever.  Track this thread's held
-    identities and skip re-opening/re-locking on such reentry instead.
+    A thread already holding this transaction can reach here reentrantly (the SIGINT/SIGTERM
+    handler's `close()` fired inside an earlier `_registry_transaction` block). BSD `flock` treats
+    every `open()` as an independent lock even within one process, so a nested `os.open` +
+    `flock(LOCK_EX)` would deadlock on the lock this thread holds; track the thread's held
+    identities and skip re-opening on reentry.
     """
     with _REGISTRY_THREAD_GUARD:
         thread_lock = _REGISTRY_THREAD_LOCKS.setdefault(
@@ -1438,9 +1436,7 @@ def _parse_worktree_records(raw: bytes) -> tuple[WorktreeRecord, ...]:
 def list_worktree_records(identity: RepositoryIdentity) -> tuple[WorktreeRecord, ...]:
     """Take one Git-registry snapshot.  Callers must not treat it as a live registry."""
     completed = _run_git(
-        identity.source_root,
-        ["worktree", "list", "--porcelain", "-z"],
-        text=False,
+        identity.source_root, ["worktree", "list", "--porcelain", "-z"], text=False
     )
     assert isinstance(completed.stdout, bytes)
     return _parse_worktree_records(completed.stdout)
@@ -1552,10 +1548,7 @@ def _registered_row(
             f"sha256:{root.name}" if allow_prior_digest else identity.value
         )
         lease, issues = _record_matches_repository(
-            record,
-            identity,
-            root,
-            expected_repository=expected_repository,
+            record, identity, root, expected_repository=expected_repository
         )
         if lease is not None and not issues:
             return record
@@ -1730,11 +1723,7 @@ def _repair_exact_relocated_git_pointer(
     if already_current:
         if (
             _registered_row(
-                identity,
-                root,
-                path,
-                lease.to_reason(),
-                allow_prior_digest=True,
+                identity, root, path, lease.to_reason(), allow_prior_digest=True
             )
             is None
         ):
@@ -1765,19 +1754,17 @@ def _repair_exact_relocated_git_pointer(
 def _restore_owner_directory_access(path: Path) -> None:
     """Restore owner traverse/write bits on directories inside one proven lease path.
 
-    An arbitrary project's test suite ordinarily leaves a directory its own owner cannot
-    write — `0500` is enough — and `git clean -ffdx` then exits non-zero, which used to
-    abort teardown after `close()` had already latched `_closed` and wedge every later
-    probe for the repository.
+    A project's test suite can leave a directory its owner cannot write (`0500` suffices), so `git
+    clean -ffdx` exits non-zero, which aborted teardown after `close()` latched `_closed` and
+    wedged every later probe for the repository.
 
-    This is deliberately narrow.  The caller must already have proven, through
-    `_registered_row`, that `path` is this owner's exact registered lease under the
-    managed root and free of symlinked components; nothing here re-derives that, and
-    nothing here may run on a foreign or unregistered path.  The walk never follows a
-    symlink, never leaves the subtree, changes directories only, and adds only the owner
-    bits Git needs to delete what it created.  A chmod this process is not permitted to
-    make is left alone: the exact registered-row and physical-path proofs after removal
-    are what must fail closed, not a partial repair here.
+    Deliberately narrow: the caller must already have proven through `_registered_row` that `path`
+    is this owner's exact registered lease under the managed root without symlinked components;
+    nothing here re-derives that or may run on a foreign or unregistered path. The walk never
+    follows a symlink or leaves the subtree, changes directories only, and adds only the owner
+    bits Git needs to delete what it created. A chmod this process may not make is left alone: the
+    registered-row and physical-path proofs after removal must fail closed, not a partial repair
+    here.
     """
     for current, directories, _files in os.walk(path, topdown=True, followlinks=False):
         candidates = [Path(current), *(Path(current) / name for name in directories)]
@@ -1806,13 +1793,7 @@ def _remove_registered_path(
     lease = Lease.from_reason(reason)
     prior_digest = lease is not None and lease.repository != identity.value
     if (
-        _registered_row(
-            identity,
-            root,
-            path,
-            reason,
-            allow_prior_digest=prior_digest,
-        )
+        _registered_row(identity, root, path, reason, allow_prior_digest=prior_digest)
         is None
     ):
         raise ScratchWorkspaceSafetyError(
@@ -1822,13 +1803,7 @@ def _remove_registered_path(
         assert lease is not None
         _repair_exact_relocated_git_pointer(identity, root, path, lease)
         if (
-            _registered_row(
-                identity,
-                root,
-                path,
-                reason,
-                allow_prior_digest=True,
-            )
+            _registered_row(identity, root, path, reason, allow_prior_digest=True)
             is None
         ):
             raise ScratchWorkspaceSafetyError(
@@ -1850,13 +1825,7 @@ def _remove_registered_path(
         # registered-row and physical-path proofs deciding whether teardown really succeeded.
         clean_error = error
     if (
-        _registered_row(
-            identity,
-            root,
-            path,
-            reason,
-            allow_prior_digest=prior_digest,
-        )
+        _registered_row(identity, root, path, reason, allow_prior_digest=prior_digest)
         is None
     ):
         raise ScratchWorkspaceSafetyError(
@@ -1865,13 +1834,7 @@ def _remove_registered_path(
     assert lease is not None
     _remove_external_temp_resource(identity, root, lease)
     if (
-        _registered_row(
-            identity,
-            root,
-            path,
-            reason,
-            allow_prior_digest=prior_digest,
-        )
+        _registered_row(identity, root, path, reason, allow_prior_digest=prior_digest)
         is None
     ):
         raise ScratchWorkspaceSafetyError(
@@ -1964,18 +1927,14 @@ def _recover_stale_workspaces_locked(
             identity.value if record_root == root else f"sha256:{record_root.name}"
         )
         lease, issues = _record_matches_repository(
-            record,
-            identity,
-            record_root,
-            expected_repository=expected_repository,
+            record, identity, record_root, expected_repository=expected_repository
         )
-        # A checkout directory an ordinary temp reaper already deleted (SIGKILL, reboot)
-        # always carries `missing-or-symlinked-path`, which nulls `lease` above and would
-        # otherwise wedge this repository for every later allocation forever.  Recover the
-        # typed lease directly, but only when that is the *sole* defect and the lease is
-        # under this repository's own managed root: every other combination — a foreign or
-        # invalid lease, an owner/path mismatch, a base-SHA drift, or relocation to a prior
-        # digest — still falls through to ordinary preservation, unchanged.
+        # A checkout directory an ordinary temp reaper already deleted (SIGKILL, reboot) always
+        # carries `missing-or-symlinked-path`, which nulls `lease` above and would wedge this
+        # repository for every later allocation. Recover the typed lease directly, only when that
+        # is the *sole* defect and the lease is under this repository's own managed root: any
+        # other combination (a foreign or invalid lease, an owner/path mismatch, a base-SHA drift,
+        # relocation to a prior digest) still falls through to ordinary preservation.
         reclaim_missing = False
         if (
             lease is None
@@ -2006,17 +1965,11 @@ def _recover_stale_workspaces_locked(
                 continue
             if reclaim_missing:
                 _reclaim_missing_stale_path(
-                    identity,
-                    record_root,
-                    record.path,
-                    lease.to_reason(),
+                    identity, record_root, record.path, lease.to_reason()
                 )
             else:
                 _remove_registered_path(
-                    identity,
-                    record_root,
-                    record.path,
-                    lease.to_reason(),
+                    identity, record_root, record.path, lease.to_reason()
                 )
         except ScratchWorkspaceError:
             # A race after the snapshot is intentionally preservation, not a broader retry.
@@ -2136,10 +2089,7 @@ def audit_workspace(
             identity.value if record_root == root else f"sha256:{record_root.name}"
         )
         lease, record_issues = _record_matches_repository(
-            record,
-            identity,
-            record_root,
-            expected_repository=expected_repository,
+            record, identity, record_root, expected_repository=expected_repository
         )
         exists = record.path.exists() and not _path_has_symlink_component(
             record.path, record_root
@@ -2225,10 +2175,7 @@ def audit_workspace(
                 divergence.append(os.fspath(temp_path))
             else:
                 managed_physical_paths.add(temp_key)
-                if lease.external_temp_identity != (
-                    temp_info.st_dev,
-                    temp_info.st_ino,
-                ):
+                if lease.external_temp_identity != (temp_info.st_dev, temp_info.st_ino):
                     issues.append("external-temp-ownership-mismatch")
                 temp_logical, temp_allocated, temp_failed = _path_metadata(temp_path)
                 logical = (logical or 0) + temp_logical
@@ -2456,9 +2403,7 @@ def _copy_overlay_snapshot(snapshot: _OverlaySnapshot, target: Path) -> None:
         target.chmod(snapshot.mode, follow_symlinks=False)
         if snapshot.atime_ns is not None and snapshot.mtime_ns is not None:
             os.utime(
-                target,
-                ns=(snapshot.atime_ns, snapshot.mtime_ns),
-                follow_symlinks=False,
+                target, ns=(snapshot.atime_ns, snapshot.mtime_ns), follow_symlinks=False
             )
     except OSError as error:
         raise ScratchWorkspaceSafetyError(
@@ -2701,8 +2646,7 @@ def _sandboxed_child_command(
     canonical_worktree = worktree.resolve(strict=True)
     git_file = canonical_worktree / ".git"
     profile = _child_sandbox_profile(
-        external_temp_path=external_temp_path,
-        process_inspection=process_inspection,
+        external_temp_path=external_temp_path, process_inspection=process_inspection
     )
     parameters = [
         "-D",
@@ -2714,19 +2658,11 @@ def _sandboxed_child_command(
         parameters.extend(
             ("-D", f"TEMP_ROOT={external_temp_path.resolve(strict=True)}")
         )
-    return (
-        sandbox_executable,
-        *parameters,
-        "-p",
-        profile,
-        *command,
-    )
+    return (sandbox_executable, *parameters, "-p", profile, *command)
 
 
 def _child_sandbox_profile(
-    *,
-    external_temp_path: Path | None = None,
-    process_inspection: bool = False,
+    *, external_temp_path: Path | None = None, process_inspection: bool = False
 ) -> str:
     """Add only the request capabilities bound into this owner's Git lease."""
     lines = _CHILD_SANDBOX_PROFILE.splitlines()
@@ -2805,14 +2741,7 @@ def _missing_path_is_skip_worktree(source_root: Path, relative: Path) -> bool:
     """Distinguish an intentional missing leaf from a sparse/skip-worktree omission."""
     completed = _run_git(
         source_root,
-        [
-            "--literal-pathspecs",
-            "ls-files",
-            "-v",
-            "-z",
-            "--",
-            os.fspath(relative),
-        ],
+        ["--literal-pathspecs", "ls-files", "-v", "-z", "--", os.fspath(relative)],
         text=False,
     )
     assert isinstance(completed.stdout, bytes)
@@ -2936,10 +2865,7 @@ def _snapshot_overlay_tree(
             fingerprints[child] = _stat_fingerprint(final)
             entries.append(
                 _OverlayTreeEntry(
-                    child_inside,
-                    "regular",
-                    data,
-                    stat.S_IMODE(final.st_mode),
+                    child_inside, "regular", data, stat.S_IMODE(final.st_mode)
                 )
             )
 
@@ -3240,9 +3166,7 @@ def _pinned_attribute_snapshots(
                 f"pinned .gitattributes must be a regular file: {relative}"
             )
         data = _run_git(
-            identity.source_root,
-            ["cat-file", "blob", entry.object_sha],
-            text=False,
+            identity.source_root, ["cat-file", "blob", entry.object_sha], text=False
         ).stdout
         assert isinstance(data, bytes)
         snapshots.append(
@@ -3334,9 +3258,7 @@ def _virtual_probe_files(
         entry = entries.get(relative)
         if entry is not None:
             raw = _run_git(
-                identity.source_root,
-                ["cat-file", "blob", entry.object_sha],
-                text=False,
+                identity.source_root, ["cat-file", "blob", entry.object_sha], text=False
             ).stdout
             assert isinstance(raw, bytes)
             files[relative.as_posix()] = (entry.kind, raw)
@@ -3374,17 +3296,14 @@ def _declared_filter_name(value: bytes) -> str:
 def _filter_neutralization_config(names: Sequence[str]) -> tuple[str, ...]:
     """Build the per-command `-c` overrides that disable one declared filter each.
 
-    Git resolves a filter driver as `process`, else `clean`/`smudge`; an empty value for
-    all three leaves the driver undefined for this call only, and `required=false` is what
-    makes an undefined driver pass the raw blob through instead of failing the checkout.
-    Measured on a repository whose `.gitattributes` declares `a.txt filter=expando` and
-    whose smudge program is `sed s/RAW/SMUDGED-XXXXXXXXXXXXXXXXXXXX/`, against an 18-byte
-    blob: the ambient checkout wrote 43 bytes and ran the program, the neutralized checkout
-    wrote exactly 18 and ran nothing.  The fixture is named because the byte figures mean
-    nothing without it — an earlier draft of this docstring carried 40, from a fixture it
-    did not state.  These are argv words for one call, never shared Git configuration —
-    the lifecycle contract forbids a probe writing anything shared, and a repository-level
-    override would also leak into the operator's own work.
+    Git resolves a filter driver as `process`, else `clean`/`smudge`; an empty value for all three
+    leaves the driver undefined for this call only, and `required=false` makes an undefined driver
+    pass the raw blob through instead of failing the checkout. Measured on a repository declaring
+    `a.txt filter=expando` with smudge program `sed s/RAW/SMUDGED-XXXXXXXXXXXXXXXXXXXX/` against
+    an 18-byte blob: the ambient checkout wrote 43 bytes and ran the program, the neutralized one
+    wrote exactly 18 and ran nothing. These are argv words for one call, never shared Git
+    configuration: the lifecycle contract forbids a probe writing anything shared, and a
+    repository-level override would leak into the operator's own work.
     """
     arguments: list[str] = []
     for name in names:
@@ -3704,10 +3623,7 @@ def _capacity_snapshot(
             else f"sha256:{record_root.name}"
         )
         lease, issues = _record_matches_repository(
-            record,
-            identity,
-            record_root,
-            expected_repository=expected_repository,
+            record, identity, record_root, expected_repository=expected_repository
         )
         if lease is None or issues:
             raise ScratchWorkspaceSafetyError(
@@ -4156,10 +4072,7 @@ class ScratchWorkspace:
                             )
                         target_paths.extend(required_targets)
                     safe_targets = _validate_virtual_input_topology(
-                        tuple(self._allowed_paths),
-                        target_paths,
-                        entries,
-                        directories,
+                        tuple(self._allowed_paths), target_paths, entries, directories
                     )
                     virtual_files = _virtual_probe_files(
                         self.identity,
@@ -4409,10 +4322,7 @@ class ScratchWorkspace:
                 self._admission_evidence = evidence
                 if post_refusal is not None:
                     _remove_registered_path(
-                        self.identity,
-                        self.managed_root,
-                        path,
-                        self.lease.to_reason(),
+                        self.identity, self.managed_root, path, self.lease.to_reason()
                     )
                     self._overlay_snapshots.clear()
                     self._preselected_probe_selections.clear()
@@ -4477,9 +4387,7 @@ class ScratchWorkspace:
                 target = _ensure_non_symlink_parents(path, relative)
                 _remove_overlay_snapshot(target, self._overlay_snapshots[relative])
             _sanitize_worktree_attributes(
-                path,
-                self._pinned_directories,
-                self._pinned_attribute_snapshots,
+                path, self._pinned_directories, self._pinned_attribute_snapshots
             )
             _run_git(
                 path,
@@ -4601,10 +4509,7 @@ class ScratchWorkspace:
             raise
 
     def _child_environment(
-        self,
-        worktree: Path,
-        extra: Mapping[str, str] | None,
-        git_executable: str,
+        self, worktree: Path, extra: Mapping[str, str] | None, git_executable: str
     ) -> dict[str, str]:
         env = dict(os.environ)
         for key in tuple(env):
@@ -4683,12 +4588,11 @@ class ScratchWorkspace:
         # This must run after caller extras: a bare Git spawned by an interpreter has to use the
         # regular developer binary, not an ambient `/usr/bin/git` xcrun shim.
         #
-        # Prepend a child-local directory holding exactly one link to that binary rather than
-        # the developer `bin` itself.  That directory also carries a `python3` — 3.9.6 on a
-        # stock Xcode host — so prepending it shadowed the operator's own interpreter while
-        # `PYTHONPATH` stayed inherited, and every documented `python3 -m unittest ...` probe
-        # crashed at import before collecting a test. It lives inside the checkout and the Git
-        # lease teardown removes it.
+        # Prepend a child-local directory holding exactly one link to that binary, not the
+        # developer `bin` itself: that directory also carries a `python3` (3.9.6 on a stock Xcode
+        # host), so prepending it shadowed the operator's interpreter while `PYTHONPATH` stayed
+        # inherited and every documented `python3 -m unittest ...` probe crashed at import. It
+        # lives inside the checkout and the Git lease teardown removes it.
         shim = child_shims / "git"
         shim.unlink(missing_ok=True)
         shim.symlink_to(git_executable)
@@ -4699,9 +4603,7 @@ class ScratchWorkspace:
 
     @staticmethod
     def _validate_child_command(
-        command: Sequence[str | os.PathLike[str]],
-        *,
-        ordinary_measurement: bool = False,
+        command: Sequence[str | os.PathLike[str]], *, ordinary_measurement: bool = False
     ) -> tuple[str, ...]:
         if not command:
             raise ScratchWorkspaceSafetyError(
@@ -4758,21 +4660,17 @@ class ScratchWorkspace:
     ) -> None:
         """Kill a timed-out child's whole process group, reaping before draining.
 
-        Signal order is load-bearing.  `SIGTERM` first because
-        `tools/probe_runner.py` — the child this module exists to run — starts each
-        probe command with its own ``start_new_session=True``, so those commands sit
-        in a *different* process group that ``os.killpg`` here cannot reach; they are
-        reached only through the runner's own `SIGTERM` handling, which restores every
-        mutated target before exiting.  Shortening this to a bare `SIGKILL` would leave
-        a mutated target on disk and the command it started alive.  `SIGKILL` still
-        follows, because a child that ignores `SIGTERM` must not become the unbounded
-        wait the bound exists to prevent.
+        Signal order is load-bearing. `SIGTERM` first, because `tools/probe_runner.py` starts each
+        probe command with its own ``start_new_session=True``: those commands sit in a *different*
+        process group ``os.killpg`` cannot reach, and only the runner's `SIGTERM` handling
+        restores every mutated target before exiting. A bare `SIGKILL` would leave a mutated
+        target on disk and the command alive. `SIGKILL` still follows, because a child ignoring
+        `SIGTERM` must not become the unbounded wait the bound prevents.
 
-        ``os.killpg`` returns before the group has actually died, so each signal is
-        followed by a bounded reap, and the reap happens *before* the pipes are
-        drained: a grandchild that inherited the capture pipes keeps them open after
-        the direct child is gone, and a naive post-kill drain then blocks for the whole
-        outer bound with nothing left to read.
+        ``os.killpg`` returns before the group has died, so each signal is followed by a bounded
+        reap, and the reap happens *before* the pipes are drained: a grandchild holding the
+        capture pipes keeps them open after the direct child is gone, and a post-kill drain would
+        block for the whole outer bound.
         """
         if not drain:
             # The ordinary reader observes exit with WNOWAIT. Stop the group
@@ -5206,9 +5104,7 @@ def _probe_spec_tools(
         return result
 
     def validate(
-        data: bytes,
-        source: str,
-        files: Mapping[str, tuple[str, bytes]],
+        data: bytes, source: str, files: Mapping[str, tuple[str, bytes]]
     ) -> tuple[str, ...]:
         result = validator_candidate(data, source, files, managed=True)
         if not isinstance(result, tuple) or any(
@@ -5376,10 +5272,7 @@ def _validated_probe_evidence(
         raise ScratchWorkspaceSafetyError(
             "probe runner JSON evidence is missing: " + ", ".join(missing)
         )
-    if raw["schema_version"] != 1 or raw["mode"] not in {
-        "grouped",
-        "singleton",
-    }:
+    if raw["schema_version"] != 1 or raw["mode"] not in {"grouped", "singleton"}:
         raise ScratchWorkspaceSafetyError(
             "probe runner JSON evidence has an unsupported schema or mode"
         )
@@ -5793,12 +5686,9 @@ def _validated_probe_evidence(
             or not string_list(group["observed_reddened_tests"])
             or not valid_actions(actual_actions)
             or not isinstance(planned_actions, dict)
-            or not {
-                "baseline_source",
-                "baseline",
-                "mutation",
-                "total",
-            }.issubset(planned_actions)
+            or not {"baseline_source", "baseline", "mutation", "total"}.issubset(
+                planned_actions
+            )
             or not isinstance(planned_actions["baseline_source"], str)
             or planned_actions["baseline_source"] not in {"measured", "inherited"}
             or not valid_actions(
@@ -6315,10 +6205,7 @@ def _read_regular_source_spec(source_root: Path, spec: Path) -> bytes:
     changing probe specs while doing no scratch allocation.
     """
     snapshots, _ = _snapshot_declared_overlays(
-        source_root,
-        (spec,),
-        source_root,
-        required_regular_paths=frozenset({spec}),
+        source_root, (spec,), source_root, required_regular_paths=frozenset({spec})
     )
     return snapshots[0].data
 
@@ -6855,13 +6742,11 @@ def _run_probes(
                     run_error = f"closeout:{type(error).__name__}:{error}"
         try:
             closeout = _owner_closeout(
-                workspace,
-                allocation_created=workspace.allocation_created,
+                workspace, allocation_created=workspace.allocation_created
             )
         except BaseException as error:
             closeout = _unproven_owner_closeout(
-                workspace.owner,
-                f"closeout-audit:{type(error).__name__}:{error}",
+                workspace.owner, f"closeout-audit:{type(error).__name__}:{error}"
             )
             if run_error is None:
                 run_error = f"closeout-audit:{type(error).__name__}:{error}"

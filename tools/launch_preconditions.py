@@ -72,8 +72,7 @@ _DELEGATED_CALIBRATION_SECTION = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _JUDGMENT_ROUTING_SECTION = re.compile(
-    r"^## Independent judgment routing[ \t]*$.*?(?=^## |\Z)",
-    re.MULTILINE | re.DOTALL,
+    r"^## Independent judgment routing[ \t]*$.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
 )
 _MODEL_AT_EFFORT = re.compile(r"^\s*([A-Z][A-Za-z0-9.-]*)\s+at\b")
 _CODEX_MODEL_ID_IN_ARM = re.compile(r"\b(gpt-\d+(?:\.\d+)*-[a-z]+)\b")
@@ -249,10 +248,7 @@ def _calibrated_profile(runtime: str, tier: str, profile: str, contract: str) ->
 
 
 def resolve_judgment_route(
-    runtime: str,
-    tier: str,
-    profile: str,
-    contract: str | None = None,
+    runtime: str, tier: str, profile: str, contract: str | None = None
 ) -> tuple[str, str]:
     """Apply the independent judgment floor without inheriting a parent model.
 
@@ -1446,9 +1442,7 @@ def _launch_call(
     return base, Path(catalogue), call
 
 
-def _bound_rollout(
-    record: Path,
-) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
+def _bound_rollout(record: Path) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
     """The launcher's result manifest and the one rollout Codex wrote for it."""
 
     from tools import protected_runtime_record as native
@@ -2066,9 +2060,7 @@ def require_protected_launch_context(
             f"execution_runtime {execution_runtime!r}"
         )
     admit_capability(
-        declared_execution,
-        VERIFICATION_TASK_CLASS,
-        orchestrator_runtime=declared_host,
+        declared_execution, VERIFICATION_TASK_CLASS, orchestrator_runtime=declared_host
     )
     record_path = Path(metadata["record"])
     if record_path.exists():
@@ -2099,11 +2091,7 @@ def assert_verifier_readiness(
         validate_context(dict(metadata))
         return
     from tools import report_preflight
-    from tools.lifecycle_paths import (
-        blob_at,
-        canonical_ref,
-        committed_physical_path,
-    )
+    from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path
 
     request = metadata["protected_dispatch"]
     root = Path(request["root"])
@@ -2770,9 +2758,7 @@ def resolve_cardless_rung(
         and not alternative
     ):
         planning_efforts = re.findall(
-            r"^\| `high` \| [^|\n]*planning effort `([^`]+)`",
-            contract,
-            re.M,
+            r"^\| `high` \| [^|\n]*planning effort `([^`]+)`", contract, re.M
         )
         if len(planning_efforts) != 1:
             raise _rung_refusal(
@@ -3200,10 +3186,7 @@ def overlapping_paths(ownership: dict[str, list[str]]) -> dict[str, list[str]]:
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
     )
 
 

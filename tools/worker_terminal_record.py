@@ -265,9 +265,7 @@ def _card_list(value: object) -> list[object]:
 
 def _git_bytes(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        ["git", "-C", str(root), *arguments],
-        capture_output=True,
-        check=False,
+        ["git", "-C", str(root), *arguments], capture_output=True, check=False
     )
 
 

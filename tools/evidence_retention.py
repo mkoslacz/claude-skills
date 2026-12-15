@@ -929,10 +929,7 @@ def sweep(
     handles = read_process_table()
     held = _held(handles)
     document = classify(
-        selected_roots,
-        [repo],
-        process_table_reader=lambda: handles,
-        sizes=False,
+        selected_roots, [repo], process_table_reader=lambda: handles, sizes=False
     )
     work_root_path = work_root(repo).resolve()
     run_values = document.get("runs")
@@ -1054,10 +1051,7 @@ def sweep(
 
     worktree_prune = _worktree_prune_step(repo, apply)
     writer_result = codex_wave.prune_writers(
-        root=repo,
-        upstream=upstream,
-        keep=keep,
-        dry_run=not apply,
+        root=repo, upstream=upstream, keep=keep, dry_run=not apply
     )
     dispositions = writer_result["dispositions"]
     writer_removed = [
@@ -1080,20 +1074,13 @@ def sweep(
                 "kept": evidence_kept,
             },
             {"name": "git-worktree-prune", **worktree_prune},
-            {
-                "name": "writer-residue",
-                "removed": writer_removed,
-                "kept": writer_kept,
-            },
+            {"name": "writer-residue", "removed": writer_removed, "kept": writer_kept},
         ],
     }
 
 
 def close(
-    run: Path,
-    resume: Path,
-    repo: Path,
-    waves_root: Path | None = None,
+    run: Path, resume: Path, repo: Path, waves_root: Path | None = None
 ) -> dict[str, object]:
     try:
         record = json.loads(resume.read_text(encoding="utf-8"))
@@ -1204,12 +1191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = close(args.run, args.resume, args.repo, args.waves_root)
         elif args.command == "sweep":
             roots = args.root or _roots_for_repositories((args.repo,))
-            result = sweep(
-                args.repo,
-                roots,
-                upstream=args.upstream,
-                apply=args.apply,
-            )
+            result = sweep(args.repo, roots, upstream=args.upstream, apply=args.apply)
         else:
             if args.root:
                 roots = args.root

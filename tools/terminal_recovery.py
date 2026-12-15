@@ -112,9 +112,7 @@ def _rows(path: Path) -> list[dict[str, Any]]:
 
 
 def native_status(
-    context: Path,
-    metadata: dict[str, Any] | None = None,
-    log_path: Path | None = None,
+    context: Path, metadata: dict[str, Any] | None = None, log_path: Path | None = None
 ) -> dict[str, Any]:
     """Read transport facts without HEAD checks or writing a result wrapper."""
     try:

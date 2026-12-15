@@ -92,8 +92,7 @@ _TRACEBACK_HEADER = "Traceback (most recent call last):"
 _GROUP_TRACEBACK = "Exception Group Traceback (most recent call last):"
 _GROUP_HEADER = f"+ {_GROUP_TRACEBACK}"
 _PYTHON_REFUSAL = re.compile(
-    r"(?:PermissionError|OSError): \[Errno 1\] .*operation not permitted",
-    re.IGNORECASE,
+    r"(?:PermissionError|OSError): \[Errno 1\] .*operation not permitted", re.IGNORECASE
 )
 _GUTTER = re.compile(r"^\s*(?:\|(?: |$))+")
 _GROUP_MEMBER = re.compile(r"\+(-\+)?-+ (?:\d+|\.\.\.) -+")

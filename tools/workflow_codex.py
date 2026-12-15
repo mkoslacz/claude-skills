@@ -542,10 +542,7 @@ def exec_flags(launcher: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _executor_report(
-    text: str,
-    cards: Sequence[str],
-    *,
-    require_complete: bool = True,
+    text: str, cards: Sequence[str], *, require_complete: bool = True
 ) -> tuple[dict[str, str], str | None]:
     """Read exact card statuses and terminal state from the executor's final block."""
     start_marker = "CODEX-FINAL-BEGIN\n"
@@ -578,10 +575,7 @@ def _report_line(raw: str) -> str:
 
 
 def _executor_report_lines(
-    text: str,
-    cards: Sequence[str],
-    *,
-    require_complete: bool = True,
+    text: str, cards: Sequence[str], *, require_complete: bool = True
 ) -> tuple[dict[str, str], str | None]:
     """Read statuses and terminal state from an already selected report body."""
     expected = list(cards)
@@ -648,10 +642,7 @@ def _executor_report_lines(
 
 
 def final_block_lines(
-    text: str,
-    cards: Sequence[str] = (),
-    *,
-    require_complete: bool = False,
+    text: str, cards: Sequence[str] = (), *, require_complete: bool = False
 ) -> tuple[dict[str, str], str | None] | None:
     """Read one relayed final block, ignoring launcher lines after its end marker."""
     lines = _JS_LINE_TERMINATOR.split(text)
@@ -675,10 +666,7 @@ def final_block_lines(
 
 
 def _executor_result(
-    text: str,
-    cards: Sequence[str],
-    *,
-    require_complete: bool = True,
+    text: str, cards: Sequence[str], *, require_complete: bool = True
 ) -> tuple[list[str], str | None]:
     """Read failed cards and terminal state from the executor's final block."""
     statuses, terminal_state = _executor_report(
@@ -715,8 +703,7 @@ def _all_measure_only(text: str, cards: Sequence[str]) -> bool:
         card
         for card, line in positions.items()
         if re.fullmatch(
-            r"(IMPL-\d+)\s*(?::|\u2014|\u2013|\s-\s)\s*OK\s+\u2014 measure-only",
-            line,
+            r"(IMPL-\d+)\s*(?::|\u2014|\u2013|\s-\s)\s*OK\s+\u2014 measure-only", line
         )
     ]
     return len(declared) == len(cards) and set(declared) == set(cards)
@@ -1580,10 +1567,7 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
     return result
 
 
-def write_close_record(
-    run_dir: Path,
-    receipts: Sequence[Mapping[str, Any]],
-) -> Path:
+def write_close_record(run_dir: Path, receipts: Sequence[Mapping[str, Any]]) -> Path:
     """Persist close's delegated-execution record in the wave's run directory.
 
     Wave close calls this before any step. A close that admitted no delegated

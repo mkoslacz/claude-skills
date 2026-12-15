@@ -201,8 +201,7 @@ def _git(root: Path, *argv: str, stdin: bytes | None = None) -> bytes:
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         _refuse(
-            f"git {' '.join(argv)} failed: {detail or result.returncode}",
-            blocking=True,
+            f"git {' '.join(argv)} failed: {detail or result.returncode}", blocking=True
         )
     return result.stdout
 
@@ -365,12 +364,7 @@ def _document(path: str, blob: bytes) -> Document:
         for label, value in environment.get("references", {}).items()
     )
     return Document(
-        path,
-        blob,
-        tuple(lines),
-        frozenset(inert),
-        tuple(headings),
-        references,
+        path, blob, tuple(lines), frozenset(inert), tuple(headings), references
     )
 
 
@@ -1093,21 +1087,13 @@ def refusal(
 
 
 def build_or_refuse(
-    root: Path,
-    commit: str,
-    requests: Sequence[str],
-    *,
-    content_tree: str | None = None,
+    root: Path, commit: str, requests: Sequence[str], *, content_tree: str | None = None
 ) -> dict[str, Any]:
     builder: PacketBuilder | None = None
     try:
         builder = PacketBuilder(root, commit, content_tree=content_tree)
         return build_packet(
-            root,
-            commit,
-            requests,
-            content_tree=content_tree,
-            builder=builder,
+            root, commit, requests, content_tree=content_tree, builder=builder
         )
     except PacketRefused as error:
         discovered = tuple(builder.attempted_paths) if builder is not None else ()
@@ -1301,9 +1287,7 @@ def _require_clean(root: Path) -> None:
         _refuse("PROTECTED_TARGET_CHANGED_AFTER_PREPARATION", blocking=True)
 
 
-def protected_payload(
-    request: object,
-) -> tuple[bytes, dict[str, Any]]:
+def protected_payload(request: object) -> tuple[bytes, dict[str, Any]]:
     """Construct the complete plaintext prompt and its recomputable binding."""
 
     exact = _protected_request(request)
@@ -1324,25 +1308,17 @@ def protected_payload(
             "utf-8"
         )
         errors = report_preflight.implementation_readiness_errors(
-            report_text,
-            root=root,
-            artifact_path=report,
+            report_text, root=root, artifact_path=report
         )
         if errors:
             chain_errors = report_preflight.chain_head_errors(
-                report_text,
-                root=root,
-                artifact_path=report,
+                report_text, root=root, artifact_path=report
             )
             if chain_errors:
                 reason = "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(chain_errors)
             else:
                 reason = "PROTECTED_REPORT_NOT_READY: " + "; ".join(errors)
-            _refuse(
-                reason,
-                (report,),
-                blocking=True,
-            )
+            _refuse(reason, (report,), blocking=True)
         # The one `Source reports` value resume accepts for this guide that the
         # verifier writes (pragmatic v159 CR-01); its draft preflight refuses any other.
         from tools import round_close
@@ -1514,11 +1490,7 @@ def validate_protected_payload(
 
 
 def read_source(
-    request: object,
-    binding: object,
-    path: str,
-    *,
-    selector: str | None = None,
+    request: object, binding: object, path: str, *, selector: str | None = None
 ) -> tuple[bytes, dict[str, Any]]:
     """Read bound originals on demand; selection is never a semantic verdict.
 
@@ -1759,10 +1731,7 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
     )
     reader.add_argument(
-        "--source",
-        action=_UniqueStore,
-        default=argparse.SUPPRESS,
-        required=True,
+        "--source", action=_UniqueStore, default=argparse.SUPPRESS, required=True
     )
     reader.add_argument("--selector", action=_UniqueStore, default=argparse.SUPPRESS)
     return parser

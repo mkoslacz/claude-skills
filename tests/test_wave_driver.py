@@ -3199,6 +3199,20 @@ class NativeRecordRetentionTests(GitFixture):
                 encoding="utf-8",
             )
 
+    def writer_report(self, task: str) -> str:
+        """The workstream report the native writer launched by *task* returns."""
+
+        for call in self.calls:
+            arguments = call.get("arguments")
+            prompt = arguments.get("prompt") if isinstance(arguments, dict) else None
+            if isinstance(prompt, str) and subject._launch_attempt(task, prompt):
+                scope = call.get("writer_dispatch", {}).get("test_scope", {})
+                cards = scope.get("cards") or call.get("cards") or ()
+                return "\n".join(
+                    [*(f"{card}: OK" for card in cards), "Terminal state: complete"]
+                )
+        return "completed"
+
     def transcript(
         self,
         identity: str,
@@ -3293,7 +3307,7 @@ class NativeRecordRetentionTests(GitFixture):
                                     if launcher_return is not None
                                     else launcher_receipt(["delivered.txt"])
                                     if launch_command is not None
-                                    else "completed"
+                                    else self.writer_report(task)
                                 ),
                             }
                         ],
@@ -3469,6 +3483,95 @@ class NativeRecordRetentionTests(GitFixture):
         for raw, meta, target in sources:
             self.assertEqual(target.read_bytes(), raw)
             self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
+
+    def _retain_with_first_reply(self, reply: str | None) -> Any:
+        """Retain both writers, the first returning *reply* (the valid report if ``None``)."""
+
+        events = []
+        for index, call in enumerate(self.calls, start=1):
+            prompt = call["arguments"]["prompt"]
+            returned = reply if index == 1 else None
+            self.transcript(
+                f"worker-{index}",
+                prompt,
+                launcher_return=returned,
+            )
+            events.append(self.result_event(f"worker-{index}"))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        return subject.retain_workflow_records(self.run_dir, self.workflow)
+
+    def test_retain_refuses_a_native_reply_that_is_no_workstream_report(self) -> None:
+        valid = self.writer_report(self.calls[0]["arguments"]["prompt"])
+        lines = valid.splitlines()
+        refused = (
+            (
+                "The jobs are still running; the monitors will notify me when they finish.",
+                "missing card status IMPL-1",
+            ),
+            (
+                "\n".join(line for line in lines if line.startswith("IMPL-")),
+                "missing terminal state",
+            ),
+            (
+                "\n".join(line for line in lines if not line.startswith("IMPL-")),
+                "missing card status IMPL-1",
+            ),
+            (
+                valid.replace("IMPL-1: OK", "IMPL-1: DONE"),
+                "DELEGATED_EXECUTOR_STATUS: malformed card status 'IMPL-1: DONE'",
+            ),
+            (
+                valid + "\nIMPL-1: FAILED",
+                "DELEGATED_EXECUTOR_STATUS: duplicate card status IMPL-1",
+            ),
+        )
+        for reply, problem in refused:
+            with self.subTest(problem=problem, reply=reply[:30]):
+                with self.assertRaises(subject.WaveDriverError) as error:
+                    self._retain_with_first_reply(reply)
+                message = str(error.exception)
+                self.assertTrue(
+                    message.startswith(
+                        "WAVE_DRIVER_WRITER_REPORT: Agent 1 returned no workstream "
+                        f"report for IMPL-1: {problem}"
+                    ),
+                    message,
+                )
+                self.assertTrue(
+                    message.endswith(
+                        f"close-round <wave> {self.run_dir.name} --workflow-dir <the "
+                        "Workflow directory after the writer returned its workstream report>"
+                    )
+                )
+                self.assertEqual(
+                    [False, False], [Path(c["record"]).exists() for c in self.calls]
+                )
+        # The same wave, re-run once the writer returned the whole report, is admitted.
+        result = self._retain_with_first_reply(None)
+        self.assertEqual(
+            ["Agent 1/writer", "Agent 2/writer"],
+            [row["owner"] for row in result["retained"]],
+        )
+
+    def test_retain_admits_a_blocked_report_and_a_writer_declaring_no_cards(
+        self,
+    ) -> None:
+        blocked = (
+            "Agent 1 — blocked\nIMPL-1: FAILED\nTerminal state: blocked\n"
+            "Workspace closeout: clean"
+        )
+        self.assertEqual(2, len(self._retain_with_first_reply(blocked)["retained"]))
+        shutil.rmtree(self.workflow)
+        self.workflow.mkdir()
+        for call in self.calls:
+            Path(call["record"]).unlink()
+            Path(call["record"]).with_suffix(".meta.json").unlink()
+        declaration = self.run_dir / subject.LAUNCH_INPUT_NAME
+        launch = json.loads(declaration.read_text())
+        launch["agents"][0]["cards"] = []
+        declaration.write_text(json.dumps(launch))
+        result = self._retain_with_first_reply("The jobs are still running.")
+        self.assertEqual(2, len(result["retained"]))
 
     def test_retain_keeps_the_launcher_and_records_later_stages_not_run_after_no_delivery(
         self,
@@ -3714,7 +3817,14 @@ class NativeRecordRetentionTests(GitFixture):
                     {
                         "type": "assistant",
                         "message": {
-                            "content": [{"type": "text", "text": "completed"}],
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": self.writer_report(
+                                        call["arguments"]["prompt"]
+                                    ),
+                                }
+                            ],
                             "stop_reason": "end_turn",
                         },
                     }
@@ -3751,7 +3861,9 @@ class NativeRecordRetentionTests(GitFixture):
                 {
                     "type": "assistant",
                     "message": {
-                        "content": [{"type": "text", "text": "completed"}],
+                        "content": [
+                            {"type": "text", "text": self.writer_report(prompts[0])}
+                        ],
                         "stop_reason": "end_turn",
                     },
                 },

@@ -27,9 +27,7 @@ from tools import evidence_retention, host_gate_lock
 
 scratch = importlib.import_module("references.scratch_workspace")
 DEFAULT_CAPACITY_LIMITS = scratch.CapacityLimits(
-    max_live_owners=1,
-    max_managed_bytes=1_000_000_000,
-    min_free_bytes=100_000_000,
+    max_live_owners=1, max_managed_bytes=1_000_000_000, min_free_bytes=100_000_000
 )
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -62,10 +60,7 @@ DYNAMIC_TOOLS: list[dict[str, Any]] = [
                     "uniqueItems": True,
                     "items": {
                         "type": "string",
-                        "enum": [
-                            "external-temporary-storage",
-                            "process-inspection",
-                        ],
+                        "enum": ["external-temporary-storage", "process-inspection"],
                     },
                 },
                 "max_output_bytes": {
@@ -255,9 +250,7 @@ class ProtectedWorkspace:
         self._admitted = True
 
     def capacity_readiness(
-        self,
-        limits: Any,
-        dependency_overlays: Sequence[str] = (),
+        self, limits: Any, dependency_overlays: Sequence[str] = ()
     ) -> dict[str, int]:
         """Prove free space for the pinned checkout and declared dependency overlays."""
         self._assert_source()
@@ -290,17 +283,14 @@ class ProtectedWorkspace:
                 f"{estimate.allocated_bytes} + reserve {limits.min_free_bytes} "
                 f"(shortfall {shortfall}); free at least {shortfall} bytes"
             )
-        return {
-            "estimate_bytes": estimate.allocated_bytes,
-            "free_bytes": free_bytes,
-        }
+        return {"estimate_bytes": estimate.allocated_bytes, "free_bytes": free_bytes}
 
     def _save(self, name: str, content: str) -> dict[str, Any]:
         current = self.evidence_dir.lstat()
-        if self.evidence_dir.is_symlink() or (
-            current.st_dev,
-            current.st_ino,
-        ) != (self._directory_identity.st_dev, self._directory_identity.st_ino):
+        if self.evidence_dir.is_symlink() or (current.st_dev, current.st_ino) != (
+            self._directory_identity.st_dev,
+            self._directory_identity.st_ino,
+        ):
             raise ProtectedWorkspaceError("protected evidence directory replaced")
         path = self.evidence_dir / name
         # O_EXCL rejects both existing regular files and symlinks. No model input

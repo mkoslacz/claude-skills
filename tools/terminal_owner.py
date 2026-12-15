@@ -241,10 +241,7 @@ def _operator_decision_gate(
     base_text = based[0]
     package = machine.terminal_package_context
     for register_text in (text, base_text):
-        fields = {
-            "Goal doc": package.goal_doc,
-            "First guide": package.first_guide,
-        }
+        fields = {"Goal doc": package.goal_doc, "First guide": package.first_guide}
         for label, expected in fields.items():
             actual = round_close._unquoted(round_close._field(register_text, label))
             if actual is None or round_close.canonical_ref(
@@ -345,10 +342,7 @@ def _operator_decision_gate(
         )
     proof = {
         "schema": gate["schema"],
-        "decision_register": {
-            "path": path,
-            "sha256": decision["sha256"],
-        },
+        "decision_register": {"path": path, "sha256": decision["sha256"]},
         "entry": entry,
         "decision_row": row_bytes.decode("utf-8"),
         "decision_row_sha256": hashlib.sha256(row_bytes).hexdigest(),
@@ -749,9 +743,7 @@ def _recover_native(context: Path, metadata: dict[str, Any]) -> None:
     )
 
 
-def _native_result(
-    record: Path,
-) -> tuple[dict[str, Any], dict[str, Any], object]:
+def _native_result(record: Path) -> tuple[dict[str, Any], dict[str, Any], object]:
     """The native return, its result and the instant its task completed."""
     from tools import codex_native
 
@@ -1939,8 +1931,7 @@ def launch(
             keep = False
         if not keep:
             shutil.rmtree(
-                context.with_name(f"{context.stem}.gap-collections"),
-                ignore_errors=True,
+                context.with_name(f"{context.stem}.gap-collections"), ignore_errors=True
             )
         raise
 

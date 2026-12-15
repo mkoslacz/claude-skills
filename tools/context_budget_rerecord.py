@@ -823,12 +823,7 @@ def apply_with_provenance(root: Path, allow_handover: bool) -> ProvenanceApplyRe
         recorded_round.get(field) != delivery[field] for field in DELIVERY_FIGURES
     )
     if _recorded_maxima(budget) != live.maxima or round_moved:
-        changed = apply(
-            root,
-            None,
-            allow_handover,
-            allow_pending_provenance=True,
-        )
+        changed = apply(root, None, allow_handover, allow_pending_provenance=True)
         if not changed:
             raise Refusal(
                 "--advance-provenance found moved maxima or a moved mandated "

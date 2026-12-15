@@ -233,10 +233,7 @@ def _card_field(identifier: str, block: list[str]) -> CardField:
     )
     if value is None:
         return CardField(
-            identifier,
-            None,
-            running_app_proof=proof,
-            not_e2e_verified=not_e2e,
+            identifier, None, running_app_proof=proof, not_e2e_verified=not_e2e
         )
     raw = f"{CARD_PATH_FIELD} {value}"
     if (none_line := NONE_CARD_LINE.fullmatch(value)) is not None:
@@ -250,10 +247,7 @@ def _card_field(identifier: str, block: list[str]) -> CardField:
     match = CARD_LINE.fullmatch(value)
     if match is None:
         return CardField(
-            identifier,
-            raw,
-            running_app_proof=proof,
-            not_e2e_verified=not_e2e,
+            identifier, raw, running_app_proof=proof, not_e2e_verified=not_e2e
         )
     class_parts = match["class"].strip().partition(f" {DASH} ")
     caller_text = match["callers"].strip()

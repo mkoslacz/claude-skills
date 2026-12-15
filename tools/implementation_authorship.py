@@ -17,11 +17,7 @@ from typing import Any
 
 from markdown_it import MarkdownIt
 
-from tools import (
-    agy_models,
-    claude_models,
-    launch_preconditions as routes,
-)
+from tools import agy_models, claude_models, launch_preconditions as routes
 from tools.protected_runtime_record import (
     _duplicate_free,
     _reject_constant,
@@ -284,9 +280,7 @@ def _with_claude_model_validity(result: dict[str, Any], runtime: str) -> dict[st
 def _drafter_arm(contract: str) -> routes.ClaudeArm:
     arms = routes.advisory_claude_column(contract).get("economy", ((),))[0]
     efforts = re.findall(
-        r"^\| `economy` \| [^|\n]*report drafter effort `([^`]+)`",
-        contract,
-        re.M,
+        r"^\| `economy` \| [^|\n]*report drafter effort `([^`]+)`", contract, re.M
     )
     if len(arms) < 2 or arms[1] is None or len(efforts) != 1:
         raise AuthorshipError("REPORT_DRAFTER_CALIBRATION: missing report-only effort")
@@ -582,10 +576,7 @@ def _validate_author(
             )
         if role == "signer":
             floor = _signer_floor(runtime, contract, outcomes)
-            floor_position = (
-                TIER_WORDS.index(floor[0]),
-                PROFILE_WORDS.index(floor[1]),
-            )
+            floor_position = (TIER_WORDS.index(floor[0]), PROFILE_WORDS.index(floor[1]))
             placement = _signer_placement(r, contract)
             recorded = r.get("placement")
             if (
@@ -704,11 +695,7 @@ def _validate_author(
 
 
 def record_author(
-    role: str,
-    resolution: Mapping[str, Any],
-    native: Path,
-    *,
-    report: str | None = None,
+    role: str, resolution: Mapping[str, Any], native: Path, *, report: str | None = None
 ) -> dict[str, Any]:
     """Record one author's native launch; a signer's floor may follow *report*'s outcomes."""
     if role not in ROLES:

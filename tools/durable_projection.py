@@ -126,10 +126,7 @@ def _safe_artifact_path(path: str) -> str:
 
 def _git(root: Path, *args: str) -> bytes:
     result = subprocess.run(
-        ("git", "-C", str(root), *args),
-        check=False,
-        capture_output=True,
-        shell=False,
+        ("git", "-C", str(root), *args), check=False, capture_output=True, shell=False
     )
     if result.returncode:
         detail = result.stderr.decode("utf-8", "replace").strip()

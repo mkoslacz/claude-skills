@@ -225,26 +225,17 @@ def _run_child(
 ) -> tuple[int, str, float, bool]:
     """Launch `command` as this ONE child and read ITS OWN CPU time from `os.wait4`.
 
-    `run_module` used to bracket `subprocess.run()` with `time.process_time()`,
-    which reports the **orchestrator's** own CPU time and undercounts a real
-    child's work by roughly 4,000x
-    (`docs/audits/tests-review-report-v1.md#CR-01`). A process-wide
-    `resource.getrusage(resource.RUSAGE_CHILDREN)` delta would not fix that
-    either: this runner reaps several module children **concurrently** from
-    different `ThreadPoolExecutor` threads, and `RUSAGE_CHILDREN` accumulates
-    over the whole process, so a sibling reaped in the same window would
-    corrupt the delta. `os.wait4` on this one pid returns exactly and only
-    what this pid — and any of its own children it already reaped before
-    exiting — used, never a sibling's.
+    `run_module` once bracketed `subprocess.run()` with `time.process_time()`, which reports the
+    **orchestrator's** CPU time and undercounts a child's work by roughly 4,000x
+    (`docs/audits/tests-review-report-v1.md#CR-01`). A process-wide `RUSAGE_CHILDREN` delta would
+    not fix it: this runner reaps several module children **concurrently** from different
+    `ThreadPoolExecutor` threads, so a sibling reaped in the same window would corrupt the delta.
+    `os.wait4` on this one pid returns only what this pid, and any child it reaped before exiting,
+    used. A grandchild it forks and does not reap (an orphan reparented elsewhere) is outside that
+    rusage, the same bound `RUSAGE_CHILDREN` carried.
 
-    A grandchild THIS child forks and does not itself reap before exiting (an
-    orphan reparented elsewhere) is outside that rusage and so outside
-    `cpu_seconds` too; that is the same bound `RUSAGE_CHILDREN` would have
-    carried and is not new here.
-
-    Returns `(returncode, output, cpu_seconds, timed_out)`; `output` is stdout
-    and stderr combined, in the order the child produced it. POSIX only,
-    matching this module's other platform-specific read (`_load_average`).
+    Returns `(returncode, output, cpu_seconds, timed_out)`; `output` is stdout and stderr
+    combined, in the order the child produced it. POSIX only, like this module's `_load_average`.
     """
 
     if _STOPPING.is_set():
@@ -339,10 +330,7 @@ def run_module(
                 environment[_ARTIFACT_LAYOUT_SELECTOR] = "new"
             command = [sys.executable, "-m", "unittest", test_id or module]
         returncode, output, cpu_seconds, timed_out = _run_child(
-            command,
-            cwd=root,
-            env=environment,
-            timeout=timeout,
+            command, cwd=root, env=environment, timeout=timeout
         )
         elapsed = time.monotonic() - started
         if timed_out:
@@ -427,8 +415,7 @@ def write_timing_log(
                 handle.write("\n")
     except OSError as error:
         print(
-            f"WARNING: could not write timing log to {path}: {error}",
-            file=sys.stderr,
+            f"WARNING: could not write timing log to {path}: {error}", file=sys.stderr
         )
 
 
@@ -496,9 +483,7 @@ def run_coverage(root: Path, *arguments: str) -> int:
     """Run one `coverage` subcommand against the combined dataset."""
 
     return subprocess.run(
-        [sys.executable, "-m", "coverage", *arguments],
-        cwd=root,
-        check=False,
+        [sys.executable, "-m", "coverage", *arguments], cwd=root, check=False
     ).returncode
 
 
@@ -679,10 +664,7 @@ def _layout_lane_report(
             [],
             jobs=max(1, min(2, jobs)),
             timeout=timeout,
-            layout_jobs=[
-                (module, "legacy", test_id),
-                (module, "new", test_id),
-            ],
+            layout_jobs=[(module, "legacy", test_id), (module, "new", test_id)],
         )
         outcomes = {
             result.layout: _module_failure_outcomes(result).get(test_id, "ok")
@@ -889,11 +871,7 @@ def main(argv: list[str] | None = None) -> int:
             (module, layout, None) for layout in ("legacy", "new") for module in lane
         ]
         results = run_modules(
-            root,
-            [],
-            jobs=args.jobs,
-            timeout=args.timeout,
-            layout_jobs=layout_jobs,
+            root, [], jobs=args.jobs, timeout=args.timeout, layout_jobs=layout_jobs
         )
         return _print_layout_lane(
             root, lane, known, results, jobs=args.jobs, timeout=args.timeout
@@ -954,11 +932,7 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
 
     started = time.monotonic()
     all_results = run_modules(
-        root,
-        modules,
-        jobs=args.jobs,
-        timeout=args.timeout,
-        layout_jobs=layout_jobs,
+        root, modules, jobs=args.jobs, timeout=args.timeout, layout_jobs=layout_jobs
     )
     results = [result for result in all_results if result.layout is None]
     elapsed = (
@@ -984,10 +958,7 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
             root,
             lane_modules,
             known,
-            [
-                *results,
-                *layout_results,
-            ],
+            [*results, *layout_results],
             jobs=args.jobs,
             timeout=args.timeout,
         )

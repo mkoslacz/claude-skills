@@ -142,7 +142,7 @@ BOUND_AGENT_LINES = {
         "IMPL-5",
         "IMPL-3",
         "IMPL-6",
-    ),
+    )
 }
 REASONING_FIELD = re.compile(r"reasoning:\s*(.*)$", re.IGNORECASE)
 STARTING_PROFILE_FIELD = re.compile(r"starting profile:\s*(.*)$", re.IGNORECASE)
@@ -968,9 +968,7 @@ def _stage_findings(
 
 
 def _bind(
-    record: LaunchRecord,
-    plan: Sequence[PlanAgent],
-    declaration: Declaration | None,
+    record: LaunchRecord, plan: Sequence[PlanAgent], declaration: Declaration | None
 ) -> tuple[PlanAgent | None, DeclaredResolution | None, str | None]:
     """Bind one record to the plan agent it was launched for.
 
@@ -1549,16 +1547,7 @@ def _cell(value: object) -> str:
     return text or "-"
 
 
-HEADERS = (
-    "AGENT",
-    "WAVE",
-    "CARDS",
-    "TIER",
-    "PROFILE",
-    "MODEL",
-    "EFFORT",
-    "VERDICT",
-)
+HEADERS = ("AGENT", "WAVE", "CARDS", "TIER", "PROFILE", "MODEL", "EFFORT", "VERDICT")
 
 
 def render(comparison: Comparison) -> list[str]:
@@ -1691,9 +1680,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = read_plan(guide)
         declaration = find_declaration(directory=args.records, explicit=args.resolution)
         paths = collect_record_paths(
-            directory=args.records,
-            explicit=args.record,
-            kept=kept_records(declaration),
+            directory=args.records, explicit=args.record, kept=kept_records(declaration)
         )
         records = [
             read_record(path, _runtime_for(path, declaration, args.runtime))

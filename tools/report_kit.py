@@ -253,16 +253,8 @@ def _facts_template(
         "delivery_round": "<n> of <bound>",
         "sources": [guide, "<value>"],
         "sections": section_map,
-        "cost": {
-            "artifact_commit": "<40-hex commit>",
-            "events": [],
-            "local": {},
-        },
-        "handoff": {
-            "State": "<state>",
-            "Evidence": "<evidence>",
-            "Next": "<next>",
-        },
+        "cost": {"artifact_commit": "<40-hex commit>", "events": [], "local": {}},
+        "handoff": {"State": "<state>", "Evidence": "<evidence>", "Next": "<next>"},
     }
     return json.dumps(template, indent=2)
 

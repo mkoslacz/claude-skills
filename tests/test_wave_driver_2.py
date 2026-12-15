@@ -1233,6 +1233,168 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual([], self.calls())
         self.assertFalse((self.run_dir / "close-round" / "final-clone").exists())
 
+    def test_close_round_refuses_a_bare_operator_gate_before_anything_is_provisioned(
+        self,
+    ) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        for command in (
+            "node gen.js && npm test",
+            "/usr/bin/env node gen.js && npm test",
+            "bash > -c x",
+            "make ; make",
+            "a | b",
+        ):
+            with self.subTest(command=command):
+                code, result, error = self.close_round(
+                    "--final", "--gate-command", command
+                )
+                self.assertEqual((2, {}), (code, result))
+                self.assertTrue(
+                    error.startswith("wave driver: WAVE_DRIVER_GATE_COMMAND: ")
+                )
+                self.assertTrue(
+                    error.rstrip().endswith(
+                        "close-round <wave> <run-id> --gate-command \"sh -c '<command && command>'\""
+                    )
+                )
+                self.assertEqual([], self.calls())
+                self.assertFalse((self.run_dir / "close-round").exists())
+                self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_a_refused_gate_creates_no_waves_root_and_names_its_token_and_program(
+        self,
+    ) -> None:
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, empty, True)
+        code, out, error = drive(
+            "close-round",
+            "1",
+            "r",
+            "--root",
+            str(empty),
+            "--final",
+            "--gate-command",
+            "node gen.js && npm test",
+        )
+        self.assertEqual((2, ""), (code, out))
+        self.assertIn("bare '&&' reaches 'node' as a literal argument", error)
+        self.assertEqual([], list(empty.iterdir()))
+
+    def test_close_round_refuses_a_bare_operator_gate_for_an_in_process_caller(
+        self,
+    ) -> None:
+        with self.assertRaises(subject.WaveDriverError) as error:
+            subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(final=True, target_gate=("a", "&&", "b")),
+                workflow_dir=None,
+            )
+        self.assertTrue(str(error.exception).startswith("WAVE_DRIVER_GATE_COMMAND: "))
+        self.assertEqual([], self.calls())
+
+    def test_an_sh_wrapped_chain_reaches_the_target_gate_as_one_script_operand(
+        self,
+    ) -> None:
+        chain = "echo first && echo second"
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "WAVE_DRIVER_STUB_GATE_ENVIRONMENT": "1",
+                    "WAVE_DRIVER_STUB_GATE_RECORD": "1",
+                },
+            ),
+            self._run_target_gate_from_clone(),
+        ):
+            code, result, err = self.close_round(
+                "--final", "--gate-command", f"sh -c '{chain}'"
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        step = next(step for step in result["steps"] if step["step"] == "target-gate")
+        self.assertEqual(
+            ["sh", "-c", chain], step["argv"][step["argv"].index("--") + 1 :]
+        )
+        self.assertEqual("first\nsecond", step["detail"])
+
+    def test_close_round_refuses_an_early_bail_native_writer_until_it_reports(
+        self,
+    ) -> None:
+        calls = json.loads(
+            (self.run_dir / subject.CALLS_NAME).read_text(encoding="utf-8")
+        )
+        workflow = self.directory / "workflow-native"
+        workflow.mkdir()
+        recorder = object.__new__(base.NativeRecordRetentionTests)
+        recorder.calls = calls
+        recorder.workflow = workflow
+
+        def writers_return(first_reply: str | None) -> None:
+            events = []
+            for index, call in enumerate(calls):
+                recorder.transcript(
+                    f"worker-{index}",
+                    call["arguments"]["prompt"],
+                    launcher_return=first_reply if index == 0 else None,
+                )
+                events.append(recorder.result_event(f"worker-{index}"))
+            (workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        def close(*skips: str) -> tuple[int, str, str]:
+            return drive(
+                "close-round",
+                "1",
+                "run-1",
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--toolkit",
+                str(self.toolkit),
+                "--records",
+                str(self.records),
+                "--workflow-dir",
+                str(workflow),
+                *(a for step in skips for a in ("--skip", f"{step}=fixture omits it")),
+            )
+
+        head = git(self.root, "rev-parse", "HEAD")
+        writers_return("The jobs are still running; the monitors will notify me.")
+        code, out, error = close("commit", "context")
+        refused = json.loads(out)
+        self.assertEqual(
+            (1, "failed", "retain"), (code, refused["status"], refused["failed_step"])
+        )
+        detail = refused["steps"][0]["detail"]
+        opening = "WaveDriverError: WAVE_DRIVER_WRITER_REPORT: Agent 1 returned"
+        self.assertEqual(opening, detail[: len(opening)])
+        self.assertEqual(
+            "Next: "
+            + subject._driver(
+                "close-round",
+                "<wave>",
+                "run-1",
+                "--workflow-dir <the Workflow directory after the writer returned "
+                "its workstream report>",
+            ),
+            detail[detail.index("Next: ") :],
+        )
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual([], self.calls())
+        self.assertEqual(
+            [], [call["record"] for call in calls if Path(call["record"]).exists()]
+        )
+        self.assertEqual(
+            [], sorted(path.name for path in self.run_dir.glob("capture*"))
+        )
+        self.assertFalse((self.run_dir / "collect.json").exists())
+
+        writers_return(None)
+        code, out, error = close("commit", "context")
+        self.assertEqual((0, "ok"), (code, json.loads(out)["status"]), (out, error))
+
     def test_final_handover_uses_the_latest_collection_head_for_integration_base(
         self,
     ) -> None:
@@ -5857,6 +6019,98 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         return [
             f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
         ]
+
+
+class GateCommandShapeTests(unittest.TestCase):
+    """`validate_gate_command` names the first bare shell operator, or nothing."""
+
+    OPERATORS = ["&&", "||", ";", "|", "|&", "&", ">", ">>", "<", "<<", "<<<"] + [
+        "2>&1",
+        "1>&2",
+        "&>",
+        "&>>",
+    ]
+    SHELLS = (
+        ["sh"],
+        ["bash"],
+        ["zsh"],
+        ["/bin/sh"],
+        ["/bin/bash"],
+        ["/bin/zsh"],
+        ["/usr/bin/env", "sh"],
+        ["/usr/bin/env", "bash"],
+        ["/usr/bin/env", "zsh"],
+    )
+    CLUSTERS = (["-c"], ["-lc"], ["-ec"], ["-euo", "pipefail", "-c"])
+
+    def test_every_bare_operator_in_a_plain_argv_is_refused_beside_its_neighbour(
+        self,
+    ) -> None:
+        self.assertEqual(15, len(self.OPERATORS))
+        self.assertEqual(set(self.OPERATORS), set(subject.GATE_COMMAND_OPERATORS))
+        for operator in self.OPERATORS:
+            for argv in (
+                ["node", "gen.js", operator, "npm", "test"],
+                [operator, "node"],
+                ["/usr/bin/env", "node", "gen.js", operator, "npm"],
+                ["env", "NAME=value", "node", operator, "npm"],
+            ):
+                with self.subTest(argv=argv):
+                    self.assertEqual(operator, subject.validate_gate_command(argv))
+            for argv in (
+                ["node", "gen.js", f"{operator}x", "npm"],
+                ["node", "gen.js", f"x{operator}x"],
+                ["grep", f"a '{operator}' b", "file"],
+                ["node", "gen.js", "npm", "test"],
+            ):
+                with self.subTest(argv=argv):
+                    self.assertIsNone(subject.validate_gate_command(argv))
+
+    def test_an_explicit_shell_admits_its_script_and_refuses_an_operator_before_c(
+        self,
+    ) -> None:
+        for shell in self.SHELLS:
+            for cluster in self.CLUSTERS:
+                for operator in self.OPERATORS:
+                    script = [*shell, *cluster, f"node gen.js {operator} npm test"]
+                    with self.subTest(argv=script):
+                        self.assertIsNone(subject.validate_gate_command(script))
+                    with self.subTest(argv=[*script, operator, "operand"]):
+                        self.assertIsNone(
+                            subject.validate_gate_command([*script, operator, "x"])
+                        )
+                    before = [*shell, operator, *cluster, "x"]
+                    with self.subTest(argv=before):
+                        self.assertEqual(
+                            operator, subject.validate_gate_command(before)
+                        )
+        self.assertEqual(">", subject.validate_gate_command(["bash", ">", "-c", "x"]))
+
+    def test_a_shell_with_no_script_operand_reads_the_whole_argv(self) -> None:
+        for argv, expected in (
+            (["sh", "script.sh", "&&", "x"], "&&"),
+            (["sh", "-x", "script.sh", "|", "x"], "|"),
+            (["sh", "-euo", "pipefail", "&&"], "&&"),
+            (["sh", "-x"], None),
+            (["sh", "--norc", "-c", "a && b", "&&", "x"], None),
+            (["sh", "--norc", "&&"], "&&"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(expected, subject.validate_gate_command(argv))
+
+    def test_out_of_scope_shapes_are_admitted_unchanged(self) -> None:
+        for argv in (
+            ["test;"],
+            ["a&&b"],
+            [">log"],
+            ["env", "NAME=value", "sh", "-c", "a && b"],
+            ["python3", "-c", "print(1) && print(2)"],
+            ["node", "-e", "a && b"],
+            ["./check.sh"],
+            [],
+        ):
+            with self.subTest(argv=argv):
+                self.assertIsNone(subject.validate_gate_command(argv))
 
 
 class IntegrationInputCheckTests(unittest.TestCase):

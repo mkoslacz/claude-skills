@@ -350,10 +350,7 @@ class AppServer:
         cursor: str | None = None
         seen_cursors: set[str] = set()
         while True:
-            params: dict[str, Any] = {
-                "sourceKinds": list(source_kinds),
-                "limit": 100,
-            }
+            params: dict[str, Any] = {"sourceKinds": list(source_kinds), "limit": 100}
             if cursor is not None:
                 params["cursor"] = cursor
             page = self.request("thread/list", params)
@@ -537,10 +534,7 @@ def run_thread(
         config["service_tier"] = service_tier
     if config:
         start["config"] = config
-    thread = client.request(
-        "thread/start",
-        start,
-    )["thread"]
+    thread = client.request("thread/start", start)["thread"]
     thread_id = thread["id"]
     if on_started is not None:
         on_started(thread_id, client.rollout_path(thread_id))
