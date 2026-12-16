@@ -1007,6 +1007,9 @@ class SessionIndexRefreshTests(unittest.TestCase):
             "duplicate.md": b"topic: A\ntopic: B\n",
             "not-mapping.md": b"[topic]\n",
             "bad-date.md": b"date: 2026-13-25\n",
+            "bad-timestamp.md": b"topic: !!timestamp test\n",
+            "bad-bool.md": b"topic: !!bool not-a-bool\n",
+            "bad-int.md": b"topic: !!int ''\n",
         }
         for name, fields in metadata.items():
             (self.sessions / name).write_bytes(b"---\n" + fields + b"---\n\xffBODY")
@@ -1054,9 +1057,14 @@ class SessionIndexRefreshTests(unittest.TestCase):
         self.assertEqual(self.index.read_bytes(), before)
 
     def test_stale_boundary_and_doctor_match_direct_cli(self) -> None:
+        malformed = {
+            "note-00.md": "!!timestamp test",
+            "note-01.md": "!!bool not-a-bool",
+        }
         for number in range(25):
-            (self.sessions / f"note-{number:02}.md").write_text(
-                "---\ntopic: A\n---\n", encoding="utf-8"
+            name = f"note-{number:02}.md"
+            (self.sessions / name).write_text(
+                f"---\ntopic: {malformed.get(name, 'A')}\n---\n", encoding="utf-8"
             )
         self.assertEqual(self.refresh("--if-stale", "--dry-run").returncode, 0)
         self.assertFalse(self.index.exists())
@@ -1104,6 +1112,8 @@ class SessionIndexRefreshTests(unittest.TestCase):
         self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
         self.assertEqual(self.index.read_bytes(), expected)
         self.assertEqual(doctor.stdout.split(";", 1)[0], "Index: written")
+        for name in malformed:
+            self.assertIn(name, doctor.stdout)
 
     def test_failed_replace_preserves_old_index_and_allows_retry(self) -> None:
         import runpy

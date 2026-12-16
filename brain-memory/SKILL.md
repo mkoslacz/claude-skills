@@ -355,12 +355,14 @@ From this skill's repository, use the canonical portable setup rather than copyi
 ```bash
 ./install.sh
 cd brain-memory/setup
-./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --dry-run
-./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --apply
+./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude \
+  --profile brain_vault_http --brain-vault-url "https://brain-vault.example/mcp" --dry-run
+./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude \
+  --profile brain_vault_http --brain-vault-url "https://brain-vault.example/mcp" --apply
 ./doctor.sh
 ```
 
-Choose the explicit profile in the setup plan. Use `local_stdio` on the OpenClaw host and
-`remote_ssh` on the other machine; `--skip-mcp` may bootstrap vault/hooks while that choice is
-being prepared. Full operator guidance and the paste-ready second-machine prompt live in
+Replace the example URL with your approved brain-vault endpoint. For legacy OpenClaw, select
+`local_stdio` on its host or `remote_ssh` on the other machine. Use `--skip-mcp` to bootstrap
+the vault and hooks before registering a server. Full operator guidance and the paste-ready second-machine prompt live in
 `setup/README.md` and `setup/PROMPT-OTHER-MACHINE.md`.

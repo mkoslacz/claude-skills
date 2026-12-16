@@ -117,15 +117,19 @@ profile_endpoint_env() {
 # --- Managed hook file helpers -----------------------------------------------
 # $1: hooks file, $2: event (defaults to SessionStart).
 session_hooks_shape_is_valid() {
-  jq -e --arg event "${2:-SessionStart}" '
-    type == "object" and ((.hooks // {}) | type == "object") and
-    ((.hooks[$event] // []) | type == "array" and
-      all(.[]; type == "object" and (.hooks | type == "array" and all(.[]; type == "object"))))
+  jq -es --arg event "${2:-SessionStart}" '
+    length == 1 and (.[0] | type == "object" and
+      (if has("hooks") then .hooks | type == "object" and
+        (if has($event) then .[$event] | type == "array" and
+          all(.[]; type == "object" and (.hooks | type == "array" and all(.[]; type == "object")))
+        else true end)
+      else true end))
   ' "$1" >/dev/null
 }
 
 # $1: hooks file, $2: command path, $3: event, $4: optional matcher.
 session_hook_is_present() {
+  session_hooks_shape_is_valid "$1" "${3:-SessionStart}" || return 1
   jq -e --arg path "$2" --arg event "${3:-SessionStart}" --arg matcher "${4:-}" '
     any(.hooks[$event][]?; ($matcher == "" or .matcher == $matcher) and
       any(.hooks[]?; .type == "command" and .command == $path))

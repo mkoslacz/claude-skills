@@ -172,6 +172,8 @@ def _read_frontmatter(path: Path, *, include_body: bool = True) -> SessionNote:
         loaded = yaml.load(block, Loader=UniqueKeySafeLoader)
     except (yaml.YAMLError, ValueError, OverflowError) as exc:
         raise FrontmatterError(str(exc)) from exc
+    except (AttributeError, IndexError, KeyError) as exc:
+        raise FrontmatterError("invalid explicitly typed YAML scalar") from exc
     if not isinstance(loaded, dict):
         raise FrontmatterError("frontmatter must be a YAML mapping")
     if not all(isinstance(key, str) for key in loaded):

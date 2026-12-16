@@ -245,7 +245,8 @@ check_session_quality() {
   root="$(CDPATH= cd -- "$SETUP_DIR/../.." && pwd -P)"
   if ! brain_memory_session_quality_ready "$interpreter"; then
     fail "sesje: skonfigurowany runtime PyYAML jest niedostępny; uruchom ponownie setup.sh --apply"
-    return
+    # EX_UNAVAILABLE lets the post-write hook distinguish a missing runtime from a failed note.
+    return 69
   fi
   local command=(
     "$interpreter" -I "$SESSION_QUALITY_PY" validate --vault "$VAULT" --format doctor
@@ -254,7 +255,7 @@ check_session_quality() {
     --repo-root "github.com/mkoslacz/claude-skills=$root"
   )
   [ -z "$QUALITY_SINCE" ] || command+=(--since "$QUALITY_SINCE")
-  [ -z "$QUALITY_NOTE" ] || command+=(--note "$QUALITY_NOTE")
+  [ -z "$QUALITY_NOTE" ] || command+=("--note=$QUALITY_NOTE")
   set +e
   "${command[@]}"
   status=$?
@@ -292,7 +293,7 @@ if [ "$RUN_BENCHMARK" = true ]; then
 fi
 
 if [ "$CHECK_SESSION_QUALITY" = true ] && [ -n "$QUALITY_NOTE" ] && [ "$CHECK_NETWORK" = false ]; then
-  check_session_quality
+  check_session_quality || exit "$?"
   if [ "$ok" = true ]; then exit 0; else exit 1; fi
 fi
 
@@ -362,7 +363,9 @@ if has_agent claude; then
 fi
 
 
-[ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality
+if [ "$CHECK_SESSION_QUALITY" = true ]; then
+  check_session_quality || ok=false
+fi
 
 check_codex_mcp() {
   if [ "$PROFILE_CONFIG" = true ] && codex_mcp_config_is_expected "$CONFIG" "$TARGET_HOME/.codex/config.toml"; then

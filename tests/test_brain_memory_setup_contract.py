@@ -347,12 +347,53 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             ["WARN MCP transport HTTP: network-unverified (uruchom z --network)"],
         )
 
+    def test_explicit_legacy_profile_reuses_its_stored_endpoint(self) -> None:
+        def setup(profile: str, *args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [
+                    "bash",
+                    str(SETUP),
+                    "--vault",
+                    str(VAULT),
+                    "--target-home",
+                    str(self.home),
+                    "--agents",
+                    "codex",
+                    "--skip-mcp",
+                    "--apply",
+                    "--profile",
+                    profile,
+                    *args,
+                ],
+                env=self.env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        for profile, option in (
+            ("local_stdio", "--local-server"),
+            ("remote_ssh", "--remote-server"),
+        ):
+            with self.subTest(profile=profile):
+                missing = setup(profile)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn(option, missing.stderr)
+                self.assert_applied(
+                    setup(profile, option, "/tmp/server/ssh_memory_server.py")
+                )
+                stored = (self.home / ".config/plumbrule/config.json").read_bytes()
+                self.assert_applied(setup(profile))
+                self.assertEqual(
+                    (self.home / ".config/plumbrule/config.json").read_bytes(), stored
+                )
+
     def test_http_doctor_uses_only_the_configured_endpoint_and_session(self) -> None:
         from http.server import BaseHTTPRequestHandler, HTTPServer
         from threading import Thread
 
         calls: list[tuple[str, str, str | None, str | None]] = []
-        control = {"fail_initialize": False}
+        overrides: dict[str, dict[str, object]] = {}
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
@@ -379,13 +420,15 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                         "capabilities": {},
                         "serverInfo": {"name": "fixture", "version": "1"},
                     }
-                    if control["fail_initialize"]:
-                        result = {"protocolVersion": []}
                 elif request["params"]["name"] != "memory_status":
                     self.send_error(400)
                     return
                 payload = json.dumps(
-                    {"jsonrpc": "2.0", "id": request["id"], "result": result}
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request["id"],
+                        "result": overrides.get(method, result),
+                    }
                 )
                 self.send_response(200)
                 self.send_header(
@@ -465,18 +508,47 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                         ("/only", "tools/call", "fixture-session", "2025-03-26"),
                     ],
                 )
+                expected_calls = calls.copy()
+                for method, result, request_count in (
+                    ("initialize", {"protocolVersion": []}, 1),
+                    (
+                        "initialize",
+                        {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "serverInfo": {},
+                        },
+                        1,
+                    ),
+                    ("tools/call", {"content": [{"type": "text"}]}, 3),
+                ):
+                    with self.subTest(method=method, result=result):
+                        calls.clear()
+                        overrides.clear()
+                        overrides[method] = result
+                        failed = subprocess.run(
+                            [*doctor, "--network"],
+                            env=self.env,
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(failed.returncode, 0, failed.stderr)
+                        self.assertIn("OK   vault:", failed.stdout)
+                        self.assertIn("network-unverified", failed.stdout)
+                        self.assertNotIn("initialize i memory_status", failed.stdout)
+                        self.assertEqual(calls, expected_calls[:request_count])
                 calls.clear()
-                control["fail_initialize"] = True
-                failed = subprocess.run(
+                overrides["tools/call"] = {"content": [{"type": "text", "text": "OK"}]}
+                text_status = subprocess.run(
                     [*doctor, "--network"],
                     env=self.env,
                     capture_output=True,
                     text=True,
                     check=False,
                 )
-                self.assertIn("network-unverified", failed.stdout)
-                self.assertNotIn("initialize i memory_status", failed.stdout)
-                self.assertEqual(calls, [("/only", "initialize", None, None)])
+                self.assertIn("initialize i memory_status", text_status.stdout)
+                self.assertEqual(calls, expected_calls)
             finally:
                 server.shutdown()
                 thread.join()
@@ -486,6 +558,17 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
     ) -> None:
         vault = self.base / "vault with spaces"
         shutil.copytree(VAULT.parent / "contract3-vault", vault)
+        sessions = vault / "AI/Sessions"
+        malformed_notes = {
+            "2026-12-16-1000-claude-timestamp.md": "!!timestamp test",
+            "2026-12-16-1001-claude-bool.md": "!!bool not-a-bool",
+        }
+        for name, value in malformed_notes.items():
+            (sessions / name).write_text(
+                f"---\ntopic: {value}\n---\n", encoding="utf-8"
+            )
+        unusual_name = sessions / "-bad.md"
+        unusual_name.write_text("---\ntopic: A\n---\n", encoding="utf-8")
         vault_before = tree_state(vault)
         self.claude_settings.parent.mkdir()
         foreign = {
@@ -528,7 +611,6 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         self.assertIn(foreign, handlers)
         self.assertEqual(handlers[1]["hooks"][0]["command"], str(post))
         env = {**self.env, "HOME": str(self.home)}
-        sessions = vault / "AI/Sessions"
         valid = sessions / "2026-07-25-1000-claude-poprawna-v3.md"
         invalid = sessions / "2026-07-25-1200-codex-bez-routingu.md"
 
@@ -574,6 +656,25 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         ]:
             self.assertEqual(hook(excluded), "")
         self.assertEqual(hook(error_event, delegated=True), "")
+        for name in malformed_notes:
+            with self.subTest(note=name):
+                response = json.loads(
+                    hook(event("Write", "file_path", sessions / name))
+                )
+                output = response["hookSpecificOutput"]
+                self.assertEqual(output["hookEventName"], "PostToolUse")
+                self.assertIn(f"FAIL sesja {name}:", output["additionalContext"])
+                self.assertIn(
+                    "invalid explicitly typed YAML scalar", output["additionalContext"]
+                )
+        rejected_name = json.loads(hook(event("Write", "file_path", unusual_name)))
+        self.assertIn(
+            "--note requires one existing session basename",
+            rejected_name["hookSpecificOutput"]["additionalContext"],
+        )
+        env["BRAIN_MEMORY_PYTHON"] = str(self.base / "unavailable-python")
+        self.assertEqual(hook(error_event), "")
+        env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
         shared.write_text(
             json.dumps({"skills_root": str(self.base / "missing")}), encoding="utf-8"
         )
@@ -654,16 +755,20 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         self.assertEqual((excluded.returncode, excluded.stdout), (0, ""))
         calls = self.home / "doctor-args"
         self.assertFalse(calls.exists())
-        selected = subprocess.run(
-            [str(template)],
-            input=json.dumps(
-                {"tool_name": "Edit", "tool_input": {"filePath": str(note)}}
-            ),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+
+        def select_note() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [str(template)],
+                input=json.dumps(
+                    {"tool_name": "Edit", "tool_input": {"filePath": str(note)}}
+                ),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        selected = select_note()
         self.assertEqual(selected.returncode, 0, selected.stderr)
         self.assertEqual(
             calls.read_text(encoding="utf-8").splitlines(),
@@ -678,6 +783,16 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                 }
             },
         )
+        doctor.write_text(
+            "#!/bin/bash\nprintf '%s\\n' 'unstructured error' >&2\nexit 1\n",
+            encoding="utf-8",
+        )
+        unexpected = select_note()
+        self.assertEqual((unexpected.returncode, unexpected.stderr), (0, ""))
+        output = json.loads(unexpected.stdout)["hookSpecificOutput"]
+        self.assertEqual(output["hookEventName"], "PostToolUse")
+        self.assertTrue(output["additionalContext"].startswith("FAIL "))
+        self.assertIn("doctor.sh --session-quality --note", output["additionalContext"])
 
     def test_post_write_refuses_to_replace_unowned_script(self) -> None:
         post = self.claude_hook_script.with_name(
@@ -1227,6 +1342,48 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         # nothing to back up yet): die() must print no extra line beyond the
         # one "Błąd:" line above.
         self.assertNotIn("Kopia zapasowa", result.stderr)
+
+    def test_setup_doctor_and_uninstall_refuse_malformed_claude_hook_settings(
+        self,
+    ) -> None:
+        self.assert_applied(self.run_setup(agents="claude"))
+        original = self.claude_settings.read_text(encoding="utf-8")
+        doctor = [
+            "bash",
+            str(ROOT / "brain-memory/setup/doctor.sh"),
+            "--target-home",
+            str(self.home),
+        ]
+        for malformed in (
+            original + "{}",
+            json.dumps({"hooks": False}),
+            json.dumps({"hooks": {"SessionStart": None}}),
+            json.dumps({"hooks": {"PostToolUse": False}}),
+            json.dumps({"hooks": {"PostToolUse": [{"hooks": False}]}}),
+        ):
+            with self.subTest(settings=malformed):
+                self.claude_settings.write_text(malformed, encoding="utf-8")
+                diagnosis = subprocess.run(
+                    doctor,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(diagnosis.returncode, 0)
+                self.assertRegex(
+                    diagnosis.stdout,
+                    "FAIL (hook startu Claude'a|handler PostToolUse Claude'a): brak lub niepoprawny",
+                )
+                for apply in (
+                    self.run_setup,
+                    self.run_uninstall,
+                ):
+                    result = apply(agents="claude")
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertEqual(
+                        self.claude_settings.read_text(encoding="utf-8"), malformed
+                    )
 
     # --- CR-45: die() names every backup it collected before it -------------
 

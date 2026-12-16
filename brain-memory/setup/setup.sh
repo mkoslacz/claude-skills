@@ -150,7 +150,7 @@ cleanup() {
 trap cleanup EXIT
 
 profile_namespace() {
-  local source_json="{}" server endpoint
+  local source_json="{}" server endpoint chosen_profile="$PROFILE" stored_profile=""
   if [ -f "$PLUMBRULE_CONFIG" ]; then
     source_json="$(cat "$PLUMBRULE_CONFIG")" || die "Nie można odczytać $PLUMBRULE_CONFIG."
     jq -e 'type == "object"' <<< "$source_json" >/dev/null || die "Niepoprawny JSON w $PLUMBRULE_CONFIG."
@@ -159,6 +159,7 @@ profile_namespace() {
   if jq -e '.brain_memory != null' <<< "$source_json" >/dev/null; then
     existing=true
     profile_resolve "$PLUMBRULE_CONFIG" >/dev/null || die "Niepoprawny profil w $PLUMBRULE_CONFIG."
+    stored_profile="$(jq -r '.brain_memory.profile' <<< "$source_json")"
   fi
   if [ "$SKIP_MCP" = true ] && [ -z "$PROFILE" ] && [ "$existing" = false ] && [ ! -f "$PLUMBRULE_CONFIG" ]; then
     return
@@ -166,7 +167,11 @@ profile_namespace() {
   local candidate
   candidate="$(mktemp)"
   TEMP_FILES+=("$candidate")
-  case "$PROFILE" in
+  case "$PROFILE:$stored_profile" in
+    local_stdio:local_stdio) if [ -z "$LOCAL_SERVER" ]; then chosen_profile=""; fi ;;
+    remote_ssh:remote_ssh) if [ -z "$REMOTE_SERVER" ]; then chosen_profile=""; fi ;;
+  esac
+  case "$chosen_profile" in
     '')
       [ "$existing" = true ] || die "Brak jawnego profilu. Użyj --profile local_stdio albo --profile remote_ssh; transport nie jest zgadywany. Dostępny jest też --profile brain_vault_http."
       endpoint="$(jq '.brain_memory' <<< "$source_json")"

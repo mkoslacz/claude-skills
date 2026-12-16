@@ -19,7 +19,8 @@ skills_root="$(jq -er '.skills_root | strings | select(startswith("/"))' "$share
 doctor="$skills_root/brain-memory/setup/doctor.sh"
 [ -r "$doctor" ] || exit 0
 output="$(bash "$doctor" --session-quality --note "$name" 2>&1)" && exit 0
+case "$?" in 69|126|127) exit 0 ;; esac
 failures="$(printf '%s\n' "$output" | awk '/^FAIL / && ++count <= 5 {print substr($0, 1, 400)}')"
-[ -n "$failures" ] || exit 0
+[ -n "$failures" ] || failures="FAIL kontrola sesji: uruchom ponownie doctor.sh --session-quality --note z nazwą tej notatki i sprawdź komunikat błędu."
 jq -cn --arg context "$failures" '{hookSpecificOutput:{hookEventName:"PostToolUse",additionalContext:$context}}'
 exit 0

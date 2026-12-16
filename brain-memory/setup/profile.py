@@ -450,25 +450,32 @@ def _http_probe(profile: dict[str, Any], timeout: int) -> dict[str, Any]:
         1,
     )
     negotiated = initialized.get("protocolVersion")
+    server_info = initialized.get("serverInfo")
     if (
         negotiated not in (HTTP_PROTOCOL, "2025-06-18", "2025-11-25")
         or not isinstance(initialized.get("capabilities"), dict)
-        or not isinstance(initialized.get("serverInfo"), dict)
+        or not isinstance(server_info, dict)
+        or not all(
+            isinstance(value := server_info.get(key), str) and value.strip()
+            for key in ("name", "version")
+        )
     ):
         raise ProfileError("initialize: niepoprawny wynik")
     headers["MCP-Protocol-Version"] = negotiated
     exchange("notifications/initialized", {})
     status = exchange("tools/call", {"name": "memory_status", "arguments": {}}, 2)
-    content = status.get("content")
+    content = status.get("content", [])
+    structured = status.get("structuredContent", {})
     if status.get("isError", False) is not False or not (
-        isinstance(status.get("structuredContent"), dict)
-        or (
-            isinstance(content, list)
-            and content
-            and all(
-                isinstance(item, dict) and isinstance(item.get("type"), str)
-                for item in content
-            )
+        isinstance(structured, dict)
+        and isinstance(content, list)
+        and (structured or content)
+        and all(
+            isinstance(item, dict)
+            and item.get("type") == "text"
+            and isinstance(value := item.get("text"), str)
+            and value.strip()
+            for item in content
         )
     ):
         raise ProfileError("memory_status: niepoprawny wynik lub błąd narzędzia")
