@@ -7,13 +7,16 @@ path="$(jq -ers 'if length == 1 then .[0] else empty end |
   select(.hook_event_name == null or .hook_event_name == "PostToolUse") |
   select(.tool_name == null or .tool_name == "Write" or .tool_name == "Edit") |
   [.tool_input.file_path, .tool_input.filePath] | map(select(type == "string" and length > 0)) | first' 2>/dev/null)" || exit 0
+case "$path" in *.md) ;; *) exit 0 ;; esac
 base="${XDG_CONFIG_HOME:-$HOME/.config}"
 shared="$base/plumbrule/config.json"
 vault="$(jq -er '.brain_memory.vault_root | strings | select(startswith("/"))' "$shared" 2>/dev/null)" ||
   vault="$(jq -er '.vault_root | strings | select(startswith("/"))' "$base/brain-memory/config.json" 2>/dev/null)" || exit 0
-sessions="${vault%/}/AI/Sessions"
-case "$path" in "$sessions/"*) name="${path#"$sessions/"}" ;; *) exit 0 ;; esac
-case "$name" in */*|__manifest.md|__index.md) exit 0 ;; *.md) ;; *) exit 0 ;; esac
+sessions="$(CDPATH= cd -- "${vault%/}/AI/Sessions" 2>/dev/null && pwd -P)" || exit 0
+parent="$(CDPATH= cd -- "$(dirname -- "$path")" 2>/dev/null && pwd -P)" || exit 0
+[ "$parent" = "$sessions" ] || exit 0
+name="$(basename -- "$path")"
+case "$name" in __manifest.md|__index.md) exit 0 ;; esac
 [ -f "$path" ] && [ ! -L "$path" ] || exit 0
 skills_root="$(jq -er '.skills_root | strings | select(startswith("/"))' "$shared" 2>/dev/null)" || exit 0
 doctor="$skills_root/brain-memory/setup/doctor.sh"
