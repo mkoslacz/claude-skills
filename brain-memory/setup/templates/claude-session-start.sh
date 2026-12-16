@@ -1,5 +1,5 @@
 #!/bin/bash
-# brain-memory-managed: v3
+# brain-memory-managed: v4
 # Claude SessionStart hook. Keeps the prompt short outside the vault itself.
 # Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem pamięci.
 
@@ -43,12 +43,14 @@ CWD="$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)"
 if [ "$CWD" = "$VAULT" ] || [[ "$CWD" == "$VAULT/"* ]]; then
   CONTEXT="Pracujesz w vaulcie Obsidian Mateusza. Wspólna pamięć AI jest w $VAULT/AI/ — przeczytaj $VAULT/AI/__manifest.md, $VAULT/AI/Working-Agreement.md i $VAULT/AI/Owner-Profile.md, zanim zapytasz go o kontekst. Mapa vaulta: $VAULT/AI/Vault-Map.md. Bieżące projekty: $VAULT/AI/Current-State.md. Historia sesji: $VAULT/AI/Sessions/ — przeszukaj, zanim zaczniesz coś od zera. Procedurę obsługi pamięci opisuje skill brain-memory."
 else
-  CONTEXT="Pamięć operacyjna Mateusza (kim jest, jak z nim pracować, historia wcześniejszych sesji — także z innych projektów) leży w $VAULT/AI/. Sięgnij po nią, gdy potrzebujesz kontekstu o nim, jego firmie, ludziach albo o tym, czy coś już było robione. Jeżeli MCP openclaw_memory jest dostępny, użyj go do wyszukiwania znaczeniowego po vaulcie i finalnych artefaktach; do odczytu podawaj wyłącznie zwrócony uchwyt artifact://docs/..., nigdy ścieżkę workspace. W przeciwnym razie pracuj na lokalnej kopii. Procedurę opisuje skill brain-memory."
+  CONTEXT="Pamięć operacyjna Mateusza (kim jest, jak z nim pracować, historia wcześniejszych sesji — także z innych projektów) leży w $VAULT/AI/. Sięgnij po nią, gdy potrzebujesz kontekstu o nim, jego firmie, ludziach albo o tym, czy coś już było robione.  Procedurę opisuje skill brain-memory."
 fi
 
 SAVE_CONTEXT="Przed zakończeniem świadomie destyluj i zrutuj wiedzę: preferencję do AI/Working-Agreement, trwały fakt do AI/Owner-Profile lub AI/Environment, bieżącą decyzję/zobowiązanie do AI/Current-State lub projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dokładny dowód/ref i granicę live/deploy. Notatkę zapisuj dla kwalifikującego się zadania: gdy zapadła decyzja lub korekta, powstał nieoczywisty wynik albo następna sesja potrzebuje provenance, którego nie odzyska z samego artefaktu. Dla takiego zadania zapisz dokładnie jedną notatkę według AI/Sessions/__manifest.md z ## Routing pamięci. Czysto wykonawcza zmiana, której wynik da się odczytać z artefaktów, nie tworzy notatki. Notatka jest zwięzłym mostem, więc nie kopiuj treści artefaktu ani streamu. Decyzję zapisz z uzasadnieniem, lekcję z triggerem tylko gdy zmienia przyszłą pracę. Zapis nie jest zautomatyzowany; nie zapisuj transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję."
 LOCAL_RECEIPT_CONTEXT="Kwalifikujący się receipt V3 Claude Code zapisujesz bezpośrednio lokalnie w $VAULT/AI/Sessions/: OpenClaw, openclaw_memory, host bota ani slot admission nie są warunkiem. Nie używaj Bot/Inbox, pipeline’u ani zastępczego dispatchu; gdy lokalny zapis jest niemożliwy, zgłoś dokładną przyczynę."
 CONTEXT="$CONTEXT $SAVE_CONTEXT $LOCAL_RECEIPT_CONTEXT"
+
+CONTEXT="$CONTEXT Podstawowy MCP brain-vault udostępnia search_memory, read_memory_source, list_recent_sessions i memory_status. Opcjonalnie, gdy dostępny jest tylko starszy MCP openclaw_memory, użyj go do wyszukiwania znaczeniowego po vaulcie i finalnych artefaktach; do odczytu podawaj wyłącznie zwrócony uchwyt artifact://docs/..., nigdy ścieżkę workspace. Gdy żaden MCP nie jest dostępny, pracuj na lokalnej kopii."
 
 jq -n --arg ctx "$CONTEXT" \
   '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'

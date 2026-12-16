@@ -1,0 +1,25 @@
+#!/bin/bash
+# brain-memory-managed: v1
+[ "${PLUMBRULE_DELEGATED_SESSION:-}" != 1 ] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+
+path="$(jq -ers 'if length == 1 then .[0] else empty end |
+  select(.hook_event_name == null or .hook_event_name == "PostToolUse") |
+  select(.tool_name == null or .tool_name == "Write" or .tool_name == "Edit") |
+  [.tool_input.file_path, .tool_input.filePath] | map(select(type == "string" and length > 0)) | first' 2>/dev/null)" || exit 0
+base="${XDG_CONFIG_HOME:-$HOME/.config}"
+shared="$base/plumbrule/config.json"
+vault="$(jq -er '.brain_memory.vault_root | strings | select(startswith("/"))' "$shared" 2>/dev/null)" ||
+  vault="$(jq -er '.vault_root | strings | select(startswith("/"))' "$base/brain-memory/config.json" 2>/dev/null)" || exit 0
+sessions="${vault%/}/AI/Sessions"
+case "$path" in "$sessions/"*) name="${path#"$sessions/"}" ;; *) exit 0 ;; esac
+case "$name" in */*|__manifest.md|__index.md) exit 0 ;; *.md) ;; *) exit 0 ;; esac
+[ -f "$path" ] && [ ! -L "$path" ] || exit 0
+skills_root="$(jq -er '.skills_root | strings | select(startswith("/"))' "$shared" 2>/dev/null)" || exit 0
+doctor="$skills_root/brain-memory/setup/doctor.sh"
+[ -r "$doctor" ] || exit 0
+output="$(bash "$doctor" --session-quality --note "$name" 2>&1)" && exit 0
+failures="$(printf '%s\n' "$output" | awk '/^FAIL / && ++count <= 5 {print substr($0, 1, 400)}')"
+[ -n "$failures" ] || exit 0
+jq -cn --arg context "$failures" '{hookSpecificOutput:{hookEventName:"PostToolUse",additionalContext:$context}}'
+exit 0

@@ -969,6 +969,154 @@ session_contract_cutover: 2026-01-01-0000
         self.assertTrue(payload["temporary_inputs_removed_on_exit"])
 
 
+class SessionIndexRefreshTests(unittest.TestCase):
+    def setUp(self) -> None:
+        fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.vault = Path(fixture.name)
+        self.sessions = self.vault / "AI/Sessions"
+        self.sessions.mkdir(parents=True)
+        self.index = self.sessions / "__index.md"
+
+    def refresh(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                ISOLATED_YAML_PYTHON,
+                str(SESSION_QUALITY),
+                "refresh-index",
+                "--vault",
+                str(self.vault),
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_clusters_order_and_exact_malformed_names_from_frontmatter_alone(
+        self,
+    ) -> None:
+        metadata = {
+            "2026-12-16-1000-codex-first.md": b"{date: 2026-12-16, topic: Group, retrieval: [Wrong]}\n",
+            "2026-12-16-1100-codex-second.md": b'date: 2026-12-16\nretrieval: [Group, Wrong]\nsemantic_summary: "A|B\\nC"\n',
+            "2026-12-16-1200-codex-slug-more.md": b"date: 2026-12-15\nretrieval: [false, Wrong]\n",
+            "other.md": b"topic: false\nretrieval: []\n",
+            "recent-topic.md": b"topic: Recent\n",
+            "2026-12-16-1400-codex-broken.md": b"foo: [unclosed\n",
+            "unsafe.md": b"topic: !!python/object:test {}\n",
+            "duplicate.md": b"topic: A\ntopic: B\n",
+            "not-mapping.md": b"[topic]\n",
+            "bad-date.md": b"date: 2026-13-25\n",
+        }
+        for name, fields in metadata.items():
+            (self.sessions / name).write_bytes(b"---\n" + fields + b"---\n\xffBODY")
+        for name in ("__manifest.md", "ignored.txt", "nested/extra.md"):
+            path = self.sessions / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("ignored", encoding="utf-8")
+        result = self.refresh("--json", "--recent-limit", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["notes"], len(metadata))
+        self.assertEqual(set(report["malformed"]), set(list(metadata)[5:]))
+        index = self.index.read_text(encoding="utf-8")
+        groups, recent = index.split("\n## Recent\n", 1)
+        self.assertNotIn("\n## Recent\n", recent)
+        self.assertEqual(recent.count("-codex-"), 2)
+        self.assertLess(recent.index("codex-second"), recent.index("codex-first"))
+        self.assertIn("## Group", groups)
+        self.assertIn("## slug", groups)
+        self.assertNotIn("Wrong", groups)
+        self.assertIn("A&#124;B C", groups)
+        self.assertIn("generated_by: memory-curate", groups)
+        for name in {*report["malformed"], "other.md"}:
+            self.assertIn(name, groups.split("## Nieprzypisane", 1)[1])
+        before = self.index.read_bytes()
+        (self.sessions / next(iter(metadata))).write_bytes(
+            b"---\n" + next(iter(metadata.values())) + b"---\nDIFFERENT BODY"
+        )
+        repeat = self.refresh("--recent-limit", "2")
+        self.assertEqual(repeat.returncode, 0, repeat.stderr)
+        for name in report["malformed"]:
+            self.assertIn(name, repeat.stdout)
+        self.assertEqual(self.index.read_bytes(), before)
+
+    def test_stale_boundary_and_doctor_match_direct_cli(self) -> None:
+        for number in range(25):
+            (self.sessions / f"note-{number:02}.md").write_text(
+                "---\ntopic: A\n---\n", encoding="utf-8"
+            )
+        self.assertEqual(self.refresh("--if-stale", "--dry-run").returncode, 0)
+        self.assertFalse(self.index.exists())
+        self.index.write_text("---\nnotes: 1\n---\nold", encoding="utf-8")
+        self.assertIn("skipped", self.refresh("--if-stale").stdout)
+        self.assertTrue(self.index.read_text(encoding="utf-8").endswith("old"))
+        self.assertIn(
+            "written", self.refresh("--if-stale", "--lag-threshold", "24").stdout
+        )
+        self.index.write_text("---\nnotes: 0\n---\nold", encoding="utf-8")
+        direct = self.refresh("--if-stale")
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        expected = self.index.read_bytes()
+        self.index.unlink()
+        config = self.vault / "home/.config/plumbrule/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            json.dumps(
+                {
+                    "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
+                    "brain_memory": {
+                        "schema_version": 1,
+                        "vault_root": str(self.vault),
+                        "profile": "brain_vault_http",
+                        "brain_vault_http": {"url": "https://example.test/mcp"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        doctor = subprocess.run(
+            [
+                "bash",
+                str(DOCTOR),
+                "--target-home",
+                str(self.vault / "home"),
+                "--refresh-index",
+                "--if-stale",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        self.assertEqual(self.index.read_bytes(), expected)
+        self.assertIn("written", doctor.stdout)
+
+    def test_failed_replace_preserves_old_index_and_allows_retry(self) -> None:
+        import runpy
+        from unittest.mock import patch
+
+        note = self.sessions / "note.md"
+        note.write_text("---\ntopic: A\n---\nbody", encoding="utf-8")
+        self.index.write_bytes(b"old index")
+        refresh_index = runpy.run_path(str(SESSION_QUALITY))["refresh_index"]
+        arguments = {
+            "if_stale": False,
+            "lag_threshold": 25,
+            "recent_limit": 25,
+            "dry_run": False,
+        }
+        with (
+            patch("os.replace", side_effect=OSError("failed replacement")),
+            self.assertRaisesRegex(OSError, "failed replacement"),
+        ):
+            refresh_index(self.vault, **arguments)
+        self.assertEqual(self.index.read_bytes(), b"old index")
+        self.assertEqual(set(self.sessions.iterdir()), {note, self.index})
+        self.assertEqual(refresh_index(self.vault, **arguments)["status"], "written")
+        self.assertTrue(note.read_bytes().endswith(b"body"))
+
+
 class BrainMemoryProfileContractTests(unittest.TestCase):
     """Executable coverage for the two explicit machine-local profiles."""
 
@@ -1022,6 +1170,136 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
                 text=True,
                 check=False,
             )
+
+    def test_http_url_and_settings_are_validated_before_rendering(self) -> None:
+        good_urls = (
+            "http://127.0.0.1:8767/mcp",
+            "http://localhost:65535/mcp",
+            "https://mac-mini-bot.tail59dda3.ts.net:8767/mcp",
+            "https://example.test/mcp",
+            "https://[::1]:443/api%20mcp",
+        )
+        for url in good_urls:
+            config = self.make_http_profile(url)
+            for client in ("claude", "codex"):
+                with self.subTest(url=url, client=client):
+                    result = self.run_profile(config, "render", "--client", client)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    expected = {"url": url}
+                    if client == "claude":
+                        expected["type"] = "http"
+                    self.assertEqual(json.loads(result.stdout), expected)
+        default = self.run_profile(self.make_http_profile(good_urls[0]), "resolve")
+        self.assertEqual(
+            json.loads(default.stdout)["endpoint"],
+            {"url": good_urls[0], "mcp_name": "brain-vault", "timeout": 30},
+        )
+        bad_urls = (
+            "http://127.0.0.2:8767/mcp",
+            "http://localhost/mcp",
+            "http://localhost:0/mcp",
+            "http://localhost:65536/mcp",
+            "https://a:-1/mcp",
+            "https://a:/mcp",
+            "https://a:hi/mcp",
+            "https:///mcp",
+            "https://a",
+            "https://a..b/mcp",
+            "https://-bad/mcp",
+            "https://%61/mcp",
+            "https://[::1]suffix/mcp",
+            "https://a/mcp<",
+            "https://a/mcp%",
+            "ftp://a/mcp",
+            "https://u@a/mcp",
+            "https://a/mcp?",
+            "https://a/mcp#",
+            "https://a/mcp\t",
+            "https://a/mcp\x7f",
+            " https://a/mcp",
+        )
+        for url in bad_urls:
+            with self.subTest(url=url):
+                result = self.run_profile(self.make_http_profile(url), "resolve")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        for timeout in (5, 120, 4, 121, True, 5.5, "30"):
+            with self.subTest(timeout=timeout):
+                result = self.run_profile(
+                    self.make_http_profile(good_urls[0], timeout=timeout), "resolve"
+                )
+                self.assertEqual(
+                    result.returncode, 0 if timeout in (5, 120) else 2, result.stderr
+                )
+        for extras in ({"mcp_name": "openclaw_memory"}, {"unknown": True}):
+            self.assertEqual(
+                self.run_profile(
+                    self.make_http_profile(good_urls[0], **extras), "resolve"
+                ).returncode,
+                2,
+            )
+        mixed = self.make_http_profile(good_urls[0])
+        mixed["remote_ssh"] = self.make_profile("remote_ssh")["remote_ssh"]
+        self.assertEqual(self.run_profile(mixed, "resolve").returncode, 2)
+
+    def make_http_profile(self, url: str, **endpoint: object) -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "vault_root": str(FIXTURES / "setup-vault"),
+            "profile": "brain_vault_http",
+            "brain_vault_http": {"url": url, **endpoint},
+        }
+
+    def test_http_client_readers_reject_drift_and_wrong_transport(self) -> None:
+        url = "http://localhost:8767/mcp"
+        profile = self.make_http_profile(url)
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "registration"
+            for client, good, drift, wrong in (
+                (
+                    "claude",
+                    json.dumps(
+                        {"mcpServers": {"brain-vault": {"type": "http", "url": url}}}
+                    ),
+                    json.dumps(
+                        {
+                            "mcpServers": {
+                                "brain-vault": {"type": "http", "url": url + "/other"}
+                            }
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "mcpServers": {
+                                "brain-vault": {
+                                    "type": "stdio",
+                                    "url": url,
+                                    "command": "python",
+                                }
+                            }
+                        }
+                    ),
+                ),
+                (
+                    "codex",
+                    f'[mcp_servers.brain-vault]\nurl = "{url}"',
+                    f'[mcp_servers.brain-vault]\nurl = "{url}/other"',
+                    f'[mcp_servers.brain-vault]\nurl = "{url}"\ncommand = "python"',
+                ),
+            ):
+                for contents, expected in ((good, 0), (drift, 2), (wrong, 2)):
+                    with self.subTest(client=client, expected=expected):
+                        file.write_text(contents, encoding="utf-8")
+                        result = self.run_profile(
+                            profile,
+                            "validate-file",
+                            "--client",
+                            client,
+                            "--file",
+                            str(file),
+                        )
+                        self.assertEqual(
+                            result.returncode, expected, result.stdout + result.stderr
+                        )
 
     def test_local_profile_renders_exact_stdio_without_ssh(self) -> None:
         result = self.run_profile(

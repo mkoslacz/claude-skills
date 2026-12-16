@@ -16,6 +16,8 @@ SKIP_MCP=false
 VAULT=""
 AGENTS="codex,claude"
 PROFILE=""
+HTTP_URL=""
+HTTP_TIMEOUT=""
 LOCAL_SERVER="${BRAIN_MEMORY_LOCAL_SERVER:-}"
 REMOTE_SERVER="${BRAIN_MEMORY_REMOTE_SERVER:-}"
 REMOTE_PROFILE_HOST="${BRAIN_MEMORY_REMOTE_HOST:-$MCP_HOST}"
@@ -32,8 +34,10 @@ Opcje:
   --agents codex,claude   Zakres (domyślnie: codex,claude)
   --dry-run               Pokaż plan bez zapisu (domyślnie)
   --apply                 Wykonaj zmiany; bez tej flagi tylko plan
-  --skip-mcp              Nie konfiguruj MCP openclaw_memory
-  --profile NAME          Jawnie wybierz local_stdio albo remote_ssh
+  --skip-mcp              Nie konfiguruj MCP
+  --profile NAME          Jawnie wybierz local_stdio, remote_ssh albo brain_vault_http
+  --brain-vault-url URL   Adres endpointu brain_vault_http
+  --brain-vault-timeout SEC  Limit klienta 5–120 s (domyślnie 30)
   --local-server PATH     Absolutny ssh_memory_server.py dla local_stdio
   --remote-server PATH    Absolutny ssh_memory_server.py dla remote_ssh
   --target-home PATH      Katalog domowy celu (do testów/migracji; domyślnie bieżący $HOME)
@@ -63,6 +67,8 @@ while [ "$#" -gt 0 ]; do
     --apply) APPLY=true; shift ;;
     --skip-mcp) SKIP_MCP=true; shift ;;
     --profile) PROFILE="${2:-}"; shift 2 ;;
+    --brain-vault-url) HTTP_URL="${2:-}"; shift 2 ;;
+    --brain-vault-timeout) HTTP_TIMEOUT="${2:-}"; [ -n "$HTTP_TIMEOUT" ] || die "--brain-vault-timeout wymaga liczby."; shift 2 ;;
     --local-server) LOCAL_SERVER="${2:-}"; shift 2 ;;
     --remote-server) REMOTE_SERVER="${2:-}"; shift 2 ;;
     --remote-host) REMOTE_PROFILE_HOST="${2:-}"; shift 2 ;;
@@ -73,6 +79,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if { [ -n "$HTTP_URL" ] || [ -n "$HTTP_TIMEOUT" ]; } && [ "$PROFILE" != brain_vault_http ]; then
+  die "Opcje --brain-vault-* wymagają --profile brain_vault_http."
+fi
 [ -n "$VAULT" ] || { usage >&2; die "Podaj --vault."; }
 case "$VAULT" in /*) ;; *) die "--vault musi być ścieżką absolutną." ;; esac
 case "$TARGET_HOME" in /*) ;; *) die "--target-home musi być ścieżką absolutną." ;; esac
@@ -118,6 +127,7 @@ CODEX_POINTER="$CODEX_DIR/AGENTS.md"
 CLAUDE_DIR="$TARGET_HOME/.claude"
 CLAUDE_HOOK_DIR="$CLAUDE_DIR/hooks"
 CLAUDE_START_SCRIPT="$CLAUDE_HOOK_DIR/brain-memory-claude-session-start.sh"
+CLAUDE_POST_SCRIPT="$CLAUDE_HOOK_DIR/brain-memory-claude-session-post-write.sh"
 CLAUDE_SETTINGS="$CLAUDE_DIR/settings.json"
 CLAUDE_POINTER="$CLAUDE_DIR/CLAUDE.md"
 
@@ -140,78 +150,72 @@ cleanup() {
 trap cleanup EXIT
 
 profile_namespace() {
-  local source_json="{}" endpoint server profile_tmp current_vault current_runtime
+  local source_json="{}" server endpoint
   if [ -f "$PLUMBRULE_CONFIG" ]; then
     source_json="$(cat "$PLUMBRULE_CONFIG")" || die "Nie można odczytać $PLUMBRULE_CONFIG."
-    jq -e . "$PLUMBRULE_CONFIG" >/dev/null 2>&1 || die "Niepoprawny JSON w $PLUMBRULE_CONFIG."
-    if jq -e '.brain_memory != null' "$PLUMBRULE_CONFIG" >/dev/null 2>&1; then
-      PROFILE_ACTIVE=true
-      MEMORY_CONFIG_PATH="$PLUMBRULE_CONFIG"
-      python3 "$SETUP_DIR/profile.py" resolve --config "$PLUMBRULE_CONFIG" >/dev/null || die "Niepoprawny profil w $PLUMBRULE_CONFIG."
-      current_vault="$(jq -r '.brain_memory.vault_root' "$PLUMBRULE_CONFIG")"
-      current_runtime="$(jq -r --arg key "$SESSION_QUALITY_CONFIG_KEY" '.[$key] // empty' "$PLUMBRULE_CONFIG")"
-      if [ "$current_vault" != "$VAULT" ] || [ "$current_runtime" != "$QUALITY_PYTHON" ]; then
-        if [ "$APPLY" = false ]; then
-          plan "aktualizacja brain_memory.vault_root i interpretera jakości sesji w $PLUMBRULE_CONFIG"
-        else
-          backup_once "$PLUMBRULE_CONFIG"
-          jq --arg vault "$VAULT" --arg key "$SESSION_QUALITY_CONFIG_KEY" --arg runtime "$QUALITY_PYTHON" \
-            '.brain_memory.vault_root = $vault | .[$key] = $runtime' \
-            "$PLUMBRULE_CONFIG" > "$PLUMBRULE_CONFIG.tmp2"
-          chmod 600 "$PLUMBRULE_CONFIG.tmp2"
-          mv "$PLUMBRULE_CONFIG.tmp2" "$PLUMBRULE_CONFIG"
-          note "Zaktualizowano vault_root i runtime jakości sesji w profilu brain-memory"
-        fi
-      fi
-      return
-    fi
+    jq -e 'type == "object"' <<< "$source_json" >/dev/null || die "Niepoprawny JSON w $PLUMBRULE_CONFIG."
   fi
-  # A legacy-only install can still bootstrap the local vault with --skip-mcp,
-  # but it must never silently choose a transport. A real MCP setup requires
-  # an explicit profile and endpoint.
-  if [ "$SKIP_MCP" = true ] && [ -z "$PROFILE" ] && [ ! -f "$PLUMBRULE_CONFIG" ]; then
-    PROFILE_ACTIVE=false
+  local existing=false
+  if jq -e '.brain_memory != null' <<< "$source_json" >/dev/null; then
+    existing=true
+    profile_resolve "$PLUMBRULE_CONFIG" >/dev/null || die "Niepoprawny profil w $PLUMBRULE_CONFIG."
+  fi
+  if [ "$SKIP_MCP" = true ] && [ -z "$PROFILE" ] && [ "$existing" = false ] && [ ! -f "$PLUMBRULE_CONFIG" ]; then
     return
   fi
-  [ "$PROFILE" = local_stdio ] || [ "$PROFILE" = remote_ssh ] ||
-    die "Brak jawnego profilu. Użyj --profile local_stdio albo --profile remote_ssh; transport nie jest zgadywany."
-  if [ "$PROFILE" = local_stdio ]; then
-    server="$LOCAL_SERVER"
-    [ -n "$server" ] || die "Profil local_stdio wymaga --local-server PATH (absolutny ssh_memory_server.py)."
-    case "$server" in /*) ;; *) die "--local-server musi być ścieżką absolutną." ;; esac
-    profile_tmp="$(mktemp)"
-    TEMP_FILES+=("$profile_tmp")
-    jq -n --arg vault "$VAULT" --arg server "$server" \
-      '{brain_memory:{schema_version:1,vault_root:$vault,profile:"local_stdio",local_stdio:{command:"/usr/local/bin/python3",args:[$server],env:{OPENCLAW_MCP_REMOTE_OPENCLAW:"/usr/local/bin/openclaw",OPENCLAW_MCP_DEFAULT_AGENT:"main",OPENCLAW_MCP_CANONICAL_AGENT:"main",OPENCLAW_MCP_ARTIFACT_CORPORA:"impl-guides,audits",OPENCLAW_MCP_TIMEOUT_SEC:"150"},timeout:150}}}' > "$profile_tmp"
-  else
-    server="$REMOTE_SERVER"
-    [ -n "$server" ] || die "Profil remote_ssh wymaga --remote-server PATH (absolutny ssh_memory_server.py)."
-    case "$server" in /*) ;; *) die "--remote-server musi być ścieżką absolutną." ;; esac
-    profile_tmp="$(mktemp)"
-    TEMP_FILES+=("$profile_tmp")
-    jq -n --arg vault "$VAULT" --arg server "$server" --arg host "$REMOTE_PROFILE_HOST" --arg user "$REMOTE_PROFILE_USER" \
-      '{brain_memory:{schema_version:1,vault_root:$vault,profile:"remote_ssh",remote_ssh:{user:$user,host:$host,options:["BatchMode=yes","StrictHostKeyChecking=yes","ConnectTimeout=10"],command:("OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 " + $server)}}}' > "$profile_tmp"
-  fi
+  local candidate
+  candidate="$(mktemp)"
+  TEMP_FILES+=("$candidate")
+  case "$PROFILE" in
+    '')
+      [ "$existing" = true ] || die "Brak jawnego profilu. Użyj --profile local_stdio albo --profile remote_ssh; transport nie jest zgadywany. Dostępny jest też --profile brain_vault_http."
+      endpoint="$(jq '.brain_memory' <<< "$source_json")"
+      ;;
+    local_stdio)
+      server="$LOCAL_SERVER"
+      case "$server" in /*) ;; *) die "Profil local_stdio wymaga --local-server PATH (absolutny ssh_memory_server.py)." ;; esac
+      endpoint="$(jq -n --arg server "$server" '{schema_version:1,profile:"local_stdio",local_stdio:{command:"/usr/local/bin/python3",args:[$server],env:{OPENCLAW_MCP_REMOTE_OPENCLAW:"/usr/local/bin/openclaw",OPENCLAW_MCP_DEFAULT_AGENT:"main",OPENCLAW_MCP_CANONICAL_AGENT:"main",OPENCLAW_MCP_ARTIFACT_CORPORA:"impl-guides,audits",OPENCLAW_MCP_TIMEOUT_SEC:"150"},timeout:150}}')"
+      ;;
+    remote_ssh)
+      server="$REMOTE_SERVER"
+      case "$server" in /*) ;; *) die "Profil remote_ssh wymaga --remote-server PATH (absolutny ssh_memory_server.py)." ;; esac
+      endpoint="$(jq -n --arg server "$server" --arg host "$REMOTE_PROFILE_HOST" --arg user "$REMOTE_PROFILE_USER" '{schema_version:1,profile:"remote_ssh",remote_ssh:{user:$user,host:$host,options:["BatchMode=yes","StrictHostKeyChecking=yes","ConnectTimeout=10"],command:("OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 " + $server)}}')"
+      ;;
+    brain_vault_http)
+      [ -n "$HTTP_URL" ] || die "Profil brain_vault_http wymaga --brain-vault-url URL."
+      if [ -n "$HTTP_TIMEOUT" ]; then
+        [[ "$HTTP_TIMEOUT" =~ ^[0-9]+$ ]] || die "--brain-vault-timeout wymaga liczby całkowitej 5–120."
+      fi
+      endpoint="$(jq -n --arg url "$HTTP_URL" --arg timeout "$HTTP_TIMEOUT" '{schema_version:1, profile:"brain_vault_http", brain_vault_http:({url:$url} + (if $timeout == "" then {} else {timeout:($timeout|tonumber)} end))}')"
+      ;;
+    *) die "Nieznany profil: $PROFILE. Dozwolone: local_stdio, remote_ssh, brain_vault_http." ;;
+  esac
+  jq --argjson endpoint "$endpoint" --arg vault "$VAULT" '.brain_memory = ($endpoint | .vault_root = $vault)' <<< "$source_json" > "$candidate"
+  PROFILE_RESOLVED="$(profile_resolve "$candidate")" || die "Niepoprawny jawnie wybrany profil."
+  PROFILE_CANDIDATE="$candidate"
+  MCP_NAME="$(profile_server_name "$candidate")"
   PROFILE_ACTIVE=true
   MEMORY_CONFIG_PATH="$PLUMBRULE_CONFIG"
-  python3 "$SETUP_DIR/profile.py" resolve --config "$profile_tmp" >/dev/null || die "Niepoprawny jawnie wybrany profil."
-  source_json="$(jq --slurpfile bm "$profile_tmp" \
-    --arg runtime_key "$SESSION_QUALITY_CONFIG_KEY" \
-    --arg runtime "$QUALITY_PYTHON" \
+}
+
+write_profile() {
+  [ "$PROFILE_ACTIVE" = true ] || return 0
+  local result
+  result="$(jq --arg runtime_key "$SESSION_QUALITY_CONFIG_KEY" --arg runtime "$QUALITY_PYTHON" \
     --argjson agents "$(printf '%s\n' "${REQUESTED_AGENTS[@]}" | jq -R . | jq -s .)" \
     --argjson mcp "$MCP_CONFIGURED" \
-    '.brain_memory = $bm[0].brain_memory | .[$runtime_key] = $runtime | .installed_agents = $agents | .mcp_configured = $mcp' <<< "$source_json")"
+    '.[$runtime_key] = $runtime | .installed_agents = $agents | .mcp_configured = $mcp' "$PROFILE_CANDIDATE")"
   if [ "$APPLY" = false ]; then
     plan "zapis namespaced brain_memory w $PLUMBRULE_CONFIG"
-  else
+  elif [ ! -f "$PLUMBRULE_CONFIG" ] || ! jq -e --argjson result "$result" '. == $result' "$PLUMBRULE_CONFIG" >/dev/null; then
     mkdir -p "$PLUMBRULE_DIR"
+    temp_near "$PLUMBRULE_DIR"
     backup_once "$PLUMBRULE_CONFIG"
-    printf '%s\n' "$source_json" > "$PLUMBRULE_CONFIG.tmp2"
-    chmod 600 "$PLUMBRULE_CONFIG.tmp2"
-    mv "$PLUMBRULE_CONFIG.tmp2" "$PLUMBRULE_CONFIG"
+    printf '%s\n' "$result" > "$TEMP_PATH"
+    chmod 600 "$TEMP_PATH"
+    mv "$TEMP_PATH" "$PLUMBRULE_CONFIG"
     note "Zapisano profil brain-memory: $PLUMBRULE_CONFIG"
   fi
-  rm -f -- "$profile_tmp"
 }
 
 temp_near() {
@@ -325,7 +329,10 @@ write_config() {
 }
 
 pointer_block() {
-  local tool="$1"
+  local tool="$1" reminder=""
+  if [ "$tool" = Codexa ]; then
+    reminder='Bezpośrednio po zapisie notatki uruchom `brain-memory/setup/doctor.sh --session-quality --note <basename>`.'
+  fi
   cat <<EOF
 <!-- brain-memory:start -->
 ## Wspólna pamięć operacyjna
@@ -334,9 +341,11 @@ Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani n
 
 Lokalna ścieżka vaultu jest w \`$MEMORY_CONFIG_PATH\` (\`brain_memory.vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
 
-Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj kanonicznego indeksu \`main\` do wyszukiwania znaczeniowego po całym vaulcie i finalnych artefaktach; przekazuj do odczytu wyłącznie zwrócone uchwyty \`artifact://docs/...\`, nigdy ścieżkę workspace. Gdy MCP nie jest dostępny, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dowody z refem lub commitem i granicę live/deploy. Notatkę zapisuj dla kwalifikującego się zadania: gdy zapadła decyzja lub korekta, powstał nieoczywisty wynik albo następna sesja potrzebuje provenance, którego nie odzyska z samego artefaktu. Dla takiego zadania zapisz dokładnie jedną notatkę według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\`. Czysto wykonawcza zmiana, której wynik da się odczytać z artefaktów, nie tworzy notatki. Notatka jest zwięzłym mostem między sesjami: nie kopiuj treści artefaktu ani streamu, nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+Podstawowy MCP \`brain-vault\` udostępnia \`search_memory\`, \`read_memory_source\`, \`list_recent_sessions\` i \`memory_status\`. Jeżeli dostępny jest tylko starszy MCP \`openclaw_memory\`, użyj kanonicznego indeksu \`main\` do wyszukiwania znaczeniowego po całym vaulcie i finalnych artefaktach; przekazuj do odczytu wyłącznie zwrócone uchwyty \`artifact://docs/...\`, nigdy ścieżkę workspace. Gdy żaden MCP nie jest dostępny, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dowody z refem lub commitem i granicę live/deploy. Notatkę zapisuj dla kwalifikującego się zadania: gdy zapadła decyzja lub korekta, powstał nieoczywisty wynik albo następna sesja potrzebuje provenance, którego nie odzyska z samego artefaktu. Dla takiego zadania zapisz dokładnie jedną notatkę według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\`. Czysto wykonawcza zmiana, której wynik da się odczytać z artefaktów, nie tworzy notatki. Notatka jest zwięzłym mostem między sesjami: nie kopiuj treści artefaktu ani streamu, nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
 
 Dla Codexa i Claude Code kwalifikujący się wpis V3 zapisujesz **bezpośrednio lokalnie** w \`<vault_root>/AI/Sessions/\`: OpenClaw, \`openclaw_memory\`, host bota ani slot admission nie są warunkiem tego zapisu. Nie wysyłaj receiptu do \`Bot/Inbox\`, nie czekaj na pipeline i nie twórz zastępczego dispatchu. Reguły pipeline’u dotyczą wyłącznie aktora OpenClaw; gdy lokalny vault nie jest dostępny do zapisu, zgłoś dokładnie ten stan.
+
+$reminder
 
 Ta sekcja jest zarządzana przez \`brain-memory/setup/setup.sh\` dla $tool. Zmieniaj ją przez ponowne uruchomienie setupu, nie ręcznie.
 <!-- brain-memory:end -->
@@ -408,7 +417,7 @@ install_managed_script() {
   temp_near "$(dirname "$target")"
   tmp="$TEMP_PATH"
   install -m 700 "$source" "$tmp"
-  if [ -e "$target" ] && cmp -s "$target" "$tmp"; then
+  if [ -x "$target" ] && cmp -s "$target" "$tmp"; then
     rm -f -- "$tmp"
     return
   fi
@@ -462,16 +471,17 @@ merge_codex_hooks() {
 }
 
 render_claude_settings_hooks() {
-  jq -n --arg start "$CLAUDE_START_SCRIPT" '
+  jq -n --arg start "$CLAUDE_START_SCRIPT" --arg post "$CLAUDE_POST_SCRIPT" '
     {hooks: {
-      SessionStart: [{hooks: [{type: "command", command: $start, timeout: 10}]}]
+      SessionStart: [{hooks: [{type: "command", command: $start, timeout: 10}]}],
+      PostToolUse: [{matcher: "Write|Edit", hooks: [{type: "command", command: $post, timeout: 10}]}]
     }}
   '
 }
 
 merge_claude_settings() {
   if [ "$APPLY" = false ]; then
-    plan "scalenie hooka SessionStart brain-memory w $CLAUDE_SETTINGS"
+    plan "scalenie hooków SessionStart i PostToolUse brain-memory w $CLAUDE_SETTINGS"
     return
   fi
   mkdir -p "$CLAUDE_DIR"
@@ -483,11 +493,15 @@ merge_claude_settings() {
   tmp="$TEMP_PATH"
   if [ -e "$CLAUDE_SETTINGS" ]; then
     session_hooks_shape_is_valid "$CLAUDE_SETTINGS" || die "Niepoprawny $CLAUDE_SETTINGS. Nie zmieniam go."
-    merge_session_handler "$CLAUDE_SETTINGS" "$CLAUDE_START_SCRIPT" "$desired" > "$tmp"
+    session_hooks_shape_is_valid "$CLAUDE_SETTINGS" PostToolUse || die "Niepoprawny PostToolUse w $CLAUDE_SETTINGS. Nie zmieniam go."
+    temp_near "$CLAUDE_DIR"
+    merge_session_handler "$CLAUDE_SETTINGS" "$CLAUDE_START_SCRIPT" "$desired" > "$TEMP_PATH"
+    merge_session_handler "$TEMP_PATH" "$CLAUDE_POST_SCRIPT" "$desired" PostToolUse > "$tmp"
   else
     cp "$desired" "$tmp"
   fi
   session_hook_is_present "$tmp" "$CLAUDE_START_SCRIPT" >/dev/null || die "Nie udało się zbudować hooków Claude'a."
+  session_hook_is_present "$tmp" "$CLAUDE_POST_SCRIPT" PostToolUse 'Write|Edit' >/dev/null || die "Nie udało się zbudować hooka PostToolUse."
   if [ -e "$CLAUDE_SETTINGS" ] && cmp -s "$CLAUDE_SETTINGS" "$tmp"; then
     rm -f -- "$tmp"
     return
@@ -498,57 +512,51 @@ merge_claude_settings() {
   note "Scalono hooki Claude'a: $CLAUDE_SETTINGS"
 }
 
-existing_codex_mcp_is_expected() {
-  codex_mcp_config_is_expected "$PLUMBRULE_CONFIG" "$1"
+check_mcp_conflict() {
+  local client="$1" file="$2" status=0
+  [ "$SKIP_MCP" = false ] || return 0
+  profile_registration_status "$PROFILE_CANDIDATE" "$client" "$file" || status=$?
+  case "$status" in
+    0|3) return 0 ;;
+    *) die "$client ma istniejący, inny MCP '$MCP_NAME' lub niepoprawny plik $file. Nie zastępuję go automatycznie." ;;
+  esac
 }
 
-install_codex_mcp() {
-  [ "$SKIP_MCP" = true ] && { note "Pomijam MCP Codexa (--skip-mcp)."; return; }
-  local bin
-  bin="${CODEX_BIN:-$(codex_binary)}"
-  [ -n "$bin" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
-  if [ -f "$CODEX_DIR/config.toml" ] && grep -Eq '^\[(mcp_servers|mcpServers)\.' "$CODEX_DIR/config.toml"; then
-    existing_codex_mcp_is_expected "$CODEX_DIR/config.toml" || die "Codex ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
-    note "MCP Codexa '$MCP_NAME' już jest zgodny."
-    return
-  fi
+install_client_mcp() {
+  local client="$1" bin="$2" file="$3" status=0
+  [ "$SKIP_MCP" = false ] || { note "Pomijam MCP $client (--skip-mcp)."; return; }
+  profile_registration_status "$PROFILE_CANDIDATE" "$client" "$file" || status=$?
+  case "$status" in
+    0) note "MCP $client '$MCP_NAME' już jest zgodny."; return ;;
+    3) ;;
+    *) die "$client ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie." ;;
+  esac
+  [ -n "$bin" ] && command -v "$bin" >/dev/null || die "Nie znaleziono CLI $client."
   if [ "$APPLY" = false ]; then
-    plan "dodanie MCP Codexa '$MCP_NAME' przez $bin"
-    return
-  fi
-  backup_once "$CODEX_DIR/config.toml"
-  local command args=() envs=() item env_args=()
-  command="$(profile_endpoint_command "$PLUMBRULE_CONFIG" codex)"
-  mapfile -t args < <(profile_endpoint_args "$PLUMBRULE_CONFIG" codex)
-  mapfile -t envs < <(profile_endpoint_env "$PLUMBRULE_CONFIG" codex)
-  for item in "${envs[@]}"; do env_args+=(--env "$item"); done
-  "$bin" mcp add "$MCP_NAME" "${env_args[@]}" -- "$command" "${args[@]}" || die "Nie udało się dodać MCP Codexa. Przywróć backup konfiguracji wskazany wyżej."
-  existing_codex_mcp_is_expected "$CODEX_DIR/config.toml" || die "MCP Codexa nie przeszedł walidacji po dodaniu."
-  note "Dodano MCP Codexa: $MCP_NAME"
-}
-
-install_claude_mcp() {
-  [ "$SKIP_MCP" = true ] && { note "Pomijam MCP Claude'a (--skip-mcp)."; return; }
-  command -v claude >/dev/null 2>&1 || die "Nie znaleziono Claude Code."
-  local file="$TARGET_HOME/.claude.json"
-  if [ -f "$file" ] && jq -e '.mcpServers.openclaw_memory? != null' "$file" >/dev/null 2>&1; then
-    claude_mcp_config_is_expected "$PLUMBRULE_CONFIG" "$file" || die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
-    note "MCP Claude'a '$MCP_NAME' już jest zgodny."
-    return
-  fi
-  if [ "$APPLY" = false ]; then
-    plan "dodanie MCP Claude'a '$MCP_NAME' w scope=user"
+    plan "dodanie MCP $client '$MCP_NAME' przez $bin"
     return
   fi
   backup_once "$file"
-  local command args=() envs=() item env_args=()
-  command="$(profile_endpoint_command "$PLUMBRULE_CONFIG" claude)"
-  mapfile -t args < <(profile_endpoint_args "$PLUMBRULE_CONFIG" claude)
-  mapfile -t envs < <(profile_endpoint_env "$PLUMBRULE_CONFIG" claude)
-  for item in "${envs[@]}"; do env_args+=(--env "$item"); done
-  claude mcp add --scope user "${env_args[@]}" "$MCP_NAME" -- "$command" "${args[@]}" || die "Nie udało się dodać MCP Claude'a. Przywróć backup konfiguracji wskazany wyżej."
-  claude_mcp_config_is_expected "$PLUMBRULE_CONFIG" "$file" || die "MCP Claude'a nie przeszedł walidacji po dodaniu."
-  note "Dodano MCP Claude'a: $MCP_NAME"
+  local argv=(mcp add) endpoint item
+  if [ "$client" = claude ]; then argv+=(--scope user); fi
+  if [ "$(jq -r '.profile' <<< "$PROFILE_RESOLVED")" = brain_vault_http ]; then
+    endpoint="$(jq -r '.endpoint.url' <<< "$PROFILE_RESOLVED")"
+    if [ "$client" = claude ]; then
+      argv+=(--transport http "$MCP_NAME" "$endpoint")
+    else
+      argv+=("$MCP_NAME" --url "$endpoint")
+    fi
+  else
+    if [ "$client" = codex ]; then argv+=("$MCP_NAME"); fi
+    while IFS= read -r item; do argv+=(--env "$item"); done < <(profile_endpoint_env "$PROFILE_CANDIDATE" "$client")
+    endpoint="$(profile_endpoint_command "$PROFILE_CANDIDATE" "$client")"
+    if [ "$client" = claude ]; then argv+=("$MCP_NAME"); fi
+    argv+=(-- "$endpoint")
+    while IFS= read -r item; do argv+=("$item"); done < <(profile_endpoint_args "$PROFILE_CANDIDATE" "$client")
+  fi
+  "$bin" "${argv[@]}" || die "Nie udało się dodać MCP $client. Przywróć backup konfiguracji wskazany wyżej."
+  profile_registration_status "$PROFILE_CANDIDATE" "$client" "$file" || die "MCP $client nie przeszedł walidacji po dodaniu."
+  note "Dodano MCP $client: $MCP_NAME"
 }
 
 note "Vault: $VAULT"
@@ -561,17 +569,15 @@ if [ "$HAS_CODEX" = true ]; then
   [ -n "$CODEX_BIN" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
 fi
 
-# Resolve or provision PyYAML before writing configuration, hooks or pointers.
-prepare_session_quality_runtime
-
-# Resolve the shared profile before any client command or managed-file write.
-# A malformed or cross-profile namespace therefore fails closed.
+# Validate both selected registrations before writing either one.
 profile_namespace
+if [ "$HAS_CODEX" = true ]; then check_mcp_conflict codex "$CODEX_DIR/config.toml"; fi
+if [ "$HAS_CLAUDE" = true ]; then check_mcp_conflict claude "$TARGET_HOME/.claude.json"; fi
 
-# Install MCP before hooks and pointers: a name conflict stops setup
-# before it changes local memory files.
-if [ "$HAS_CODEX" = true ]; then install_codex_mcp; fi
-if [ "$HAS_CLAUDE" = true ]; then install_claude_mcp; fi
+prepare_session_quality_runtime
+if [ "$HAS_CODEX" = true ]; then install_client_mcp codex "$CODEX_BIN" "$CODEX_DIR/config.toml"; fi
+if [ "$HAS_CLAUDE" = true ]; then install_client_mcp claude claude "$TARGET_HOME/.claude.json"; fi
+write_profile
 
 write_config
 
@@ -583,6 +589,8 @@ fi
 
 if [ "$HAS_CLAUDE" = true ]; then
   command -v claude >/dev/null 2>&1 || die "Nie znaleziono Claude Code."
+  owned_script_or_absent "$CLAUDE_POST_SCRIPT"
+  install_managed_script "$SETUP_DIR/templates/claude-session-post-write.sh" "$CLAUDE_POST_SCRIPT"
   install_managed_script "$SETUP_DIR/templates/claude-session-start.sh" "$CLAUDE_START_SCRIPT"
   merge_claude_settings
   replace_pointer_block "$CLAUDE_POINTER" "Claude Code"

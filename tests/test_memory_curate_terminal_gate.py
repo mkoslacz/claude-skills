@@ -435,6 +435,13 @@ class DeterministicRefreshSeparabilityTests(unittest.TestCase):
         self.assertIn("without Phases 2–5", section)
         self.assertIn("never entered implicitly", section)
 
+    def test_standalone_phase_one_names_the_doctor_entry_point(self) -> None:
+        section = refresh_section(SKILL)
+        self.assertIn("`brain-memory/setup/doctor.sh --refresh-index`", section)
+        self.assertIn("`--if-stale`", section)
+        self.assertIn("`--dry-run`", section)
+        self.assertIn("It then goes straight to Phase 6", section)
+
     def test_recoupling_the_refresh_to_consolidation_reddens_the_contract(self) -> None:
         recoupled = SKILL.replace(REFRESH_HEADING, "#### A step of consolidation", 1)
         self.assertEqual(

@@ -79,6 +79,10 @@ No active or superseded-by slice: the bounded retrieval derives both from the se
 
 ### The deterministic refresh is separately runnable
 
+Run `brain-memory/setup/doctor.sh --refresh-index` from the toolkit root for standalone Phase 1.
+Use `--if-stale` to rebuild only if the index is missing, unusable, or at least 25 notes behind.
+Use `--dry-run` to report the result without writing. The command performs Phase 1 only.
+
 Phase 1 is the **deterministic refresh**: recount the notes, restamp `notes:` and `generated:`, and
 rebuild the index and its derived slice from frontmatter alone. It reaches no judgement — no
 duplicate, contradiction, stale fact, or deletion is decided here — so it may be run on its own,

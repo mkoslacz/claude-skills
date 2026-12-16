@@ -3,7 +3,7 @@ name: brain-memory
 description: >
   Read from and write to the shared AI memory in Mateusz's Obsidian vault (the `AI/` folder) —
   owner profile, working agreement, current state, vault map, and the session log — plus semantic
-  search across the entire vault through the optional `openclaw_memory` MCP server.
+  search across the entire vault through the `brain-vault` MCP server.
   Use at session start to load who you are working with; mid-session to look something up
   ("co ustaliliśmy", "sprawdź w pamięci", "co wiemy o X", "czy już to robiliśmy", "what do we know about");
   and at session end to record what came out of it ("zapisz sesję", "zapisz to do pamięci",
@@ -87,10 +87,12 @@ Pick the row from the task in hand, then apply it — no judgement calls beyond 
 
 ### Using the MCP
 
-`openclaw_memory` is selected by the explicit machine-local `brain_memory.profile`: `local_stdio`
-uses the same-host subprocess, while `remote_ssh` uses strict SSH over Tailscale. Its live
-availability is independent from the local vault. The profile is never inferred from a hostname,
-vault path, executable path, or whichever endpoint responds.
+The primary MCP server is `brain-vault`, selected through the explicit machine-local
+`brain_memory.profile` value `brain_vault_http`. Its configured Streamable HTTP endpoint is
+independent from the local vault. The optional legacy server `openclaw_memory` uses `local_stdio`
+for the same-host subprocess or `remote_ssh` for strict SSH over Tailscale. For legacy artifact
+reads, pass only the returned `artifact://docs/...` handle. The profile is never inferred from a
+hostname, vault path, executable path, or whichever endpoint responds.
 
 Before saying semantic search is available, check whether the current client exposes the server and, if necessary, use the non-mutating `setup/doctor.sh --network` diagnostic. If it is unavailable, report `network-unverified` (or the concrete error) and continue with the local synced vault; do not replace the host or relax SSH host-key verification blindly.
 
@@ -98,7 +100,8 @@ Before saying semantic search is available, check whether the current client exp
 |---|---|
 | `search_memory` | Hybrid FTS + vector search. Params: `query`, `agent` (default `executor`, `main` is the largest index), `max_results`, `min_score` |
 | `read_memory_source` | Read a line range from a hit |
-| `memory_status` | Index health across all agents — for diagnostics |
+| `list_recent_sessions` | List recent sessions through `brain-vault` |
+| `memory_status` | Check index health |
 
 Practice that actually works:
 
@@ -229,7 +232,8 @@ why/evidence, material rejected alternative or constraint, owner/scope and
 revisit trigger) and `## Lekcje wielokrotnego użycia` when a conclusion should
 change future work (trigger → do/avoid → why).
 
-Check what you wrote with the read-only
+Claude Code checks writes and edits to direct session notes through a managed `PostToolUse` hook.
+In Codex, run the read-only exact-note check immediately after writing:
 `bash "<resolved-toolkit>/brain-memory/setup/doctor.sh" --session-quality --note "<new-session-basename.md>"`.
 Resolve `<resolved-toolkit>` from this skill's real path, not the target project's working
 directory. The exact-note check validates that receipt against the manifest's contract;
@@ -340,7 +344,7 @@ The portable bootstrap creates only global, marked pointer blocks in `~/.claude/
 
 - **Codex** gets a read-only `SessionStart` hook from `setup/setup.sh`. A human must inspect and trust it through `/hooks`; Codex writes a qualifying session note itself before ending work.
 - **Claude Code** gets the same global pointer and a read-only `SessionStart` hook. It also writes qualifying session notes consciously; no untrusted transcript is automatically summarised or written back.
-- **`openclaw_memory`** is configured per client and can be deliberately skipped. Its status is not implied by the presence of the local vault: distinguish `configured`, `host-key-unverified`, `network-unverified`, and `skipped`.
+- **`brain-vault`** and the optional legacy **`openclaw_memory`** are configured per client and can be deliberately skipped. Report MCP availability independently from the local vault: distinguish `configured`, `host-key-unverified`, `network-unverified`, and `skipped`.
 
 - **ChatGPT Work desktop** can work with the local vault only after the user grants that folder access; it is outside this bootstrap. ChatGPT Chat and cloud Work cannot read a local filesystem path or local stdio MCP. They need a separately approved remote MCP server (or Secure MCP Tunnel); never claim they are connected merely because Codex and Claude are.
 

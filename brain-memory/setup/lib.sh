@@ -94,6 +94,14 @@ claude_mcp_config_is_expected() {
   python3 "$PROFILE_PY" validate-file --config "$1" --client claude --file "$2" >/dev/null
 }
 
+profile_server_name() {
+  python3 "$PROFILE_PY" server-name --config "$1"
+}
+
+profile_registration_status() {
+  python3 "$PROFILE_PY" validate-file --config "$1" --client "$2" --file "$3" --allow-missing >/dev/null
+}
+
 profile_endpoint_command() {
   profile_render "$1" "$2" | jq -r '.command'
 }
@@ -106,42 +114,39 @@ profile_endpoint_env() {
   profile_render "$1" "$2" | jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"'
 }
 
-# --- SessionStart handler files -------------------------------------------------
-# $1: hooks file. True when the file has the object shape both merges assume.
+# --- Managed hook file helpers -----------------------------------------------
+# $1: hooks file, $2: event (defaults to SessionStart).
 session_hooks_shape_is_valid() {
-  jq -e 'type == "object" and ((.hooks // {}) | type == "object") and ((.hooks.SessionStart? // []) | type == "array")' "$1" >/dev/null
+  jq -e --arg event "${2:-SessionStart}" '
+    type == "object" and ((.hooks // {}) | type == "object") and
+    ((.hooks[$event] // []) | type == "array" and
+      all(.[]; type == "object" and (.hooks | type == "array" and all(.[]; type == "object"))))
+  ' "$1" >/dev/null
 }
 
-# $1: hooks file, $2: handler command path. Callers keep their own redirection.
+# $1: hooks file, $2: command path, $3: event, $4: optional matcher.
 session_hook_is_present() {
-  jq -e --arg path "$2" '
-    any(.hooks.SessionStart[]?; any(.hooks[]?; .type == "command" and .command == $path))
+  jq -e --arg path "$2" --arg event "${3:-SessionStart}" --arg matcher "${4:-}" '
+    any(.hooks[$event][]?; ($matcher == "" or .matcher == $matcher) and
+      any(.hooks[]?; .type == "command" and .command == $path))
   ' "$1"
 }
 
-# One definition of "this handler is ours", shared by every merge and removal.
 JQ_WITHOUT_OWN_HANDLER='def without_own_handler($path):
-  .hooks = [.hooks[]? | select(.type != "command" or .command != $path)];'
+  map(if any(.hooks[]?; .type == "command" and .command == $path) then
+    .hooks |= map(select(.type != "command" or .command != $path)) |
+    select((.hooks | length) > 0)
+  else . end);'
 
-# Removes only our own handler and drops entries left without any hooks.
-# $1: hooks file, $2: handler command path.
 strip_session_handler() {
-  jq --arg path "$2" "$JQ_WITHOUT_OWN_HANDLER"'
-    .hooks = ((.hooks // {}) |
-      .SessionStart = ((.SessionStart // []) |
-        map(without_own_handler($path)) |
-        map(select((.hooks | length) > 0))))
+  jq --arg path "$2" --arg event "${3:-SessionStart}" "$JQ_WITHOUT_OWN_HANDLER"'
+    if .hooks[$event] then .hooks[$event] |= without_own_handler($path) else . end
   ' "$1"
 }
 
-# The same removal, then appends the freshly rendered handler.
-# $1: hooks file, $2: handler command path, $3: file holding the rendered hooks.
 merge_session_handler() {
-  jq --slurpfile own "$3" --arg path "$2" "$JQ_WITHOUT_OWN_HANDLER"'
-    .hooks = ((.hooks // {}) |
-      .SessionStart = (((.SessionStart // []) |
-        map(without_own_handler($path)) |
-        map(select((.hooks | length) > 0))) + $own[0].hooks.SessionStart))
+  jq --slurpfile own "$3" --arg path "$2" --arg event "${4:-SessionStart}" "$JQ_WITHOUT_OWN_HANDLER"'
+    .hooks[$event] = ((.hooks[$event] // []) | without_own_handler($path)) + $own[0].hooks[$event]
   ' "$1"
 }
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Read-only validation and bounded retrieval for brain-memory session notes."""
+"""Validation, bounded retrieval and index refresh for brain-memory session notes."""
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -144,28 +145,32 @@ class SessionNote:
 def _read_frontmatter(path: Path, *, include_body: bool = True) -> SessionNote:
     """Read one frontmatter block; never read an index body accidentally."""
     try:
-        with path.open("r", encoding="utf-8") as handle:
+        with path.open("rb") as handle:
             first = handle.readline()
-            if first.rstrip("\r\n") != "---":
+            if first.rstrip(b"\r\n") != b"---":
                 raise FrontmatterError("missing opening --- delimiter")
             lines: list[str] = []
             frontmatter_bytes = 0
             for line in handle:
-                if line.rstrip("\r\n") == "---":
+                if line.rstrip(b"\r\n") == b"---":
                     break
-                frontmatter_bytes += len(line.encode("utf-8"))
+                frontmatter_bytes += len(line)
                 if frontmatter_bytes > 131_072:
                     raise FrontmatterError("frontmatter exceeds 131072 bytes")
-                lines.append(line)
+                lines.append(line.decode("utf-8"))
             else:
                 raise FrontmatterError("missing closing --- delimiter")
-            body = handle.read() if include_body else ""
+            body = (
+                handle.read().decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                if include_body
+                else ""
+            )
     except UnicodeError as exc:
         raise FrontmatterError(f"invalid UTF-8: {exc}") from exc
     block = "".join(lines)
     try:
         loaded = yaml.load(block, Loader=UniqueKeySafeLoader)
-    except (yaml.YAMLError, FrontmatterError) as exc:
+    except (yaml.YAMLError, ValueError, OverflowError) as exc:
         raise FrontmatterError(str(exc)) from exc
     if not isinstance(loaded, dict):
         raise FrontmatterError("frontmatter must be a YAML mapping")
@@ -1008,6 +1013,148 @@ def _index_status(
     }
 
 
+def _index_cell(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return (
+        " ".join(value.split())
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace("|", "&#124;")
+        .replace("\\", "&#92;")
+        .replace("`", "&#96;")
+    )
+
+
+def _index_topic(note: SessionNote) -> str:
+    metadata = note.frontmatter
+    retrieval = metadata.get("retrieval")
+    slug = re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}-\d{4}-[^-]+-([^-]+)(?:-.*)?\.md", note.path.name
+    )
+    return (
+        _index_cell(metadata.get("topic"))
+        or (
+            _index_cell(retrieval[0])
+            if isinstance(retrieval, list) and retrieval
+            else ""
+        )
+        or (_index_cell(slug[1]) if slug else "")
+        or "Nieprzypisane"
+    )
+
+
+def _index_row(note: SessionNote) -> str:
+    metadata = note.frontmatter
+    kind = " / ".join(
+        filter(
+            None,
+            (
+                _index_cell(metadata.get(key))
+                for key in ("record_type", "delivery_state")
+            ),
+        )
+    )
+    supersedes = metadata.get("supersedes")
+    if isinstance(supersedes, list):
+        supersedes = ", ".join(item for item in supersedes if isinstance(item, str))
+    cells = (
+        _index_cell(note.path.name),
+        _date_text(metadata.get("date")) or "",
+        kind,
+        _index_cell(metadata.get("semantic_summary")),
+        _index_cell(supersedes),
+    )
+    return "| " + " | ".join(cells) + " |"
+
+
+def refresh_index(
+    vault: Path, *, if_stale: bool, lag_threshold: int, recent_limit: int, dry_run: bool
+) -> dict[str, Any]:
+    sessions = vault / "AI" / "Sessions"
+    notes: list[SessionNote] = []
+    malformed: dict[str, str] = {}
+    for path in sorted(sessions.iterdir()):
+        if (
+            path.name in {"__index.md", "__manifest.md"}
+            or path.suffix != ".md"
+            or not path.is_file()
+            or path.is_symlink()
+        ):
+            continue
+        try:
+            notes.append(_read_frontmatter(path, include_body=False))
+        except (FrontmatterError, OSError) as exc:
+            malformed[path.name] = str(exc)
+            notes.append(SessionNote(path, {}, "", 0))
+    drift = _index_status(vault, notes)
+    lag = drift.get("note_drift")
+    skip = (
+        if_stale
+        and lag is not None
+        and drift["declared_notes"] >= 0
+        and lag < lag_threshold
+    )
+    result: dict[str, Any] = {
+        "status": "skipped" if skip else "dry-run" if dry_run else "written",
+        "notes": len(notes),
+        "lag": lag,
+        "malformed_count": len(malformed),
+        "malformed": malformed,
+    }
+    if skip or dry_run:
+        return result
+    notes.sort(
+        key=lambda note: (
+            _parse_date(note.frontmatter.get("date")) or dt.date.min,
+            note.path.name,
+        ),
+        reverse=True,
+    )
+    clusters: dict[str, list[str]] = {}
+    recent: list[str] = []
+    for note in notes:
+        cluster = "Nieprzypisane" if note.path.name in malformed else _index_topic(note)
+        row = _index_row(note)
+        clusters.setdefault(cluster, []).append(row)
+        if len(recent) < recent_limit:
+            recent.append(row)
+    lines = [
+        "---",
+        "kind: session-index",
+        f"notes: {len(notes)}",
+        f"generated: {dt.date.today()}",
+        "generated_by: memory-curate",
+        "---",
+    ]
+    for cluster, rows in [*clusters.items(), ("Recent", recent)]:
+        heading = (
+            "&#82;ecent" if cluster == "Recent" and rows is not recent else cluster
+        )
+        lines.extend(
+            (
+                "",
+                f"## {heading}",
+                "",
+                "| Note | Date | record_type / delivery_state | What it settles | Supersedes |",
+                "| --- | --- | --- | --- | --- |",
+                *rows,
+            )
+        )
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=sessions, delete=False
+        ) as handle:
+            temp = Path(handle.name)
+            handle.write("\n".join(lines) + "\n")
+        os.replace(temp, sessions / "__index.md")
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+    return result
+
+
 def _current_state_status(vault: Path) -> dict[str, Any]:
     path = vault / "AI" / "Current-State.md"
     if not path.is_file():
@@ -1491,6 +1638,15 @@ def _parser() -> argparse.ArgumentParser:
     retrieve_parser.add_argument("--max-bytes", type=int, default=12_000)
     retrieve_parser.add_argument("--stale-days", type=int, default=45)
     retrieve_parser.add_argument("--repo-root", action="append", default=[])
+    refresh = commands.add_parser(
+        "refresh-index", help="rebuild the derived session index"
+    )
+    refresh.add_argument("--vault", type=Path, required=True)
+    refresh.add_argument("--if-stale", action="store_true")
+    refresh.add_argument("--lag-threshold", type=int, default=25)
+    refresh.add_argument("--recent-limit", type=int, default=25)
+    refresh.add_argument("--json", action="store_true")
+    refresh.add_argument("--dry-run", action="store_true")
     commands.add_parser("benchmark", help="run the fixed temporary-receipt benchmark")
     return parser
 
@@ -1534,6 +1690,30 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0 if result["status"] == "ok" else 1
+    if args.command == "refresh-index":
+        if args.lag_threshold < 0 or args.recent_limit < 0:
+            print("error: index limits must be nonnegative", file=sys.stderr)
+            return 2
+        try:
+            result = refresh_index(
+                args.vault,
+                if_stale=args.if_stale,
+                lag_threshold=args.lag_threshold,
+                recent_limit=args.recent_limit,
+                dry_run=args.dry_run,
+            )
+        except OSError as exc:
+            print(f"FAIL index: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print(
+                f"Index: {result['status']}; notes: {result['notes']}; lag: {result['lag']}; malformed: {result['malformed_count']}"
+            )
+            for name, error in result["malformed"].items():
+                print(f"WARN malformed note {name}: {error}")
+        return 0
     result = run_benchmark()
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     return 0 if result["status"] == "ok" else 1

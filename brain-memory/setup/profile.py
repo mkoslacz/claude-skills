@@ -2,8 +2,7 @@
 """The strict, shared brain-memory machine-profile contract.
 
 The shell entry points deliberately keep policy here.  This module has no
-filesystem writes and only understands the two transports that are part of
-the supported bootstrap: local stdio and strict SSH.
+filesystem writes. It supports local stdio, strict SSH and Streamable HTTP.
 """
 
 from __future__ import annotations
@@ -11,11 +10,15 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import http.client
+import ipaddress
 import os
 import re
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:  # Python 3.11+
     import tomllib
@@ -25,6 +28,11 @@ except ModuleNotFoundError:  # macOS installations still shipping 3.9/3.10
 
 SCHEMA_VERSION = 1
 MCP_NAME = "openclaw_memory"
+HTTP_PROFILE = "brain_vault_http"
+HTTP_MCP_NAME = "brain-vault"
+HTTP_DEFAULT_TIMEOUT = 30
+HTTP_PROTOCOL = "2025-03-26"
+MAX_HTTP_REPLY = 1_048_576
 LOCAL_PYTHON = "/usr/local/bin/python3"
 REMOTE_OPENCLAW = "/usr/local/bin/openclaw"
 DEFAULT_REMOTE_HOST = "macbook-bot-mateusz"
@@ -146,35 +154,104 @@ def _remote(endpoint: Any) -> dict[str, Any]:
     return {"user": user, "host": host, "options": list(options), "command": command}
 
 
+def _http(endpoint: Any) -> dict[str, Any]:
+    path = f"brain_memory.{HTTP_PROFILE}"
+    obj = {
+        "mcp_name": HTTP_MCP_NAME,
+        "timeout": HTTP_DEFAULT_TIMEOUT,
+        **_object(endpoint, path),
+    }
+    _exact_keys(obj, {"mcp_name", "url", "timeout"}, path)
+    if obj["mcp_name"] != HTTP_MCP_NAME:
+        raise _error(f"{path}.mcp_name", f"oczekiwano {HTTP_MCP_NAME!r}")
+    timeout = obj["timeout"]
+    if type(timeout) is not int or not 5 <= timeout <= 120:
+        raise _error(f"{path}.timeout", "oczekiwano liczby całkowitej 5–120")
+    url = _string(obj["url"], f"{path}.url")
+    if any(char.isspace() or not char.isprintable() for char in url) or any(
+        char in url for char in "?#\\"
+    ):
+        raise _error(f"{path}.url", "niedozwolony znak w URL")
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise _error(f"{path}.url", str(exc)) from exc
+    host = parsed.hostname
+    if host is None or not parsed.netloc.isascii() or parsed.username is not None:
+        raise _error(f"{path}.url", "wymagany host bez danych użytkownika")
+    if parsed.netloc.startswith("["):
+        authority = re.fullmatch(r"\[([A-Fa-f0-9:.]+)\](?::[0-9]+)?", parsed.netloc)
+        if authority is None:
+            raise _error(f"{path}.url", "niepoprawny adres IPv6")
+        try:
+            ipaddress.IPv6Address(authority[1])
+        except ValueError as exc:
+            raise _error(f"{path}.url", "niepoprawny adres IPv6") from exc
+    else:
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if len(host) > 253 or not re.fullmatch(
+            rf"{label}(?:\.{label})*\.?", host, flags=re.ASCII
+        ):
+            raise _error(f"{path}.url", "niepoprawna nazwa hosta")
+    if (
+        not re.fullmatch(
+            r"(?:/[A-Za-z0-9._~!$&'()*+,;=:@/-]*|/)(?:%[A-Fa-f0-9]{2}[A-Za-z0-9._~!$&'()*+,;=:@/-]*)*",
+            parsed.path,
+        )
+        or parsed.netloc.endswith(":")
+        or port == 0
+        or (
+            parsed.scheme != "https"
+            and not (
+                parsed.scheme == "http"
+                and host in {"127.0.0.1", "localhost"}
+                and port is not None
+            )
+        )
+    ):
+        raise _error(
+            f"{path}.url",
+            "wymagany HTTPS z hostem i ścieżką lub HTTP loopback z portem i ścieżką",
+        )
+    return obj
+
+
+PROFILE_ENDPOINTS = {"local_stdio": _local, "remote_ssh": _remote, HTTP_PROFILE: _http}
+
+
 def normalize(config: Any) -> dict[str, Any]:
     root = _object(config, "config")
     bm = _object(root.get("brain_memory"), "brain_memory")
     common = {"schema_version", "vault_root", "profile"}
-    _exact_keys(bm, common | {"local_stdio", "remote_ssh"} & set(bm), "brain_memory")
-    if bm["schema_version"] != SCHEMA_VERSION:
+    _exact_keys(bm, common | PROFILE_ENDPOINTS.keys() & bm.keys(), "brain_memory")
+    if type(bm["schema_version"]) is not int or bm["schema_version"] != SCHEMA_VERSION:
         raise _error("brain_memory.schema_version", f"oczekiwano {SCHEMA_VERSION}")
     vault = _string(bm["vault_root"], "brain_memory.vault_root", absolute=True)
     profile = bm["profile"]
-    if profile not in {"local_stdio", "remote_ssh"}:
-        raise _error("brain_memory.profile", "dozwolone: local_stdio, remote_ssh")
-    if profile == "local_stdio":
-        if "remote_ssh" in bm:
-            raise _error("brain_memory.remote_ssh", "nie może istnieć dla local_stdio")
-        if "local_stdio" not in bm:
-            raise _error("brain_memory.local_stdio", "brak endpointu profilu")
-        endpoint = _local(bm["local_stdio"])
-    else:
-        if "local_stdio" in bm:
-            raise _error("brain_memory.local_stdio", "nie może istnieć dla remote_ssh")
-        if "remote_ssh" not in bm:
-            raise _error("brain_memory.remote_ssh", "brak endpointu profilu")
-        endpoint = _remote(bm["remote_ssh"])
+    if not isinstance(profile, str) or profile not in PROFILE_ENDPOINTS:
+        raise _error(
+            "brain_memory.profile",
+            "dozwolone: local_stdio, remote_ssh, brain_vault_http",
+        )
+    for other in sorted((PROFILE_ENDPOINTS.keys() & bm.keys()) - {profile}):
+        raise _error(f"brain_memory.{other}", f"nie może istnieć dla {profile}")
+    if profile not in bm:
+        raise _error(f"brain_memory.{profile}", "brak endpointu profilu")
     return {
         "schema_version": SCHEMA_VERSION,
         "vault_root": vault,
         "profile": profile,
-        "endpoint": endpoint,
+        "endpoint": PROFILE_ENDPOINTS[profile](bm[profile]),
     }
+
+
+def _mcp_name(profile: dict[str, Any]) -> str:
+    return (
+        profile["endpoint"]["mcp_name"]
+        if profile["profile"] == HTTP_PROFILE
+        else MCP_NAME
+    )
 
 
 def load(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -191,6 +268,11 @@ def render(profile: dict[str, Any], client: str) -> dict[str, Any]:
     if client not in {"codex", "claude"}:
         raise ProfileError("client: dozwolone: codex, claude")
     endpoint = profile["endpoint"]
+    if profile["profile"] == HTTP_PROFILE:
+        entry = {"url": endpoint["url"]}
+        if client == "claude":
+            entry["type"] = "http"
+        return entry
     if profile["profile"] == "local_stdio":
         return {
             "type": "stdio",
@@ -210,6 +292,13 @@ def validate_entry(profile: dict[str, Any], client: str, entry: Any) -> None:
     actual = _object(entry, f"{client} MCP")
     # Client files may carry harmless client-owned metadata, but transport keys
     # and all values emitted by this contract must be exact.
+    if profile["profile"] == HTTP_PROFILE and (
+        actual.keys() & {"command", "args", "env"}
+        or actual.get("type", "http") != "http"
+    ):
+        raise ProfileError(f"{client} MCP: oczekiwano transportu HTTP")
+    if profile["profile"] != HTTP_PROFILE and "url" in actual:
+        raise ProfileError(f"{client} MCP: oczekiwano transportu stdio")
     for key, value in expected.items():
         if client == "codex" and key == "type":
             continue
@@ -217,7 +306,7 @@ def validate_entry(profile: dict[str, Any], client: str, entry: Any) -> None:
             raise ProfileError(f"{client} MCP {key}: wpis nie odpowiada profilowi")
 
 
-def _codex_entry(path: Path) -> Any:
+def _codex_servers(path: Path) -> dict[str, Any]:
     try:
         text = path.read_text(encoding="utf-8")
         data = tomllib.loads(text) if tomllib is not None else _minimal_toml(text)
@@ -225,10 +314,8 @@ def _codex_entry(path: Path) -> Any:
         raise ProfileError(
             f"nie można odczytać konfiguracji Codexa {path}: {exc}"
         ) from exc
-    servers = data.get("mcp_servers") or data.get("mcpServers")
-    if not isinstance(servers, dict) or MCP_NAME not in servers:
-        raise ProfileError(f"brak MCP {MCP_NAME} w {path}")
-    return servers[MCP_NAME]
+    servers = data.get("mcp_servers", data.get("mcpServers", {}))
+    return _object(servers, "Codex MCP servers")
 
 
 def _minimal_toml(text: str) -> dict[str, Any]:
@@ -253,35 +340,156 @@ def _minimal_toml(text: str) -> dict[str, Any]:
     return root
 
 
-def validate_file(profile: dict[str, Any], client: str, path: Path) -> None:
-    if not path.is_file():
-        raise ProfileError(f"brak pliku konfiguracji {path}")
+def _registered_servers(client: str, path: Path) -> dict[str, Any]:
     if client == "codex":
-        entry = _codex_entry(path)
-    else:
-        try:
-            root = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise ProfileError(
-                f"nie można odczytać konfiguracji Claude {path}: {exc}"
-            ) from exc
-        servers = root.get("mcpServers") if isinstance(root, dict) else None
-        entry = servers.get(MCP_NAME) if isinstance(servers, dict) else None
-    validate_entry(profile, client, entry)
+        return _codex_servers(path)
+    try:
+        root = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProfileError(
+            f"nie można odczytać konfiguracji Claude {path}: {exc}"
+        ) from exc
+    return _object(
+        _object(root, "Claude config").get("mcpServers", {}), "Claude MCP servers"
+    )
+
+
+def validate_file(
+    profile: dict[str, Any], client: str, path: Path, *, allow_missing: bool = False
+) -> bool:
+    name = _mcp_name(profile)
+    servers = _registered_servers(client, path) if path.exists() else {}
+    if name not in servers:
+        if allow_missing:
+            return False
+        raise ProfileError(f"brak MCP {name} w {path}")
+    validate_entry(profile, client, servers[name])
+    return True
+
+
+def _http_reply(response: http.client.HTTPResponse, request_id: int) -> dict[str, Any]:
+    if response.status != 200:
+        raise ProfileError(f"HTTP {response.status}")
+    media = response.headers.get_content_type()
+    if media == "text/event-stream":
+        data: list[bytes] = []
+        remaining = MAX_HTTP_REPLY
+        while remaining > 0 and (line := response.readline(remaining + 1)):
+            remaining -= len(line)
+            if remaining < 0:
+                break
+            if line.startswith(b"data:"):
+                data.append(line[5:].strip())
+            elif not line.strip() and data:
+                obj = _object(json.loads(b"\n".join(data)), "MCP reply")
+                if obj.get("id") == request_id:
+                    return obj
+                data.clear()
+        raise ProfileError("brak odpowiedzi JSON-RPC w SSE")
+    if media != "application/json":
+        raise ProfileError(f"nieoczekiwany Content-Type: {media}")
+    body = response.read(MAX_HTTP_REPLY + 1)
+    if len(body) > MAX_HTTP_REPLY:
+        raise ProfileError("odpowiedź MCP jest zbyt duża")
+    return _object(json.loads(body), "MCP reply")
+
+
+def _http_probe(profile: dict[str, Any], timeout: int) -> dict[str, Any]:
+    if profile["profile"] != HTTP_PROFILE:
+        raise ProfileError("probe-http wymaga profilu brain_vault_http")
+    endpoint = urlsplit(profile["endpoint"]["url"])
+    connection_type = (
+        http.client.HTTPSConnection
+        if endpoint.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    assert endpoint.hostname is not None
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+
+    def exchange(
+        method: str, params: dict[str, Any], request_id: int | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params:
+            payload["params"] = params
+        if request_id is not None:
+            payload["id"] = request_id
+        with closing(
+            connection_type(endpoint.hostname, endpoint.port, timeout=timeout)
+        ) as connection:
+            connection.request("POST", endpoint.path, json.dumps(payload), headers)
+            with connection.getresponse() as response:
+                if request_id is None:
+                    if response.status not in {200, 202, 204}:
+                        raise ProfileError(f"{method}: HTTP {response.status}")
+                    return {}
+                reply = _http_reply(response, request_id)
+                if (
+                    reply.get("jsonrpc") != "2.0"
+                    or type(reply.get("id")) is not int
+                    or reply["id"] != request_id
+                    or "error" in reply
+                ):
+                    raise ProfileError(f"{method}: niepoprawna odpowiedź JSON-RPC")
+                if request_id == 1 and (
+                    session := response.getheader("MCP-Session-Id")
+                ):
+                    headers["MCP-Session-Id"] = session
+                return _object(reply.get("result"), f"{method}.result")
+
+    initialized = exchange(
+        "initialize",
+        {
+            "protocolVersion": HTTP_PROTOCOL,
+            "capabilities": {},
+            "clientInfo": {"name": "brain-memory-doctor", "version": "1"},
+        },
+        1,
+    )
+    negotiated = initialized.get("protocolVersion")
+    if (
+        negotiated not in (HTTP_PROTOCOL, "2025-06-18", "2025-11-25")
+        or not isinstance(initialized.get("capabilities"), dict)
+        or not isinstance(initialized.get("serverInfo"), dict)
+    ):
+        raise ProfileError("initialize: niepoprawny wynik")
+    headers["MCP-Protocol-Version"] = negotiated
+    exchange("notifications/initialized", {})
+    status = exchange("tools/call", {"name": "memory_status", "arguments": {}}, 2)
+    content = status.get("content")
+    if status.get("isError", False) is not False or not (
+        isinstance(status.get("structuredContent"), dict)
+        or (
+            isinstance(content, list)
+            and content
+            and all(
+                isinstance(item, dict) and isinstance(item.get("type"), str)
+                for item in content
+            )
+        )
+    ):
+        raise ProfileError("memory_status: niepoprawny wynik lub błąd narzędzia")
+    return {"status": "ok"}
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("resolve", "render"):
+    for name in ("resolve", "render", "probe-http", "server-name"):
         p = sub.add_parser(name)
         p.add_argument("--config", required=True, type=Path)
         if name == "render":
             p.add_argument("--client", required=True, choices=("codex", "claude"))
+        if name == "probe-http":
+            p.add_argument("--timeout", required=True, type=int)
     p = sub.add_parser("validate-file")
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--client", required=True, choices=("codex", "claude"))
     p.add_argument("--file", required=True, type=Path)
+    p.add_argument("--allow-missing", action="store_true")
     return parser
 
 
@@ -293,12 +501,21 @@ def main(argv: list[str] | None = None) -> int:
             result = profile
         elif args.command == "render":
             result = render(profile, args.client)
+        elif args.command == "server-name":
+            print(_mcp_name(profile))
+            return 0
+        elif args.command == "probe-http":
+            result = _http_probe(profile, args.timeout)
         else:
-            validate_file(profile, args.client, args.file)
+            found = validate_file(
+                profile, args.client, args.file, allow_missing=args.allow_missing
+            )
+            if not found:
+                return 3
             result = {"valid": True, "client": args.client}
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return 0
-    except ProfileError as exc:
+    except (ProfileError, OSError, ValueError, http.client.HTTPException) as exc:
         print(f"Błąd profilu: {exc}", file=sys.stderr)
         return 2
 

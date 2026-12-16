@@ -20,12 +20,15 @@ RETRIEVE_MAX_RESULTS=5
 RETRIEVE_MAX_BYTES=12000
 RUN_RETRIEVE=false
 RUN_BENCHMARK=false
+REFRESH_INDEX=false
+INDEX_ARGS=()
 
 usage() {
   cat <<'EOF'
 Użycie:
   ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM | --note BASENAME]]
   ./doctor.sh [--target-home PATH] --retrieve QUERY [--max-results N] [--max-bytes N]
+  ./doctor.sh [--target-home PATH] --refresh-index [--if-stale] [--dry-run]
   ./doctor.sh [--target-home PATH] --benchmark
 
 Bez --network sprawdza wyłącznie lokalną instalację i raportuje stan MCP
@@ -59,6 +62,8 @@ while [ "$#" -gt 0 ]; do
     --retrieve) RUN_RETRIEVE=true; RETRIEVE_QUERY="${2:-}"; shift 2 ;;
     --max-results) RETRIEVE_MAX_RESULTS="${2:-}"; shift 2 ;;
     --max-bytes) RETRIEVE_MAX_BYTES="${2:-}"; shift 2 ;;
+    --refresh-index) REFRESH_INDEX=true; shift ;;
+    --if-stale|--dry-run) INDEX_ARGS+=("$1"); shift ;;
     --benchmark) RUN_BENCHMARK=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Nieznana opcja: $1" >&2; exit 64 ;;
@@ -79,6 +84,16 @@ if { [ "$RUN_RETRIEVE" = true ] || [ "$RUN_BENCHMARK" = true ]; } && { [ "$CHECK
 fi
 [ "$RUN_RETRIEVE" = false ] || [ -n "$RETRIEVE_QUERY" ] || { echo "--retrieve wymaga niepustego QUERY." >&2; exit 64; }
 [ "$RUN_RETRIEVE" = false ] || [ "$RUN_BENCHMARK" = false ] || { echo "Wybierz --retrieve albo --benchmark." >&2; exit 64; }
+
+if [ "$REFRESH_INDEX" = true ]; then
+  if [ "$CHECK_NETWORK" = true ] || [ "$CHECK_SESSION_QUALITY" = true ] || [ "$RUN_RETRIEVE" = true ] || [ "$RUN_BENCHMARK" = true ]; then
+    echo "--refresh-index wymaga osobnego uruchomienia." >&2
+    exit 64
+  fi
+elif [ "${#INDEX_ARGS[@]}" -gt 0 ]; then
+  echo "--if-stale i --dry-run wymagają --refresh-index." >&2
+  exit 64
+fi
 
 ok=true
 pass() { printf 'OK   %s\n' "$*"; }
@@ -111,7 +126,7 @@ fi
 
 if [ "$SHARED_STATE" != namespaced ]; then
   if [ -f "$LEGACY_CONFIG" ]; then
-    if [ "$CHECK_SESSION_QUALITY" != true ] && [ "$RUN_RETRIEVE" != true ] && [ "$RUN_BENCHMARK" != true ]; then
+    if [ "$CHECK_SESSION_QUALITY" != true ] && [ "$RUN_RETRIEVE" != true ] && [ "$RUN_BENCHMARK" != true ] && [ "$REFRESH_INDEX" != true ]; then
       fail "brak namespaced brain_memory w $CONFIG — uruchom setup.sh z jawnym --profile (legacy config nie wybiera transportu)"
     fi
     CONFIG="$LEGACY_CONFIG"
@@ -139,6 +154,7 @@ if [ "$CONFIG" = "$CONFIG_BASE/plumbrule/config.json" ]; then
     exit 1
   }
   PROFILE_CONFIG=true
+  MCP_NAME="$(profile_server_name "$CONFIG")"
   VAULT="$(jq -r '.brain_memory.vault_root' "$CONFIG")"
 else
   if ! jq -e '
@@ -246,6 +262,14 @@ check_session_quality() {
   [ "$status" -eq 0 ] || ok=false
 }
 
+if [ "$REFRESH_INDEX" = true ]; then
+  if ! brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
+    echo "FAIL indeks: brak skonfigurowanego runtime PyYAML" >&2
+    exit 1
+  fi
+  exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" refresh-index --vault "$VAULT" ${INDEX_ARGS[@]+"${INDEX_ARGS[@]}"}
+fi
+
 if [ "$RUN_RETRIEVE" = true ]; then
   if brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
     exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" retrieve \
@@ -306,6 +330,8 @@ check_script() {
 CODEX_SCRIPT="$TARGET_HOME/.codex/hooks/brain-memory-codex-session-start.sh"
 CLAUDE_SCRIPT="$TARGET_HOME/.claude/hooks/brain-memory-claude-session-start.sh"
 
+CLAUDE_POST_SCRIPT="$TARGET_HOME/.claude/hooks/brain-memory-claude-session-post-write.sh"
+
 if has_agent codex; then
   check_marker "$TARGET_HOME/.codex/AGENTS.md" "Codex"
   check_script "$CODEX_SCRIPT" "skrypt hooka Codexa"
@@ -326,6 +352,12 @@ if has_agent claude; then
     pass "hook startu Claude'a"
   else
     fail "hook startu Claude'a: brak lub niepoprawny"
+  fi
+  check_script "$CLAUDE_POST_SCRIPT" "skrypt PostToolUse Claude'a"
+  if [ -f "$CLAUDE_SETTINGS" ] && session_hook_is_present "$CLAUDE_SETTINGS" "$CLAUDE_POST_SCRIPT" PostToolUse 'Write|Edit' >/dev/null 2>&1; then
+    pass "handler PostToolUse Claude'a"
+  else
+    fail "handler PostToolUse Claude'a: brak lub niepoprawny"
   fi
 fi
 
@@ -418,7 +450,22 @@ check_network() {
     warn "MCP transport: network-unverified (uruchom z --network po weryfikacji VPN/Tailscale i klucza hosta)"
   fi
 }
-check_network
+check_http_network() {
+  if [ "$CHECK_NETWORK" != true ]; then
+    warn "MCP transport HTTP: network-unverified (uruchom z --network)"
+    return
+  fi
+  local output status=0
+  output="$(run_bounded "$BRAIN_MEMORY_PROBE_TIMEOUT_SEC" /dev/stdout /dev/null \
+    python3 "$PROFILE_PY" probe-http --config "$CONFIG" --timeout "$BRAIN_MEMORY_PROBE_TIMEOUT_SEC")" || status=$?
+  if [ "$status" = 0 ] && jq -e '.status == "ok"' <<< "$output" >/dev/null; then
+    pass "MCP HTTP: initialize i memory_status"
+  elif [ "$status" = 124 ]; then
+    warn "MCP HTTP: network-unverified (przekroczono limit czasu)"
+  else
+    warn "MCP HTTP: network-unverified (błąd transportu lub niepoprawna odpowiedź initialize/memory_status)"
+  fi
+}
 
 # --- semantic layers ---------------------------------------------------------
 # Registration answers whether a client is configured and transport whether the
@@ -555,7 +602,12 @@ check_semantic_layers() {
   check_mcp_query "$dir"
   rm -rf "$dir"
 }
-check_semantic_layers
+if [ "$MCP_NAME" = brain-vault ]; then
+  check_http_network
+else
+  check_network
+  check_semantic_layers
+fi
 
 if [ "$ok" = true ]; then
   pass "lokalna konfiguracja jest spójna"

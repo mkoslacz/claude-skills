@@ -60,6 +60,7 @@ CODEX_POINTER="$CODEX_DIR/AGENTS.md"
 CLAUDE_DIR="$TARGET_HOME/.claude"
 CLAUDE_SETTINGS="$CLAUDE_DIR/settings.json"
 CLAUDE_START_SCRIPT="$CLAUDE_DIR/hooks/brain-memory-claude-session-start.sh"
+CLAUDE_POST_SCRIPT="${CLAUDE_START_SCRIPT%/*}/brain-memory-claude-session-post-write.sh"
 CLAUDE_POINTER="$CLAUDE_DIR/CLAUDE.md"
 TEMP_FILES=()
 TEMP_PATH=""
@@ -148,7 +149,10 @@ remove_claude_handlers() {
   local tmp
   temp_near "$CLAUDE_DIR"
   tmp="$TEMP_PATH"
-  strip_session_handler "$CLAUDE_SETTINGS" "$CLAUDE_START_SCRIPT" > "$tmp"
+  session_hooks_shape_is_valid "$CLAUDE_SETTINGS" PostToolUse || die "Niepoprawny PostToolUse w $CLAUDE_SETTINGS."
+  temp_near "$CLAUDE_DIR"
+  strip_session_handler "$CLAUDE_SETTINGS" "$CLAUDE_START_SCRIPT" > "$TEMP_PATH"
+  strip_session_handler "$TEMP_PATH" "$CLAUDE_POST_SCRIPT" PostToolUse > "$tmp"
   if cmp -s "$CLAUDE_SETTINGS" "$tmp"; then rm -f -- "$tmp"; return; fi
   backup_once "$CLAUDE_SETTINGS"
   chmod 600 "$tmp"
@@ -167,6 +171,7 @@ fi
 if [ "$HAS_CLAUDE" = true ]; then
   remove_claude_handlers
   remove_managed_script "$CLAUDE_START_SCRIPT"
+  remove_managed_script "$CLAUDE_POST_SCRIPT"
   remove_pointer_block "$CLAUDE_POINTER"
 fi
 if [ "$REMOVE_CONFIG" = true ] && [ -e "$CONFIG_FILE" ]; then

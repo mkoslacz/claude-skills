@@ -180,6 +180,486 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
         self.env = env
 
+    def test_http_migration_registers_both_clients_and_preserves_foreign_entries(
+        self,
+    ) -> None:
+        self.env["HOME"] = str(self.home)
+        codex_config = self.home / ".codex/config.toml"
+        claude_config = self.home / ".claude.json"
+        codex_config.parent.mkdir()
+        codex_config.write_text(
+            '[mcp_servers.openclaw_memory]\ncommand = "existing"\n', encoding="utf-8"
+        )
+        claude_config.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {"openclaw_memory": {"command": "existing"}},
+                    "keep": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        codex = Path(self.env["BRAIN_MEMORY_CODEX_BIN"])
+        claude = codex.with_name("claude")
+        codex.write_text(
+            """#!/bin/bash
+[ "$1 $2 $3 $4" = 'mcp add brain-vault --url' ] || exit 3
+printf '\\n[mcp_servers.brain-vault]\\nurl = "%s"\\n' "$5" >> "$HOME/.codex/config.toml"
+""",
+            encoding="utf-8",
+        )
+        claude.write_text(
+            """#!/bin/bash
+[ "$1 $2 $3 $4 $5 $6 $7" = 'mcp add --scope user --transport http brain-vault' ] || exit 3
+jq --arg url "$8" '.mcpServers["brain-vault"] = {type:"http",url:$url}' "$HOME/.claude.json" > "$HOME/claude-new.json"
+mv "$HOME/claude-new.json" "$HOME/.claude.json"
+""",
+            encoding="utf-8",
+        )
+        base = ["bash", str(SETUP), "--vault", str(VAULT), "--agents", "codex,claude"]
+        legacy = subprocess.run(
+            [
+                *base,
+                "--profile",
+                "local_stdio",
+                "--local-server",
+                "/tmp/server/ssh_memory_server.py",
+                "--skip-mcp",
+                "--apply",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assert_applied(legacy)
+        shared = self.home / ".config/plumbrule/config.json"
+        initial = json.loads(shared.read_text(encoding="utf-8"))
+        initial["skills_root"] = str(ROOT)
+        initial["other_tool"] = {"keep": True}
+        shared.write_text(json.dumps(initial), encoding="utf-8")
+        url = "https://example.test/mcp"
+        http = [
+            *base,
+            "--profile",
+            "brain_vault_http",
+            "--brain-vault-url",
+            url,
+            "--brain-vault-timeout",
+            "45",
+        ]
+        before = tree_state(self.home)
+        dry = subprocess.run(
+            http, env=self.env, capture_output=True, text=True, check=False
+        )
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertEqual(tree_state(self.home), before)
+        for _ in range(2):
+            self.assert_applied(
+                subprocess.run(
+                    [*http, "--apply"],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            )
+        data = json.loads(shared.read_text(encoding="utf-8"))
+        self.assertEqual(data["other_tool"], initial["other_tool"])
+        self.assertEqual(
+            data["brain_memory"]["brain_vault_http"], {"timeout": 45, "url": url}
+        )
+        self.assertNotIn("local_stdio", data["brain_memory"])
+        self.assertEqual(data["installed_agents"], ["codex", "claude"])
+        self.assertIn(
+            "[mcp_servers.openclaw_memory]", codex_config.read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            codex_config.read_text(encoding="utf-8").count("[mcp_servers.brain-vault]"),
+            1,
+        )
+        registered = json.loads(claude_config.read_text(encoding="utf-8"))
+        self.assertTrue(registered["keep"])
+        self.assertEqual(
+            registered["mcpServers"]["openclaw_memory"], {"command": "existing"}
+        )
+        self.assertEqual(
+            registered["mcpServers"]["brain-vault"], {"url": url, "type": "http"}
+        )
+        for pointer in (self.claude_pointer, self.home / ".codex/AGENTS.md"):
+            text = pointer.read_text(encoding="utf-8")
+            for name in (
+                "brain-vault",
+                "search_memory",
+                "read_memory_source",
+                "list_recent_sessions",
+                "memory_status",
+            ):
+                self.assertIn(name, text)
+        self.assertIn(
+            "--session-quality --note <basename>",
+            (self.home / ".codex/AGENTS.md").read_text(encoding="utf-8"),
+        )
+        before = tree_state(self.home)
+        conflict = subprocess.run(
+            [
+                *base,
+                "--profile",
+                "brain_vault_http",
+                "--brain-vault-url",
+                url + "/foreign",
+                "--apply",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertIn("inny MCP 'brain-vault'", conflict.stderr)
+        self.assertEqual(tree_state(self.home), before)
+        offline = subprocess.run(
+            ["bash", str(ROOT / "brain-memory/setup/doctor.sh")],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(offline.returncode, 0, offline.stdout + offline.stderr)
+        self.assertIn("MCP transport HTTP: network-unverified", offline.stdout)
+
+    def test_http_doctor_uses_only_the_configured_endpoint_and_session(self) -> None:
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        calls: list[tuple[str, str, str | None, str | None]] = []
+        control = {"fail_initialize": False}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                request = json.loads(
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                )
+                method = request["method"]
+                calls.append(
+                    (
+                        self.path,
+                        method,
+                        self.headers.get("MCP-Session-Id"),
+                        self.headers.get("MCP-Protocol-Version"),
+                    )
+                )
+                if method == "notifications/initialized":
+                    self.send_response(202)
+                    self.end_headers()
+                    return
+                result = {"structuredContent": {"ready": True}}
+                if method == "initialize":
+                    result = {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "serverInfo": {"name": "fixture", "version": "1"},
+                    }
+                    if control["fail_initialize"]:
+                        result = {"protocolVersion": []}
+                elif request["params"]["name"] != "memory_status":
+                    self.send_error(400)
+                    return
+                payload = json.dumps(
+                    {"jsonrpc": "2.0", "id": request["id"], "result": result}
+                )
+                self.send_response(200)
+                self.send_header(
+                    "Content-Type",
+                    "application/json"
+                    if method == "initialize"
+                    else "text/event-stream",
+                )
+                if method == "initialize":
+                    self.send_header("MCP-Session-Id", "fixture-session")
+                else:
+                    payload = f"event: message\ndata: {payload}\n\n"
+                self.end_headers()
+                self.wfile.write(payload.encode())
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                setup = subprocess.run(
+                    [
+                        "bash",
+                        str(SETUP),
+                        "--vault",
+                        str(VAULT),
+                        "--target-home",
+                        str(self.home),
+                        "--agents",
+                        "codex",
+                        "--skip-mcp",
+                        "--profile",
+                        "brain_vault_http",
+                        "--brain-vault-url",
+                        f"http://127.0.0.1:{server.server_port}/only",
+                        "--apply",
+                    ],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assert_applied(setup)
+                self.assertFalse((self.home / ".claude").exists())
+                doctor = [
+                    "bash",
+                    str(ROOT / "brain-memory/setup/doctor.sh"),
+                    "--target-home",
+                    str(self.home),
+                ]
+                offline = subprocess.run(
+                    doctor, env=self.env, capture_output=True, text=True, check=False
+                )
+                self.assertEqual(offline.returncode, 0, offline.stdout + offline.stderr)
+                self.assertEqual(calls, [])
+                online = subprocess.run(
+                    [*doctor, "--network"],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(online.returncode, 0, online.stdout + online.stderr)
+                self.assertIn("initialize i memory_status", online.stdout)
+                self.assertEqual(
+                    calls,
+                    [
+                        ("/only", "initialize", None, None),
+                        (
+                            "/only",
+                            "notifications/initialized",
+                            "fixture-session",
+                            "2025-03-26",
+                        ),
+                        ("/only", "tools/call", "fixture-session", "2025-03-26"),
+                    ],
+                )
+                calls.clear()
+                control["fail_initialize"] = True
+                failed = subprocess.run(
+                    [*doctor, "--network"],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertIn("network-unverified", failed.stdout)
+                self.assertNotIn("initialize i memory_status", failed.stdout)
+                self.assertEqual(calls, [("/only", "initialize", None, None)])
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_post_write_validates_actual_notes_and_preserves_foreign_handler(
+        self,
+    ) -> None:
+        vault = self.base / "vault with spaces"
+        shutil.copytree(VAULT.parent / "contract3-vault", vault)
+        vault_before = tree_state(vault)
+        self.claude_settings.parent.mkdir()
+        foreign = {
+            "matcher": "Write|Edit",
+            "hooks": [{"type": "command", "command": "foreign"}],
+        }
+        self.claude_settings.write_text(
+            json.dumps({"model": "opus", "hooks": {"PostToolUse": [foreign]}}),
+            encoding="utf-8",
+        )
+        for _ in range(2):
+            setup = subprocess.run(
+                [
+                    "bash",
+                    str(SETUP),
+                    "--vault",
+                    str(vault),
+                    "--target-home",
+                    str(self.home),
+                    "--agents",
+                    "codex,claude",
+                    "--skip-mcp",
+                    "--apply",
+                ],
+                env=self.env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assert_applied(setup)
+        shared = self.home / ".config/plumbrule/config.json"
+        shared.parent.mkdir()
+        shared.write_text(json.dumps({"skills_root": str(ROOT)}), encoding="utf-8")
+        post = self.claude_hook_script.with_name(
+            "brain-memory-claude-session-post-write.sh"
+        )
+        settings = json.loads(self.claude_settings.read_text(encoding="utf-8"))
+        handlers = settings["hooks"]["PostToolUse"]
+        self.assertEqual(len(handlers), 2)
+        self.assertIn(foreign, handlers)
+        self.assertEqual(handlers[1]["hooks"][0]["command"], str(post))
+        env = {**self.env, "HOME": str(self.home)}
+        sessions = vault / "AI/Sessions"
+        valid = sessions / "2026-07-25-1000-claude-poprawna-v3.md"
+        invalid = sessions / "2026-07-25-1200-codex-bez-routingu.md"
+
+        def hook(event: object, *, delegated: bool = False) -> str:
+            result = subprocess.run(
+                [str(post)],
+                input=json.dumps(event) if not isinstance(event, str) else event,
+                env={**env, "PLUMBRULE_DELEGATED_SESSION": "1" if delegated else "0"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return result.stdout
+
+        def event(tool: str, key: str, path: Path) -> dict[str, object]:
+            return {
+                "hook_event_name": "PostToolUse",
+                "tool_name": tool,
+                "tool_input": {key: str(path)},
+            }
+
+        self.assertEqual(hook(event("Write", "file_path", valid)), "")
+        error_event = event("Edit", "filePath", invalid)
+        feedback = json.loads(hook(error_event))["hookSpecificOutput"]
+        self.assertEqual(feedback["hookEventName"], "PostToolUse")
+        self.assertIn(f"FAIL sesja {invalid.name}", feedback["additionalContext"])
+        self.assertIn("Routing", feedback["additionalContext"])
+        for excluded in [
+            "{",
+            {},
+            event("Read", "filePath", invalid),
+            event("Write", "file_path", sessions / "__manifest.md"),
+            event("Edit", "filePath", sessions / "__index.md"),
+            event("Edit", "file_path", sessions / "nested" / invalid.name),
+            event("Write", "filePath", sessions.parent / invalid.name),
+            event("Write", "file_path", invalid.with_suffix(".txt")),
+        ]:
+            self.assertEqual(hook(excluded), "")
+        self.assertEqual(hook(error_event, delegated=True), "")
+        shared.write_text(
+            json.dumps({"skills_root": str(self.base / "missing")}), encoding="utf-8"
+        )
+        self.assertEqual(hook(error_event), "")
+        self.assertEqual(tree_state(vault), vault_before)
+        settings["hooks"]["PostToolUse"] = [foreign]
+        self.claude_settings.write_text(json.dumps(settings), encoding="utf-8")
+        doctor = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "brain-memory/setup/doctor.sh"),
+                "--target-home",
+                str(self.home),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertIn("FAIL handler PostToolUse", doctor.stdout)
+        settings["hooks"]["PostToolUse"] = handlers
+        self.claude_settings.write_text(json.dumps(settings), encoding="utf-8")
+        uninstall = self.run_uninstall(agents="claude")
+        self.assertEqual(uninstall.returncode, 0, uninstall.stdout + uninstall.stderr)
+        self.assertFalse(post.exists())
+        cleaned = json.loads(self.claude_settings.read_text(encoding="utf-8"))
+        self.assertEqual(cleaned["hooks"]["PostToolUse"], [foreign])
+        self.assertEqual(cleaned["model"], "opus")
+
+    def test_post_write_passes_one_basename_and_escapes_doctor_feedback(self) -> None:
+        vault = self.base / "fixture vault"
+        sessions = vault / "AI/Sessions"
+        sessions.mkdir(parents=True)
+        note = sessions / "2026-12-16-1000-claude-note with spaces.md"
+        note.write_text("fixture", encoding="utf-8")
+        fake_root = self.base / "fake skills"
+        doctor = fake_root / "brain-memory/setup/doctor.sh"
+        doctor.parent.mkdir(parents=True)
+        doctor.write_text(
+            "#!/bin/bash\n"
+            'printf "%s\\n" "$@" >> "$HOME/doctor-args"\n'
+            "printf '%s\\n' 'OK   hidden' 'FAIL \"quoted\" issue' 'FAIL next issue'\n"
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        shared = self.home / ".config/plumbrule/config.json"
+        shared.parent.mkdir(parents=True)
+        shared.write_text(
+            json.dumps(
+                {
+                    "skills_root": str(fake_root),
+                    "brain_memory": {"vault_root": str(vault)},
+                }
+            ),
+            encoding="utf-8",
+        )
+        env = {**self.env, "HOME": str(self.home)}
+        template = self.TEMPLATE_DIR / "claude-session-post-write.sh"
+        excluded = subprocess.run(
+            [str(template)],
+            input=json.dumps(
+                {
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": str(vault / note.name)},
+                }
+            ),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((excluded.returncode, excluded.stdout), (0, ""))
+        calls = self.home / "doctor-args"
+        self.assertFalse(calls.exists())
+        selected = subprocess.run(
+            [str(template)],
+            input=json.dumps(
+                {"tool_name": "Edit", "tool_input": {"filePath": str(note)}}
+            ),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(
+            calls.read_text(encoding="utf-8").splitlines(),
+            ["--session-quality", "--note", note.name],
+        )
+        self.assertEqual(
+            json.loads(selected.stdout),
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "additionalContext": 'FAIL "quoted" issue\nFAIL next issue',
+                }
+            },
+        )
+
+    def test_post_write_refuses_to_replace_unowned_script(self) -> None:
+        post = self.claude_hook_script.with_name(
+            "brain-memory-claude-session-post-write.sh"
+        )
+        post.parent.mkdir(parents=True)
+        post.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("nie jest skryptem brain-memory", result.stderr)
+        self.assertEqual(post.read_text(encoding="utf-8"), "#!/bin/bash\nexit 0\n")
+
     # --- helpers -------------------------------------------------------------
 
     def run_setup(
@@ -1138,7 +1618,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                 # The marker the templates emit and the versions setup.sh accepts
                 # must not drift: an installed hook newer than the template is a
                 # correct state, and hardcoding one version made doctor.sh fail it.
-                self.assertIn("# brain-memory-managed: v3", text)
+                self.assertIn("# brain-memory-managed: v4", text)
                 self.assertIn("artifact://docs/...", text)
                 self.assertIn("bezpośrednio lokalnie", text)
 
