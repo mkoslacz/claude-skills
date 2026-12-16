@@ -1020,17 +1020,29 @@ class SessionIndexRefreshTests(unittest.TestCase):
         self.assertEqual(report["notes"], len(metadata))
         self.assertEqual(set(report["malformed"]), set(list(metadata)[5:]))
         index = self.index.read_text(encoding="utf-8")
-        groups, recent = index.split("\n## Recent\n", 1)
-        self.assertNotIn("\n## Recent\n", recent)
-        self.assertEqual(recent.count("-codex-"), 2)
-        self.assertLess(recent.index("codex-second"), recent.index("codex-first"))
-        self.assertIn("## Group", groups)
-        self.assertIn("## slug", groups)
-        self.assertNotIn("Wrong", groups)
-        self.assertIn("A&#124;B C", groups)
-        self.assertIn("generated_by: memory-curate", groups)
-        for name in {*report["malformed"], "other.md"}:
-            self.assertIn(name, groups.split("## Nieprzypisane", 1)[1])
+        header, *sections = index.split("\n## ")
+        self.assertEqual(
+            yaml.safe_load(header.split("---")[1])["generated_by"], "memory-curate"
+        )
+        tables = {}
+        for section in sections:
+            heading, *lines = section.splitlines()
+            rows = [line.split(" | ") for line in lines if line.startswith("| ")][2:]
+            tables[heading] = {row[0].removeprefix("| "): row for row in rows}
+            self.assertEqual(len(tables[heading]), len(rows))
+        self.assertEqual(len(sections), len(tables))
+        self.assertEqual(
+            set(tables), {"Group", "slug", "&#82;ecent", "Nieprzypisane", "Recent"}
+        )
+        first, second, slug = list(metadata)[:3]
+        self.assertEqual(list(tables["Recent"]), [second, first])
+        self.assertEqual(list(tables["Group"]), [second, first])
+        self.assertEqual(tables["Group"][second][3], "A&#124;B C")
+        self.assertEqual(list(tables["slug"]), [slug])
+        self.assertEqual(list(tables["&#82;ecent"]), ["recent-topic.md"])
+        self.assertEqual(
+            set(tables["Nieprzypisane"]), {*report["malformed"], "other.md"}
+        )
         before = self.index.read_bytes()
         (self.sessions / next(iter(metadata))).write_bytes(
             b"---\n" + next(iter(metadata.values())) + b"---\nDIFFERENT BODY"
@@ -1049,11 +1061,12 @@ class SessionIndexRefreshTests(unittest.TestCase):
         self.assertEqual(self.refresh("--if-stale", "--dry-run").returncode, 0)
         self.assertFalse(self.index.exists())
         self.index.write_text("---\nnotes: 1\n---\nold", encoding="utf-8")
-        self.assertIn("skipped", self.refresh("--if-stale").stdout)
-        self.assertTrue(self.index.read_text(encoding="utf-8").endswith("old"))
-        self.assertIn(
-            "written", self.refresh("--if-stale", "--lag-threshold", "24").stdout
+        self.assertEqual(
+            json.loads(self.refresh("--if-stale", "--json").stdout)["status"], "skipped"
         )
+        self.assertTrue(self.index.read_text(encoding="utf-8").endswith("old"))
+        refreshed = self.refresh("--if-stale", "--lag-threshold", "24", "--json")
+        self.assertEqual(json.loads(refreshed.stdout)["status"], "written")
         self.index.write_text("---\nnotes: 0\n---\nold", encoding="utf-8")
         direct = self.refresh("--if-stale")
         self.assertEqual(direct.returncode, 0, direct.stderr)
@@ -1090,7 +1103,7 @@ class SessionIndexRefreshTests(unittest.TestCase):
         )
         self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
         self.assertEqual(self.index.read_bytes(), expected)
-        self.assertIn("written", doctor.stdout)
+        self.assertEqual(doctor.stdout.split(";", 1)[0], "Index: written")
 
     def test_failed_replace_preserves_old_index_and_allows_retry(self) -> None:
         import runpy

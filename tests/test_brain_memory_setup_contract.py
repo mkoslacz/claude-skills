@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -269,15 +270,14 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         self.assertEqual(
             data["brain_memory"]["brain_vault_http"], {"timeout": 45, "url": url}
         )
-        self.assertNotIn("local_stdio", data["brain_memory"])
-        self.assertEqual(data["installed_agents"], ["codex", "claude"])
-        self.assertIn(
-            "[mcp_servers.openclaw_memory]", codex_config.read_text(encoding="utf-8")
-        )
         self.assertEqual(
-            codex_config.read_text(encoding="utf-8").count("[mcp_servers.brain-vault]"),
-            1,
+            set(data["brain_memory"]),
+            {"schema_version", "vault_root", "profile", "brain_vault_http"},
         )
+        self.assertEqual(data["installed_agents"], ["codex", "claude"])
+        servers = tomllib.loads(codex_config.read_text(encoding="utf-8"))["mcp_servers"]
+        self.assertEqual(servers["openclaw_memory"], {"command": "existing"})
+        self.assertEqual(servers["brain-vault"], {"url": url})
         registered = json.loads(claude_config.read_text(encoding="utf-8"))
         self.assertTrue(registered["keep"])
         self.assertEqual(
@@ -288,17 +288,24 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         )
         for pointer in (self.claude_pointer, self.home / ".codex/AGENTS.md"):
             text = pointer.read_text(encoding="utf-8")
-            for name in (
-                "brain-vault",
-                "search_memory",
-                "read_memory_source",
-                "list_recent_sessions",
-                "memory_status",
-            ):
-                self.assertIn(name, text)
-        self.assertIn(
-            "--session-quality --note <basename>",
-            (self.home / ".codex/AGENTS.md").read_text(encoding="utf-8"),
+            tools = re.findall(r"`([a-z_-]+)`", text)
+            self.assertTrue(
+                {
+                    "brain-vault",
+                    "search_memory",
+                    "read_memory_source",
+                    "list_recent_sessions",
+                    "memory_status",
+                }
+                <= set(tools),
+                tools,
+            )
+        codex_text = (self.home / ".codex/AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            codex_text.count(
+                "`brain-memory/setup/doctor.sh --session-quality --note <basename>`"
+            ),
+            1,
         )
         before = tree_state(self.home)
         conflict = subprocess.run(
@@ -316,7 +323,12 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             check=False,
         )
         self.assertNotEqual(conflict.returncode, 0)
-        self.assertIn("inny MCP 'brain-vault'", conflict.stderr)
+        self.assertTrue(
+            conflict.stderr.splitlines()[-1].startswith(
+                "Błąd: codex ma istniejący, inny MCP 'brain-vault'"
+            ),
+            conflict.stderr,
+        )
         self.assertEqual(tree_state(self.home), before)
         offline = subprocess.run(
             ["bash", str(ROOT / "brain-memory/setup/doctor.sh")],
@@ -326,7 +338,14 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             check=False,
         )
         self.assertEqual(offline.returncode, 0, offline.stdout + offline.stderr)
-        self.assertIn("MCP transport HTTP: network-unverified", offline.stdout)
+        self.assertEqual(
+            [
+                line
+                for line in offline.stdout.splitlines()
+                if "MCP transport HTTP:" in line
+            ],
+            ["WARN MCP transport HTTP: network-unverified (uruchom z --network)"],
+        )
 
     def test_http_doctor_uses_only_the_configured_endpoint_and_session(self) -> None:
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -536,8 +555,13 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         error_event = event("Edit", "filePath", invalid)
         feedback = json.loads(hook(error_event))["hookSpecificOutput"]
         self.assertEqual(feedback["hookEventName"], "PostToolUse")
-        self.assertIn(f"FAIL sesja {invalid.name}", feedback["additionalContext"])
-        self.assertIn("Routing", feedback["additionalContext"])
+        self.assertEqual(
+            feedback["additionalContext"].splitlines(),
+            [
+                f"FAIL sesja {invalid.name}: brak ## Routing pamięci",
+                f"FAIL sesja {invalid.name}: ## Routing pamięci nie ma tabeli i co najmniej jednego wpisu",
+            ],
+        )
         for excluded in [
             "{",
             {},
@@ -569,7 +593,13 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             text=True,
             check=False,
         )
-        self.assertIn("FAIL handler PostToolUse", doctor.stdout)
+        self.assertNotEqual(doctor.returncode, 0)
+        self.assertEqual(
+            doctor.stdout.splitlines().count(
+                "FAIL handler PostToolUse Claude'a: brak lub niepoprawny"
+            ),
+            1,
+        )
         settings["hooks"]["PostToolUse"] = handlers
         self.claude_settings.write_text(json.dumps(settings), encoding="utf-8")
         uninstall = self.run_uninstall(agents="claude")
@@ -657,7 +687,10 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         post.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
         result = self.run_setup()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("nie jest skryptem brain-memory", result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines()[0],
+            f"Błąd: {post} już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go.",
+        )
         self.assertEqual(post.read_text(encoding="utf-8"), "#!/bin/bash\nexit 0\n")
 
     # --- helpers -------------------------------------------------------------
