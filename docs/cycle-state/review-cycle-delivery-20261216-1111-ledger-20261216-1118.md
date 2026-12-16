@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b16-brain-memory-impl-guide-20261216-1112.md | initial | 1 | 0 | planned | 1 | Agent 1 | b16-r1-wave1 | launch:3f544edcf17cf8c0fbdc44fb72b8914d1009e5efdebde065fd8f41764efc2188 |
+| docs/impl-guides/b16-brain-memory-impl-guide-20261216-1112.md | docs/impl-guides/b16-brain-memory-impl-guide-20261216-1112-verify-report-20261216-1222.md | 1 | 0 | planned | 1 | Agent 1 | b16-r2-wave1 | launch:38b27301f09150b34a3a28e8699adc9ea0ccb00b0cd57fbf1fce36bb8d12efa4 |
