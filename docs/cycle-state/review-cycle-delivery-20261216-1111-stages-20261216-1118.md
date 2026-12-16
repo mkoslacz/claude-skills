@@ -5,3 +5,4 @@
 | Lifecycle (guide) | impl | impl-verify | outcome-review |
 |---|---|---|---|
 | `docs/impl-guides/b16-brain-memory-impl-guide-20261216-1112.md` | **owed** | **owed** | **owed** |
+| `docs/impl-guides/b16-brain-memory-impl-guide-20261216-1112.md` | done — `docs/impl-guides/b16-brain-memory-impl-guide-20261216-1112-impl-report-20261216-1132.md` | **owed** | **owed** |
