@@ -527,6 +527,15 @@ session_contract_cutover: 2026-01-01-0000
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertEqual(payload["counts"]["yaml_errors"], 2)
 
+            (vault / "AI/Sessions" / bad).write_text(
+                "---\ntopic: !!map [abc]\n---\n", encoding="utf-8"
+            )
+            result, payload = self.run_cli("validate", vault, "--note", bad)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(payload["counts"]["yaml_errors"], 1)
+            self.assertIn(bad, result.stdout)
+            self.assertIn("YAML mapping tag requires a mapping node", result.stdout)
+
     def test_since_retains_historical_yaml_diagnostics_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             vault = self.make_vault(
@@ -1010,6 +1019,10 @@ class SessionIndexRefreshTests(unittest.TestCase):
             "bad-timestamp.md": b"topic: !!timestamp test\n",
             "bad-bool.md": b"topic: !!bool not-a-bool\n",
             "bad-int.md": b"topic: !!int ''\n",
+            "2026-12-16-1000-codex-bad-map-seq.md": b"topic: !!map [abc]\n",
+            "2026-12-16-1001-codex-bad-map-nested.md": b"topic: !!map [{foo: true}]\n",
+            "2026-12-16-1002-codex-bad-map-empty-seq.md": b"topic: !!map []\n",
+            "2026-12-16-1003-codex-bad-map-empty-scalar.md": b'topic: !!map ""\n',
         }
         for name, fields in metadata.items():
             (self.sessions / name).write_bytes(b"---\n" + fields + b"---\n\xffBODY")
@@ -1060,11 +1073,17 @@ class SessionIndexRefreshTests(unittest.TestCase):
         malformed = {
             "note-00.md": "!!timestamp test",
             "note-01.md": "!!bool not-a-bool",
+            "2026-12-16-1000-codex-bad-map-seq.md": "!!map [abc]",
+            "2026-12-16-1001-codex-bad-map-nested.md": "!!map [{foo: true}]",
+            "2026-12-16-1002-codex-bad-map-empty-seq.md": "!!map []",
+            "2026-12-16-1003-codex-bad-map-empty-scalar.md": '!!map ""',
         }
-        for number in range(25):
-            name = f"note-{number:02}.md"
+        valid = {f"note-{number:02}.md": "A" for number in range(6, 25)}
+        valid["note-06.md"] = "!!map {}"
+        valid["note-07.md"] = "!!map {foo: true}"
+        for name, topic in (malformed | valid).items():
             (self.sessions / name).write_text(
-                f"---\ntopic: {malformed.get(name, 'A')}\n---\n", encoding="utf-8"
+                f"---\ntopic: {topic}\n---\n", encoding="utf-8"
             )
         self.assertEqual(self.refresh("--if-stale", "--dry-run").returncode, 0)
         self.assertFalse(self.index.exists())
@@ -1074,7 +1093,9 @@ class SessionIndexRefreshTests(unittest.TestCase):
         )
         self.assertTrue(self.index.read_text(encoding="utf-8").endswith("old"))
         refreshed = self.refresh("--if-stale", "--lag-threshold", "24", "--json")
-        self.assertEqual(json.loads(refreshed.stdout)["status"], "written")
+        report = json.loads(refreshed.stdout)
+        self.assertEqual(report["status"], "written")
+        self.assertEqual(set(report["malformed"]), set(malformed))
         self.index.write_text("---\nnotes: 0\n---\nold", encoding="utf-8")
         direct = self.refresh("--if-stale")
         self.assertEqual(direct.returncode, 0, direct.stderr)

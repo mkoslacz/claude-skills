@@ -425,6 +425,8 @@ def _http_probe(profile: dict[str, Any], timeout: int) -> dict[str, Any]:
                 if request_id is None:
                     if response.status not in {200, 202, 204}:
                         raise ProfileError(f"{method}: HTTP {response.status}")
+                    if response.read(1):
+                        raise ProfileError(f"{method}: oczekiwano pustej odpowiedzi")
                     return {}
                 reply = _http_reply(response, request_id)
                 if (

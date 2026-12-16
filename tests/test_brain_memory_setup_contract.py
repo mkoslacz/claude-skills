@@ -394,6 +394,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
 
         calls: list[tuple[str, str, str | None, str | None]] = []
         overrides: dict[str, dict[str, object]] = {}
+        acknowledgement = (202, b"")
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
@@ -410,8 +411,11 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                     )
                 )
                 if method == "notifications/initialized":
-                    self.send_response(202)
+                    status, body = acknowledgement
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
                     self.end_headers()
+                    self.wfile.write(body)
                     return
                 result = {"structuredContent": {"ready": True}}
                 if method == "initialize":
@@ -509,6 +513,28 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                     ],
                 )
                 expected_calls = calls.copy()
+                error_body = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid"}}'
+                for acknowledgement in (
+                    (200, error_body),
+                    (202, error_body),
+                    (202, b"{"),
+                ):
+                    with self.subTest(acknowledgement=acknowledgement):
+                        calls.clear()
+                        failed = subprocess.run(
+                            [*doctor, "--network"],
+                            env=self.env,
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(failed.returncode, 0, failed.stderr)
+                        self.assertIn("OK   vault:", failed.stdout)
+                        self.assertIn("network-unverified", failed.stdout)
+                        self.assertIn("niepoprawna odpowiedź", failed.stdout)
+                        self.assertNotIn("initialize i memory_status", failed.stdout)
+                        self.assertEqual(calls, expected_calls[:2])
+                acknowledgement = (202, b"")
                 for method, result, request_count in (
                     ("initialize", {"protocolVersion": []}, 1),
                     (

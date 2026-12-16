@@ -106,8 +106,10 @@ class UniqueKeySafeLoader(yaml.SafeLoader):  # type: ignore[misc]
 
 
 def _construct_unique_mapping(
-    loader: UniqueKeySafeLoader, node: yaml.nodes.MappingNode, deep: bool = False
+    loader: UniqueKeySafeLoader, node: yaml.nodes.Node, deep: bool = False
 ) -> dict[Any, Any]:
+    if not isinstance(node, yaml.nodes.MappingNode):
+        raise FrontmatterError("YAML mapping tag requires a mapping node")
     loader.flatten_mapping(node)
     result: dict[Any, Any] = {}
     for key_node, value_node in node.value:
