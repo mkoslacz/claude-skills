@@ -663,14 +663,19 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                 )
                 output = response["hookSpecificOutput"]
                 self.assertEqual(output["hookEventName"], "PostToolUse")
-                self.assertIn(f"FAIL sesja {name}:", output["additionalContext"])
-                self.assertIn(
-                    "invalid explicitly typed YAML scalar", output["additionalContext"]
+                self.assertEqual(
+                    output["additionalContext"].splitlines(),
+                    [
+                        f"FAIL sesja {name}: niepoprawny YAML: invalid explicitly typed YAML scalar"
+                    ],
                 )
         rejected_name = json.loads(hook(event("Write", "file_path", unusual_name)))
-        self.assertIn(
-            "--note requires one existing session basename",
-            rejected_name["hookSpecificOutput"]["additionalContext"],
+        self.assertEqual(
+            rejected_name["hookSpecificOutput"],
+            {
+                "hookEventName": "PostToolUse",
+                "additionalContext": "FAIL sesje: --note requires one existing session basename and excludes --since",
+            },
         )
         env["BRAIN_MEMORY_PYTHON"] = str(self.base / "unavailable-python")
         self.assertEqual(hook(error_event), "")
@@ -791,8 +796,13 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         self.assertEqual((unexpected.returncode, unexpected.stderr), (0, ""))
         output = json.loads(unexpected.stdout)["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "PostToolUse")
-        self.assertTrue(output["additionalContext"].startswith("FAIL "))
-        self.assertIn("doctor.sh --session-quality --note", output["additionalContext"])
+        self.assertEqual(
+            output["additionalContext"].splitlines(),
+            [
+                "FAIL kontrola sesji: uruchom ponownie doctor.sh --session-quality --note "
+                "z nazwą tej notatki i sprawdź komunikat błędu."
+            ],
+        )
 
     def test_post_write_refuses_to_replace_unowned_script(self) -> None:
         post = self.claude_hook_script.with_name(
@@ -1371,9 +1381,18 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                     check=False,
                 )
                 self.assertNotEqual(diagnosis.returncode, 0)
-                self.assertRegex(
+                failures = {
+                    line
+                    for line in diagnosis.stdout.splitlines()
+                    if line.startswith("FAIL ")
+                }
+                self.assertTrue(
+                    failures
+                    & {
+                        "FAIL hook startu Claude'a: brak lub niepoprawny",
+                        "FAIL handler PostToolUse Claude'a: brak lub niepoprawny",
+                    },
                     diagnosis.stdout,
-                    "FAIL (hook startu Claude'a|handler PostToolUse Claude'a): brak lub niepoprawny",
                 )
                 for apply in (
                     self.run_setup,
