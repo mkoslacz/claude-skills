@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.93] - 2026-12-16
+
+Package B-16 delivers all 3 operator findings (`OP-01`–`OP-03`), independently verified across three delivery rounds on calibrated `gpt-6.3-astra:high` and confirmed with 3/3 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261216-1110-b16-brain-memory-vault-mcp-and-hygiene.md`, terminal ledger `4da3b273`), plus a macOS symlink-path canonicalization fix in `claude-session-post-write.sh` verified across the full 7,466-test integration gate (`43ad36c2`). Orchestration code size is unchanged (`4,376,848 B / 4,420,000 B`).
+
+### Added
+
+- Explicit `brain_vault_http` Streamable HTTP MCP profile (`brain-vault`) in `brain-memory/setup/` (`profile.py`, `setup.sh --profile brain_vault_http --brain-vault-url ...`, `doctor.sh --network` read-only JSON-RPC probe) supporting localhost HTTP and Tailscale HTTPS for Claude Code and Codex while preserving legacy `local_stdio` / `remote_ssh` (`openclaw_memory`) profiles (`#OP-01`).
+- Managed fail-open Claude `PostToolUse` hook (`brain-memory/setup/templates/claude-session-post-write.sh`) scoped strictly to `<vault_root>/AI/Sessions/*.md` (canonicalizing parent directory via `pwd -P` for macOS symlinks), running `doctor.sh --session-quality --note` on `Write`/`Edit` and returning `additionalContext` on `FAIL`, plus a Codex post-write validation reminder without loosening `ALLOWED_STATES` (`#OP-02`).
+- Deterministic frontmatter-only Phase 1 `refresh-index` subcommand in `brain-memory/setup/session_quality.py` and `doctor.sh --refresh-index [--if-stale] [--dry-run]`, rebuilding `AI/Sessions/__index.md` atomically and surfacing malformed YAML under `## Nieprzypisane`, wired into `memory-curate/SKILL.md` (`#OP-03`).
+
+### Changed
+
+- Updated `brain-memory/SKILL.md`, managed pointer blocks in `setup.sh`, and both `SessionStart` hook templates to direct agents to `brain-vault` as the primary semantic memory MCP while keeping `openclaw_memory` documented as legacy/optional (`#OP-01`).
+
 ## [16.12.92] - 2026-12-15
 
 Package B-15 delivers all 5 operator findings (`OP-01`–`OP-05`), independently verified across two delivery rounds on calibrated `gpt-6.3-astra:high` and confirmed with 5/5 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261214-2335-b15-gate-command-writer-report-and-headroom.md`, terminal ledger `62ca4b01`), combined with the `tools/guardian_host.py::_host` fix for live Claude Code semver `pane_current_command` titles. Net production diff is subtractive (`-1,478` lines across 42 files; orchestration code `~4,376,700 B / 4,420,000 B`, reclaiming `~43 KB` headroom).
