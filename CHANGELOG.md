@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.95] - 2026-12-18
+
+Toolkit-repair hotfix for consumer defect R16, reported by the same `operating-system-brain` review cycle on 16.12.94 through the guardian ([pragmatic review v172](docs/audits/pragmatic-review-report-v172.md), CR-01 ⚠️ med.). Closed `landed` by the operator's decision G-458 (`docs/audits/operator-decisions-20261218-2138-v172-cr01-landed.md`), delivery commit `55589c29`.
+
+### Fixed
+- **A late same-turn item no longer makes a native Codex writer uncollectable**: `codex_native.binding_records` refused unless the child rollout's last `event_msg` was `task_complete`/`turn_aborted`. A writer that yields a long command and ends its turn first gets that command's `item_completed` appended after `task_complete` in the same turn, so `round_evidence.py collect` refused writer evidence that was otherwise sound. Completion is now the accepted turn's own terminal event; a missing terminal and a second turn still refuse (`#CR-01`).
+
+### Known
+- v172 carries a `NO_CHAIN_SHAPE` reason instead of a `CHAIN_MATRIX` cell, by operator decision (G-458) and `toolkit-repair` step 6 for a deleted false refusal; the consumer's shape is pinned by `test_a_late_same_turn_item_after_the_terminal_still_binds`.
+
 ## [16.12.94] - 2026-12-18
 
 Toolkit-repair hotfix for consumer defect R15, reported by an `operating-system-brain` review cycle on 16.12.93 through the guardian ([pragmatic review v171](docs/audits/pragmatic-review-report-v171.md), CR-01 ⚠️ med.). Closed `landed` by the operator's decision G-457 (`docs/audits/operator-decisions-20261218-2002-v171-cr01-landed.md`), delivery commit `953cd041`.
