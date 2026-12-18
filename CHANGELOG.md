@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.94] - 2026-12-18
+
+Toolkit-repair hotfix for consumer defect R15, reported by an `operating-system-brain` review cycle on 16.12.93 through the guardian ([pragmatic review v171](docs/audits/pragmatic-review-report-v171.md), CR-01 ⚠️ med.). Closed `landed` by the operator's decision G-457 (`docs/audits/operator-decisions-20261218-2002-v171-cr01-landed.md`), delivery commit `953cd041`.
+
+### Fixed
+- **`stage-row` records a round a pre-verify resumption opens**: `round_close.py stage-row` opened a guide's next delivery round only when the latest row's `impl-verify` was `done`, so a pre-verify Global-gate resumption's new implementation report (and a `## Superseded report` or `correct-head` successor) was refused as "already done", together with every later row of the guide, with `Next:` naming the refused command. A `done` implementation report no earlier row of the guide named now opens the next round, verified or not; report reuse and in-round backward moves still refuse. The `references/continuous-mode.md` R3 sentence is rewritten byte-neutrally (`#CR-01`).
+
+### Known
+- v171 carries a `NO_CHAIN_SHAPE` reason instead of a `CHAIN_MATRIX` cell, by operator decision (G-457) and `toolkit-repair` step 6 for a deleted false refusal; the consumer's shape is pinned by `test_a_pre_verify_resumption_opens_the_next_round_without_a_verification` and replayed on its copy.
+
 ## [16.12.93] - 2026-12-16
 
 Package B-16 delivers all 3 operator findings (`OP-01`–`OP-03`), independently verified across three delivery rounds on calibrated `gpt-6.3-astra:high` and confirmed with 3/3 achieved outcomes (`0` `EFF`) in closing outcome review (`docs/audits/operator-findings-20261216-1110-b16-brain-memory-vault-mcp-and-hygiene.md`, terminal ledger `4da3b273`), plus a macOS symlink-path canonicalization fix in `claude-session-post-write.sh` verified across the full 7,466-test integration gate (`43ad36c2`). Orchestration code size is unchanged (`4,376,848 B / 4,420,000 B`).
