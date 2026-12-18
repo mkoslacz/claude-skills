@@ -564,11 +564,9 @@ def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
             if e.get("type") in {"task_complete", "turn_aborted"}
             and e.get("turn_id") == turn
         ]
-        if (
-            not turn
-            or not terminals
-            or events[-1].get("type") not in {"task_complete", "turn_aborted"}
-        ):
+        # A same-turn item may land after the terminal (a yielded command that
+        # outlived the turn); a later turn is refused above by its context.
+        if not turn or not terminals:
             raise refuse("native writer has no terminal event for its accepted turn")
         if any(
             r.get("payload", {}).get("name") in {"spawn_agent", "followup_task"}

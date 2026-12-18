@@ -132,6 +132,13 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " suffices (toolkit-repair step 6); a pre-verify resumption's new report opens"
         " the guide's next round in tests/test_round_close.py, while reuse still refuses"
     ),
+    identity("docs/audits/pragmatic-review-report-v172.md"): (
+        "a native-evidence reader defect, not a chain shape (operator decision,"
+        " guardian session 2026-12-18): a deleted false refusal, so a unit test"
+        " suffices (toolkit-repair step 6); a writer with a late same-turn item after"
+        " task_complete binds in tests/test_codex_native_flow.py, while a missing"
+        " terminal still refuses"
+    ),
 }
 NO_CHAIN_SHAPE_REPORTS = frozenset(
     {
@@ -147,6 +154,7 @@ NO_CHAIN_SHAPE_REPORTS = frozenset(
         identity("docs/audits/pragmatic-review-report-v163.md"),
         identity("docs/audits/pragmatic-review-report-v170.md"),
         identity("docs/audits/pragmatic-review-report-v171.md"),
+        identity("docs/audits/pragmatic-review-report-v172.md"),
     }
 )
 

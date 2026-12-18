@@ -1600,6 +1600,28 @@ class NativeFlowTests(unittest.TestCase):
             "round evidence blocked: CODEX_NATIVE_EVIDENCE: native writer has no terminal event for its accepted turn",
         )
 
+    def test_a_late_same_turn_item_after_the_terminal_still_binds(self) -> None:
+        # Consumer 16.12.94: a yielded command finished 26 s after task_complete.
+        self.setup_guide(["standard"])
+        self.prepare()
+        call = self.calls[0]
+        child = self.fake_spawn(call)
+        child_rows = codex_native.rows(child)
+        child_rows.append(
+            {
+                "type": "event_msg",
+                "timestamp": instant(),
+                "payload": {
+                    "type": "item_completed",
+                    "turn_id": child_rows[-1]["payload"]["turn_id"],
+                    "item": {"type": "CommandExecution", "status": "completed"},
+                },
+            }
+        )
+        write_rows(child, child_rows)
+        self.bind(call, child)
+        self.assertTrue(Path(call["record"]).with_suffix(".meta.json").exists())
+
     def test_head_failure_and_existing_declaration_preserve_budget(self) -> None:
         git(self.root, "commit", "--allow-empty", "-qm", "moved head")
         self.assertEqual(
