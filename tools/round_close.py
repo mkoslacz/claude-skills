@@ -2034,10 +2034,10 @@ def stage_row(
 
     The table is append-only (`OP-33`): a row identical to the guide's latest is
     reported done, a forward move appends a row readers take as that guide's
-    latest, and a move back is refused naming the guide. Once the latest row's
-    verification is done, a `done` implementation report no earlier row of the
-    guide named opens its next delivery round, whose verification starts again;
-    a report an earlier round recorded is refused.
+    latest, and a move back is refused naming the guide. A `done` implementation
+    report no earlier row of the guide named opens its next delivery round, with
+    or without a verification (a pre-verify resumption), whose verification
+    starts again; a report an earlier round recorded is refused.
     """
 
     for column, value in (
@@ -2072,7 +2072,6 @@ def stage_row(
         }
         opens = (
             "impl" in prior
-            and _stage_rank(prior.get("impl-verify", "")) == 2
             and implementation.startswith("done")
             and implementation not in named
         )

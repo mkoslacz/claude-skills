@@ -1604,11 +1604,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         done = f"done — `{identity('docs/impl-guides/current-impl-report.md')}`"
         succeeds(self, *self.stage(guide, done, "**owed**", "**owed**"))
         before = self.stages.read_text(encoding="utf-8")
-        for back in (
-            "**owed**",
-            "**in flight**",
-            f"done — `{identity('docs/impl-guides/another-impl-report.md')}`",
-        ):
+        for back in ("**owed**", "**in flight**"):
             with self.subTest(back=back):
                 self.assertEqual(
                     f"round close blocked: stage-row/impl: `{guide}` is already "
@@ -1656,6 +1652,31 @@ class RoundCloseStageRowTests(unittest.TestCase):
             if line.startswith(f"| `{guide}` |")
         ]
         self.assertEqual(4, len(rows), "round 1's row stays; round 2 appends three")
+
+    def test_a_pre_verify_resumption_opens_the_next_round_without_a_verification(
+        self,
+    ) -> None:
+        # A Global-gate stop before verification: the resumed round's report I2
+        # follows I1 with impl-verify still in flight (consumer, 16.12.93).
+        guide = STAGE_CURRENT_REF
+        succeeds(self, *self.stage(guide, self.I1, "**owed**", "**owed**"))
+        succeeds(self, *self.stage(guide, self.I1, "**in flight**", "**owed**"))
+        for cells in (
+            (self.I2, "**owed**", "**owed**"),
+            (self.I2, "**in flight**", "**owed**"),
+            (self.I2, self.V2, "**owed**"),
+        ):
+            with self.subTest(cells=cells):
+                result = succeeds(self, *self.stage(guide, *cells))
+                self.assertEqual("appended", result["stages"]["state"])
+        before = self.stages.read_bytes()
+        self.assertEqual(
+            f"round close blocked: stage-row/impl: `{guide}` recorded {self.I1} "
+            "in an earlier delivery round; a later round names its own reports"
+            f"{tail(subject.NEXT_STAGE_ROW)}\n",
+            refuses(self, *self.stage(guide, self.I1, "**owed**", "**owed**")),
+        )
+        self.assertEqual(before, self.stages.read_bytes())
 
     def test_a_new_round_never_reuses_the_verification_it_follows(self) -> None:
         guide = STAGE_CURRENT_REF

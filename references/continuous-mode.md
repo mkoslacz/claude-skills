@@ -202,8 +202,8 @@ never ran once, and two of three delivered guides still owed their implementatio
 verification while the run reported progress.
 
 `round_close.py stage-row` appends a guide's `impl`, `impl-verify` and `outcome-review` states:
-`**owed**`, `**in flight**` or `done —` and an exact backticked report path. In one round a state
-moves only forward; repeating the latest row is idempotent. Once verified, a `done` implementation
+`**owed**`, `**in flight**` or `done —` and an exact backticked report path. In a round a state
+moves only forward; repeating the latest row is idempotent. Verified or not, a `done` implementation
 report no earlier row of the guide named opens its next delivery round; reuse is refused.
 
 ### R4 — A terminator that fires
