@@ -6934,8 +6934,103 @@ class RoundCloseProgressTests(GitFixture):
         self.assertIn("exactly one of --progress or --progress-render", refused)
 
 
+class ReplanSourceCountTests(unittest.TestCase):
+    """A Goal-package replan guide names exactly one `Source`, or resume says so."""
+
+    def setUp(self) -> None:
+        helper = RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+
+    def resume(self, guide: str, verification: str) -> tuple[Any, dict[str, Any]]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return subject.resume_machine(
+                root=self.root,
+                guide=guide,
+                verification=verification,
+                ledger=self.helper.ledger,
+            )
+
+    def with_sources(self, guide: str, *sources: str) -> None:
+        """Rewrite the replan guide's header `Source` to list exactly ``sources``."""
+        path = self.root / guide
+        lines = path.read_text().splitlines()
+        cards = lines.index("## Cards")
+        header = [line for line in lines[:cards] if not line.startswith("**Source:**")]
+        if sources:
+            header[2:2] = [f"**Source:** {', '.join(f'`{s}`' for s in sources)}"]
+        path.write_text("\n".join([*header, *lines[cards:]]) + "\n")
+
+    def refusal(self, listed: int, head: str) -> str:
+        route = f"/impl-guide {head} medium"
+        return (
+            f"resume: replan guide {{guide}} lists {listed} Sources; a replan guide in a "
+            "Goal package names exactly one Source, its predecessor verification or "
+            f"closing outcome report; {next_step(route)}"
+        )
+
+    def test_two_sources_name_the_requirement_and_the_replan_route(self) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        g1, v5 = paths["g1"], identity(paths["v5"])
+        self.assertEqual("implement", self.resume(g1, paths["v5"])[1]["phase"])
+        self.with_sources(g1, identity(paths["g0"]), v5)
+        self.helper.commit()
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.resume(g1, paths["v5"])
+        expected = self.refusal(2, v5).format(guide=identity(g1))
+        self.assertEqual(expected, str(raised.exception))
+        self.assertEqual(f"/impl-guide {v5} medium", untail(raised.exception)[1])
+
+    def test_a_count_other_than_one_never_falls_back_to_the_generic_refusal(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        g1 = paths["g1"]
+        placeholder = "<verification or closing outcome report>"
+        for listed, sources in (
+            (0, ()),
+            (2, (identity(paths["v4"]), identity(paths["v5"]))),
+            (2, (identity(paths["g0"]), identity(paths["i5"]))),
+        ):
+            with self.subTest(sources=sources):
+                self.with_sources(g1, *sources)
+                self.helper.commit()
+                with self.assertRaises(subject.RoundCloseError) as raised:
+                    self.resume(g1, paths["v5"])
+                self.assertEqual(
+                    self.refusal(listed, placeholder).format(guide=identity(g1)),
+                    str(raised.exception),
+                )
+
+    def test_the_staged_guide_gate_reads_the_same_refusal(self) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        g1, v5 = paths["g1"], identity(paths["v5"])
+        self.with_sources(g1, identity(paths["g0"]), v5)
+        git(self.root, "add", "--", g1)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            staged = subject.prospective_replan_errors(
+                self.root, g1, ledger=self.helper.ledger
+            )
+        self.assertEqual([self.refusal(2, v5).format(guide=identity(g1))], staged)
+
+    def test_a_first_guide_with_two_sources_resumes_as_at_base(self) -> None:
+        base = self.helper.resume()[1]
+        path = self.root / self.helper.guide
+        path.write_text(
+            path.read_text().replace(
+                "**Start profile:** default\n",
+                "**Start profile:** default\n**Source:** `docs/audits/source.md`, `none`\n",
+            )
+        )
+        self.helper.commit()
+        again = self.helper.resume()[1]
+        for key in ("phase", "spent_rounds", "next_attempt", "dirty", "verified"):
+            self.assertEqual(base[key], again[key], key)
+
+
 class PreVerifyStoppedProgressTests(GitFixture):
-    """B-17 OP-03: a round a later pre-verify resumption act names is stopped."""
+    """A round a later pre-verify resumption act names is stopped, by its canonical shape."""
 
     SOURCE = "docs/audits/review.md"
     GUIDE = "docs/impl-guides/x-impl-guide-20260101-0900.md"
@@ -6946,6 +7041,20 @@ class PreVerifyStoppedProgressTests(GitFixture):
     VERIFY = f"{STEM}-verify-report-20260101-1200.md"
     ACT = "docs/audits/operator-decisions-20260101-1030-x.md"
     CITE = f"**Global-gate resumption:** `{ACT}#RESUME-01`"
+
+    @staticmethod
+    def canonical(latest: str, blocked: str | None = "none — pre-verify stop") -> str:
+        lines = [
+            "# Decisions",
+            "",
+            "## RESUME-01",
+            "",
+            "**Kind:** global-gate-resumption-v1",
+            f"**Latest implementation:** `{latest}`",
+        ]
+        if blocked is not None:
+            lines.append(f"**Blocked verification:** {blocked}")
+        return "\n".join([*lines, "**Failed global checks:** `quality gates`", ""])
 
     @staticmethod
     def bulleted(latest: str, blocked: str | None = "none — pre-verify stop") -> str:
@@ -7063,7 +7172,7 @@ class PreVerifyStoppedProgressTests(GitFixture):
                 ]
             ),
             self.FIRST: self.implementation(1, "abc", first_cite),
-            self.ACT: self.bulleted(self.FIRST) if act is None else act,
+            self.ACT: self.canonical(self.FIRST) if act is None else act,
             self.SECOND: self.implementation(
                 2, "def", self.CITE if second_cite is None else second_cite
             ),
@@ -7138,6 +7247,24 @@ class PreVerifyStoppedProgressTests(GitFixture):
             ),
         )
 
+    def test_the_bulleted_act_renders_as_without_the_act(self) -> None:
+        eli5 = (
+            "**ELI5:** wave 1 of 1, 1 of 1 cards independently verified; 1 attempted; "
+        )
+        for name, act, ending, states in (
+            ("canonical", self.canonical(self.FIRST), "no round is running", "stopped"),
+            (
+                "bulleted",
+                self.bulleted(self.FIRST),
+                "a verification is owed",
+                "running",
+            ),
+        ):
+            with self.subTest(act=name):
+                rendered = self.seed(act=act)
+                self.assertEqual(eli5 + ending, rendered["eli5"])
+                self.assertEqual(self.rounds(states, "done"), self.detail(rendered))
+
     def test_without_the_resumption_line_round_one_runs_again(self) -> None:
         rendered = self.seed(second_cite="", verify_cite="")
         self.assert_running(rendered)
@@ -7164,24 +7291,12 @@ class PreVerifyStoppedProgressTests(GitFixture):
 
     def test_supported_act_shapes_stop_the_named_round(self) -> None:
         first = self.FIRST
-        canonical = (
-            "# Decisions\n\n## RESUME-01\n\n**Kind:** `global-gate-resumption-v1`\n"
-            f"**Latest implementation:** `{first}`\n{{blocked}}"
-            "**Failed global checks:** `quality gates`\n"
-        )
         cases = {
-            "bulleted, plain none": self.bulleted(first),
-            "bulleted, backticked none": self.bulleted(
+            "canonical, plain none": self.canonical(first),
+            "canonical, backticked none": self.canonical(
                 first, "`none — pre-verify stop`"
             ),
-            "bulleted, no blocked field": self.bulleted(first, None),
-            "canonical, plain none": canonical.format(
-                blocked="**Blocked verification:** none — pre-verify stop\n"
-            ),
-            "canonical, backticked none": canonical.format(
-                blocked="**Blocked verification:** `none — pre-verify stop`\n"
-            ),
-            "canonical, no blocked field": canonical.format(blocked=""),
+            "canonical, no blocked field": self.canonical(first, None),
         }
         for name, act in cases.items():
             with self.subTest(shape=name):
@@ -7190,32 +7305,41 @@ class PreVerifyStoppedProgressTests(GitFixture):
 
     def test_unsupported_act_shapes_leave_today_s_rendering(self) -> None:
         first, verify = self.FIRST, self.VERIFY
-        good = self.bulleted(first)
-        heading = "### RESUME-01 — pre-verify resumption"
-        latest = f"- **Latest implementation:** `{first}`"
+        good = self.canonical(first)
+        bullet = self.bulleted(first)
+        heading = "## RESUME-01\n"
+        latest = f"**Latest implementation:** `{first}`"
         cases = {
-            "level-one heading": good.replace(heading, "# RESUME-01 — x"),
-            "level-four heading": good.replace(heading, "#### RESUME-01 — x"),
-            "level-two titled heading": good.replace(heading, "## RESUME-01 — x"),
-            "untitled level-three heading": good.replace(heading, "### RESUME-01"),
-            "canonical field in a bulleted section": good.replace(latest, latest[2:]),
+            "bulleted, plain none": bullet,
+            "bulleted, backticked none": self.bulleted(
+                first, "`none — pre-verify stop`"
+            ),
+            "bulleted, no blocked field": self.bulleted(first, None),
+            "canonical field in a bulleted section": bullet.replace(
+                f"- {latest}", latest
+            ),
+            "level-one heading": good.replace(heading, "# RESUME-01\n"),
+            "level-four heading": good.replace(heading, "#### RESUME-01\n"),
+            "level-two titled heading": good.replace(heading, "## RESUME-01 — x\n"),
+            "untitled level-three heading": good.replace(heading, "### RESUME-01\n"),
             "bulleted field in a canonical section": good.replace(
-                heading, "## RESUME-01"
+                latest, f"- {latest}"
             ),
             "unbackticked path": good.replace(f"`{first}`", first),
             "duplicated field": good.replace(latest, f"{latest}\n{latest}"),
+            "duplicated field under a subheading": good.replace(
+                "**Failed", f"### Notes\n{latest}\n**Failed"
+            ),
             "missing section": good.replace("RESUME-01", "RESUME-02"),
-            "second section": good + f"\n{heading}\n\n{latest}\n",
-            "blocked verification names a report": self.bulleted(first, f"`{verify}`"),
+            "second section": good + f"\n{heading}\n{latest}\n",
+            "blocked verification names a report": self.canonical(first, f"`{verify}`"),
             "hidden by a comment": good.replace(latest, f"<!-- {latest} -->"),
             "hidden by strikethrough": good.replace(latest, f"~~{latest}~~"),
             "multi-line comment around the field": good.replace(
                 latest, f"<!--\n{latest}\n-->"
             ),
-            "strikethrough across the canonical field": (
-                "# Decisions\n\n## RESUME-01\n\n**Kind:** `global-gate-resumption-v1`\n"
-                f"~~struck\n**Latest implementation:** `{first}`\nstruck~~\n"
-                "**Failed global checks:** `quality gates`\n"
+            "strikethrough across the canonical field": good.replace(
+                latest, f"~~struck\n{latest}\nstruck~~"
             ),
             "quoted path that trims to the report": good.replace(
                 f"`{first}`", f"'{first}'"
@@ -7259,7 +7383,7 @@ class PreVerifyStoppedProgressTests(GitFixture):
         second_act = "docs/audits/operator-decisions-20260101-1230-y.md"
         (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
         (self.root / second_act).write_text(
-            self.bulleted(self.SECOND), encoding="utf-8"
+            self.canonical(self.SECOND), encoding="utf-8"
         )
         two = self.seed(
             verified=None,

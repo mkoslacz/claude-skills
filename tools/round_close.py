@@ -6181,7 +6181,28 @@ def _replan_predecessor(
     )[0]
     sources = source_entries(_package_field(header, "Source"))
     if len(sources) != 1:
-        return None
+        heads = []
+        for source in sources:
+            try:
+                source_text = _committed_text(root, source)[1]
+            except RoundCloseError:
+                continue
+            if (
+                CARD_VERIFICATION.search(
+                    "\n".join(report_preflight._visible(source_text))
+                )
+                or _unquoted(_package_field(source_text, "Mode")) == "closing"
+            ):
+                heads.append(source)
+        head = (
+            heads[0] if len(heads) == 1 else "<verification or closing outcome report>"
+        )
+        raise RoundCloseError(
+            f"resume: replan guide {guide_id} lists {len(sources)} Sources; a replan "
+            "guide in a Goal package names exactly one Source, its predecessor "
+            "verification or closing outcome report"
+            f"; {next_step(f'/impl-guide {head} {package["Severity floor"]}')}"
+        )
     head_physical, head_text = _committed_text(root, sources[0])
     visible = "\n".join(report_preflight._visible(head_text))
     source_outcome = None
@@ -9635,22 +9656,13 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
     )
 
 
-def _act_field(section: Sequence[str], prefix: str, label: str) -> list[str]:
-    """Every value of one ``prefix``-led bold field in an act section's lines."""
-    start = f"{prefix}**{label}:** "
-    return [line[len(start) :].strip() for line in section if line.startswith(start)]
-
-
 def _pre_verify_stopped(
     root: Path, impl_reports: Sequence[str], texts: Mapping[str, str]
 ) -> set[str]:
     """Chain reports a later report's pre-verify Global-gate resumption act names.
 
-    Display only, never admission (`global_gate_resumption.read` validates the act
-    for `resume`): the act's own `## RESUME-nn` section, or the bulleted
-    `### RESUME-nn — title` form, names the report as its one backticked
-    `Latest implementation` with no `Blocked verification` but `none — pre-verify
-    stop`. Any other shape, or an unreadable act, leaves the report as it was.
+    Display only, never admission: `global_gate_resumption.pre_verify_stopped_implementation`
+    reads the act's canonical `## RESUME-nn` section; any other shape leaves the report as it was.
     """
     from tools import global_gate_resumption as resumption
 
@@ -9660,49 +9672,8 @@ def _pre_verify_stopped(
             ref = resumption.reference(texts[later])
         except RoundCloseError:
             continue
-        if ref is None:
-            continue
-        path, _, identifier = ref.rpartition("#")
-        if not canonical_ref(path).startswith("docs/audits/"):
-            continue
-        try:
-            act = lifecycle_paths.read_artifact(
-                root, lifecycle_paths.physical_path(root, path), encoding="utf-8"
-            )
-        except (OSError, UnicodeError, ValueError):
-            continue
-        lines = report_preflight._visible(act)
-        heads = [
-            number
-            for number, line in enumerate(lines)
-            if re.fullmatch(rf"#{{1,6}} {identifier}(?: .*)?", line)
-        ]
-        if len(heads) != 1:
-            continue
-        if lines[heads[0]] == f"## {identifier}":
-            level, prefix = 2, ""
-        elif re.fullmatch(rf"### {identifier} — \S.*", lines[heads[0]]):
-            level, prefix = 3, "- "
-        else:
-            continue
-        section: list[str] = []
-        for line in lines[heads[0] + 1 :]:
-            if re.match(rf"#{{1,{level}}} ", line):
-                break
-            section.append(line)
-        latest = _act_field(section, prefix, "Latest implementation")
-        blocked = _act_field(section, prefix, resumption.BLOCKED_LABEL)
-        if (
-            len(latest) != 1
-            or re.fullmatch(r"`[^`\n]+`", latest[0]) is None
-            or blocked
-            not in ([], [resumption.PRE_VERIFY], [f"`{resumption.PRE_VERIFY}`"])
-        ):
-            continue
-        named = canonical_ref(latest[0][1:-1])
-        stopped.update(
-            report for report in impl_reports[:index] if canonical_ref(report) == named
-        )
+        named = ref and resumption.pre_verify_stopped_implementation(root, ref)
+        stopped.update(r for r in impl_reports[:index] if named == canonical_ref(r))
     return stopped
 
 

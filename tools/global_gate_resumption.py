@@ -58,6 +58,58 @@ def reference(text: str) -> str | None:
     return values[0][1:-1]
 
 
+ACT_PATH = r"docs/(?:plumbrule/)?audits/operator-decisions-[^/]+\.md"
+
+
+def _act_sections(text: str, identifier: str) -> list[str]:
+    """Every visible section under exactly `## <identifier>`, up to the next `## `."""
+    return re.findall(
+        rf"^## {re.escape(identifier)}\n(.*?)(?=^## |\Z)",
+        "\n".join(report_preflight._visible(text)),
+        re.MULTILINE | re.DOTALL,
+    )
+
+
+def _field_values(section: str, label: str) -> list[str]:
+    """Every value of one standalone `**label:** value` line of an act section."""
+    return re.findall(rf"^\*\*{re.escape(label)}:\*\* (.+)$", section, re.MULTILINE)
+
+
+def pre_verify_stopped_implementation(root: Path, ref: str) -> str | None:
+    """The canonical report a pre-verify act names, for display only, never admission.
+
+    `read` validates the act for `resume`. This reads the act's one canonical
+    `## RESUME-nn` section: its one backticked `Latest implementation`, with no
+    `Blocked verification` but `PRE_VERIFY`, plain or backticked. Any other shape,
+    an unreadable act or a malformed reference is `None`.
+    """
+    from tools.round_close import canonical_ref
+
+    path, _, identifier = ref.rpartition("#")
+    if re.fullmatch(r"RESUME-\d+", identifier) is None or not re.fullmatch(
+        ACT_PATH, path
+    ):
+        return None
+    try:
+        text = lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, path), encoding="utf-8"
+        )
+    except (OSError, UnicodeError, ValueError):
+        return None
+    sections = _act_sections(text, identifier)
+    if len(sections) != 1:
+        return None
+    latest = _field_values(sections[0], "Latest implementation")
+    blocked = _field_values(sections[0], BLOCKED_LABEL)
+    if (
+        len(latest) != 1
+        or re.fullmatch(r"`[^`\n]+`", latest[0]) is None
+        or blocked not in ([], [PRE_VERIFY], [f"`{PRE_VERIFY}`"])
+    ):
+        return None
+    return canonical_ref(latest[0][1:-1])
+
+
 def read(root: Path, ref: str) -> dict[str, Any]:
     """Validate the immutable act and the exact committed reports it names."""
     from tools import round_close as close
@@ -70,10 +122,7 @@ def read(root: Path, ref: str) -> dict[str, Any]:
     path, separator, identifier = ref.rpartition("#")
     if separator != "#" or re.fullmatch(r"RESUME-\d+", identifier) is None:
         refuse("expected an exact path#RESUME-nn")
-    if (
-        re.fullmatch(r"docs/(?:plumbrule/)?audits/operator-decisions-[^/]+\.md", path)
-        is None
-    ):
+    if re.fullmatch(ACT_PATH, path) is None:
         refuse("act must be an exact operator-decisions audit path")
     physical_act, text = close._committed_text(root, path)
     head = close.git(root, "resumption/head", "rev-parse", "HEAD")
@@ -88,18 +137,12 @@ def read(root: Path, ref: str) -> dict[str, Any]:
         != text.encode()
     ):
         refuse("operator act changed after its first committed write")
-    sections = re.findall(
-        rf"^## {re.escape(identifier)}\n(.*?)(?=^## |\Z)",
-        "\n".join(report_preflight._visible(text)),
-        re.MULTILINE | re.DOTALL,
-    )
+    sections = _act_sections(text, identifier)
     if len(sections) != 1:
         refuse("missing or duplicate act heading")
 
     def field(label: str, *, quoted: bool = False) -> str:
-        values: list[str] = re.findall(
-            rf"^\*\*{re.escape(label)}:\*\* (.+)$", sections[0], re.MULTILINE
-        )
+        values = _field_values(sections[0], label)
         if len(values) != 1:
             refuse("missing or duplicate " + label)
         value = values[0]

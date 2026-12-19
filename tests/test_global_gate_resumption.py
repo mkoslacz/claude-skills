@@ -1786,3 +1786,70 @@ class KeptVerdictOutcomeGapTests(TestCase):
                 ),
             ):
                 self.gaps(shape)
+
+
+class PreVerifyDisplayReaderTests(TestCase):
+    """The display reader names the stopped report from one canonical act section."""
+
+    PATH = "docs/audits/operator-decisions-20260101-1030-x.md"
+    LATEST = IMPL1
+    STOP = global_gate_resumption.PRE_VERIFY
+
+    def named(self, text: str, ref: str | None = None) -> str | None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / self.PATH).parent.mkdir(parents=True)
+            (root / self.PATH).write_text(text, encoding="utf-8")
+            return global_gate_resumption.pre_verify_stopped_implementation(
+                root, ref or f"{self.PATH}#RESUME-01"
+            )
+
+    def act(self, *fields: str, heading: str = "## RESUME-01") -> str:
+        return "\n".join(["# Decisions", "", heading, "", *fields, ""])
+
+    def test_a_canonical_section_names_its_latest_implementation(self) -> None:
+        latest = f"**Latest implementation:** `{self.LATEST}`"
+        for blocked in (
+            (),
+            (f"**Blocked verification:** {self.STOP}",),
+            (f"**Blocked verification:** `{self.STOP}`",),
+        ):
+            with self.subTest(blocked=blocked):
+                self.assertEqual(
+                    identity(self.LATEST), self.named(self.act(latest, *blocked))
+                )
+
+    def test_every_other_shape_names_nothing(self) -> None:
+        latest = f"**Latest implementation:** `{self.LATEST}`"
+        stop = f"**Blocked verification:** {self.STOP}"
+        cases = {
+            "bulleted fields under a titled heading": self.act(
+                f"- {latest}", f"- {stop}", heading="### RESUME-01 — t"
+            ),
+            "bulleted field in a canonical section": self.act(f"- {latest}"),
+            "titled level-two heading": self.act(latest, heading="## RESUME-01 — t"),
+            "unbackticked path": self.act(f"**Latest implementation:** {self.LATEST}"),
+            "duplicated field": self.act(latest, latest),
+            "duplicated under a subheading": self.act(latest, "### Notes", latest),
+            "blocked names a report": self.act(
+                latest, f"**Blocked verification:** `{VERIFY1}`"
+            ),
+            "no latest implementation": self.act(stop),
+            "other act identifier": self.act(latest).replace("RESUME-01", "RESUME-02"),
+            "hidden by a comment": self.act(f"<!-- {latest} -->"),
+        }
+        for name, text in cases.items():
+            with self.subTest(shape=name):
+                self.assertIsNone(self.named(text))
+
+    def test_a_malformed_or_unreadable_reference_names_nothing(self) -> None:
+        text = self.act(f"**Latest implementation:** `{self.LATEST}`")
+        for ref in (
+            f"{self.PATH}",
+            f"{self.PATH}#RESUME-x",
+            "docs/audits/review.md#RESUME-01",
+            f"../{self.PATH}#RESUME-01",
+            "docs/audits/operator-decisions-absent.md#RESUME-01",
+        ):
+            with self.subTest(ref=ref):
+                self.assertIsNone(self.named(text, ref))
