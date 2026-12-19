@@ -745,7 +745,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         self.assertEqual(
             True,
             "[IMPL-1, IMPL-2, IMPL-3]"
-            in base.git(self.root, "show", "-s", "--format=%s", "HEAD"),
+            in base.git(self.root, "show", "-s", "--format=%s", "HEAD~1"),
         )
         self._assert_unowned_collect_refusal(self.guide, 1)
 
