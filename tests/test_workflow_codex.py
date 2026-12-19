@@ -647,6 +647,123 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         self.assertEqual((self.directory / "exec-count").read_text(), "1")
 
+    @staticmethod
+    def report_copy(spec_path, spec):
+        """`<run_dir>/reports/<record stem>.md`, where the executor's report is copied."""
+        return spec_path.parent / "reports" / (Path(spec["record"]).stem + ".md")
+
+    def test_the_wrapper_copies_each_published_out_to_its_workstream_report(self):
+        specs = self.started_specs()
+        for spec_path, spec in specs:
+            with self.subTest(record=Path(spec["record"]).stem):
+                result = self.wrapper(spec_path, spec["interpreter"])
+                out = Path(spec["prefix"] + ".out")
+                report = self.report_copy(spec_path, spec)
+                self.assertEqual(
+                    (result.returncode, out.is_file(), report.read_bytes()),
+                    (0, True, out.read_bytes()),
+                )
+                self.assertEqual(self.published(spec_path), report.read_text())
+        self.assertEqual(
+            sorted(p.name for p in (specs[0][0].parent / "reports").iterdir()),
+            sorted(Path(spec["record"]).stem + ".md" for _, spec in specs),
+        )
+        self.assertEqual(len(specs), 2)
+
+    def assert_unchanged_receipt(self, spec_path, spec, result):
+        """The wrapper's exit, stdout, `.out` and `.done` of a run with no report copy at stake."""
+        out = (
+            "CODEX-EXIT=0\nCODEX-MODEL=gpt-6.2-sol\nCODEX-EFFORT=low\n"
+            "CODEX-SANDBOX=workspace-write\n"
+            'CODEX-USAGE={"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}}\n'
+            "CODEX-DELIVERY=[]\nWRAPPER-EXIT=0\nCODEX-FINAL-BEGIN\n"
+            "fixture complete\nIMPL-1: OK\nTerminal state: complete\nCODEX-FINAL-END\n"
+        )
+        digest = hashlib.sha256(out.encode()).hexdigest()
+        self.assertEqual(
+            (
+                result.returncode,
+                result.stdout,
+                Path(spec["prefix"] + ".out").read_text(),
+                Path(spec["prefix"] + ".done").read_text(),
+            ),
+            (0, f"CODEX-OUT-SHA256={digest}\n{out}", out, digest + "\n"),
+        )
+        self.assertEqual(list(spec_path.parent.rglob("*.partial")), [])
+
+    def test_the_unobstructed_receipt_is_the_one_the_obstructed_runs_keep(self):
+        (spec_path, spec), *_ = self.started_specs()
+        result = self.wrapper(spec_path, spec["interpreter"])
+        self.assert_unchanged_receipt(spec_path, spec, result)
+        self.assertEqual(
+            self.report_copy(spec_path, spec).read_bytes(),
+            Path(spec["prefix"] + ".out").read_bytes(),
+        )
+
+    def test_a_regular_file_at_reports_changes_nothing_the_wrapper_publishes(self):
+        (spec_path, spec), *_ = self.started_specs()
+        (spec_path.parent / "reports").write_text("not a directory")
+        result = self.wrapper(spec_path, spec["interpreter"])
+        self.assert_unchanged_receipt(spec_path, spec, result)
+        self.assertEqual((spec_path.parent / "reports").read_text(), "not a directory")
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions")
+    def test_an_unwritable_reports_directory_changes_nothing_the_wrapper_publishes(
+        self,
+    ):
+        (spec_path, spec), *_ = self.started_specs()
+        reports = spec_path.parent / "reports"
+        reports.mkdir()
+        reports.chmod(0o500)
+        self.addCleanup(reports.chmod, 0o700)
+        result = self.wrapper(spec_path, spec["interpreter"])
+        self.assert_unchanged_receipt(spec_path, spec, result)
+        self.assertEqual(list(reports.iterdir()), [])
+
+    def test_the_report_copy_helper_names_the_record_stem_and_never_raises(self):
+        run_dir = self.directory / "copy-unit"
+        run_dir.mkdir()
+        prefix = str(run_dir / "codex-B")
+        Path(prefix + ".out").write_bytes(b"\xffreport\r\n")
+        record = run_dir / "records" / "agent2-workstream-B.jsonl"
+        subject._copy_report(prefix, str(record))
+        self.assertEqual(
+            (run_dir / "reports" / "agent2-workstream-B.md").read_bytes(),
+            b"\xffreport\r\n",
+        )
+        for unusable in (None, "", 7, {}):
+            with self.subTest(record=unusable):
+                subject._copy_report(prefix, unusable)
+        self.assertEqual(
+            sorted(p.name for p in (run_dir / "reports").iterdir()),
+            ["agent2-workstream-B.md"],
+        )
+        obstructed = self.directory / "copy-obstructed"
+        obstructed.mkdir()
+        (obstructed / "reports").write_text("file")
+        Path(obstructed / "codex-B.out").write_bytes(b"x")
+        subject._copy_report(str(obstructed / "codex-B"), str(record))
+        # A directory already at the target makes the atomic replace fail.
+        (obstructed / "reports").unlink()
+        (obstructed / "reports" / "agent2-workstream-B.md").mkdir(parents=True)
+        subject._copy_report(str(obstructed / "codex-B"), str(record))
+        self.assertEqual(list(obstructed.rglob("*.partial")), [])
+        self.assertEqual(
+            (obstructed / "reports" / "agent2-workstream-B.md").is_dir(), True
+        )
+
+    def test_rebind_leaves_the_report_equal_to_the_rebound_out(self):
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        self.failed_binding(spec_path, spec)
+        out, report = Path(spec["prefix"] + ".out"), self.report_copy(spec_path, spec)
+        first = out.read_bytes()
+        self.assertEqual(report.read_bytes(), first)
+        subject.rebind(spec_path)
+        self.assertNotEqual(out.read_bytes(), first)
+        self.assertEqual(report.read_bytes(), out.read_bytes())
+        self.assertEqual(Path(str(out) + ".attempt1").read_bytes(), first)
+
     def test_rebind_refuses_a_nonzero_codex_exit(self):
         spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
         spec = subject.read_spec(spec_path)
@@ -3368,7 +3485,8 @@ class DirectRunnerTests(DelegatedRunFixture):
         calls = []
 
         def counted(path, data):
-            calls.append(Path(path).name)
+            if Path(path).parent.name != "reports":
+                calls.append(Path(path).name)
             publish(path, data)
 
         with patch.object(subject, "_publish", counted):
@@ -3382,6 +3500,13 @@ class DirectRunnerTests(DelegatedRunFixture):
             [(1, ["failed", "ready"])] * 2,
         )
         self.assertEqual(calls, ["codex-A.out", "codex-A.done"])
+        gone_report = (
+            Path(prefix).parent / "reports" / (Path(dead["record"]).stem + ".md")
+        )
+        self.assertEqual(gone_report.read_bytes(), Path(prefix + ".out").read_bytes())
+        self.assertEqual(
+            [p.name for p in gone_report.parent.iterdir()], [gone_report.name]
+        )
         self.assertEqual(
             Path(prefix + ".out").read_text(),
             subject._not_completed(
@@ -3394,6 +3519,18 @@ class DirectRunnerTests(DelegatedRunFixture):
             "DELEGATED_RETURN_INCOMPLETE: missing or ambiguous CODEX-MODEL",
         )
         self.assertEqual(self.executor_count(), None)
+
+    def test_the_read_only_commands_never_copy_a_report(self):
+        prepared = self.direct()
+        (spec_path, spec), _ = self.specs(prepared)
+        self.publish(spec)
+        run_dir = spec_path.parent
+        before = sorted(str(p.relative_to(run_dir)) for p in run_dir.rglob("*"))
+        with redirect_stdout(io.StringIO()):
+            subject.status(spec_path)
+            subject.wait(spec_path, 1)
+        after = sorted(str(p.relative_to(run_dir)) for p in run_dir.rglob("*"))
+        self.assertEqual((after, "reports" in after), (before, False))
 
     def test_a_binding_failure_names_rebind_and_renders_after_it(self):
         prepared = self.direct()

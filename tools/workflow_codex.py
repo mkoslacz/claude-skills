@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -89,6 +89,26 @@ def _publish(path: Path, data: bytes) -> None:
     partial = Path(str(path) + ".partial")
     partial.write_bytes(data)
     os.replace(partial, path)
+
+
+def _copy_report(prefix: str, record: Any) -> None:
+    """Copy the published `<prefix>.out` to `<run_dir>/reports/<slug>.md`, best effort.
+
+    The slug is the stem of the spec's `record`; nothing reads the result, so every
+    copy error, a missing or unusable `record` included, is ignored.
+    """
+    target = None
+    try:
+        slug = Path(record).stem
+        if slug:
+            reports = Path(prefix).parent / "reports"
+            reports.mkdir(exist_ok=True)
+            target = reports / f"{slug}.md"
+            _publish(target, Path(prefix + ".out").read_bytes())
+    except Exception:
+        if target is not None:
+            with suppress(OSError):
+                Path(str(target) + ".partial").unlink(missing_ok=True)
 
 
 def durable(path: Path) -> Path:
@@ -1818,6 +1838,7 @@ def rebind(spec_path: Path) -> str:
     _publish(attempt_done, done.read_bytes())
     _publish(out, rebound.encode())
     _publish(done, (hashlib.sha256(rebound.encode()).hexdigest() + "\n").encode())
+    _copy_report(str(prefix), spec["record"])
     return _published(str(prefix))
 
 
@@ -1836,6 +1857,7 @@ def run(spec_path: Path) -> int:
         )
     exit_code: int | None = None
     wrapper_exit = 1
+    record: Any = None
     model = effort = usage = "unavailable"
     delivery: list[str] = []
     final = ""
@@ -1845,6 +1867,7 @@ def run(spec_path: Path) -> int:
         from tools.codex_thread import retain_writer_record  # noqa: F401  # binding deps fail before the exec
 
         spec = read_spec(spec_path)
+        record = spec["record"]
         run_dir = spec_path.parent.resolve()
         os.chdir(run_dir)
         if (
@@ -1971,6 +1994,7 @@ def run(spec_path: Path) -> int:
     data = text.encode(errors="replace")
     _publish(Path(prefix + ".out"), data)
     _publish(Path(prefix + ".done"), (hashlib.sha256(data).hexdigest() + "\n").encode())
+    _copy_report(prefix, record)
     print(_published(prefix), end="")
     return wrapper_exit
 
@@ -2184,6 +2208,7 @@ def run_wave(
     began = time.monotonic()
     report = began + progress_interval
     pending = [spec["prefix"] for spec in specs]
+    records = {spec["prefix"]: spec["record"] for spec in specs}
     while pending:
         for prefix in list(pending):
             done, out = Path(prefix + ".done"), Path(prefix + ".out")
@@ -2192,6 +2217,7 @@ def run_wave(
                 data = _not_completed(prefix, gone).encode()
                 _publish(out, data)
                 _publish(done, (hashlib.sha256(data).hexdigest() + "\n").encode())
+                _copy_report(prefix, records[prefix])
             if done.exists() or gone is not None:
                 pending.remove(prefix)
         now = time.monotonic()
