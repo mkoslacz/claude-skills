@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.97] - 2026-12-19
+
+Consolidated delivery release combining Package B-17 ([outcome review](docs/audits/outcome-review-operator-findings-20261219-0818-b17-guardian-wait-chain-shape-and-progress-20261219-1153.md)), RS run-state readability ([outcome review](docs/audits/outcome-review-operator-findings-20261219-1435-rs-run-state-readability-20261219-1704.md)), and Package B-18 subtractive simplification & deduplication ([outcome review](docs/audits/outcome-review-operator-findings-20261219-1725-b18-simplification-and-dedup-20261219-2002.md)).
+
+### Added
+- **Structured run-state registers (RS)**: `round_close.py ledger-init` and `observe` now record the effective `Round bound` (incorporating replayed budget amendments) in the iteration ledger's 13th column, enforce the closed `LEDGER_TERMINATORS` vocabulary from `references/review-cycle-phase-contract.py` on new ledger rows, and append a closing `Terminator` row to the paired stage table when a terminator other than `none` is recorded (`OP-03`, `OP-04`, `OP-05`).
+- **Pre-verify stopped progress state (B-17 + B-18)**: `round_close.py progress` renders a pre-verify-stopped implementation report referenced by a later canonical `## RESUME-nn` `global-gate-resumption-v1` act as `stopped` rather than `running` / `"a verification is owed"`, sharing one canonical `## RESUME-nn` parser inside `tools/global_gate_resumption.py` (`B-17 OP-03`, deduplicated in `B-18 OP-03`).
+
+### Changed
+- **Guardian idle-wait window raised to 300 s (B-17)**: `RECEIVE_SECONDS` in `tools/guardian_host.py` increases from `30` to `300` seconds (10× fewer idle LLM wakeups while keeping the 1-second inbox arrival poll unchanged), aligned with `references/guardian-mode.md` (`B-17 OP-01`).
+- **Self-evidenced Option A/B chain-shape exemption (B-17)**: `tests/test_consumer_chain_e2e.py::unshaped_consumer_reports` reads explicit Option A/B declarations (`**Chain shape:** option A` / `option B`) directly from pragmatic-review reports and removes the duplicate `NO_CHAIN_SHAPE_REPORTS` mirror (`B-17 OP-02`).
+- **Signer brief & entering-EFF route clarity (RS)**: `tools/report_kit.py` aligns its wave gate exit-status wording with `start-impl/SKILL.md` and `tools/report_preflight.py`, and `round_close.py` `_entering_accounting` names the caller's exact `--outcome` / `--outcome-accounting` route on entering `EFF-nn` refusals (`RS OP-01`, `OP-02`).
+
+### Fixed
+- **Deleted obsolete Claude `permissionMode` allowlist in `guardian_host.py::_caller()` (B-18)**: Claude caller admission now checks `sessionId` and `cwd` directly and stores `permissionMode` only when present for the fail-closed `D8-A` cross-runtime `Claude -> Codex` guard, preventing bridge refusals when Claude CLI omits `permissionMode` from `user` rows (`B-18 OP-01`).
+- **Canonicalized relative CLI paths in `wave_driver.py` (B-18)**: `_records_root` and `main` now `.resolve()` `--records-root` and `--message-file`, eliminating `COMMIT_MESSAGE_MISSING` failures inside writer worktrees (`B-18 OP-02`).
+- **Explicit multi-`Source` replan guide refusal in `round_close.py` (B-18)**: `_replan_predecessor` now raises an explicit single-`Source` replan cause with an actionable `Next: /impl-guide ...` route instead of silently returning `None` and emitting an unrelated `Next: none` refusal (`B-18 OP-04`).
+
 ## [16.12.96] - 2026-12-19
 
 Toolkit-repair hotfix for two consumer defects, reported by an `ab-test-diagnosis` review cycle on 16.12.95 through the guardian ([pragmatic review v173](docs/audits/pragmatic-review-report-v173.md), CR-01 and CR-02 ⚠️ med.). Closed `landed` by the operator's decisions G-459 and G-460 (`docs/audits/operator-decisions-20261219-1253-v173-landed.md`), delivery commit `ba1d9767`.
