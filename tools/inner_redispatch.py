@@ -1479,11 +1479,16 @@ def admit(
     request: object,
     reserve: bool = True,
     required: bool = False,
+    stage_start: str | None = None,
 ) -> dict[str, Any]:
     """Check/claim one batch. Writes only a row in an existing tracked ledger.
 
     ``reserve=False`` is pure preflight. ``reserve=True`` consumes before launch;
     a refused/aborted transport keeps its cost. Local worker tests call neither.
+    ``stage_start`` is the rendered launched cell only `prepare` passes: with a
+    clean paired stage table the one reservation commit also holds that table's
+    new row, otherwise the commit holds the ledger alone and the result's
+    ``stage_row`` names the skip and its reason.
     """
     root = root.resolve()
     guide_path = guide.resolve().relative_to(root).as_posix()
@@ -1867,6 +1872,9 @@ def admit(
         )
         row = "| " + " | ".join((*values, event)) + " |\n"
         reservation = None
+        stage_result: dict[str, Any] | None = None
+        stage_table: tuple[str, str] | None = None
+        stage_status: tuple[str, str, str] = ("", "", "")
         if reserve:
             if _git(root, "diff", "--cached", "--name-only").strip():
                 raise InnerRedispatchError(
@@ -1874,6 +1882,13 @@ def admit(
                     "commits its execution record alone"
                     f"; {next_step(UNSTAGE_COMMAND)}"
                 )
+            if stage_start is not None:
+                target = round_close.stage_row_target(root, root / record, guide_path)
+                if isinstance(target, str):
+                    stage_result = {"state": "skipped", "reason": target}
+                else:
+                    stage_table = (target[0].relative_to(root).as_posix(), "")
+                    stage_status = target[1]
             if HEADING not in text:
                 text = (
                     text.rstrip()
@@ -1896,6 +1911,34 @@ def admit(
             stream.write(updated)
             stream.truncate()
             stream.flush()
+            staged_paths = [record]
+            table_before = ""
+            if stage_table is not None and stage_start is not None:
+                table_path = root / stage_table[0]
+                table_before = table_path.read_text(encoding="utf-8")
+                try:
+                    round_close.stage_row(
+                        stages=table_path,
+                        guide=guide_path,
+                        implementation=stage_start,
+                        verification=stage_status[1],
+                        outcome=stage_status[2],
+                    )
+                except round_close.RoundCloseError as error:
+                    # The row is refused before it writes: the table keeps its bytes.
+                    stage_result = {"state": "skipped", "reason": untail(error)[0]}
+                    stage_table = None
+                else:
+                    staged_paths.append(stage_table[0])
+                    stage_table = (
+                        stage_table[0],
+                        table_path.read_text(encoding="utf-8"),
+                    )
+                    stage_result = {
+                        "state": "written",
+                        "table": stage_table[0],
+                        "cell": stage_start,
+                    }
             try:
                 reservation = _commit_reservation(
                     root,
@@ -1903,14 +1946,18 @@ def admit(
                     updated,
                     f"docs: reserve {kind} dispatch {dispatch} "
                     f"for wave {wave} of {guide_path}",
+                    table=stage_table,
                 )
             except InnerRedispatchError:
-                # Nothing was reserved: the record returns to its committed bytes.
+                # Nothing was reserved: the record and the table return to their
+                # committed bytes.
                 stream.seek(0)
                 stream.write(committed)
                 stream.truncate()
                 stream.flush()
-                _git(root, "reset", "-q", "--", record, optional=True)
+                if stage_table is not None:
+                    (root / stage_table[0]).write_text(table_before, encoding="utf-8")
+                _git(root, "reset", "-q", "--", *staged_paths, optional=True)
                 raise
 
         return {
@@ -1926,26 +1973,37 @@ def admit(
                 for item in abandonment_values
             ],
             "next_at_limit": "formal verification after readiness; otherwise BLOCKED",
+            **({"stage_row": stage_result} if stage_result is not None else {}),
         }
 
 
-def _commit_reservation(root: Path, record: str, updated: str, message: str) -> str:
-    """Commit the appended reservation alone, through the dispatcher's checked route.
+def _commit_reservation(
+    root: Path,
+    record: str,
+    updated: str,
+    message: str,
+    *,
+    table: tuple[str, str] | None = None,
+) -> str:
+    """Commit the appended reservation through the dispatcher's checked route.
 
-    `lifecycle_gate_dispatch.py --commit-index` commits exactly the declared path
+    `lifecycle_gate_dispatch.py --commit-index` commits exactly the declared paths
     with hooks disabled; the committed bytes are read back before the reservation
-    counts. The new HEAD is the base every writer of the wave starts from.
+    counts. The new HEAD is the base every writer of the wave starts from. ``table``,
+    the paired stage table's path and its new bytes, joins the record in the one
+    commit and is read back like it.
     """
     from tools import lifecycle_gate_dispatch
 
-    _git(root, "add", "--", record)
+    declared = (record,) if table is None else (record, table[0])
+    _git(root, "add", "--", *declared)
     with tempfile.NamedTemporaryFile(
         "w", encoding="utf-8", suffix=".txt", delete=False
     ) as handle:
         handle.write(message + "\n")
     try:
         head = lifecycle_gate_dispatch.admitted_commit(
-            root, Path(handle.name), declared_paths=(record,)
+            root, Path(handle.name), declared_paths=declared
         )
     except lifecycle_gate_dispatch.DispatchRefused as error:
         detail, route = untail(error)
@@ -1957,6 +2015,7 @@ def _commit_reservation(root: Path, record: str, updated: str, message: str) -> 
         Path(handle.name).unlink(missing_ok=True)
     if (
         _git(root, "show", f"{head}:{record}") != updated
+        or (table is not None and _git(root, "show", f"{head}:{table[0]}") != table[1])
         or _git(root, "diff", "--cached", "--name-only").strip()
     ):
         raise InnerRedispatchError(

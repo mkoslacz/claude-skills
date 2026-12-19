@@ -41,7 +41,7 @@ from datetime import datetime
 from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -148,9 +148,20 @@ HANDOFF_SOURCE_LINE = re.compile(r"^- Source: (.+)$")
 #: The report's standalone `**Source:**` line — guide path plus previous-chain-head.
 STANDALONE_SOURCE_LINE = re.compile(r"^\*\*Source:\*\* (.+)$", re.MULTILINE)
 SOURCE_CELL_ITEM = re.compile(r"`([^`]*)`")
-#: A stage-table status cell's bounded shape (`references/continuous-mode.md:42`):
-#: `**owed**`, `**in flight**`, or one exact `done — \`path\``, never a narrative.
-STAGE_STATUS_SHAPE = re.compile(r"^(\*\*owed\*\*|\*\*in flight\*\*|done — `[^`]+`)$")
+#: A wave's own in-flight cell, written by `prepare` (`launched`) and `close-round`
+#: (`collected`): wave `k` of `n`, the dispatch and the run directory, nothing after.
+STAGE_WAVE_SHAPE = (
+    r"\*\*in flight\*\* — wave [1-9][0-9]* of [1-9][0-9]* (?:launched|collected)"
+    r" · dispatch `[^`]+` · run `[^`]+`"
+)
+#: A stage-table status cell's bounded shape (`references/continuous-mode.md:42`).
+#: Supported shapes: `**owed**`, `**in flight**`, one exact `done — \`path\``, and
+#: the wave cell above. Out of scope: wave 0, a missing dispatch or run part, a state
+#: other than launched or collected, text after the run part, a suffix on `**owed**`
+#: or on a `done` cell, and any narrative.
+STAGE_STATUS_SHAPE = re.compile(
+    rf"^(\*\*owed\*\*|\*\*in flight\*\*|done — `[^`]+`|{STAGE_WAVE_SHAPE})$"
+)
 
 #: The lawful next steps a refusal's `Next:` names (`tools/refusal_route.py`,
 #: `docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03`), spelled
@@ -1816,6 +1827,68 @@ def observe(
     }
 
 
+class StageSkip(NamedTuple):
+    """Why a ledger has no stage table a row may join; `foreign` names another plan's."""
+
+    reason: str
+    foreign: bool = False
+
+
+def _paired_stage_table(
+    ledger: Path, guide: str, *, step: str
+) -> (
+    tuple[Path, tuple[str, ...], list[dict[str, str]], tuple[str, str, str]] | StageSkip
+):
+    """The table `ledger_init` created beside this ledger and the guide's latest cells.
+
+    The table's name is the ledger's with `-ledger-` replaced by `-stages-`, and it
+    must name the ledger's own `**Cycle plan:**`. The members are the table, its
+    columns, the guide's rows and its latest `impl`, `impl-verify` and
+    `outcome-review` cells (three `**owed**` when it has no row), or the reason there
+    is no such table.
+    """
+    head, found, tail = ledger.name.rpartition("-ledger-")
+    stages = ledger.with_name(f"{head}-stages-{tail}")
+    if not found or not stages.is_file():
+        return StageSkip("no stage table is paired with this ledger")
+    columns = _table_columns(stages, STAGE_HEADER, step=step)
+    plans = [
+        canonical_ref(
+            (
+                _package_field(path.read_text(encoding="utf-8"), "Cycle plan") or ""
+            ).strip("`")
+        )
+        for path in (stages, ledger)
+    ]
+    if plans[0] != plans[1] and STAGE_TERMINATOR in columns:
+        return StageSkip(
+            f"{step}: {stages} names Cycle plan {plans[0]!r}, this ledger's is "
+            f"{plans[1]!r}; a stage table closes only its own cycle's ledger",
+            foreign=True,
+        )
+    if plans[0] != plans[1]:
+        return StageSkip(
+            f"{stages} names Cycle plan {plans[0]!r}, this ledger's is {plans[1]!r}"
+        )
+    _, _, rows = _register_rows(
+        stages.read_text(encoding="utf-8").splitlines(),
+        STAGE_HEADER,
+        step=step,
+    )
+    held = [
+        dict(zip(columns, row, strict=True))
+        for _, row in rows
+        if len(row) == len(columns)
+        and canonical_ref(row[0].strip("`")) == canonical_ref(guide)
+    ]
+    latest = held[-1] if held else {}
+    impl, verify, outcome = (
+        latest.get(column, STAGE_OWED)
+        for column in ("impl", "impl-verify", "outcome-review")
+    )
+    return stages, columns, held, (impl, verify, outcome)
+
+
 def _closing_stage_row(
     ledger: Path, guide: str, terminator: str
 ) -> tuple[Path, tuple[str, str, str, str], bool] | None:
@@ -1829,43 +1902,15 @@ def _closing_stage_row(
     """
     if terminator == "none":
         return None
-    head, found, tail = ledger.name.rpartition("-ledger-")
-    stages = ledger.with_name(f"{head}-stages-{tail}")
-    if not found or not stages.is_file():
+    paired = _paired_stage_table(ledger, guide, step="observe/stages")
+    if isinstance(paired, StageSkip):
+        if paired.foreign:
+            raise RoundCloseError(f"{paired.reason}; {next_step()}")
         return None
-    columns = _table_columns(stages, STAGE_HEADER, step="observe/stages")
+    stages, columns, held, (impl, verify, outcome) = paired
     if STAGE_TERMINATOR not in columns:
         return None
-    plans = [
-        canonical_ref(
-            (
-                _package_field(path.read_text(encoding="utf-8"), "Cycle plan") or ""
-            ).strip("`")
-        )
-        for path in (stages, ledger)
-    ]
-    if plans[0] != plans[1]:
-        raise RoundCloseError(
-            f"observe/stages: {stages} names Cycle plan {plans[0]!r}, this ledger's is "
-            f"{plans[1]!r}; a stage table closes only its own cycle's ledger"
-            f"; {next_step()}"
-        )
-    _, _, rows = _register_rows(
-        stages.read_text(encoding="utf-8").splitlines(),
-        STAGE_HEADER,
-        step="observe/stages",
-    )
-    held = [
-        dict(zip(columns, row, strict=True))
-        for _, row in rows
-        if len(row) == len(columns)
-        and canonical_ref(row[0].strip("`")) == canonical_ref(guide)
-    ]
     latest = held[-1] if held else {}
-    impl, verify, outcome = (
-        latest.get(column, STAGE_OWED)
-        for column in ("impl", "impl-verify", "outcome-review")
-    )
     for column, status in (
         ("impl", impl),
         ("impl-verify", verify),
@@ -2122,19 +2167,86 @@ def _require_stage_status(value: str, *, column: str) -> None:
     if STAGE_STATUS_SHAPE.match(value) is None:
         raise RoundCloseError(
             f"stage-row/{column}: {value!r} is not bounded to `**owed**`, "
-            "`**in flight**`, or `done — `path``"
+            "`**in flight**`, `done — `path``, or a wave's `**in flight** — wave "
+            "<k> of <n> <launched|collected> · dispatch `<dispatch>` · run `<run>``"
             f"; {next_step(NEXT_STAGE_ROW)}"
         )
 
 
 def _stage_rank(value: str) -> int | None:
-    """A status cell's place in its one-way order: owed, then in flight, then done."""
+    """A status cell's place in its one-way order: owed, then in flight, then done.
+
+    Every in-flight form, the bare word and a wave's launched or collected cell, is
+    rank 1.
+    """
 
     if value == "**owed**":
         return 0
-    if value == "**in flight**":
+    if value == "**in flight**" or re.fullmatch(STAGE_WAVE_SHAPE, value):
         return 1
     return 2 if value.startswith("done") else None
+
+
+def stage_in_flight_cell(
+    *, wave: int, waves: int, state: str, dispatch: str, run: Path, root: Path
+) -> str:
+    """The in-flight cell of wave `wave` of `waves`, `launched` or `collected`.
+
+    The run directory is repository-relative in POSIX form inside `root` and the
+    absolute resolved path outside it. `prepare` and `close-round` both render the
+    cell here, so the two rows of one wave differ by the state word alone.
+    """
+
+    if wave < 1 or waves < 1 or state not in {"launched", "collected"}:
+        raise RoundCloseError(
+            f"stage-row: wave {wave} of {waves} {state!r} is not a launched or "
+            f"collected wave of a plan"
+            f"; {next_step(NEXT_STAGE_ROW)}"
+        )
+    resolved, base = run.resolve(), root.resolve()
+    shown = (
+        resolved.relative_to(base).as_posix()
+        if resolved.is_relative_to(base)
+        else str(resolved)
+    )
+    return (
+        f"**in flight** — wave {wave} of {waves} {state} · dispatch `{dispatch}` "
+        f"· run `{shown}`"
+    )
+
+
+def stage_row_target(
+    root: Path, ledger: Path, guide: str
+) -> tuple[Path, tuple[str, str, str]] | str:
+    """The paired stage table a wave's row may join and the guide's latest cells, or why not.
+
+    The reason is a skip, never a refusal: no paired table, a table naming another
+    Cycle plan, a malformed table, or a table whose working bytes differ from HEAD,
+    which a docs-only commit of the table alone would otherwise carry.
+    """
+
+    try:
+        paired = _paired_stage_table(ledger, guide, step="stage-row")
+    except RoundCloseError as error:
+        return untail(error)[0]
+    if isinstance(paired, StageSkip):
+        return untail(paired.reason)[0]
+    stages, _columns, _held, status = paired
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "--", str(stages)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--error-unmatch", "--", str(stages)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tracked.returncode or listed.returncode or tracked.stdout.strip():
+        return f"{stages} is not a clean committed table"
+    return stages, status
 
 
 def stage_row(
@@ -2153,7 +2265,9 @@ def stage_row(
     latest, and a move back is refused naming the guide. A `done` implementation
     report no earlier row of the guide named opens its next delivery round, with
     or without a verification (a pre-verify resumption), whose verification
-    starts again; a report an earlier round recorded is refused. The `Terminator`
+    starts again; a report an earlier round recorded is refused. One in-flight cell
+    moves to a different one (a wave's launched, then collected, then the next wave's),
+    and a `done` cell never moves back to any of them. The `Terminator`
     column, when the table has it, closes no status: a row after a closing row moves
     forward by its status columns alone.
     """
@@ -2204,7 +2318,12 @@ def stage_row(
             if column == STAGE_TERMINATOR or (opens and column in reports):
                 continue
             before, after = _stage_rank(old), _stage_rank(new)
-            if old != new and (before is None or after is None or after <= before):
+            if old != new and (
+                before is None
+                or after is None
+                or after < before
+                or (after == before and before != 1)
+            ):
                 raise RoundCloseError(
                     f"stage-row/{column}: `{guide}` is already {old}; a stage moves "
                     f"only forward (owed, in flight, done), never to {new}"

@@ -1819,6 +1819,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "launch-input.json",
                 "launch.workflow.js",
                 "records",
+                "reports",
                 "tier-resolution.json",
                 "worktrees",
             ],
@@ -8169,6 +8170,349 @@ class WriterWaitBoundaryTests(GitFixture):
             "file says to ask and wait, quote the text under `Deviations` and continue "
             "with this brief instead. A report's `## Handoff` `Next` line is the "
             "orchestrator's route, never your scope.\n",
+        )
+
+
+class WriterReportFileTests(GitFixture):
+    """Each Claude writer is told to copy its final report into its own run file."""
+
+    REPORT = re.compile(r"write this same report verbatim to `([^`]+)`")
+    EXCEPTION = re.compile(r"The one exception is your own report file `([^`]+)`")
+    OWNED = re.compile(
+        r"^## Files you own — create or modify NOTHING else\n```\n(.*?)\n```$",
+        re.MULTILINE | re.DOTALL,
+    )
+
+    def test_each_claude_brief_names_only_its_own_report_file(self) -> None:
+        record = self.prepare()
+        run_dir = Path(record["run_dir"]).resolve()
+        self.assertTrue((run_dir / "reports").is_dir())
+        slugs = {"Agent 1": "agent1-workstream-A", "Agent 2": "agent2-workstream-B"}
+        self.assertEqual(sorted(slugs), sorted(a["name"] for a in record["agents"]))
+        for agent in record["agents"]:
+            text = Path(agent["brief"]).read_text(encoding="utf-8")
+            own = str(run_dir / "reports" / f"{slugs[agent['name']]}.md")
+            self.assertEqual([own], self.REPORT.findall(text))
+            self.assertEqual([own], self.EXCEPTION.findall(text))
+            for other in slugs.values():
+                if other != slugs[agent["name"]]:
+                    self.assertNotIn(f"{other}.md", text)
+            owned = self.OWNED.search(text)
+            assert owned is not None
+            self.assertEqual("\n".join(agent["files"]), owned.group(1))
+            self.assertGreater(text.index("The one exception"), owned.end())
+
+    def test_a_delegated_codex_brief_names_no_report_file(self) -> None:
+        run_dir = self.directory / "run"
+        arguments: dict[str, Any] = {
+            "guide_path": self.root / GUIDE_PATH,
+            "guide": LAUNCHABLE_GUIDE,
+            "wave": 1,
+            "base": self.base,
+            "agent": subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+            "prefix": "PREFIX\n",
+            "brief": run_dir / "briefs" / "agent1-workstream-A.brief.txt",
+        }
+        claude = subject.render_brief(**arguments)
+        codex = subject.render_brief(**arguments, executor_runtime="codex")
+        own = str(run_dir.resolve() / "reports" / "agent1-workstream-A.md")
+        self.assertEqual([own], self.REPORT.findall(claude))
+        self.assertEqual(
+            ([], []), (self.REPORT.findall(codex), self.EXCEPTION.findall(codex))
+        )
+        self.assertNotIn(str(run_dir.resolve() / "reports"), codex)
+
+    def test_validate_writer_call_admits_every_call_prepare_wrote(self) -> None:
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
+        self.assertEqual(2, len(calls))
+        for call in calls:
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
+            )
+        # A brief naming another agent's report file is a brief prepare did not write.
+        brief = Path(calls[0]["writer_dispatch"]["brief"])
+        brief.write_text(
+            brief.read_text(encoding="utf-8").replace(
+                "agent1-workstream-A.md", "agent2-workstream-B.md"
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "brief differs"):
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, calls[0]
+            )
+
+
+class StageRowFixture(GitFixture):
+    """A launchable guide whose execution ledger has a paired, committed stage table."""
+
+    LEDGER = "execution-ledger-fixture.md"
+    STAGES = "execution-stages-fixture.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        git(self.root, "mv", "execution.md", self.LEDGER)
+        (self.root / self.STAGES).write_text(
+            "# Stages\n\n"
+            "| Lifecycle (guide) | impl | impl-verify | outcome-review | Terminator |\n"
+            "|---|---|---|---|---|\n",
+            encoding="utf-8",
+        )
+        self.budget["record"] = self.LEDGER
+        (self.directory / "execution-budget.json").write_text(json.dumps(self.budget))
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "pair the stage table")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+    def head_paths(self) -> list[str]:
+        return sorted(
+            git(self.root, "show", "--format=", "--name-only", "HEAD").splitlines()
+        )
+
+    def rows(self) -> list[list[str]]:
+        lines = (self.root / self.STAGES).read_text(encoding="utf-8").splitlines()
+        return [
+            row
+            for _, row in round_close._register_rows(
+                lines, round_close.STAGE_HEADER, step="test"
+            )[2]
+        ]
+
+    def cell(self, state: str, run_id: str = "run-1") -> str:
+        return (
+            f"**in flight** — wave 1 of 2 {state} · dispatch `fixture-wave` · run "
+            f"`{(self.records_root / run_id).resolve()}`"
+        )
+
+    def end_row(self, record: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        return subject._wave_end_stage_row(
+            root=self.root,
+            run_dir=Path(record["run_dir"]),
+            calls_path=Path(record["calls"]),
+            guide=GUIDE_PATH,
+            guide_text=LAUNCHABLE_GUIDE,
+            wave=1,
+        )
+
+
+class PrepareStageRowTests(StageRowFixture):
+    """`prepare`'s reservation commit appends the wave's launched stage row."""
+
+    def test_prepare_commits_the_launched_row_with_its_reservation(self) -> None:
+        record = self.prepare()
+        self.assertEqual(sorted([self.LEDGER, self.STAGES]), self.head_paths())
+        self.assertEqual(
+            {"state": "written", "table": self.STAGES, "cell": self.cell("launched")},
+            record["stage_row"],
+        )
+        self.assertEqual(
+            [
+                [
+                    f"`{GUIDE_PATH}`",
+                    self.cell("launched"),
+                    "**owed**",
+                    "**owed**",
+                    "none",
+                ]
+            ],
+            self.rows(),
+        )
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_retried_prepare_writes_no_row_and_leaves_head_and_table_alone(
+        self,
+    ) -> None:
+        refusal = "round evidence blocked: fixture refusal"
+        with patch.object(subject, "_run", return_value=(1, refusal)):
+            code, _, _ = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-refused",
+            )
+        self.assertEqual(2, code)
+        reserved = git(self.root, "rev-parse", "HEAD")
+        table = (self.root / self.STAGES).read_bytes()
+        self.assertEqual(sorted([self.LEDGER, self.STAGES]), self.head_paths())
+        retried = self.prepare(run_id="run-refused")
+        self.assertEqual(
+            (reserved, table),
+            (
+                git(self.root, "rev-parse", "HEAD"),
+                (self.root / self.STAGES).read_bytes(),
+            ),
+        )
+        self.assertEqual("skipped", retried["stage_row"]["state"])
+        self.assertIn("unspent reservation", retried["stage_row"]["reason"])
+        self.assertEqual(1, len(self.rows()))
+
+    def test_a_table_that_is_not_clean_is_skipped_and_prepare_is_unchanged(
+        self,
+    ) -> None:
+        (self.root / self.STAGES).write_text(
+            (self.root / self.STAGES).read_text(encoding="utf-8") + "\n",
+            encoding="utf-8",
+        )
+        dirty = (self.root / self.STAGES).read_bytes()
+        record = self.prepare()
+        self.assertEqual("skipped", record["stage_row"]["state"])
+        self.assertIn("not a clean committed table", record["stage_row"]["reason"])
+        self.assertEqual([self.LEDGER], self.head_paths())
+        self.assertEqual(dirty, (self.root / self.STAGES).read_bytes())
+        self.assertEqual(
+            (False, 0),
+            (record["launched"], record["tier_resolution_exit"]),
+        )
+        self.assertEqual(
+            [
+                "briefs",
+                "calls.json",
+                "launch-input.json",
+                "launch.workflow.js",
+                "records",
+                "reports",
+                "tier-resolution.json",
+                "worktrees",
+            ],
+            sorted(path.name for path in Path(record["run_dir"]).iterdir()),
+        )
+
+
+class WaveEndStageRowTests(StageRowFixture):
+    """`close-round`'s last act appends the wave's collected row in one commit."""
+
+    def test_an_ok_close_appends_one_collected_row_and_a_repeat_commits_nothing(
+        self,
+    ) -> None:
+        record = self.prepare()
+        reserved = git(self.root, "rev-parse", "HEAD")
+        written, head = self.end_row(record)
+        self.assertEqual(
+            {
+                "state": "written",
+                "table": self.STAGES,
+                "cell": self.cell("collected"),
+                "commit": git(self.root, "rev-parse", "HEAD"),
+            },
+            written,
+        )
+        self.assertEqual(head, written["commit"])
+        self.assertEqual(reserved, git(self.root, "rev-parse", "HEAD~1"))
+        self.assertEqual([self.STAGES], self.head_paths())
+        self.assertEqual(
+            [self.cell("launched"), self.cell("collected")],
+            [row[1] for row in self.rows()],
+        )
+        again, none = self.end_row(record)
+        self.assertEqual(
+            (
+                {"state": "done", "table": self.STAGES, "cell": self.cell("collected")},
+                None,
+            ),
+            (again, none),
+        )
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+
+    def test_a_refused_commit_restores_the_table_and_leaves_the_index_empty(
+        self,
+    ) -> None:
+        from tools import lifecycle_gate_dispatch
+
+        record = self.prepare()
+        table = (self.root / self.STAGES).read_bytes()
+        head = git(self.root, "rev-parse", "HEAD")
+        with patch.object(
+            lifecycle_gate_dispatch,
+            "admitted_commit",
+            side_effect=lifecycle_gate_dispatch.DispatchRefused("refused for test"),
+        ):
+            skipped, commit = self.end_row(record)
+        self.assertEqual(
+            ({"state": "skipped", "reason": "refused for test"}, None),
+            (skipped, commit),
+        )
+        self.assertEqual(
+            (table, head, "", ""),
+            (
+                (self.root / self.STAGES).read_bytes(),
+                git(self.root, "rev-parse", "HEAD"),
+                git(self.root, "status", "--porcelain"),
+                git(self.root, "diff", "--cached", "--name-only"),
+            ),
+        )
+
+    def test_a_staged_index_a_dirty_table_or_a_done_impl_skips_without_a_write(
+        self,
+    ) -> None:
+        record = self.prepare()
+        table = (self.root / self.STAGES).read_bytes()
+        (self.root / "src" / "a.py").write_text("# staged\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/a.py")
+        skipped, _ = self.end_row(record)
+        self.assertIn("staged paths", skipped["reason"])
+        git(self.root, "reset", "--quiet", "--", "src/a.py")
+        git(self.root, "checkout", "--", "src/a.py")
+        (self.root / self.STAGES).write_bytes(table + b"\n")
+        skipped, _ = self.end_row(record)
+        self.assertIn("not a clean committed table", skipped["reason"])
+        (self.root / self.STAGES).write_bytes(table)
+        done = "done — `docs/impl-guides/fixture-report.md`"
+        (self.root / self.STAGES).write_bytes(
+            table
+            + f"| `{GUIDE_PATH}` | {done} | **owed** | **owed** | none |\n".encode()
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "impl done")
+        committed = (self.root / self.STAGES).read_bytes()
+        head = git(self.root, "rev-parse", "HEAD")
+        skipped, none = self.end_row(record)
+        self.assertEqual("skipped", skipped["state"])
+        self.assertIn("never to **in flight**", skipped["reason"])
+        self.assertEqual(
+            (None, committed, head, ""),
+            (
+                none,
+                (self.root / self.STAGES).read_bytes(),
+                git(self.root, "rev-parse", "HEAD"),
+                git(self.root, "diff", "--cached", "--name-only"),
+            ),
+        )
+
+
+class UnpairedStageRowTests(GitFixture):
+    """A ledger no stage table is paired with takes no row, at either end of a wave."""
+
+    def test_prepare_and_the_close_skip_the_row_and_commit_no_table(self) -> None:
+        record = self.prepare()
+        self.assertEqual(
+            {
+                "state": "skipped",
+                "reason": "no stage table is paired with this ledger",
+            },
+            record["stage_row"],
+        )
+        self.assertEqual(
+            ["execution.md"],
+            git(self.root, "show", "--format=", "--name-only", "HEAD").splitlines(),
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        skipped, none = subject._wave_end_stage_row(
+            root=self.root,
+            run_dir=Path(record["run_dir"]),
+            calls_path=Path(record["calls"]),
+            guide=GUIDE_PATH,
+            guide_text=LAUNCHABLE_GUIDE,
+            wave=1,
+        )
+        self.assertEqual(
+            (record["stage_row"], None, head),
+            (skipped, none, git(self.root, "rev-parse", "HEAD")),
         )
 
 

@@ -45,7 +45,7 @@ The records this mode requires, at minimum:
 |---|---|---|---|---|
 | iteration ledger | `-ledger-` | open-set observation `O(n)` | the columns `review-cycle/SKILL.md`'s `## Iteration ledger` template already fixes | yes — `left(n)` compares `O(n)` against `O(n-1)`, which is the stall condition |
 | decision register | `-decisions-` | operator decision the run deferred | the gate or card ref, the exact question, the conservative default held while it is unanswered, and the entry's own re-test command | yes — every entry's re-test command runs each round (`R8`) |
-| stage table | `-stages-` | lifecycle in flight | the guide, which of `impl`, `impl-verify` and `outcome-review` it still owes, and the `Terminator` that closed it | yes — completion is illegal while a stage is owed (`R3`) |
+| stage table | `-stages-` | lifecycle in flight | the guide, which of `impl`, `impl-verify` and `outcome-review` it still owes, and the `Terminator` that closed it; `prepare`'s reservation commit appends the wave's launched row | yes — completion is illegal while a stage is owed (`R3`) |
 | failure register | `-failures-` | guard failure observed reaching the loop — a check that passed while the property it names did not hold | the guard by name, the property it was meant to hold, the reading that showed it silent, and the artifact or commit it was observed against | no — read only by `session-learnings`'s classification lens as its source, never by the loop itself to decide anything |
 
 **This table is open.** A record added later takes one row and inherits every rule below unchanged.
@@ -202,8 +202,11 @@ never ran once, and two of three delivered guides still owed their implementatio
 verification while the run reported progress.
 
 `round_close.py stage-row` appends a guide's `impl`, `impl-verify` and `outcome-review` states:
-`**owed**`, `**in flight**` or `done —` and an exact backticked report path. In a round a state
-moves only forward; repeating the latest row is idempotent. Verified or not, a `done` implementation
+`**owed**`, `**in flight**` or `done —` and an exact backticked report path. `impl` may also read
+``**in flight** — wave <k> of <n> <launched|collected> · dispatch `<dispatch>` · run `<run>` ``: `prepare`'s
+reservation commit appends the `launched` row, and `close-round`'s last act appends the `collected`
+row in one docs-only commit of the table. One in-flight cell moves to a different one; once `impl`
+is `done` both skip. In a round a state moves only forward; repeating the latest row is idempotent. Verified or not, a `done` implementation
 report no earlier row of the guide named opens its next delivery round; reuse is refused.
 `observe` appends the guide's closing row with its terminator in `Terminator` when it records one other
 than `none`; the next row carries `none`, so a lifted stop continues the one-way order. No completion

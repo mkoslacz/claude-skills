@@ -2087,6 +2087,9 @@ class InnerRedispatchTests(RedispatchFixture):
             ["ledger.md"], self.git("diff", "--name-only", head, "HEAD").splitlines()
         )
         self.assert_committed()
+        # A ledger no stage table is paired with commits alone; see `StageStartRowTests`
+        # for the paired one, whose commit names the ledger and the table.
+        self.assertNotIn("stage_row", reserved)
         # Restoring the record leaves the reservation committed and refuses.
         self.ledger.write_text(original)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
@@ -2673,6 +2676,189 @@ class InnerRedispatchTests(RedispatchFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StageStartRowTests(RedispatchFixture):
+    """`prepare`'s reservation commit may carry the wave's launched stage row."""
+
+    LEDGER = "cycle-ledger-1.md"
+    STAGES = "cycle-stages-1.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("mv", "ledger.md", self.LEDGER)
+        self.ledger = self.root / self.LEDGER
+        self.stages = self.root / self.STAGES
+        self.stages.write_text(
+            "# Stages\n\n**Cycle plan:** `cycle.md`\n\n"
+            "| Lifecycle (guide) | impl | impl-verify | outcome-review | Terminator |\n"
+            "|---|---|---|---|---|\n"
+        )
+        self.commit()
+
+    def cell(self, wave: int = 1, state: str = "launched") -> str:
+        return (
+            f"**in flight** — wave {wave} of 2 {state} · dispatch `batch-1` "
+            "· run `records/run-1`"
+        )
+
+    def reserve(
+        self, stage_start: str | None, request: dict[str, object] | None = None
+    ) -> dict[str, object]:
+        return budget.admit(
+            root=self.root,
+            guide=self.guide,
+            wave=1,
+            agents=("Agent 1",),
+            request=request or self.request(record=self.LEDGER),
+            stage_start=stage_start,
+        )
+
+    def committed_paths(self) -> list[str]:
+        return sorted(self.git("show", "--format=", "--name-only", "HEAD").splitlines())
+
+    def rows(self) -> list[list[str]]:
+        from tools import round_close
+
+        lines = self.stages.read_text().splitlines()
+        return [
+            row
+            for _, row in round_close._register_rows(
+                lines, round_close.STAGE_HEADER, step="test"
+            )[2]
+        ]
+
+    def test_a_paired_table_joins_the_reservation_commit(self) -> None:
+        head = self.git("rev-parse", "HEAD")
+        result = self.reserve(self.cell())
+        self.assertEqual(self.git("rev-parse", "HEAD~1"), head)
+        self.assertEqual(sorted([self.LEDGER, self.STAGES]), self.committed_paths())
+        self.assertEqual(
+            {"state": "written", "table": self.STAGES, "cell": self.cell()},
+            result["stage_row"],
+        )
+        self.assertEqual(
+            [["`guide.md`", self.cell(), "**owed**", "**owed**", "none"]], self.rows()
+        )
+        self.assertEqual(
+            self.stages.read_text(), self.git("show", f"HEAD:{self.STAGES}") + "\n"
+        )
+        self.assertEqual("", self.git("status", "--porcelain"))
+
+    def test_without_the_cell_the_commit_holds_the_ledger_alone(self) -> None:
+        result = self.reserve(None)
+        self.assertEqual([self.LEDGER], self.committed_paths())
+        self.assertNotIn("stage_row", result)
+        self.assertEqual([], self.rows())
+
+    def assert_skipped(self, reason: str) -> None:
+        result = self.reserve(self.cell())
+        self.assertEqual("skipped", result["stage_row"]["state"])
+        self.assertIn(reason, result["stage_row"]["reason"])
+        self.assertEqual([self.LEDGER], self.committed_paths())
+
+    def test_a_table_naming_another_cycle_plan_is_skipped(self) -> None:
+        self.stages.write_bytes(
+            self.stages.read_bytes().replace(b"`cycle.md`", b"`other.md`")
+        )
+        self.commit()
+        foreign = self.stages.read_bytes()
+        self.assert_skipped("names Cycle plan")
+        self.assertEqual(foreign, self.stages.read_bytes())
+
+    def test_a_table_with_uncommitted_bytes_is_skipped_and_kept(self) -> None:
+        dirty = self.stages.read_bytes() + b"\n"
+        self.stages.write_bytes(dirty)
+        self.assert_skipped("not a clean committed table")
+        self.assertEqual(dirty, self.stages.read_bytes())
+
+    def test_a_guide_whose_latest_impl_is_done_is_skipped(self) -> None:
+        done = "done — `docs/impl-guides/guide-report.md`"
+        self.stages.write_bytes(
+            self.stages.read_bytes()
+            + f"| `guide.md` | {done} | **owed** | **owed** | none |\n".encode()
+        )
+        self.commit()
+        committed = self.stages.read_bytes()
+        self.assert_skipped("never to **in flight**")
+        self.assertEqual(committed, self.stages.read_bytes())
+
+    def test_a_cell_the_table_refuses_skips_the_row(self) -> None:
+        original = self.stages.read_bytes()
+        result = self.reserve(self.cell().replace("records/run-1", "records/run`1"))
+        self.assertEqual("skipped", result["stage_row"]["state"])
+        self.assertIn("not bounded", result["stage_row"]["reason"])
+        self.assertEqual([self.LEDGER], self.committed_paths())
+        self.assertEqual(original, self.stages.read_bytes())
+
+    def test_no_paired_table_skips_the_row_with_its_reason(self) -> None:
+        self.git("mv", self.STAGES, "other-stages.md")
+        self.commit()
+        result = self.reserve(self.cell())
+        self.assertEqual(
+            {
+                "state": "skipped",
+                "reason": "no stage table is paired with this ledger",
+            },
+            result["stage_row"],
+        )
+        self.assertEqual([self.LEDGER], self.committed_paths())
+
+    def test_a_refused_reservation_commit_restores_both_files(self) -> None:
+        from tools import lifecycle_gate_dispatch
+
+        ledger, stages = self.ledger.read_bytes(), self.stages.read_bytes()
+        head = self.git("rev-parse", "HEAD")
+        with (
+            patch.object(
+                lifecycle_gate_dispatch,
+                "admitted_commit",
+                side_effect=lifecycle_gate_dispatch.DispatchRefused("refused"),
+            ),
+            self.assertRaisesRegex(budget.InnerRedispatchError, "was refused"),
+        ):
+            self.reserve(self.cell())
+        self.assertEqual(
+            (ledger, stages, head, "", ""),
+            (
+                self.ledger.read_bytes(),
+                self.stages.read_bytes(),
+                self.git("rev-parse", "HEAD"),
+                self.git("status", "--porcelain"),
+                self.git("diff", "--cached", "--name-only"),
+            ),
+        )
+
+    def test_the_cli_and_a_hunt_commit_the_ledger_alone_over_a_paired_ledger(
+        self,
+    ) -> None:
+        request = self.request(record=self.LEDGER)
+        file = self.root / "request.json"
+        file.write_text(json.dumps(request))
+        completed = subprocess.run(
+            [
+                "python3",
+                str(Path(budget.__file__)),
+                *("--root", str(self.root), "--guide", str(self.guide)),
+                *("--wave", "1", "--agent", "Agent 1", "--request", str(file)),
+                "--reserve",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertNotIn("stage_row", json.loads(completed.stdout))
+        self.assertEqual([self.LEDGER], self.committed_paths())
+        self.assertEqual([], self.rows())
+        self.commit()
+        hunted = self.hunt(cycle=1)
+        hunted["execution_budget"]["record"] = self.LEDGER
+        hunted["protected_dispatch"]["envelope"]["hunt_brief"]["cost"]["record"] = (
+            self.LEDGER
+        )
+        budget.protected_hunt(hunted, reserve=True)
+        self.assertEqual([self.LEDGER], self.committed_paths())
+        self.assertEqual([], self.rows())
 
 
 class HuntBriefLaunchTests(RedispatchFixture):

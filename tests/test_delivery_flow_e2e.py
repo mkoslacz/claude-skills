@@ -3712,10 +3712,282 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
 
         self.assertEqual("ok", result["status"])
         self.assertEqual(
-            ["chore: integrate declared path", "writer Agent 1"],
+            [
+                f"docs: record wave 1 collected for {self.guide}",
+                "chore: integrate declared path",
+                "writer Agent 1",
+            ],
             git(self.root, "log", "--format=%s", f"{reserved_head}..HEAD").splitlines(),
         )
         self.assertEqual("VALUE = 'integrator'", git(self.root, "show", f"HEAD:{path}"))
+
+    # --- the wave's stage rows and each Claude writer's own report file ----------------
+
+    def stage_table(self) -> Path:
+        head, _, tail = (self.root / self.ledger).name.rpartition("-ledger-")
+        return (self.root / self.ledger).with_name(f"{head}-stages-{tail}")
+
+    def stage_cells(self) -> list[str]:
+        lines = self.stage_table().read_text(encoding="utf-8").splitlines()
+        rows = round_close._register_rows(lines, round_close.STAGE_HEADER, step="test")
+        return [
+            row[1]
+            for _, row in rows[2]
+            if row[0].strip("`") == self.guide and row[1] != "**owed**"
+        ]
+
+    def wave_cell(self, run_id: str, wave: int, state: str) -> str:
+        return (
+            f"**in flight** — wave {wave} of 2 {state} · dispatch `{run_id}` · run "
+            f"`{(self.records / run_id).resolve()}`"
+        )
+
+    def head_paths(self, revision: str = "HEAD") -> list[str]:
+        return sorted(
+            git(self.root, "show", "--format=", "--name-only", revision).splitlines()
+        )
+
+    def test_prepare_commits_the_launched_row_in_its_reservation_commit(self) -> None:
+        prepared = self.prepare("stage_row_start", "rw-run-1", wave=1)
+        table = self.stage_table().relative_to(self.root).as_posix()
+        cell = self.wave_cell("rw-run-1", 1, "launched")
+        self.assertEqual(sorted([self.ledger, table]), self.head_paths())
+        self.assertEqual(
+            {"state": "written", "table": table, "cell": cell}, prepared["stage_row"]
+        )
+        self.assertEqual([cell], self.stage_cells())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def assert_start_skipped(self, reason: str, path: str) -> dict[str, Any]:
+        reserved = git(self.root, "rev-parse", "HEAD")
+        prepared = self.prepare(path, "rw-run-1", wave=1)
+        self.assertEqual("skipped", prepared["stage_row"]["state"])
+        self.assertIn(reason, prepared["stage_row"]["reason"])
+        self.assertEqual([self.ledger], self.head_paths())
+        self.assertEqual(reserved, git(self.root, "rev-parse", "HEAD~1"))
+        self.assertEqual(
+            (False, 0), (prepared["launched"], prepared["tier_resolution_exit"])
+        )
+        return prepared
+
+    def test_a_table_naming_another_cycle_plan_takes_no_start_row(self) -> None:
+        table = self.stage_table()
+        text = table.read_text(encoding="utf-8")
+        plan = next(
+            line for line in text.splitlines() if line.startswith("**Cycle plan:**")
+        )
+        table.write_text(
+            text.replace(plan, "**Cycle plan:** `docs/impl-guides/other.md`"),
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "foreign table")
+        self.assert_start_skipped("names Cycle plan", "stage_row_foreign")
+
+    def test_a_dirty_table_takes_no_start_row_and_keeps_its_bytes(self) -> None:
+        table = self.stage_table()
+        table.write_text(table.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        dirty = table.read_bytes()
+        self.assert_start_skipped("not a clean committed table", "stage_row_dirty")
+        self.assertEqual(dirty, table.read_bytes())
+
+    def test_a_guide_whose_impl_is_done_takes_no_start_row(self) -> None:
+        table = self.stage_table()
+        round_close.stage_row(
+            stages=table,
+            guide=self.guide,
+            implementation="done — `docs/impl-guides/fixture-report.md`",
+            verification="**owed**",
+            outcome="**owed**",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "impl done")
+        committed = table.read_bytes()
+        self.assert_start_skipped("never to **in flight**", "stage_row_done")
+        self.assertEqual(committed, table.read_bytes())
+
+    def test_a_ledger_with_no_paired_table_takes_no_start_row(self) -> None:
+        git(self.root, "rm", "--quiet", "--", self.stage_table().as_posix())
+        git(self.root, "commit", "--quiet", "--message", "no table")
+        self.assert_start_skipped("no stage table is paired", "stage_row_none")
+
+    def test_two_waves_commit_four_stage_rows_in_order_and_the_final_close_is_ok(
+        self,
+    ) -> None:
+        table = self.stage_table().relative_to(self.root).as_posix()
+        self.prepare("stage_row_chain", "rw-run-1", wave=1)
+        self.writer_commits("rw-run-1")
+        before = git(self.root, "rev-parse", "HEAD")
+        first = self.close_round("stage_row_chain", "rw-run-1", 1)
+        self.assertEqual("ok", first["status"])
+        commits = git(self.root, "log", "--format=%H", f"{before}..HEAD").splitlines()
+        self.assertEqual(2, len(commits), "the writer's pick, then the one row")
+        self.assertEqual([table], self.head_paths())
+        end = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(
+            (first["integration_head"], False),
+            (git(self.root, "rev-parse", "HEAD~1"), first["integration_head"] == end),
+        )
+        # The handed `prepare` names the row's commit, and it prepares at that base.
+        handed = first["next_command"].split()
+        self.assertEqual(end, handed[handed.index("2") + 1])
+        self.assertEqual(
+            [
+                self.wave_cell("rw-run-1", 1, "launched"),
+                self.wave_cell("rw-run-1", 1, "collected"),
+            ],
+            self.stage_cells(),
+        )
+        self.prepare("stage_row_chain", "rw-run-2", wave=2)
+        self.writer_commits("rw-run-2")
+        before = git(self.root, "rev-parse", "HEAD")
+        final = self.close_round("stage_row_chain", "rw-run-2", 2, final=True)
+        self.assertEqual("ok", final["status"])
+        self.assertEqual([table], self.head_paths())
+        self.assertEqual(
+            (final["integration_head"], True),
+            (
+                git(self.root, "rev-parse", "HEAD~1"),
+                f"--integration-base {final['integration_head']} "
+                in final["next_command"],
+            ),
+        )
+        self.assertEqual(
+            [
+                self.wave_cell("rw-run-1", 1, "launched"),
+                self.wave_cell("rw-run-1", 1, "collected"),
+                self.wave_cell("rw-run-2", 2, "launched"),
+                self.wave_cell("rw-run-2", 2, "collected"),
+            ],
+            self.stage_cells(),
+        )
+        self.assertEqual("written", final["stage_row"]["state"])
+
+    def test_a_repeated_close_adds_no_commit_and_hands_the_row_commit_as_the_base(
+        self,
+    ) -> None:
+        self.prepare("stage_row_repeat", "rw-run-1", wave=1)
+        self.writer_commits("rw-run-1")
+        first = self.close_round("stage_row_repeat", "rw-run-1", 1)
+        head = git(self.root, "rev-parse", "HEAD")
+        again = self.close_round("stage_row_repeat", "rw-run-1", 1)
+        self.assertEqual(("ok", "done"), (again["status"], again["stage_row"]["state"]))
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(first["stage_row"]["cell"], again["stage_row"]["cell"])
+        self.assertIn(f" 2 {head} ", again["next_command"])
+
+    def test_a_close_that_is_not_ok_writes_no_stage_row(self) -> None:
+        self.prepare("stage_row_blocked", "rw-run-1", wave=1)
+        reserved = git(self.root, "rev-parse", "HEAD")
+        # No writer left a record, so the close fails; the harness step reader
+        # expects exit 0 of an `ok` close, hence the direct run.
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "wave_driver.py"),
+                *("close-round", "1", "rw-run-1", "--root", str(self.root)),
+                *("--records-root", str(self.records), "--toolkit", str(ROOT)),
+                *("--skip", "retain=fixture writer did not launch a Workflow"),
+                *("--gate-command", "python3 -c 'print(1)'"),
+            ],
+            cwd=self.root,
+            env=child_environment(None),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(1, completed.returncode, completed.stderr)
+        closed = json.loads(completed.stdout)
+        self.assertEqual(
+            (
+                "skipped",
+                reserved,
+                [self.wave_cell("rw-run-1", 1, "launched")],
+            ),
+            (
+                closed["stage_row"]["state"],
+                git(self.root, "rev-parse", "HEAD"),
+                self.stage_cells(),
+            ),
+        )
+        self.assertIn("the close is failed", closed["stage_row"]["reason"])
+
+    CLOSE_STEPS = [
+        ("retain", "skipped"),
+        ("precommit-agent-1", "ok"),
+        ("stage-agent-1", "ok"),
+        ("commit-agent-1", "ok"),
+        ("capture-agent-1", "ok"),
+        ("close", "ok"),
+        ("clone", "ok"),
+        ("readings", "ok"),
+    ]
+
+    def close_over_reports(self, path: str, reports: str) -> None:
+        """Close wave 1 with the run's `reports/` untouched, planted or deleted."""
+        prepared = self.prepare(path, "rw-run-1", wave=1)
+        directory = Path(prepared["run_dir"]) / "reports"
+        self.assertTrue(directory.is_dir())
+        if reports == "planted":
+            (directory / "agent1-workstream-A.md").write_text(
+                "unrelated bytes\n", encoding="utf-8"
+            )
+        if reports == "deleted":
+            shutil.rmtree(directory)
+        self.writer_commits("rw-run-1")
+        closed = self.close_round(path, "rw-run-1", 1)
+        collected = json.loads(
+            (self.records / "rw-run-1" / "collect.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            (
+                "ok",
+                self.CLOSE_STEPS,
+                [
+                    ("agent-1/writer", ["IMPL-1"], "complete", "normal", ["src/a.py"]),
+                    ("integration", [], "complete", "normal", ["src/a.py"]),
+                ],
+            ),
+            (
+                closed["status"],
+                [(step["step"], step["status"]) for step in closed["steps"]],
+                [
+                    (
+                        "integration"
+                        if receipt["owner"].startswith("orchestrator:")
+                        else receipt["owner"],
+                        receipt["cards"],
+                        receipt["terminal_state"],
+                        receipt["collector_status"],
+                        receipt["actual_changed_paths"],
+                    )
+                    for receipt in collected["receipts"]
+                ],
+            ),
+        )
+
+    def test_a_close_over_an_untouched_reports_directory(self) -> None:
+        self.close_over_reports("reports_untouched", "untouched")
+
+    def test_a_close_over_a_planted_reports_file_is_the_same_close(self) -> None:
+        self.close_over_reports("reports_planted", "planted")
+
+    def test_a_close_over_a_deleted_reports_directory_is_the_same_close(self) -> None:
+        self.close_over_reports("reports_deleted", "deleted")
+
+    def test_a_delegated_codex_executor_brief_names_no_report_file(self) -> None:
+        run_id = "delegated-report"
+        prepared = self._prepare_delegated_fixture("delegated_report", run_id)
+        run_dir = Path(prepared["run_dir"])
+        calls = json.loads(Path(prepared["calls"]).read_text(encoding="utf-8"))
+        guide = self.root / self.guide
+        for call in calls:
+            self.assertIn("workflow_executor", call)
+            wave_driver.validate_writer_call(
+                guide, guide.read_text(encoding="utf-8"), 1, call, cards=("IMPL-1",)
+            )
+            brief = Path(call["writer_dispatch"]["brief"]).read_text(encoding="utf-8")
+            self.assertNotIn("write this same report verbatim", brief)
+            self.assertNotIn(str(run_dir / "reports"), brief)
+        self.assertTrue((run_dir / "reports").is_dir())
 
     def test_collect_admits_a_writer_change_to_a_scoped_test_module_shard(self) -> None:
         module, shard = "tests/test_scope.py", "tests/test_scope_2.py"

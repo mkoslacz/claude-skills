@@ -1783,6 +1783,139 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
         self.assertEqual(before, self.stages.read_bytes())
 
+    @staticmethod
+    def wave_cell(wave: int, waves: int, state: str) -> str:
+        return (
+            f"**in flight** — wave {wave} of {waves} {state} · dispatch `d-1` "
+            "· run `records/run-1`"
+        )
+
+    def test_the_renderer_is_relative_inside_the_root_and_absolute_outside(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "repository"
+            outside = Path(directory).resolve() / "elsewhere" / "run-1"
+
+            def render(run: Path, state: str = "launched") -> str:
+                return subject.stage_in_flight_cell(
+                    wave=1, waves=2, state=state, dispatch="d-1", run=run, root=root
+                )
+
+            self.assertEqual(
+                self.wave_cell(1, 2, "launched"), render(root / "records" / "run-1")
+            )
+            self.assertEqual(
+                self.wave_cell(1, 2, "collected"),
+                render(root / "records" / "run-1", "collected"),
+            )
+            self.assertEqual(
+                f"**in flight** — wave 1 of 2 launched · dispatch `d-1` · run `{outside}`",
+                render(outside),
+            )
+            for wave, waves, state in (
+                (0, 2, "launched"),
+                (1, 0, "launched"),
+                (1, 2, "done"),
+            ):
+                with (
+                    self.subTest(wave=wave, waves=waves, state=state),
+                    self.assertRaises(subject.RoundCloseError),
+                ):
+                    subject.stage_in_flight_cell(
+                        wave=wave,
+                        waves=waves,
+                        state=state,
+                        dispatch="d-1",
+                        run=outside,
+                        root=root,
+                    )
+
+    def test_the_status_shape_admits_each_supported_cell_and_refuses_each_other(
+        self,
+    ) -> None:
+        launched = self.wave_cell(1, 2, "launched")
+        supported = (
+            "**owed**",
+            "**in flight**",
+            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
+            launched,
+            self.wave_cell(12, 12, "collected"),
+        )
+        out_of_scope = (
+            self.wave_cell(0, 2, "launched"),
+            self.wave_cell(1, 0, "launched"),
+            self.wave_cell(1, 2, "finished"),
+            launched.replace(" · dispatch `d-1`", ""),
+            launched.replace(" · run `records/run-1`", ""),
+            launched + " and more",
+            "**owed** — wave 1 of 2 launched · dispatch `d-1` · run `r`",
+            f"done — `{STAGE_EXAMPLE_IMPL_REF}` — wave 1 of 2 launched",
+            "wave 1 of 2 launched",
+            "the first wave is running",
+        )
+        for cell in supported:
+            with self.subTest(supported=cell):
+                self.assertIsNotNone(subject.STAGE_STATUS_SHAPE.match(cell))
+        for cell in out_of_scope:
+            with self.subTest(out_of_scope=cell):
+                self.assertIsNone(subject.STAGE_STATUS_SHAPE.match(cell))
+
+    def test_a_wave_cell_moves_between_in_flight_cells_and_never_back_from_done(
+        self,
+    ) -> None:
+        guide = STAGE_CURRENT_REF
+        report = f"done — `{STAGE_EXAMPLE_IMPL_REF}`"
+        owed = "**owed**"
+        for cells, state in (
+            (("**in flight**", owed, owed), "appended"),
+            ((self.wave_cell(1, 2, "launched"), owed, owed), "appended"),
+            ((self.wave_cell(1, 2, "launched"), owed, owed), "done"),
+            ((self.wave_cell(1, 2, "collected"), owed, owed), "appended"),
+            ((self.wave_cell(2, 2, "launched"), owed, owed), "appended"),
+            ((self.wave_cell(2, 2, "collected"), owed, owed), "appended"),
+            (("**in flight**", owed, owed), "appended"),
+            ((report, owed, owed), "appended"),
+        ):
+            with self.subTest(cells=cells):
+                result = succeeds(self, *self.stage(guide, *cells))
+                self.assertEqual(state, result["stages"]["state"])
+                self.assertEqual(
+                    [f"`{guide}`", *cells],
+                    subject._last_row(self.stages, subject.STAGE_HEADER, step="test"),
+                )
+        before = self.stages.read_bytes()
+        for back in (
+            "**in flight**",
+            self.wave_cell(1, 2, "launched"),
+            self.wave_cell(2, 2, "collected"),
+        ):
+            with self.subTest(back=back):
+                self.assertEqual(
+                    f"round close blocked: stage-row/impl: `{guide}` is already "
+                    f"{report}; a stage moves only forward (owed, in flight, done), "
+                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}\n",
+                    refuses(self, *self.stage(guide, back, owed, owed)),
+                )
+                self.assertEqual(before, self.stages.read_bytes())
+
+    def test_an_owed_or_done_cell_never_takes_a_wave_suffix_from_the_register(
+        self,
+    ) -> None:
+        guide = STAGE_CURRENT_REF
+        succeeds(self, *self.stage(guide, "**owed**", "**owed**", "**owed**"))
+        before = self.stages.read_bytes()
+        for impl in (
+            "**owed** — wave 1 of 2 launched · dispatch `d-1` · run `r`",
+            self.wave_cell(0, 2, "launched"),
+        ):
+            with self.subTest(impl=impl):
+                self.assertIn(
+                    "not bounded",
+                    refuses(self, *self.stage(guide, impl, "**owed**", "**owed**")),
+                )
+                self.assertEqual(before, self.stages.read_bytes())
+
 
 class RoundCloseReportTests(unittest.TestCase):
     """IMPL-1: the report is rendered from the shipped template, not from prose."""
@@ -8396,6 +8529,52 @@ class LedgerInitTests(GitFixture):
             (1, kept, before), (code, ledger.read_bytes(), stages.read_bytes())
         )
         self.assertEqual("observe/stages", err.split(": ")[1])
+
+    def test_the_paired_table_helper_returns_the_table_or_the_reason_there_is_none(
+        self,
+    ) -> None:
+        self.assertEqual(0, self.init()[0])
+        self.commit("the opened ledger")
+        ledger, stages = self.root / self.LEDGER, self.root / self.STAGES
+        self.assertEqual(
+            (stages, ("**owed**",) * 3),
+            subject.stage_row_target(self.root, ledger, self.GUIDE),
+        )
+        self.assertEqual(
+            "no stage table is paired with this ledger",
+            subject.stage_row_target(self.root, self.root / self.PLAN, self.GUIDE),
+        )
+        original = stages.read_bytes()
+        stages.write_bytes(original + b"\n")
+        self.assertEqual(
+            f"{stages} is not a clean committed table",
+            subject.stage_row_target(self.root, ledger, self.GUIDE),
+        )
+        stages.write_bytes(
+            original.replace(self.PLAN_REF.encode(), b"docs/impl-guides/other.md")
+        )
+        self.commit("a stage table of another cycle")
+        reason = subject.stage_row_target(self.root, ledger, self.GUIDE)
+        self.assertIsInstance(reason, str)
+        self.assertIn("names Cycle plan", str(reason))
+        self.assertNotIn("Next:", str(reason))
+
+    def test_a_terminator_closes_a_guide_whose_latest_impl_is_a_wave_cell(self) -> None:
+        self.assertEqual(0, self.init()[0])
+        self.commit("the opened ledger")
+        guide = f"`{self.GUIDE}`"
+        cell = (
+            "**in flight** — wave 1 of 2 collected · dispatch `attempt1-wave1` "
+            "· run `records/run-1`"
+        )
+        self.assertEqual(0, self.observe_one()[0])
+        self.assertEqual(0, self.stage_cli(cell)[0])
+        self.commit("the wave collected")
+        code, out, err = self.observe_one(terminator="stall", iteration=2)
+        self.assertEqual(0, code, err)
+        self.assertEqual("appended", json.loads(out)["stage_row"]["stages"]["state"])
+        owed = ["**owed**"] * 2
+        self.assertEqual([guide, cell, *owed, "stall"], self.stage_rows()[-1])
 
     def test_the_stage_row_unit_closes_a_row_of_identical_statuses_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

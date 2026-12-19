@@ -174,6 +174,8 @@ LAUNCH_SCRIPT_NAME = "launch.workflow.js"
 VERIFY_SCRIPT_NAME = "verify.workflow.js"
 OUTCOME_SCRIPT_NAME = "outcome.workflow.js"
 RECORDS_DIRNAME = "records"
+#: Each Claude writer's own copy of its final report: non-authoritative, never read.
+REPORTS_DIRNAME = "reports"
 #: Under Antigravity the swarm launch plan stands where the Workflow script does,
 #: and the coordinator's `retain` writes each member's collection beneath it.
 AGY_WRITER_PLAN_NAME = "agy-writer-plan.json"
@@ -790,6 +792,14 @@ def plan_section(guide: str) -> str:
     section = body[start:]
     end = section.find("\n## ", len(PLAN_HEADING))
     return section if end == -1 else section[:end]
+
+
+def plan_wave_count(guide: str) -> int:
+    """How many waves the guide's execution plan launches: its highest wave number."""
+
+    return max(
+        number for number, _entry in tier._agent_entries_by_wave(plan_section(guide))
+    )
 
 
 @dataclass(frozen=True)
@@ -1640,11 +1650,26 @@ def render_brief(
     if hazards:
         parts.append(hazards.rstrip() + "\n")
     owned = "\n".join(agent.files) if agent.files else "none declared"
+    # The run directory is the brief's grandparent, as `validate_writer_call` derives
+    # it, so a re-render names the path `prepare` wrote; a Codex executor gets none.
+    report = (
+        None
+        if executor_runtime == "codex"
+        else brief.resolve().parent.parent
+        / REPORTS_DIRNAME
+        / f"{brief.name.removesuffix('.brief.txt')}.md"
+    )
     parts.append(
         "## Files you own — create or modify NOTHING else\n"
         f"```\n{owned}\n```\n"
         "A new file is admissible only where a card's `#### Scope` lists it under "
         "`New files`.\n"
+        + (
+            ""
+            if report is None
+            else f"The one exception is your own report file `{report}`, "
+            "outside the repository.\n"
+        )
     )
     scope = writer_test_scope(agent, brief, guide_path)
     checks = shlex.join(
@@ -1685,6 +1710,12 @@ def render_brief(
         "Terminal state: complete | blocked\n"
         "Workspace closeout: {git status --porcelain, verbatim}\n"
         "Deviations: {none, or each with its reason}\n"
+        + (
+            ""
+            if report is None
+            else f"Before returning, write this same report verbatim to `{report}`. "
+            "If that write is refused, skip it and return the report anyway.\n"
+        )
     )
     parts.append(
         "## Test scope\n```json\n"
@@ -2665,8 +2696,13 @@ def prepare(
             )
 
     renewed = False
+    stage_row: dict[str, Any] | None = None
     if reserved is not None:
         base, renewed = reserved
+        stage_row = {
+            "state": "skipped",
+            "reason": "an unspent reservation was reused; no row is written again",
+        }
     elif budget["required"]:
         # The reservation is a commit before the run's base is read, so every
         # writer starts from a base that contains it and the index stays clean.
@@ -2676,13 +2712,18 @@ def prepare(
                 f"WAVE_DRIVER_BASE: a reserved wave starts at HEAD {head}, not {base}; "
                 + next_step(_driver("prepare", guide, wave, head))
             )
-        base = inner_redispatch.admit(
+        reservation = inner_redispatch.admit(
             root=root,
             guide=guide_path,
             wave=wave,
             agents=[agent.plan.name for agent in agents],
             request=execution_budget,
-        )["commit"]
+            stage_start=_wave_stage_cell(
+                root, execution_budget, wave, text, records_root / run_id, "launched"
+            ),
+        )
+        base = reservation["commit"]
+        stage_row = reservation.get("stage_row")
 
     run_dir = records_root / run_id
     fresh_run = not run_dir.exists()
@@ -2694,6 +2735,7 @@ def prepare(
         briefs.mkdir(parents=True, exist_ok=True)
         records = run_dir / RECORDS_DIRNAME
         records.mkdir(parents=True, exist_ok=True)
+        (run_dir / REPORTS_DIRNAME).mkdir(exist_ok=True)
         if decided is not None:
             copy = run_dir / DECISIONS_NAME
             copy.write_bytes(decided.data)
@@ -3097,6 +3139,7 @@ def prepare(
             "tier_resolution": str(resolution),
             "tier_resolution_exit": declared,
             "launched": False,
+            **({"stage_row": stage_row} if stage_row is not None else {}),
             **({"executor_runner": runner} if runner is not None else {}),
             **(
                 {"model_evidence_stale_at": claude_models.validity(model_evidence)[0]}
@@ -7172,6 +7215,120 @@ def _run_wave_reach(
     )
 
 
+def _wave_stage_cell(
+    root: Path,
+    request: object,
+    wave: int,
+    guide_text: str,
+    run_dir: Path,
+    state: str,
+) -> str | None:
+    """The wave's in-flight stage cell for its request's dispatch, or none without one."""
+
+    from tools import round_close
+
+    dispatch = (
+        attempt_identity.record_value(request, "dispatch")
+        if isinstance(request, Mapping)
+        else None
+    )
+    if not isinstance(dispatch, str):
+        return None
+    return round_close.stage_in_flight_cell(
+        wave=wave,
+        waves=plan_wave_count(guide_text),
+        state=state,
+        dispatch=dispatch,
+        run=run_dir,
+        root=root,
+    )
+
+
+def _wave_end_stage_row(
+    *,
+    root: Path,
+    run_dir: Path,
+    calls_path: Path,
+    guide: str,
+    guide_text: str,
+    wave: int,
+) -> tuple[dict[str, Any], str | None]:
+    """The wave's `collected` stage row and its docs-only commit, or why it is skipped.
+
+    The ledger and dispatch come from the run's own launch calls and the table is the
+    one paired with that ledger. The result names what was committed, what already
+    stood (a repeated close) or the skip; the second member is the new HEAD when a
+    commit was made. A skip leaves the table at its committed bytes and the index
+    empty, and nothing here changes a close's status.
+    """
+
+    from tools import lifecycle_gate_dispatch, round_close
+
+    def skipped(reason: str) -> tuple[dict[str, Any], str | None]:
+        return {"state": "skipped", "reason": reason}, None
+
+    try:
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+        request = inner_redispatch.calls_budget(calls)
+        if not isinstance(request, Mapping):
+            return skipped("the run's launch calls carry no execution budget")
+        record = inner_redispatch._relative(root, request.get("record"))
+        cell = _wave_stage_cell(root, request, wave, guide_text, run_dir, "collected")
+        if cell is None:
+            return skipped("the run's launch calls carry no dispatch")
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        inner_redispatch.InnerRedispatchError,
+        round_close.RoundCloseError,
+    ) as error:
+        return skipped(untail(error)[0] or type(error).__name__)
+    target = round_close.stage_row_target(root, root / record, guide)
+    if isinstance(target, str):
+        return skipped(target)
+    stages, (_implementation, verification, outcome) = target
+    table = stages.relative_to(root).as_posix()
+    if _git(root, "diff", "--cached", "--name-only").strip():
+        return skipped(
+            "the index holds staged paths; a stage row commits its table alone"
+        )
+    before = stages.read_text(encoding="utf-8")
+    try:
+        written = round_close.stage_row(
+            stages=stages,
+            guide=guide,
+            implementation=cell,
+            verification=verification,
+            outcome=outcome,
+        )
+    except round_close.RoundCloseError as error:
+        return skipped(untail(error)[0])
+    if written["stages"]["state"] == "done":
+        return {"state": "done", "table": table, "cell": cell}, None
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", suffix=".txt", delete=False
+    ) as handle:
+        handle.write(f"docs: record wave {wave} collected for {guide}\n")
+    message = Path(handle.name)
+    try:
+        _git(root, "add", "--", table)
+        head = lifecycle_gate_dispatch.admitted_commit(
+            root, message, declared_paths=(table,)
+        )
+    except (WaveDriverError, lifecycle_gate_dispatch.DispatchRefused) as error:
+        stages.write_text(before, encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(root), "reset", "-q", "--", table],
+            capture_output=True,
+            check=False,
+        )
+        return skipped(untail(error)[0])
+    finally:
+        message.unlink(missing_ok=True)
+    return {"state": "written", "table": table, "cell": cell, "commit": head}, head
+
+
 def _last_close_number(run_dir: Path, wave: int) -> int:
     return max(
         (
@@ -8836,6 +8993,29 @@ def close_round(
     )
     if environment_refusals:
         status = "blocked"
+    # The close's last act, once its status is final: the wave's collected stage row.
+    stage_row, end_commit = (
+        _wave_end_stage_row(
+            root=root,
+            run_dir=run_dir,
+            calls_path=Path(str(declared.get("calls", run_dir / CALLS_NAME))),
+            guide=guide,
+            guide_text=close_guide_text,
+            wave=wave,
+        )
+        if status == "ok"
+        else (
+            {"state": "skipped", "reason": f"the close is {status}; no row is written"},
+            None,
+        )
+    )
+    # The next `prepare` starts at HEAD: the row's commit, this close's or a repeated
+    # close's earlier one, else the integration head.
+    handed_base = end_commit or (
+        _git(root, "rev-parse", "HEAD")
+        if stage_row.get("state") == "done"
+        else integrated
+    )
     launch_verify = ""
     post_close_section = ""
     if inputs.final and not environment_refusals:
@@ -9054,7 +9234,7 @@ def close_round(
     elif failed_cards_redispatch:
         cards_arg = ",".join(failed_cards_redispatch)
         next_command = (
-            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {wave} {integrated} "
+            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {wave} {handed_base} "
             f"--cards {shlex.quote(cards_arg)} "
             f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
         )
@@ -9095,7 +9275,7 @@ def close_round(
         )
         if following is not None:
             next_command = (
-                f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {following} {integrated} "
+                f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {following} {handed_base} "
                 f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
             )
             next_note = "Prepare and launch the next wave."
@@ -9191,6 +9371,7 @@ def close_round(
         "remaining_wave_admissions": remaining_admissions,
         "failed_cards_redispatch": failed_cards_redispatch,
         "worker_environment_refusals": environment_refusals,
+        "stage_row": stage_row,
     }
     _write_close_round_record(run_dir, wave, result, invocation)
     return result
