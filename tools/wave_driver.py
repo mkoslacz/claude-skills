@@ -11978,7 +11978,7 @@ def _records_root(args: argparse.Namespace) -> Path:
     """The explicit ``--records-root``, else the ``waves`` work root of ``--root``."""
 
     if args.records_root is not None:
-        return Path(args.records_root)
+        return Path(args.records_root).resolve()
     try:
         return evidence_retention.provision_kind(
             getattr(args, "root", Path.cwd()).resolve(), "waves"
@@ -12566,7 +12566,9 @@ def main(
             return 0 if result["status"] == "ok" else 1
         close_inputs = CloseInputs(
             writers=tuple(args.writers),
-            message_file=args.message_file,
+            message_file=(
+                args.message_file.resolve() if args.message_file is not None else None
+            ),
             captures=tuple(Path(capture) for capture in args.captures),
             collections=tuple(getattr(args, "collection", ())),
             workspace_mode=args.workspace_mode,

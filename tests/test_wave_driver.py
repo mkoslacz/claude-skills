@@ -35,7 +35,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -881,7 +881,7 @@ class GitFixture(unittest.TestCase):
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.directory = Path(scratch.name)
+        self.directory = Path(scratch.name).resolve()
         self.claude_catalogue = write_cache(self.directory / "claude-catalogue.json")
         self.root = self.directory / "repository"
         (self.root / "src").mkdir(parents=True)
@@ -8479,6 +8479,133 @@ class WorkRootTests(GitFixture):
                     git(checkout, "status", "--porcelain", "--untracked-files=all"),
                     "",
                 )
+
+
+class CliPathResolutionTests(GitFixture):
+    """OP-02: the CLI resolves `--records-root` and `--message-file` against the caller."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.caller = self.directory / "caller"
+        self.caller.mkdir()
+
+    def run_close(self, command: str, *options: str) -> tuple[dict[str, Any], Path]:
+        """The keyword arguments `main()` hands the patched command, and the cwd read."""
+
+        with (
+            chdir(self.caller),
+            patch.object(
+                subject, command.replace("-", "_"), return_value={"status": "ok"}
+            ) as call,
+            redirect_stdout(io.StringIO()),
+        ):
+            code = subject.main([command, "1", "run-1", *options])
+            cwd = Path.cwd()
+        self.assertEqual(0, code)
+        return call.call_args.kwargs, cwd
+
+    def test_relative_paths_resolve_against_the_callers_directory(self) -> None:
+        for command in ("close-round", "close"):
+            with self.subTest(command=command):
+                received, cwd = self.run_close(
+                    command,
+                    "--root",
+                    ".",
+                    "--records-root",
+                    "rel/records",
+                    "--message-file",
+                    "m.txt",
+                )
+                self.assertEqual(
+                    (cwd / "rel/records").resolve(), received["records_root"]
+                )
+                self.assertEqual(
+                    (cwd / "m.txt").resolve(), received["inputs"].message_file
+                )
+
+    def test_an_absolute_path_arrives_as_its_own_resolution(self) -> None:
+        real = self.directory / "real"
+        real.mkdir()
+        link = self.directory / "link"
+        link.symlink_to(real, target_is_directory=True)
+        for command in ("close-round", "close"):
+            with self.subTest(command=command):
+                received, _ = self.run_close(
+                    command,
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(link / "records"),
+                    "--message-file",
+                    str(link / "m.txt"),
+                )
+                self.assertEqual(real / "records", received["records_root"])
+                self.assertEqual(real / "m.txt", received["inputs"].message_file)
+
+    def test_an_omitted_message_file_stays_none(self) -> None:
+        for command in ("close-round", "close"):
+            with self.subTest(command=command):
+                received, _ = self.run_close(
+                    command, "--root", ".", "--records-root", "rel"
+                )
+                self.assertIsNone(received["inputs"].message_file)
+
+    def test_a_dot_records_root_is_the_callers_directory_not_the_root(self) -> None:
+        received, cwd = self.run_close(
+            "close", "--root", str(self.root), "--records-root", "."
+        )
+        self.assertEqual(cwd, received["records_root"])
+        self.assertNotEqual(self.root.resolve(), received["records_root"])
+
+    def test_the_records_root_helper_resolves_an_explicit_value_for_every_command(
+        self,
+    ) -> None:
+        for command, arguments in (
+            ("prepare", [GUIDE_PATH, "1", self.base, "--root", str(self.root)]),
+            ("retain", ["run-1", "--workflow-dir", "w"]),
+            (
+                "launch-outcome",
+                [
+                    "--source",
+                    "s",
+                    "--verification",
+                    "v",
+                    "--guide",
+                    "g",
+                    "--head",
+                    "h",
+                    "--model",
+                    "m",
+                    "--effort",
+                    "e",
+                    "--run-nonce",
+                    "n",
+                    "--out",
+                    "o",
+                    "--root",
+                    str(self.root),
+                ],
+            ),
+        ):
+            with self.subTest(command=command), chdir(self.caller):
+                parser = subject._parser()
+                explicit = subject._records_root(
+                    parser.parse_args([command, *arguments, "--records-root", "rel"])
+                )
+                self.assertEqual(Path.cwd().resolve() / "rel", explicit)
+
+    def test_the_records_root_helper_keeps_the_default_work_root(self) -> None:
+        work = self.root.resolve() / ".plumbrule" / "tmp.noindex" / "waves"
+        with chdir(self.root):
+            for command, arguments in (
+                ("prepare", [GUIDE_PATH, "1", self.base]),
+                ("retain", ["run-1", "--workflow-dir", "w"]),
+            ):
+                with self.subTest(command=command):
+                    omitted = subject._records_root(
+                        subject._parser().parse_args([command, *arguments])
+                    )
+                    self.assertEqual(work, omitted)
 
 
 class NativeWriterWithoutCommitTests(StubToolkitFixture):
