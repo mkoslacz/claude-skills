@@ -76,19 +76,11 @@ def _field_values(section: str, label: str) -> list[str]:
 
 
 def pre_verify_stopped_implementation(root: Path, ref: str) -> str | None:
-    """The canonical report a pre-verify act names, for display only, never admission.
-
-    `read` validates the act for `resume`. This reads the act's one canonical
-    `## RESUME-nn` section: its one backticked `Latest implementation`, with no
-    `Blocked verification` but `PRE_VERIFY`, plain or backticked. Any other shape,
-    an unreadable act or a malformed reference is `None`.
-    """
+    """The report one canonical pre-verify `## RESUME-nn` act names; display only."""
     from tools.round_close import canonical_ref
 
     path, _, identifier = ref.rpartition("#")
-    if re.fullmatch(r"RESUME-\d+", identifier) is None or not re.fullmatch(
-        ACT_PATH, path
-    ):
+    if not (re.fullmatch(r"RESUME-\d+", identifier) and re.fullmatch(ACT_PATH, path)):
         return None
     try:
         text = lifecycle_paths.read_artifact(

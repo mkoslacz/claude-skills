@@ -9659,11 +9659,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
 def _pre_verify_stopped(
     root: Path, impl_reports: Sequence[str], texts: Mapping[str, str]
 ) -> set[str]:
-    """Chain reports a later report's pre-verify Global-gate resumption act names.
-
-    Display only, never admission: `global_gate_resumption.pre_verify_stopped_implementation`
-    reads the act's canonical `## RESUME-nn` section; any other shape leaves the report as it was.
-    """
+    """Chain reports a later report's canonical pre-verify act names; display only."""
     from tools import global_gate_resumption as resumption
 
     stopped: set[str] = set()
