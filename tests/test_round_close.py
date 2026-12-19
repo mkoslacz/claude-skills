@@ -7166,6 +7166,17 @@ class PreVerifyStoppedProgressTests(GitFixture):
             "blocked verification names a report": self.bulleted(first, f"`{verify}`"),
             "hidden by a comment": good.replace(latest, f"<!-- {latest} -->"),
             "hidden by strikethrough": good.replace(latest, f"~~{latest}~~"),
+            "multi-line comment around the field": good.replace(
+                latest, f"<!--\n{latest}\n-->"
+            ),
+            "strikethrough across the canonical field": (
+                "# Decisions\n\n## RESUME-01\n\n**Kind:** `global-gate-resumption-v1`\n"
+                f"~~struck\n**Latest implementation:** `{first}`\nstruck~~\n"
+                "**Failed global checks:** `quality gates`\n"
+            ),
+            "quoted path that trims to the report": good.replace(
+                f"`{first}`", f"'{first}'"
+            ),
         }
         for name, act in cases.items():
             with self.subTest(shape=name):
