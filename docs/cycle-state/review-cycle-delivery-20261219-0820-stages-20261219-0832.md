@@ -5,3 +5,4 @@
 | Lifecycle (guide) | impl | impl-verify | outcome-review |
 |---|---|---|---|
 | `docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828.md` | **owed** | **owed** | **owed** |
+| `docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828.md` | done — `docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828-impl-report-20261219-0902.md` | **owed** | **owed** |
