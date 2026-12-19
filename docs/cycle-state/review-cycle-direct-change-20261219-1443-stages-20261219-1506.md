@@ -5,3 +5,4 @@
 | Lifecycle (guide) | impl | impl-verify | outcome-review |
 |---|---|---|---|
 | `docs/impl-guides/rs-run-state-readability-impl-guide-20261219-1500.md` | **owed** | **owed** | **owed** |
+| `docs/impl-guides/rs-run-state-readability-impl-guide-20261219-1500.md` | done — `docs/impl-guides/rs-run-state-readability-impl-guide-20261219-1500-impl-report-20261219-1620.md` | **owed** | **owed** |
