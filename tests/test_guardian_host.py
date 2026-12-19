@@ -425,8 +425,17 @@ class GuardianHostTests(unittest.TestCase):
         )
 
 
+OMIT = object()
+DEFAULT = object()
+
+
 def runtime_record(
-    home: Path, cwd: Path, runtime: str, address: str, mode: str = ""
+    home: Path,
+    cwd: Path,
+    runtime: str,
+    address: str,
+    mode: str = "",
+    permission_mode: object = DEFAULT,
 ) -> dict[str, str]:
     if runtime == "codex":
         path = home / f".codex/sessions/2000/01/01/rollout-test-{address}.jsonl"
@@ -446,13 +455,17 @@ def runtime_record(
         key = "CODEX_THREAD_ID"
     else:
         path = home / f".claude/projects/example/{address}.jsonl"
+        user: dict[str, object] = {
+            "type": "user",
+            "cwd": str(cwd),
+            "sessionId": address,
+        }
+        if permission_mode is not OMIT:
+            user["permissionMode"] = (
+                mode or "default" if permission_mode is DEFAULT else permission_mode
+            )
         rows = [
-            {
-                "type": "user",
-                "cwd": str(cwd),
-                "sessionId": address,
-                "permissionMode": mode or "default",
-            },
+            user,
             {
                 "type": "assistant",
                 "message": {"model": "claude-opus-5"},
@@ -588,13 +601,23 @@ class SharedGuardianTests(unittest.TestCase):
             ("claude", "default", "codex", False),
             ("codex", "workspace-write", "claude", False),
             ("codex", "unknown", "codex", False),
-            ("claude", "unknown", "claude", False),
+            ("claude", "unknown", "claude", True),
+            ("claude", "unknown", "codex", False),
+            ("claude", "", "codex", False),
+            ("claude", "", "claude", True),
             ("claude", "auto", None, True),
             ("claude", "auto", "codex", False),
         ):
             with self.subTest(runtime=runtime, mode=mode, preference=preference):
                 self.calls.clear()
-                env = runtime_record(self.home, self.root, runtime, CALLER, mode)
+                env = runtime_record(
+                    self.home,
+                    self.root,
+                    runtime,
+                    CALLER,
+                    mode,
+                    OMIT if runtime == "claude" and not mode else DEFAULT,
+                )
                 self.config.write_text(
                     json.dumps(
                         {"guardian": {"runtime": preference}} if preference else {}
@@ -1092,6 +1115,75 @@ class SharedGuardianTests(unittest.TestCase):
         self.assertEqual(caller.runtime, "claude")
         self.assertEqual(caller.address, CALLER)
         self.assertEqual(caller.mode, "bypassPermissions")
+
+    def test_claude_caller_is_admitted_on_session_identity_and_cwd(self) -> None:
+        for permission_mode, expected in (
+            (OMIT, ""),
+            ("auto", "auto"),
+            ("unknown", "unknown"),
+            (None, ""),
+            ([], ""),
+        ):
+            with self.subTest(permission_mode=permission_mode):
+                env = runtime_record(
+                    self.home, self.root, "claude", CALLER, "", permission_mode
+                )
+                with mock.patch.dict(os.environ, env, clear=True):
+                    caller = guardian_host.observe_caller()
+                self.assertEqual(
+                    (caller.runtime, caller.address, caller.mode),
+                    ("claude", CALLER, expected),
+                )
+        env = runtime_record(self.home, self.root, "claude", CALLER, "", OMIT)
+        transcript = self.home / f".claude/projects/example/{CALLER}.jsonl"
+        text = transcript.read_text(encoding="utf-8")
+        for wrong, message in (
+            (f'"sessionId": "{CALLER}"', "unrecognized Claude coordinates"),
+            (f'"cwd": "{self.root}"', "caller working directory mismatch"),
+        ):
+            with self.subTest(refusal=message):
+                changed = text.replace(wrong, wrong[:-2] + 'x"')
+                transcript.write_text(changed, encoding="utf-8")
+                with (
+                    mock.patch.dict(os.environ, env, clear=True),
+                    self.assertRaises(guardian_host.GuardianHostRefusal) as raised,
+                ):
+                    guardian_host.observe_caller()
+                self.assertEqual(str(raised.exception), message)
+
+    def test_claude_start_by_caller_mode_and_guardian_runtime(self) -> None:
+        for permission_mode in (
+            OMIT,
+            "default",
+            "auto",
+            "unknown",
+            "bypassPermissions",
+        ):
+            for preference in (None, "claude", "codex"):
+                with self.subTest(mode=permission_mode, preference=preference):
+                    self.calls.clear()
+                    env = runtime_record(
+                        self.home, self.root, "claude", CALLER, "", permission_mode
+                    )
+                    self.config.write_text(
+                        json.dumps({"guardian": {"runtime": preference}})
+                        if preference
+                        else "{}"
+                    )
+                    refuse = preference == "codex" and (
+                        permission_mode != "bypassPermissions"
+                    )
+                    self.invoke(env, "start", refuse=refuse)
+                    spawned = [c for c in self.calls if c[1] == "new-session"]
+                    if refuse:
+                        self.assertEqual(spawned, [])
+                    elif preference == "codex":
+                        self.assertEqual(spawned[0][-6], "read-only")
+                    else:
+                        argv = spawned[0]
+                        self.assertEqual(
+                            argv[argv.index("--permission-mode") + 1], "auto"
+                        )
 
     def test_claude_guardian_accepts_semver_pane_current_command_and_refuses_shell(
         self,

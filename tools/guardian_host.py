@@ -176,16 +176,9 @@ def _caller() -> Caller:
             context.get("model", ""),
             context.get("effort", ""),
         )
-    mode = permission_mode
-    if context.get("sessionId") != address or mode not in (
-        "default",
-        "acceptEdits",
-        "plan",
-        "dontAsk",
-        "bypassPermissions",
-        "auto",
-    ):
+    if context.get("sessionId") != address:
         _refuse("unrecognized Claude coordinates")
+    mode = permission_mode if isinstance(permission_mode, str) else ""
     return Caller("claude", address, mode, "", model, effort)
 
 

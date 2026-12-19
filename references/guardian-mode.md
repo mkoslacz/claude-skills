@@ -104,12 +104,12 @@ ambiguous or unsupported evidence fails closed. D4-A and the off-scale rule in
 operator. Never guess a launch pair or silently retry with different permissions.
 
 - **Claude.** Use the unique `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/{CLAUDE_CODE_SESSION_ID}.jsonl`.
-  The newest top-level user row supplies `sessionId`, cwd and `permissionMode`. The newest
+  The newest top-level user row supplies `sessionId` and cwd, which admit the caller; its
+  `permissionMode`, when present, is observed only for D8-A. The newest
   top-level assistant row supplies `message.model` and effort unless `CLAUDE_EFFORT` supplies
   effort. Launch `claude --model {model} --effort {effort} --permission-mode {mode} --name plumbrule-guardian --remote-control plumbrule-guardian`.
   `{mode}` is optional `guardian.permission_mode` in the same configuration, `auto` or
-  `bypassPermissions`, and `auto` when omitted. The caller's observed default, acceptEdits,
-  plan, dontAsk, auto or bypassPermissions admits the caller and is never copied.
+  `bypassPermissions`, and `auto` when omitted. The caller's mode is never copied.
 - **Codex.** Use the unique `${CODEX_HOME:-~/.codex}/sessions/*/*/*/rollout-*-{CODEX_THREAD_ID}.jsonl`.
   Match the single session_meta ID and read the newest turn_context's cwd, model, effort,
   sandbox_policy.type and approval_policy. Launch
