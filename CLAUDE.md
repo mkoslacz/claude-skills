@@ -1010,6 +1010,16 @@ provenance resolves.
   verifier reruns the whole tree. A probe row whose set difference is empty writes `none` in
   `Reddened`; `none — <reason>` is legal only on a `refused`/`skipped`/`restore-failed` verdict.
   `scratch_workspace.py run-probes` stops a multi-spec call at the first singleton mismatch.
+- **A Claude-orchestrated round launches writers only through `wave_driver.py prepare`.** Writers
+  started with the plain Agent tool leave no wave capture, so `launch-verify`'s protected admission
+  has no writer rows and the verifier stops `pre-admission-blocked-v1`; the only recovery is an
+  operator act for `round_evidence.py capture --unadmitted` plus a superseding implementation report
+  (B-17 round 1). That blocked report form itself cannot be published today: the report reader
+  requires `## Diff review evidence`, which `tools/pre_admission_report.py` forbids — a
+  `toolkit-repair` defect. Sign a report only after the staged dispatcher (without commit) shows
+  `REPORT_UNSIGNED_DRAFT` as its sole refusal; every byte change after signing costs a new signer.
+- **`./install.sh` rewrites the shared `core.hooksPath`** to the relative `hooks` even under an
+  isolated `HOME`; in a linked worktree restore the absolute primary-checkout value afterwards.
 - **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
   subtractive repair (delete the check, demote non-invariant procedural checks from `REFUSE` to
   `WARN` per `tools/refusal_route.py`, or delete the duplicate reader) rather than adding bypasses.
