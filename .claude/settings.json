@@ -129,7 +129,14 @@
       "Bash(tools/plumbrule-env python3 tools/evidence_retention.py sweep*)",
       "Bash(tools/plumbrule-env python3 -m coverage report*)",
       "Bash(tools/plumbrule-env python3 tools/concurrent_test_run.py*)",
-      "Bash(tools/plumbrule-env python3 references/learning_report_guard.py check*)"
+      "Bash(tools/plumbrule-env python3 references/learning_report_guard.py check*)",
+      "Bash(python3 tools/round_close.py stage-row*)",
+      "Bash(python3 tools/round_close.py report-route*)",
+      "Bash(python3 tools/round_evidence.py capture*)",
+      "Bash(python3 tools/round_evidence.py collect*)",
+      "Bash(tools/plumbrule-env python3 tools/round_evidence.py gate-run*)",
+      "Bash(python3 tools/protected_gate_evidence.py snapshot*)",
+      "Bash(python3 tools/protected_gate_evidence.py bind*)"
     ]
   }
 }

@@ -111,7 +111,9 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    otherwise `/impl-guide`, `/start-impl` and `/impl-verify` through a toolkit `review-cycle`. When
    a fix deletes a false refusal or demotes it to `WARN` (option A/B in step 4), a fast unit test
    proving the lawful consumer shape suffices — do not keep the deleted refusal as a negative
-   control or add a heavy `CHAIN_MATRIX` cell. Otherwise, for fixes preserving a hard refusal or
+   control or add a heavy `CHAIN_MATRIX` cell. The scoped pragmatic report's finding declares
+   `**Chain shape:** option A` or `option B`, which the release check reads in place of a
+   `NO_CHAIN_SHAPE` reason. Otherwise, for fixes preserving a hard refusal or
    changing the delivery phase chain, the fix carries a `CHAIN_MATRIX` cell in
    `tests/test_consumer_chain_e2e.py` that drives the consumer's shape to `cycle_complete` and
    `terminal` in both layouts: the cell runs the lawful route the refusal now names, and the

@@ -35,7 +35,7 @@ VERSION = "plumbrule-guardian/1"
 MAX_BYTES = 64 * 1024
 MAX_MESSAGES = 256
 LIFETIME = 24 * 60 * 60
-RECEIVE_SECONDS = 30
+RECEIVE_SECONDS = 300
 # A fresh Claude guardian's permission mode: optional `guardian.permission_mode`, else `auto`.
 CLAUDE_LAUNCH_MODES = ("auto", "bypassPermissions")
 PANE = "\t".join(

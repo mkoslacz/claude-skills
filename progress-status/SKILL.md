@@ -84,8 +84,9 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    once here rather than re-derived.
 9. **Locate rounds done, running and planned.** Done is the count of chain implementation reports
    carrying a newer verification report; running is 1 where the newest implementation report has
-   none yet, else 0; planned is every entry the decision register or cycle-state ledger names as
-   queued but not yet started. One line per round, each carrying its own one-line subject — the
+   none yet, else 0; stopped is a report a later report's pre-verify resumption act names;
+   planned is every entry the decision register or cycle-state ledger names as queued but not
+   yet started. One line per round, each carrying its own one-line subject — the
    guide's scope line for done/running, the register entry's own question for planned.
    `round_close.py progress` counts the chain's implementation reports against the Goal doc's own
    `**Round bound:**`; outside a Goal package it retains the phase machine's bound of 5. A newest
@@ -133,7 +134,7 @@ restatement, not a replacement.
 | added this cycle | — | {F-nn + EFF-nn + new OP-nn/IV-nn count} | — | — | `entered(n)` since the First guide | — |
 | rounds | {done} done / {running} running / {planned} planned | {done} | {done + running + planned} | {p}% | delivery-round identity ∪ decision register | — |
 
-Rounds detail: {one line per round — `round {n}: {done | running | planned} — {its one-line subject}`}
+Rounds detail: {one line per round — `round {n}: {done | running | stopped | planned} — {its one-line subject}`}
 
 Card outcomes: implemented {a}, verified {b}, partial {c}, failed {d}, blocked {e}, skipped {f},
 not attempted {g}. Open IV: {h}. Open EFF: {i}.

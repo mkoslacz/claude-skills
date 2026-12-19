@@ -6934,6 +6934,346 @@ class RoundCloseProgressTests(GitFixture):
         self.assertIn("exactly one of --progress or --progress-render", refused)
 
 
+class PreVerifyStoppedProgressTests(GitFixture):
+    """B-17 OP-03: a round a later pre-verify resumption act names is stopped."""
+
+    SOURCE = "docs/audits/review.md"
+    GUIDE = "docs/impl-guides/x-impl-guide-20260101-0900.md"
+    STEM = GUIDE.removesuffix(".md")
+    FIRST = f"{STEM}-impl-report-20260101-1000.md"
+    SECOND = f"{STEM}-impl-report-20260101-1100.md"
+    THIRD = f"{STEM}-impl-report-20260101-1300.md"
+    VERIFY = f"{STEM}-verify-report-20260101-1200.md"
+    ACT = "docs/audits/operator-decisions-20260101-1030-x.md"
+    CITE = f"**Global-gate resumption:** `{ACT}#RESUME-01`"
+
+    @staticmethod
+    def bulleted(latest: str, blocked: str | None = "none — pre-verify stop") -> str:
+        lines = [
+            "# Decisions",
+            "",
+            "### RESUME-01 — pre-verify resumption",
+            "",
+            "- **Schema:** `global-gate-resumption-v1`",
+            f"- **Latest implementation:** `{latest}`",
+        ]
+        if blocked is not None:
+            lines.append(f"- **Blocked verification:** {blocked}")
+        return "\n".join([*lines, "- **Failed global checks:** `quality gates`", ""])
+
+    def implementation(self, round_number: int, evidence: str, cite: str = "") -> str:
+        bar, guide = "|", self.GUIDE
+        return "\n".join(
+            [
+                f"# Impl {round_number}",
+                "",
+                f"**Delivery round:** {round_number} of 5",
+                f"**Source:** `{guide}`, `none`",
+                *([cite] if cite else []),
+                "",
+                "## Card results",
+                f"{bar} Card {bar} Outcome {bar} Evidence {bar}",
+                f"{bar}---{bar}---{bar}---{bar}",
+                f"{bar} `{guide}#IMPL-01` {bar} implemented {bar} {evidence} {bar}",
+                "",
+                "## Handoff",
+                f"- Source: `{guide}`",
+                f"- Scope: `{guide}#IMPL-01`",
+                "- State: `implemented`",
+                f"- Evidence: `{evidence}`",
+                f"- Next: `/impl-verify {guide}`",
+                "",
+            ]
+        )
+
+    def verification(self, attempt: str, cite: str = "") -> str:
+        bar, guide = "|", self.GUIDE
+        return "\n".join(
+            [
+                "# Verify",
+                "",
+                f"**Delivery round:** {1 if attempt == self.FIRST else 2} of 5",
+                f"**Source:** `{guide}`, `{attempt}`, `none`",
+                "**Previous verification-chain head:** `none`",
+                *([cite] if cite else []),
+                "",
+                "## Card verification",
+                f"{bar} Card {bar} Status {bar} Notes {bar}",
+                f"{bar}---{bar}---{bar}---{bar}",
+                f"{bar} `{guide}#IMPL-01` {bar} verified {bar} ok {bar}",
+                "",
+                "## Handoff",
+                f"- Source: `{guide}`, `{attempt}`",
+                f"- Scope: `{guide}#IMPL-01`",
+                "- State: `verified`",
+                "- Evidence: `def`",
+                "- Next: `done`",
+                "",
+            ]
+        )
+
+    def seed(
+        self,
+        *,
+        act: str | None = None,
+        second_cite: str | None = None,
+        first_cite: str = "",
+        verified: str | None = SECOND,
+        verify_cite: str | None = None,
+        third_cite: str | None = None,
+    ) -> dict[str, Any]:
+        """The source fixture: round 1 stopped before verification, round 2 resumed."""
+        bar = "|"
+        files = {
+            self.SOURCE: "\n".join(
+                [
+                    "# Operator findings",
+                    "",
+                    "## Findings",
+                    "",
+                    f"{bar} ID {bar} Severity {bar} Area {bar} Finding {bar}",
+                    f"{bar}---{bar}---{bar}---{bar}---{bar}",
+                    f"{bar} OP-01 {bar} low {bar} x {bar} y {bar}",
+                    "",
+                    "## Handoff",
+                    "- Source: `operator`",
+                    "- Scope: `OP-01`",
+                    "- State: `reviewed`",
+                    "- Evidence: `abc`",
+                    "- Next: `/impl-guide`",
+                    "",
+                ]
+            ),
+            self.GUIDE: "\n".join(
+                [
+                    "# Guide",
+                    "",
+                    "### IMPL-01: First",
+                    "",
+                    "**Wave:** 1",
+                    f"**Source:** `{self.SOURCE}#OP-01`",
+                    "",
+                    "## Handoff",
+                    f"- Source: `{self.SOURCE}`",
+                    f"- Scope: `{self.SOURCE}#OP-01`",
+                    "- State: `planned`",
+                    "- Evidence: `abc`",
+                    f"- Next: `/start-impl {self.GUIDE}`",
+                    "",
+                ]
+            ),
+            self.FIRST: self.implementation(1, "abc", first_cite),
+            self.ACT: self.bulleted(self.FIRST) if act is None else act,
+            self.SECOND: self.implementation(
+                2, "def", self.CITE if second_cite is None else second_cite
+            ),
+        }
+        if third_cite is not None:
+            files[self.THIRD] = self.implementation(3, "ghi", third_cite)
+        if verified is not None:
+            files[self.VERIFY] = self.verification(
+                verified, self.CITE if verify_cite is None else verify_cite
+            )
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text, encoding="utf-8")
+        self.commit("seed")
+        return subject.render_progress(self.root, self.GUIDE)
+
+    @staticmethod
+    def rows(rendered: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {row["level"]: row for row in rendered["rows"]}
+
+    @staticmethod
+    def detail(rendered: dict[str, Any]) -> str:
+        (found,) = [
+            line
+            for line in rendered["display"].splitlines()
+            if line.startswith("Rounds detail: ")
+        ]
+        return found
+
+    def rounds(self, *states: str, reports: tuple[str, ...] = ()) -> str:
+        names = reports or (self.FIRST, self.SECOND, self.THIRD)
+        return "Rounds detail: " + "; ".join(
+            f"round {number}: {state} — {Path(name).stem}"
+            for number, (state, name) in enumerate(zip(states, names, strict=False), 1)
+        )
+
+    def assert_running(self, rendered: dict[str, Any]) -> None:
+        """Today's rendering of the completed fixture: round 1 still running."""
+        self.assertEqual(
+            "1 done / 1 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+        self.assertEqual(self.rounds("running", "done"), self.detail(rendered))
+
+    def test_the_completed_resumed_cycle_runs_no_round(self) -> None:
+        rendered = self.seed()
+        rows = self.rows(rendered)
+        self.assertEqual(
+            "1 done / 0 running / unavailable planned", rows["rounds"]["position"]
+        )
+        self.assertEqual(
+            "**ELI5:** wave 1 of 1, 1 of 1 cards independently verified; "
+            "1 attempted; no round is running",
+            rendered["eli5"],
+        )
+        self.assertEqual(self.rounds("stopped", "done"), self.detail(rendered))
+        self.assertEqual(
+            ("2 of 5", "1", "1"),
+            (
+                rows["repair round"]["position"],
+                rows["repair round"]["done"],
+                rows["repair round"]["of"],
+            ),
+        )
+        self.assertEqual(
+            (2, 3, 5, 1),
+            (
+                rendered["spent_rounds"],
+                rendered["next_attempt"],
+                rendered["round_bound"],
+                rendered["completed_current_rounds"],
+            ),
+        )
+
+    def test_without_the_resumption_line_round_one_runs_again(self) -> None:
+        rendered = self.seed(second_cite="", verify_cite="")
+        self.assert_running(rendered)
+        self.assertEqual((2, 3), (rendered["spent_rounds"], rendered["next_attempt"]))
+
+    def test_before_round_two_is_verified_a_verification_is_owed(self) -> None:
+        rendered = self.seed(verified=None)
+        self.assertEqual(
+            "0 done / 1 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+        self.assertTrue(rendered["eli5"].endswith("; a verification is owed"))
+        self.assertEqual(self.rounds("stopped", "running"), self.detail(rendered))
+        self.assertEqual((2, 3), (rendered["spent_rounds"], rendered["next_attempt"]))
+
+    def test_an_ordinary_unverified_newest_report_still_runs(self) -> None:
+        rendered = self.seed(second_cite="", verified=None)
+        self.assertEqual(
+            "0 done / 1 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+        self.assertTrue(rendered["eli5"].endswith("; a verification is owed"))
+        self.assertEqual(self.rounds("running", "running"), self.detail(rendered))
+
+    def test_supported_act_shapes_stop_the_named_round(self) -> None:
+        first = self.FIRST
+        canonical = (
+            "# Decisions\n\n## RESUME-01\n\n**Kind:** `global-gate-resumption-v1`\n"
+            f"**Latest implementation:** `{first}`\n{{blocked}}"
+            "**Failed global checks:** `quality gates`\n"
+        )
+        cases = {
+            "bulleted, plain none": self.bulleted(first),
+            "bulleted, backticked none": self.bulleted(
+                first, "`none — pre-verify stop`"
+            ),
+            "bulleted, no blocked field": self.bulleted(first, None),
+            "canonical, plain none": canonical.format(
+                blocked="**Blocked verification:** none — pre-verify stop\n"
+            ),
+            "canonical, backticked none": canonical.format(
+                blocked="**Blocked verification:** `none — pre-verify stop`\n"
+            ),
+            "canonical, no blocked field": canonical.format(blocked=""),
+        }
+        for name, act in cases.items():
+            with self.subTest(shape=name):
+                rendered = self.seed(act=act)
+                self.assertEqual(self.rounds("stopped", "done"), self.detail(rendered))
+
+    def test_unsupported_act_shapes_leave_today_s_rendering(self) -> None:
+        first, verify = self.FIRST, self.VERIFY
+        good = self.bulleted(first)
+        heading = "### RESUME-01 — pre-verify resumption"
+        latest = f"- **Latest implementation:** `{first}`"
+        cases = {
+            "level-one heading": good.replace(heading, "# RESUME-01 — x"),
+            "level-four heading": good.replace(heading, "#### RESUME-01 — x"),
+            "level-two titled heading": good.replace(heading, "## RESUME-01 — x"),
+            "untitled level-three heading": good.replace(heading, "### RESUME-01"),
+            "canonical field in a bulleted section": good.replace(latest, latest[2:]),
+            "bulleted field in a canonical section": good.replace(
+                heading, "## RESUME-01"
+            ),
+            "unbackticked path": good.replace(f"`{first}`", first),
+            "duplicated field": good.replace(latest, f"{latest}\n{latest}"),
+            "missing section": good.replace("RESUME-01", "RESUME-02"),
+            "second section": good + f"\n{heading}\n\n{latest}\n",
+            "blocked verification names a report": self.bulleted(first, f"`{verify}`"),
+            "hidden by a comment": good.replace(latest, f"<!-- {latest} -->"),
+            "hidden by strikethrough": good.replace(latest, f"~~{latest}~~"),
+            "multi-line comment around the field": good.replace(
+                latest, f"<!--\n{latest}\n-->"
+            ),
+            "strikethrough across the canonical field": (
+                "# Decisions\n\n## RESUME-01\n\n**Kind:** `global-gate-resumption-v1`\n"
+                f"~~struck\n**Latest implementation:** `{first}`\nstruck~~\n"
+                "**Failed global checks:** `quality gates`\n"
+            ),
+            "quoted path that trims to the report": good.replace(
+                f"`{first}`", f"'{first}'"
+            ),
+        }
+        for name, act in cases.items():
+            with self.subTest(shape=name):
+                self.assert_running(self.seed(act=act))
+
+    def test_only_a_later_implementation_report_citation_stops_a_round(self) -> None:
+        for name, kwargs in {
+            "cited only by the verification": {"second_cite": ""},
+            "cited by the stopped report itself": {
+                "second_cite": "",
+                "verify_cite": "",
+                "first_cite": self.CITE,
+            },
+        }.items():
+            with self.subTest(citation=name):
+                self.assert_running(self.seed(**kwargs))
+
+    def test_a_malformed_resumption_line_leaves_today_s_rendering(self) -> None:
+        for line in (
+            "**Global-gate resumption:** not a reference",
+            f"**Global-gate resumption:** `{self.ACT}#RESUME-01`, `{self.ACT}`",
+            "**Global-gate resumption:** `docs/audits/absent.md#RESUME-01`",
+            "**Global-gate resumption:** `../outside.md#RESUME-01`",
+        ):
+            with self.subTest(line=line):
+                self.assert_running(self.seed(second_cite=line, verify_cite=""))
+
+    def test_a_verified_stopped_report_is_done(self) -> None:
+        rendered = self.seed(verified=self.FIRST, verify_cite="")
+        self.assertEqual(
+            "1 done / 1 running / unavailable planned",
+            self.rows(rendered)["rounds"]["position"],
+        )
+        self.assertEqual(self.rounds("done", "running"), self.detail(rendered))
+
+    def test_each_named_report_is_stopped_once(self) -> None:
+        second_act = "docs/audits/operator-decisions-20260101-1230-y.md"
+        (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
+        (self.root / second_act).write_text(
+            self.bulleted(self.SECOND), encoding="utf-8"
+        )
+        two = self.seed(
+            verified=None,
+            third_cite=f"**Global-gate resumption:** `{second_act}#RESUME-01`",
+        )
+        self.assertEqual(self.rounds("stopped", "stopped", "running"), self.detail(two))
+        self.assertEqual("1", self.rows(two)["repair round"]["of"])
+        once = self.seed(verified=None, third_cite=self.CITE)
+        self.assertEqual(
+            self.rounds("stopped", "running", "running"), self.detail(once)
+        )
+        self.assertEqual("2", self.rows(once)["repair round"]["of"])
+
+
 class MechanicalReportDraftTests(GitFixture):
     """Observed formatting failures stay local to editable report bytes."""
 

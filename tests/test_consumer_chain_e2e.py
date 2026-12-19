@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from unittest.mock import patch
 
+from references import finding_guard
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
@@ -126,37 +127,7 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " tests/test_round_close_outcome_resume.py and the consumer's own EFF replan"
         " resumes on its copy, while a cycle-own entering EFF still refuses"
     ),
-    identity("docs/audits/pragmatic-review-report-v171.md"): (
-        "a stage-table transition defect, not a chain shape (operator decision,"
-        " guardian session 2026-12-18): a deleted false refusal, so a unit test"
-        " suffices (toolkit-repair step 6); a pre-verify resumption's new report opens"
-        " the guide's next round in tests/test_round_close.py, while reuse still refuses"
-    ),
-    identity("docs/audits/pragmatic-review-report-v172.md"): (
-        "a native-evidence reader defect, not a chain shape (operator decision,"
-        " guardian session 2026-12-18): a deleted false refusal, so a unit test"
-        " suffices (toolkit-repair step 6); a writer with a late same-turn item after"
-        " task_complete binds in tests/test_codex_native_flow.py, while a missing"
-        " terminal still refuses"
-    ),
 }
-NO_CHAIN_SHAPE_REPORTS = frozenset(
-    {
-        identity("docs/audits/pragmatic-review-report-v151.md"),
-        identity("docs/audits/pragmatic-review-report-v152.md"),
-        identity("docs/audits/pragmatic-review-report-v153.md"),
-        identity("docs/audits/pragmatic-review-report-v154.md"),
-        identity("docs/audits/pragmatic-review-report-v155.md"),
-        identity("docs/audits/pragmatic-review-report-v156.md"),
-        identity("docs/audits/pragmatic-review-report-v159.md"),
-        identity("docs/audits/pragmatic-review-report-v161.md"),
-        identity("docs/audits/pragmatic-review-report-v162.md"),
-        identity("docs/audits/pragmatic-review-report-v163.md"),
-        identity("docs/audits/pragmatic-review-report-v170.md"),
-        identity("docs/audits/pragmatic-review-report-v171.md"),
-        identity("docs/audits/pragmatic-review-report-v172.md"),
-    }
-)
 
 
 THROUGH_TERMINAL = (
@@ -544,6 +515,28 @@ CHAIN_MATRIX = (
 )
 
 
+_CHAIN_SHAPE = re.compile(r"\*\*Chain shape:\*\* option [AB](?=[,. ]|$)")
+_TABLE_SEPARATOR = re.compile(r":?-+:?")
+
+
+def self_evidenced_option(report_text: str) -> bool:
+    """Every visible `## Findings` data row declares `**Chain shape:** option A/B`."""
+    lines = finding_guard._finding_sections(finding_guard._visible_lines(report_text))
+    rows = [finding_guard._cells(line) for line in lines]
+    separator = [bool(c) and all(map(_TABLE_SEPARATOR.fullmatch, c)) for c in rows]
+    # A data row is a table row that is neither a separator nor a header above one.
+    data = [
+        cells
+        for cells, is_separator, heads in zip(
+            rows, separator, (separator + [False])[1:], strict=True
+        )
+        if cells and not is_separator and not heads
+    ]
+    return bool(data) and all(
+        any(_CHAIN_SHAPE.search(cell) for cell in cells) for cells in data
+    )
+
+
 _CHANGELOG_REPORT = re.compile(
     r"\[[^\]]+\]\((docs/(?:plumbrule/)?audits/[^)#]+\.md)(?:#[^)]*)?\)"
 )
@@ -553,7 +546,7 @@ _CONSUMER_LABEL = re.compile(r"^\s*-\s+\*\*(?:Scope|Subject|Trigger)\b[^*]*\*\*"
 def unshaped_consumer_reports(
     root: Path, version: str, cells: tuple[ChainCell, ...]
 ) -> list[str]:
-    """Find consumer reports linked by one release without a matrix cell or reason."""
+    """Find consumer reports linked by one release without a cell, reason or option A/B."""
     repository = root.resolve()
     changelog = (repository / "CHANGELOG.md").read_text(encoding="utf-8")
     section = re.search(
@@ -589,11 +582,7 @@ def unshaped_consumer_reports(
             for line in review_moment.splitlines()
         )
         report_identity = identity(report)
-        reason = (
-            NO_CHAIN_SHAPE.get(report_identity)
-            if report_identity in NO_CHAIN_SHAPE_REPORTS
-            else None
-        )
+        reason = NO_CHAIN_SHAPE.get(report_identity)
         has_terminal_layout_pair = {"legacy", "new"} <= cited.get(
             report_identity, set()
         )
@@ -601,6 +590,7 @@ def unshaped_consumer_reports(
             consumer_report
             and not has_terminal_layout_pair
             and not (reason and reason.strip())
+            and not self_evidenced_option(report_text)
         ):
             unshaped.append(report)
     return unshaped
@@ -1951,11 +1941,17 @@ class UnshapedConsumerReportTests(unittest.TestCase):
                 root, report = self.synthetic_repository(report_text)
                 self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
 
-    def test_frozen_no_chain_shape_keys_match_the_ten_existing_reasons(self) -> None:
+    def test_no_chain_shape_holds_exactly_the_eleven_legacy_reasons(self) -> None:
+        # Frozen: a new Option A/B report self-evidences from its Findings table,
+        # so a twelfth hand-written reason reddens here instead of growing the table.
         self.assertEqual(
-            sorted(identity(path) for path in NO_CHAIN_SHAPE_REPORTS),
-            sorted(identity(path) for path in NO_CHAIN_SHAPE),
+            sorted(NO_CHAIN_SHAPE),
+            sorted(
+                identity(f"docs/audits/pragmatic-review-report-v{version}.md")
+                for version in (151, 152, 153, 154, 155, 156, 159, 161, 162, 163, 170)
+            ),
         )
+        self.assertTrue(all(reason.strip() for reason in NO_CHAIN_SHAPE.values()))
         report = "docs/audits/pragmatic-review-report-v151.md"
         root, report = self.synthetic_repository(
             "## Review moment\n- **Scope:** a consumer reported a chain defect.\n"
@@ -1968,15 +1964,121 @@ class UnshapedConsumerReportTests(unittest.TestCase):
                 [report], unshaped_consumer_reports(root, "1.0.0", ())
             )
 
-    def test_reason_under_an_eleventh_report_does_not_apply(self) -> None:
-        root, report = self.synthetic_repository(
-            "## Review moment\n- **Scope:** a consumer reported a chain defect.\n"
-            "\n## Summary\n"
+    def option_report(self, findings: str, rest: str = "") -> str:
+        return (
+            "## Review moment\n- **Scope:** consumer defect\n\n## Summary\n"
+            "- Deleted false refusal.\n\n## Findings\n"
+            "| ID | Severity | Proposed subtraction |\n|----|----|----|\n"
+            + findings
+            + rest
         )
-        with patch.dict(NO_CHAIN_SHAPE, {identity(report): "stand-in exemption"}):
-            self.assert_report_paths(
-                [report], unshaped_consumer_reports(root, "1.0.0", ())
-            )
+
+    def test_every_findings_row_declaring_option_a_or_b_self_evidences(self) -> None:
+        a_row = (
+            "| CR-01 | med | **Chain shape:** option A, so a unit test suffices. |\n"
+        )
+        b_row = "| CR-02 | low | Delete it. **Chain shape:** option B |\n"
+        bare = "| CR-03 | low | Delete the duplicate reader. |\n"
+        for name, admitted, neighbour in (
+            ("one row, comma", a_row, a_row.replace("option A", "option C")),
+            ("rows mixing A and B", a_row + b_row, a_row + b_row + bare),
+            (
+                "full stop",
+                "| CR-01 | med | **Chain shape:** option B. Fast test. |\n",
+                "| CR-01 | med | **Chain shape:** option BA. Fast test. |\n",
+            ),
+            (
+                "space",
+                "| CR-01 | med | **Chain shape:** option A so fast. |\n",
+                "| CR-01 | med | Chain shape: option A so fast. |\n",
+            ),
+        ):
+            with self.subTest(name):
+                root, report = self.synthetic_repository(self.option_report(admitted))
+                self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
+                root, report = self.synthetic_repository(self.option_report(neighbour))
+                self.assert_report_paths(
+                    [report], unshaped_consumer_reports(root, "1.0.0", ())
+                )
+
+    def test_every_other_declaration_shape_stays_unshaped_without_a_cell(self) -> None:
+        declared = "**Chain shape:** option A, so a unit test suffices."
+        a_row = f"| CR-01 | med | {declared} |\n"
+        moment = "## Review moment\n- **Scope:** consumer defect\n\n## Summary\n"
+        for name, report_text in (
+            ("no Findings table", moment + "- Deleted false refusal.\n\n## Findings\n"),
+            ("one row lacks it", self.option_report(a_row + "| CR-02 | low | x |\n")),
+            ("option C", self.option_report(a_row.replace("option A", "option C"))),
+            (
+                "options A/B",
+                self.option_report(a_row.replace("option A", "options A/B")),
+            ),
+            ("option AB", self.option_report(a_row.replace("option A", "option AB"))),
+            ("unbolded", self.option_report(a_row.replace("**Chain shape:**", ""))),
+            (
+                "Summary only",
+                moment + f"- {declared}\n\n## Findings\n| x |\n|---|\n| y |\n",
+            ),
+            (
+                "Expected effects table only",
+                moment
+                + "- x\n\n## Findings\n- CR-01, see below.\n\n## Expected effects\n"
+                + f"| ID | Effect |\n|----|----|\n| CR-01 | {declared} |\n",
+            ),
+            (
+                "another section's table only",
+                moment + f"| ID | Note |\n|----|----|\n{a_row}\n## Findings\n- CR-01\n",
+            ),
+            (
+                "HTML comment",
+                self.option_report(f"| CR-01 | med | <!-- {declared} --> |\n"),
+            ),
+            (
+                "strikethrough",
+                self.option_report(f"| CR-01 | med | ~~{declared}~~ |\n"),
+            ),
+        ):
+            with self.subTest(name):
+                root, report = self.synthetic_repository(report_text)
+                self.assert_report_paths(
+                    [report], unshaped_consumer_reports(root, "1.0.0", ())
+                )
+                self.assertEqual(
+                    [],
+                    unshaped_consumer_reports(root, "1.0.0", self.citing_cells(report)),
+                )
+
+    def test_option_declaration_never_flags_a_non_consumer_or_double_counts(
+        self,
+    ) -> None:
+        a_row = (
+            "| CR-01 | med | **Chain shape:** option A, so a unit test suffices. |\n"
+        )
+        text = self.option_report(a_row).replace("consumer defect", "toolkit defect")
+        for report_text in (text, text.replace("**Chain shape:** option A", "")):
+            with self.subTest(report=report_text):
+                root, _ = self.synthetic_repository(report_text)
+                self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
+        root, report = self.synthetic_repository(self.option_report(a_row))
+        self.assertEqual(
+            [], unshaped_consumer_reports(root, "1.0.0", self.citing_cells(report))
+        )
+        bare = self.option_report("| CR-01 | med | Delete it. |\n")
+        root, report = self.synthetic_repository(bare)
+        changelog = root / "CHANGELOG.md"
+        changelog.write_text(
+            changelog.read_text(encoding="utf-8") + f"Again: [twice]({report})\n",
+            encoding="utf-8",
+        )
+        self.assert_report_paths([report], unshaped_consumer_reports(root, "1.0.0", ()))
+
+    def test_released_option_a_reports_pass_through_the_rule(self) -> None:
+        for version in ("16.12.95", "16.12.94"):
+            with self.subTest(version=version):
+                self.assertEqual(
+                    [], unshaped_consumer_reports(base.ROOT, version, CHAIN_MATRIX)
+                )
+                self.assertEqual([], unshaped_consumer_reports(base.ROOT, version, ()))
 
     def test_a_link_to_a_missing_report_is_ignored(self) -> None:
         temporary = tempfile.TemporaryDirectory()
