@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.96] - 2026-12-19
+
+Toolkit-repair hotfix for two consumer defects, reported by an `ab-test-diagnosis` review cycle on 16.12.95 through the guardian ([pragmatic review v173](docs/audits/pragmatic-review-report-v173.md), CR-01 and CR-02 ⚠️ med.). Closed `landed` by the operator's decisions G-459 and G-460 (`docs/audits/operator-decisions-20261219-1253-v173-landed.md`), delivery commit `ba1d9767`.
+
+### Fixed
+- **A writer that hands back its report is retained**: a Workflow writer that ends its turn with the harness's `SubagentHandback` tool, rather than a text reply, was never a completed transcript, so `wave_driver.py retain` refused the wave close with `WAVE_DRIVER_RETAIN: … found 0`, and the writer terminal receipt read it `blocked`. A non-error `tool_result` with `toolEndsTurn` that answers that call is now a completed final reply whose report is the final text. The duplicate predicate `protected_runtime_record._claude_returned` is deleted, so the receipt reads the one owner. A cut-off, error, foreign-tool or non-ending handback still reads incomplete (`#CR-01`).
+- **The guardian bridge admits Claude `auto` callers**: `guardian_host.py` refused every Claude caller whose observed `permissionMode` was `auto` with `GUARDIAN_HOST_REFUSED: unrecognized Claude coordinates` (`#CR-02`).
+
+### Changed
+- **A fresh Claude guardian launches in its configured mode** (G-460): optional `guardian.permission_mode` in `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json`, `auto` or `bypassPermissions`, `auto` when omitted; it is never copied from the caller or narrowed to `default`. Any other value refuses the launch. Codex mappings (D8-A) are unchanged. `references/guardian-mode.md` §5, D8-A and the Safety boundary say so.
+
+### Tests
+- `CHAIN_MATRIX` gains the `handback-writer` shape in both layouts (`tests/test_handback_chain_e2e.py`): the with-run chain with its native writer handing back, through `close-round` retain to `terminal`, red without the fix with the consumer's exact refusal.
+
 ## [16.12.95] - 2026-12-18
 
 Toolkit-repair hotfix for consumer defect R16, reported by the same `operating-system-brain` review cycle on 16.12.94 through the guardian ([pragmatic review v172](docs/audits/pragmatic-review-report-v172.md), CR-01 ⚠️ med.). Closed `landed` by the operator's decision G-458 (`docs/audits/operator-decisions-20261218-2138-v172-cr01-landed.md`), delivery commit `55589c29`.
