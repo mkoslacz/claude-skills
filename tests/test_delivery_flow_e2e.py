@@ -186,7 +186,7 @@ def run_toolkit_step(
     last_stderr = stderr_lines[-1] if stderr_lines else ""
     outcome = "ok"
     if refusal is None:
-        expected_exit = 1 if expected_status == "partial" else 0
+        expected_exit = 1 if expected_status in {"partial", "failed"} else 0
         if completed.returncode != expected_exit:
             message = (
                 f"{path}/{step}: expected exit {expected_exit}, "
@@ -3877,38 +3877,25 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
     def test_a_close_that_is_not_ok_writes_no_stage_row(self) -> None:
         self.prepare("stage_row_blocked", "rw-run-1", wave=1)
         reserved = git(self.root, "rev-parse", "HEAD")
-        # No writer left a record, so the close fails; the harness step reader
-        # expects exit 0 of an `ok` close, hence the direct run.
-        completed = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "tools" / "wave_driver.py"),
-                *("close-round", "1", "rw-run-1", "--root", str(self.root)),
-                *("--records-root", str(self.records), "--toolkit", str(ROOT)),
-                *("--skip", "retain=fixture writer did not launch a Workflow"),
-                *("--gate-command", "python3 -c 'print(1)'"),
-            ],
-            cwd=self.root,
-            env=child_environment(None),
-            capture_output=True,
-            text=True,
-            check=False,
+        # No writer left a record, so the close fails with exit 1.
+        closed = self.close_round(
+            "stage_row_blocked", "rw-run-1", 1, expected_status="failed"
         )
-        self.assertEqual(1, completed.returncode, completed.stderr)
-        closed = json.loads(completed.stdout)
         self.assertEqual(
             (
-                "skipped",
+                {
+                    "state": "skipped",
+                    "reason": "the close is failed; no row is written",
+                },
                 reserved,
                 [self.wave_cell("rw-run-1", 1, "launched")],
             ),
             (
-                closed["stage_row"]["state"],
+                closed["stage_row"],
                 git(self.root, "rev-parse", "HEAD"),
                 self.stage_cells(),
             ),
         )
-        self.assertIn("the close is failed", closed["stage_row"]["reason"])
 
     CLOSE_STEPS = [
         ("retain", "skipped"),
@@ -3973,6 +3960,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
     def test_a_close_over_a_deleted_reports_directory_is_the_same_close(self) -> None:
         self.close_over_reports("reports_deleted", "deleted")
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_delegated_codex_executor_brief_names_no_report_file(self) -> None:
         run_id = "delegated-report"
         prepared = self._prepare_delegated_fixture("delegated_report", run_id)

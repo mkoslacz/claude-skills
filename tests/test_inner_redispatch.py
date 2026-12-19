@@ -2089,7 +2089,7 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assert_committed()
         # A ledger no stage table is paired with commits alone; see `StageStartRowTests`
         # for the paired one, whose commit names the ledger and the table.
-        self.assertNotIn("stage_row", reserved)
+        self.assertEqual(None, reserved.get("stage_row"))
         # Restoring the record leaves the reservation committed and refuses.
         self.ledger.write_text(original)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
@@ -2748,7 +2748,7 @@ class StageStartRowTests(RedispatchFixture):
     def test_without_the_cell_the_commit_holds_the_ledger_alone(self) -> None:
         result = self.reserve(None)
         self.assertEqual([self.LEDGER], self.committed_paths())
-        self.assertNotIn("stage_row", result)
+        self.assertEqual(None, result.get("stage_row"))
         self.assertEqual([], self.rows())
 
     def assert_skipped(self, reason: str) -> None:
@@ -2847,7 +2847,7 @@ class StageStartRowTests(RedispatchFixture):
             text=True,
         )
         self.assertEqual(0, completed.returncode, completed.stderr)
-        self.assertNotIn("stage_row", json.loads(completed.stdout))
+        self.assertEqual(None, json.loads(completed.stdout).get("stage_row"))
         self.assertEqual([self.LEDGER], self.committed_paths())
         self.assertEqual([], self.rows())
         self.commit()

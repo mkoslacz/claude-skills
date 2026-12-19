@@ -8183,6 +8183,7 @@ class WriterReportFileTests(GitFixture):
         re.MULTILINE | re.DOTALL,
     )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_each_claude_brief_names_only_its_own_report_file(self) -> None:
         record = self.prepare()
         run_dir = Path(record["run_dir"]).resolve()
@@ -8363,7 +8364,10 @@ class PrepareStageRowTests(StageRowFixture):
         dirty = (self.root / self.STAGES).read_bytes()
         record = self.prepare()
         self.assertEqual("skipped", record["stage_row"]["state"])
-        self.assertIn("not a clean committed table", record["stage_row"]["reason"])
+        self.assertEqual(
+            f"{(self.root / self.STAGES).resolve()} is not a clean committed table",
+            record["stage_row"]["reason"],
+        )
         self.assertEqual([self.LEDGER], self.head_paths())
         self.assertEqual(dirty, (self.root / self.STAGES).read_bytes())
         self.assertEqual(

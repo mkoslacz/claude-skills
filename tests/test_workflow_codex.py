@@ -702,6 +702,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
 
     def test_a_regular_file_at_reports_changes_nothing_the_wrapper_publishes(self):
         (spec_path, spec), *_ = self.started_specs()
+        # `prepare` creates the empty `reports/`; a regular file takes its place.
+        (spec_path.parent / "reports").rmdir()
         (spec_path.parent / "reports").write_text("not a directory")
         result = self.wrapper(spec_path, spec["interpreter"])
         self.assert_unchanged_receipt(spec_path, spec, result)
@@ -713,7 +715,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
     ):
         (spec_path, spec), *_ = self.started_specs()
         reports = spec_path.parent / "reports"
-        reports.mkdir()
+        # `prepare` created it empty; only its mode changes here.
+        self.assertEqual(list(reports.iterdir()), [])
         reports.chmod(0o500)
         self.addCleanup(reports.chmod, 0o700)
         result = self.wrapper(spec_path, spec["interpreter"])
@@ -3530,7 +3533,9 @@ class DirectRunnerTests(DelegatedRunFixture):
             subject.status(spec_path)
             subject.wait(spec_path, 1)
         after = sorted(str(p.relative_to(run_dir)) for p in run_dir.rglob("*"))
-        self.assertEqual((after, "reports" in after), (before, False))
+        self.assertEqual(
+            (after, [p for p in after if p.startswith("reports/")]), (before, [])
+        )
 
     def test_a_binding_failure_names_rebind_and_renders_after_it(self):
         prepared = self.direct()
