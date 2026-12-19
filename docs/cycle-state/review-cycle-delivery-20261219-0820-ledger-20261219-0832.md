@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | b17-r1-wave1 | launch:5a3702fcc087c9101e2fd3f183771b74a613ca30d58463857fa4a87d4c66b6d9 |
+| docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828-verify-report-20261219-1015-impl-guide-20261219-1053.md | docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828-verify-report-20261219-1015.md | 1 | 0 | planned | 1 | Agent 1 | b17-r2-wave1 | launch:d6b35d058477adf810aec91bbdb8a5d3f53d68a3c754580a4b7d86da2af95bfd |
