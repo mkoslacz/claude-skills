@@ -236,7 +236,7 @@ never satisfies the check. Print exact identities in `left(n)`, `entered(n)`, an
 subset; counts never replace them there. Derive the subset from source rows and card-linked
 `IV-nn`; only `accept_full_reaudit` may add `full`'s at-or-above-floor CRs. Every other entered
 ref fires the scope gate before carding. A verdict is a measurement with a timestamp: re-confirm
-each open ref before carding it.
+each open ref before carding it — one backlog decayed 66% over two weeks, another 29%.
 
 ### 2. Stall condition
 
@@ -315,7 +315,7 @@ Each round's summary and each terminator report print one `Critical path` line i
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
 
-No terminator ends silently. `Terminator` holds one phase-contract `LEDGER_TERMINATORS` value: floor met `success`, bound `round bound`, stall `stall`, gate its stop reason, a running row `none`; detail goes in Progress.
+No terminator ends silently. `Terminator` holds one phase-contract `LEDGER_TERMINATORS` value: floor met `success`, bound `round bound`, stall `stall`, gate its stop reason, running `none`; detail goes in Progress.
 Each terminator report also prints the `**Commit:**` of the last `code-review-report-vN.md` across both declared audit roots naming one, then `git diff --shortstat <it> HEAD` (`not an ancestor of HEAD` if `git merge-base --is-ancestor <it> HEAD` exits 1), or `none`.
 End each terminator report with "Run `/session-wrap-up`? (yes/no)"; yes runs it, no does nothing; BLOCKED walkthrough first; no new state or auto-run.
 **`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and

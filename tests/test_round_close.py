@@ -7931,7 +7931,7 @@ class LedgerInitTests(GitFixture):
         self.assertEqual(
             (1, kept, before), (code, ledger.read_bytes(), stages.read_bytes())
         )
-        self.assertIn("observe/stages", err)
+        self.assertEqual("observe/stages", err.split(": ")[1])
 
     def test_the_stage_row_unit_closes_a_row_of_identical_statuses_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

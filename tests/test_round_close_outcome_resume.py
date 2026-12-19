@@ -1104,6 +1104,7 @@ class CycleScopedReconcileTests(unittest.TestCase):
         self.assertLessEqual(frozenset(outside), machine.pointers.global_open_set)
         self.assertFalse(frozenset(outside) & machine.terminal_target_lineage)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_cycle_own_entering_non_iv_ref_still_needs_its_accounting(self):
         own = "docs/audits/own-outcome.md"
         text = iv_report("own-outcome.md", OutcomeResumeFixture.goal).replace(
