@@ -1,0 +1,7 @@
+# Stage table — review-cycle-delivery-20261219-0820
+
+**Cycle plan:** `docs/impl-guides/review-cycle-delivery-20261219-0820.md`
+
+| Lifecycle (guide) | impl | impl-verify | outcome-review |
+|---|---|---|---|
+| `docs/impl-guides/b17-guardian-wait-chain-shape-and-progress-impl-guide-20261219-0828.md` | **owed** | **owed** | **owed** |
