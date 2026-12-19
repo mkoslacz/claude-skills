@@ -5,3 +5,4 @@
 | Lifecycle (guide) | impl | impl-verify | outcome-review | Terminator |
 |---|---|---|---|---|
 | `docs/impl-guides/rw-run-wave-readability-impl-guide-20261219-2315.md` | **owed** | **owed** | **owed** | none |
+| `docs/impl-guides/rw-run-wave-readability-impl-guide-20261219-2315.md` | **in flight** — wave 1 of 1 collected · dispatch `rw-r1` · run `/Users/botmateusz/workspaces/claude/claude-skills/.plumbrule/tmp.noindex/waves/rw-r1` | **owed** | **owed** | none |
