@@ -2050,8 +2050,42 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 "stop_reason": None,
             },
         }
+        handback_call = {
+            **base[-1],
+            "message": {
+                **base[-1]["message"],
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_handback",
+                        "name": "SubagentHandback",
+                        "input": {"message": "the workstream report"},
+                    }
+                ],
+                "stop_reason": "tool_use",
+            },
+        }
+        handback_result = {
+            **later_user,
+            "toolEndsTurn": True,
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_handback",
+                        "content": "Report delivered to your caller.",
+                    }
+                ],
+            },
+        }
+        handback = [*base[:-1], handback_call, handback_result]
+        unended = [*handback[:-1], {**handback_result, "toolEndsTurn": False}]
         cases = (
             ("reply", base, "complete"),
+            ("handback", handback, "complete"),
+            ("handback then attachment", [*handback, snapshot], "complete"),
+            ("handback that did not end the turn", unended, "blocked"),
             ("one trailing snapshot", [*base, snapshot], "complete"),
             (
                 "several trailing snapshots",

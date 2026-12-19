@@ -589,6 +589,8 @@ class SharedGuardianTests(unittest.TestCase):
             ("codex", "workspace-write", "claude", False),
             ("codex", "unknown", "codex", False),
             ("claude", "unknown", "claude", False),
+            ("claude", "auto", None, True),
+            ("claude", "auto", "codex", False),
         ):
             with self.subTest(runtime=runtime, mode=mode, preference=preference):
                 self.calls.clear()
@@ -638,7 +640,7 @@ class SharedGuardianTests(unittest.TestCase):
                             "--effort",
                             "high",
                             "--permission-mode",
-                            mode,
+                            "auto",
                             "--name",
                             SESSION,
                             "--remote-control",
@@ -647,6 +649,35 @@ class SharedGuardianTests(unittest.TestCase):
                     )
                 self.assertIn("references/untrusted-content.md", argv[-1])
                 self.assertIn("Repeat receive --wait", argv[-1])
+
+    def test_a_claude_guardian_launches_in_the_configured_mode_never_the_callers(
+        self,
+    ) -> None:
+        for caller_mode, setting, launched in (
+            ("plan", None, "auto"),
+            ("bypassPermissions", None, "auto"),
+            ("auto", {"permission_mode": "auto"}, "auto"),
+            ("default", {"permission_mode": "bypassPermissions"}, "bypassPermissions"),
+            ("auto", {"permission_mode": "default"}, None),
+            ("auto", {"permission_mode": "acceptEdits"}, None),
+            ("auto", {"permission_mode": []}, None),
+        ):
+            with self.subTest(caller_mode=caller_mode, setting=setting):
+                self.calls.clear()
+                env = runtime_record(
+                    self.home, self.root, "claude", CALLER, caller_mode
+                )
+                self.config.write_text(
+                    json.dumps({"guardian": setting} if setting else {})
+                )
+                output = self.invoke(env, "start", refuse=launched is None)
+                if launched is None:
+                    self.assertFalse(any(c[1] == "new-session" for c in self.calls))
+                    continue
+                self.assertEqual(output, "guardian: spawned")
+                argv = self.calls[-1]
+                mode_index = argv.index("--permission-mode")
+                self.assertEqual(argv[mode_index + 1], launched)
 
     def test_absence_configuration_and_unreadable_observations(self) -> None:
         self.assertEqual(self.invoke(self.client, "start"), "guardian: spawned")

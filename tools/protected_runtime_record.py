@@ -1352,20 +1352,6 @@ def _native_writers(records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]
     )
 
 
-def _claude_returned(record: Mapping[str, Any]) -> bool:
-    """Report whether one record is a sub-agent's returned final message."""
-
-    if record.get("type") != "assistant":
-        return False
-    message = record.get("message")
-    if not isinstance(message, Mapping) or message.get("stop_reason") == "tool_use":
-        return False
-    content = message.get("content")
-    return isinstance(content, list) and any(
-        isinstance(block, Mapping) and block.get("type") == "text" for block in content
-    )
-
-
 def _claude_transcript_writers(
     records: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, str]]:
@@ -1374,9 +1360,10 @@ def _claude_transcript_writers(
     Such a transcript carries no ``result`` record: it holds only ``user``,
     ``assistant`` and ``attachment`` lines. Its final reply is the last
     ``assistant`` or ``user`` record selected by ``wave_driver._workflow_final_reply``;
-    trailing attachments do not replace it. An assistant reply holding a
-    ``text`` block and a ``stop_reason`` other than ``tool_use`` returned;
-    anything else reads ``blocked``. A still-running transcript is
+    trailing attachments do not replace it. A final reply
+    ``wave_driver._workflow_transcript_complete`` accepts (a text stop or a
+    turn-ending ``SubagentHandback``) returned; anything else reads
+    ``blocked``. A still-running transcript is
     indistinguishable from an interrupted one, so ``blocked`` is the
     conservative reading of both.
     """
@@ -1395,14 +1382,9 @@ def _claude_transcript_writers(
     )
     if joined_at is None:
         return []
-    from tools.wave_driver import _workflow_final_reply
+    from tools.wave_driver import _workflow_transcript_complete
 
-    final_reply = _workflow_final_reply(records)
-    terminal_state = (
-        "complete"
-        if final_reply is not None and _claude_returned(final_reply)
-        else "blocked"
-    )
+    terminal_state = "complete" if _workflow_transcript_complete(records) else "blocked"
     return [
         {"joined_at": joined_at, "owner": str(owner), "terminal_state": terminal_state}
     ]

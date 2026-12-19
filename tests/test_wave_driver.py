@@ -3185,6 +3185,49 @@ HARNESS_PREAMBLE = (
 )
 
 
+def handback_rows(report: str) -> list[dict[str, Any]]:
+    """A Workflow agent's turn-ending ``SubagentHandback`` call and its result.
+
+    The shape of the consumer writer transcript in the guardian report of
+    2026-12-19 (``agent-a0a896e17d58b43c5.jsonl``, its last two rows).
+    """
+
+    return [
+        {
+            "type": "assistant",
+            "message": {
+                "stop_reason": "tool_use",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_handback",
+                        "name": "SubagentHandback",
+                        "input": {"message": report},
+                    }
+                ],
+            },
+        },
+        {
+            "type": "user",
+            "toolEndsTurn": True,
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_handback",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": '{"success":true,"message":"Report delivered to your caller."}',
+                            }
+                        ],
+                    }
+                ]
+            },
+        },
+    ]
+
+
 def harness_task(task: str, worktree: str | None = "/fixture/wf_run-1") -> str:
     """The first user text the Workflow harness records for a computed *task*."""
 
@@ -3520,6 +3563,28 @@ class NativeRecordRetentionTests(GitFixture):
             source, raw, meta = self.transcript(
                 identity, call["arguments"]["prompt"], (snapshot,)
             )
+            sources.append((raw, meta, Path(call["record"])))
+            events.append(self.result_event(identity))
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        self.assertEqual(len(self.calls), len(result["retained"]))
+        for raw, meta, target in sources:
+            self.assertEqual(target.read_bytes(), raw)
+            self.assertEqual(target.with_suffix(".meta.json").read_bytes(), meta)
+
+    def test_retain_keeps_writers_that_handed_back_their_report(self) -> None:
+        sources = []
+        events = []
+        for index, call in enumerate(self.calls, start=1):
+            identity = f"worker-{index}"
+            source, raw, meta = self.transcript(identity, call["arguments"]["prompt"])
+            rows = [json.loads(line) for line in raw.decode().splitlines()]
+            report = rows[-1]["message"]["content"][0]["text"]
+            rows[-1:] = handback_rows(report)
+            raw = "".join(json.dumps(row) + "\n" for row in rows).encode()
+            source.write_bytes(raw)
             sources.append((raw, meta, Path(call["record"])))
             events.append(self.result_event(identity))
         (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
@@ -4476,6 +4541,44 @@ class WorkflowTranscriptCompleteTests(unittest.TestCase):
 
         self.assertFalse(subject._workflow_transcript_complete([tool_use, trailing]))
         self.assertFalse(subject._workflow_transcript_complete([no_text, trailing]))
+
+    def test_a_turn_ending_handback_is_complete_and_its_report_is_the_final_text(
+        self,
+    ) -> None:
+        snapshot = {"type": "attachment", "attachment": {"type": "prompt_snapshot"}}
+        for rows in (
+            handback_rows("the report"),
+            [*handback_rows("the report"), snapshot],
+        ):
+            with self.subTest(rows=len(rows)):
+                self.assertTrue(subject._workflow_transcript_complete(rows))
+                self.assertEqual("the report", subject._workflow_final_text(rows))
+
+    def test_a_handback_that_did_not_end_the_turn_stays_incomplete(self) -> None:
+        def result(rows: list[dict[str, Any]]) -> dict[str, Any]:
+            return rows[-1]["message"]["content"][0]
+
+        cases: dict[str, list[dict[str, Any]]] = {}
+        rows = handback_rows("r")
+        del rows[-1]["toolEndsTurn"]
+        cases["no toolEndsTurn"] = rows
+        rows = handback_rows("r")
+        result(rows)["is_error"] = True
+        cases["error result"] = rows
+        rows = handback_rows("r")
+        rows[0]["message"]["content"][0]["name"] = "Bash"
+        cases["another tool"] = rows
+        rows = handback_rows("r")
+        result(rows)["tool_use_id"] = "other"
+        cases["another call"] = rows
+        cases["empty report"] = handback_rows("  ")
+        rows = handback_rows("r")
+        rows[-1]["message"]["content"].append(dict(result(rows)))
+        cases["two results"] = rows
+        cases["no call"] = handback_rows("r")[1:]
+        for name, rows in cases.items():
+            with self.subTest(name):
+                self.assertFalse(subject._workflow_transcript_complete(rows))
 
     def test_no_assistant_or_user_row_is_incomplete(self) -> None:
         self.assertFalse(subject._workflow_transcript_complete([]))

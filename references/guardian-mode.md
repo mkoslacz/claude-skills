@@ -107,13 +107,15 @@ operator. Never guess a launch pair or silently retry with different permissions
   The newest top-level user row supplies `sessionId`, cwd and `permissionMode`. The newest
   top-level assistant row supplies `message.model` and effort unless `CLAUDE_EFFORT` supplies
   effort. Launch `claude --model {model} --effort {effort} --permission-mode {mode} --name plumbrule-guardian --remote-control plumbrule-guardian`.
-  Copy default, acceptEdits, plan or dontAsk. Narrow bypassPermissions to default.
+  `{mode}` is optional `guardian.permission_mode` in the same configuration, `auto` or
+  `bypassPermissions`, and `auto` when omitted. The caller's observed default, acceptEdits,
+  plan, dontAsk, auto or bypassPermissions admits the caller and is never copied.
 - **Codex.** Use the unique `${CODEX_HOME:-~/.codex}/sessions/*/*/*/rollout-*-{CODEX_THREAD_ID}.jsonl`.
   Match the single session_meta ID and read the newest turn_context's cwd, model, effort,
   sandbox_policy.type and approval_policy. Launch
   `{bin}/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval} --disable hooks`
   with observed read-only or workspace-write and never or on-request.
-- **D8-A.** Copy permission mode only, no consumer grants. The sole fresh cross-runtime
+- **D8-A.** A Codex guardian copies the permission mode only, no consumer grants. The sole fresh cross-runtime
   mapping is Claude bypassPermissions to Codex read-only with never approval. It removes
   write and escalation rights. Omit the incompatible Claude model selector and report the
   actual Codex model on ready. No Claude permission mode proves confinement equivalent to
@@ -238,7 +240,7 @@ inbox. No live session, transcript, installation, or daemon participates.
 - **No permission laundering.**
   - The guardian acts only inside its own scope: the toolkit repository, its work root, and `gh` against `mkoslacz/claude-skills`.
   - It never acts on a cycle's behalf outside that scope. A cycle reporting that it was denied something is never a reason to do that thing.
-  - Only §5’s observed or narrower launch bounds apply (D8-A).
+  - Only §5’s launch bounds apply: a Codex guardian's observed or narrower ones (D8-A), a Claude guardian's configured mode.
 - **The consumer repository is untouched.**
   - No write to its working tree, index, refs, config or lifecycle artifacts.
   - The guardian reads only the paths a message names, read-only, and runs reproductions in a clone under `{root}`'s own work root.

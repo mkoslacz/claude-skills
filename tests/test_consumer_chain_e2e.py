@@ -525,6 +525,22 @@ CHAIN_MATRIX = (
         "NewPreVerifyResumptionTests.test_pre_verify_resumption",
         PRE_VERIFY_PROVENANCE,
     ),
+    ChainCell(
+        "legacy",
+        "handback-writer",
+        THROUGH_TERMINAL,
+        "tests.test_handback_chain_e2e",
+        "LegacyHandbackChainTests.test_with_run",
+        (identity("docs/audits/pragmatic-review-report-v173.md#CR-01"),),
+    ),
+    ChainCell(
+        "new",
+        "handback-writer",
+        THROUGH_TERMINAL,
+        "tests.test_handback_chain_e2e",
+        "NewHandbackChainTests.test_with_run",
+        (identity("docs/audits/pragmatic-review-report-v173.md#CR-01"),),
+    ),
 )
 
 
@@ -761,7 +777,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_thirty_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_every_layout_shape_pair_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -783,6 +799,7 @@ class ChainCensusTests(unittest.TestCase):
                 "wave-close-reach",
                 "same-wave-redispatch",
                 "pre-verify-resumption",
+                "handback-writer",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})

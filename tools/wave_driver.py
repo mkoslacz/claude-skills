@@ -3268,13 +3268,65 @@ def _workflow_final_reply(
     return None
 
 
-def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the final reply (`_workflow_final_reply`) is one that stopped with text.
+def _workflow_handback(rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """The report a ``SubagentHandback`` call returned as the final reply, else ``None``.
 
-    A trailing user row, a ``tool_use`` stop or a reply without a text block stays
-    incomplete.
+    The harness lets a Workflow agent end its turn by calling ``SubagentHandback``
+    with its report as ``input.message``. The final reply is then the user row
+    holding that call's one non-error ``tool_result`` with ``toolEndsTurn`` true,
+    and the assistant or user row before it is the call itself.
     """
 
+    final = _workflow_final_reply(rows)
+    if (
+        final is None
+        or final.get("type") != "user"
+        or final.get("toolEndsTurn") is not True
+    ):
+        return None
+    message = final.get("message")
+    results = message.get("content") if isinstance(message, Mapping) else None
+    if not isinstance(results, list) or len(results) != 1:
+        return None
+    result = results[0]
+    if (
+        not isinstance(result, Mapping)
+        or result.get("type") != "tool_result"
+        or result.get("is_error")
+    ):
+        return None
+    index = max(position for position, row in enumerate(rows) if row is final)
+    call = _workflow_final_reply(rows[:index])
+    content = (call or {}).get("message")
+    content = content.get("content") if isinstance(content, Mapping) else None
+    if (call or {}).get("type") != "assistant" or not isinstance(content, list):
+        return None
+    for block in content:
+        if not isinstance(block, Mapping):
+            continue
+        report = block.get("input")
+        report = report.get("message") if isinstance(report, Mapping) else None
+        if (
+            block.get("type") == "tool_use"
+            and block.get("name") == "SubagentHandback"
+            and block.get("id") == result.get("tool_use_id")
+            and isinstance(report, str)
+            and report.strip()
+        ):
+            return report
+    return None
+
+
+def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the final reply (`_workflow_final_reply`) stopped with text or a handback.
+
+    A ``SubagentHandback`` that ended the turn (`_workflow_handback`) is complete.
+    Any other trailing user row, a ``tool_use`` stop or a reply without a text block
+    stays incomplete.
+    """
+
+    if _workflow_handback(rows) is not None:
+        return True
     final = _workflow_final_reply(rows)
     if final is None or final.get("type") != "assistant":
         return False
@@ -3288,8 +3340,14 @@ def _workflow_transcript_complete(rows: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def _workflow_final_text(rows: Sequence[Mapping[str, Any]]) -> str:
-    """The text of a completed transcript's final reply (`_workflow_final_reply`)."""
+    """The text of a completed transcript's final reply (`_workflow_final_reply`).
 
+    A handback's final reply is its report (`_workflow_handback`).
+    """
+
+    handback = _workflow_handback(rows)
+    if handback is not None:
+        return handback
     final = _workflow_final_reply(rows)
     message = final.get("message") if final is not None else None
     if not isinstance(message, Mapping):

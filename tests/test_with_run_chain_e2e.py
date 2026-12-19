@@ -47,6 +47,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
     class_step_log: Path
 
     package_cards = PACKAGE
+    #: The native writer ends its turn with `SubagentHandback` instead of a text
+    #: reply (`docs/audits/pragmatic-review-report-v173.md#CR-01`).
+    writer_returns_by_handback = False
 
     def _executor_decision(self) -> None:
         path = self.root / "docs/cycle-state/fixture-executor-decisions.md"
@@ -397,6 +400,36 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         ]
         rows[-1]["agentId"] = f"{agent['name'].lower().replace(' ', '-')}/writer"
         rows[-1]["timestamp"] = datetime.now(UTC).isoformat()
+        if self.writer_returns_by_handback:
+            reply = rows.pop()
+            report = reply["message"]["content"][0]["text"]
+            reply["message"] = {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_handback",
+                        "name": "SubagentHandback",
+                        "input": {"message": report},
+                    }
+                ],
+                "stop_reason": "tool_use",
+            }
+            result = {
+                "type": "user",
+                "agentId": reply["agentId"],
+                "timestamp": reply["timestamp"],
+                "toolEndsTurn": True,
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "toolu_handback",
+                            "content": "Report delivered to your caller.",
+                        }
+                    ]
+                },
+            }
+            rows.extend((reply, result))
         transcript.write_text(
             "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
         )

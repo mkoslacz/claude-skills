@@ -36,6 +36,8 @@ MAX_BYTES = 64 * 1024
 MAX_MESSAGES = 256
 LIFETIME = 24 * 60 * 60
 RECEIVE_SECONDS = 30
+# A fresh Claude guardian's permission mode: optional `guardian.permission_mode`, else `auto`.
+CLAUDE_LAUNCH_MODES = ("auto", "bypassPermissions")
 PANE = "\t".join(
     (
         "#{session_id}",
@@ -181,12 +183,13 @@ def _caller() -> Caller:
         "plan",
         "dontAsk",
         "bypassPermissions",
+        "auto",
     ):
         _refuse("unrecognized Claude coordinates")
     return Caller("claude", address, mode, "", model, effort)
 
 
-def _preference(default: str) -> str:
+def _guardian_settings() -> dict[str, Any]:
     base = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
     path = base / "plumbrule" / "config.json"
     if not base.is_absolute() or path.is_symlink():
@@ -194,14 +197,25 @@ def _preference(default: str) -> str:
     try:
         config = _load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return default
+        return {}
     guardian = config.get("guardian", {})
-    if (
-        not isinstance(guardian, dict)
-        or guardian.get("runtime", default) not in RUNTIMES
-    ):
+    if not isinstance(guardian, dict):
         _refuse("invalid guardian.runtime")
-    return str(guardian.get("runtime", default))
+    return guardian
+
+
+def _preference(default: str) -> str:
+    runtime = _guardian_settings().get("runtime", default)
+    if runtime not in RUNTIMES:
+        _refuse("invalid guardian.runtime")
+    return str(runtime)
+
+
+def _claude_launch_mode() -> str:
+    mode = _guardian_settings().get("permission_mode", CLAUDE_LAUNCH_MODES[0])
+    if mode not in CLAUDE_LAUNCH_MODES:
+        _refuse("invalid guardian.permission_mode")
+    return str(mode)
 
 
 def _child_command(root: str, caller: Caller) -> list[str]:
@@ -252,7 +266,7 @@ def _child_command(root: str, caller: Caller) -> list[str]:
             "--effort",
             caller.effort,
             "--permission-mode",
-            "default" if caller.mode == "bypassPermissions" else caller.mode,
+            _claude_launch_mode(),
             "--name",
             SESSION,
             "--remote-control",
