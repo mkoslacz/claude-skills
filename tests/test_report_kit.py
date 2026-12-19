@@ -1015,6 +1015,36 @@ class ReportKitTests(unittest.TestCase):
             ],
         )
 
+    def test_signer_brief_wave_gate_examples_pass_the_published_reader(self) -> None:
+        from tools import report_preflight
+
+        brief = report_kit._brief(
+            "signer",
+            guide="g",
+            card_ids=["IMPL-1"],
+            run_dirs=[],
+            collections=[],
+            summary_labels=[],
+            sections=[],
+            card_walk_table=("", ""),
+            probe_table=("", ""),
+            probe_owed=False,
+        )
+        examples = re.findall(r"`(wave \d+: [^`]*)`", brief)
+        self.assertTrue(examples)
+        waves = max(int(re.match(r"wave (\d+)", item).group(1)) for item in examples)
+        skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        field = report_preflight.published_wave_gate_field(skill)
+        line = f"- **{field}:** " + "; ".join(examples)
+        self.assertEqual(
+            report_preflight.wave_gate_record_defects(line, waves, field), []
+        )
+        bare = report_preflight.wave_gate_record_defects(
+            f"- **{field}:** wave 1: 0", 1, field
+        )
+        self.assertEqual(len(bare), 1)
+        self.assertEqual(bare[0][:8], "wave 1: ")
+
     def test_signer_owned_values_are_not_prefilled_in_the_skeleton(self) -> None:
         self.assertEqual(class_history_sites(ROOT), [])
 

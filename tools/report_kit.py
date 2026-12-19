@@ -321,7 +321,7 @@ def _brief(
         "Format rules (do not read toolkit source files to guess the schema):",
         "- Start from the JSON skeleton below; replace every `<...>` value with real evidence.",
         "- Never add `Handoff`, `Runtime cost receipt`, or `Protected independent admission` inside `sections`; `round_close.py draft` generates them from top-level `handoff`/`cost`, and `round_close.py report-author --role signer` embeds `## Implementation report authorship`.",
-        "- Record bare integer gate exit codes (e.g. `0`) with completion evidence, or `blocked` with an exact reason — never append parenthetical prose to the exit code.",
+        "- Record each wave's gate exit status in one of the template's two forms: the gate's own exit code with its completion evidence, as in `wave 1: 0 (marker present, log 119B)`, or `blocked` with its exact reason, as in `wave 2: blocked — the gate could not start`.",
         "",
         "```json",
         _facts_template(
