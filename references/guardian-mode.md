@@ -85,7 +85,7 @@ exchange. Never redirect an outstanding message to a replacement.
 | `{bin}/guardian_host.py --root {root} send {binding} question '{text}'` | Normal cycle, returns request ID |
 | `{bin}/guardian_host.py --root {root} send {binding} report '{text}'` | Either cycle, including report-only, returns request ID |
 | `{bin}/guardian_host.py --root {root} receive` | Bound guardian claims one pending request as JSON, empty when idle |
-| `{bin}/guardian_host.py --root {root} receive --wait` | Bound guardian only, same claim with up to 30 seconds of idle waiting |
+| `{bin}/guardian_host.py --root {root} receive --wait` | Bound guardian only, same claim with up to 300 seconds (5 minutes) of idle waiting |
 | `{bin}/guardian_host.py --root {root} reply {id} ready '{text}'` | Bound guardian replies to received hello |
 | `{bin}/guardian_host.py --root {root} reply {id} answer '{text}'` | Bound guardian replies to received question |
 | `{bin}/guardian_host.py --root {root} reply {id} notice '{text}'` | Bound guardian replies to received report |
@@ -130,7 +130,8 @@ runtime argv.
 
 Both same-runtime and cross-runtime pairs use only the table. After binding, both Claude
 Code and Codex guardians keep the turn open and run
-`{bin}/guardian_host.py --root {root} receive --wait` in the foreground. Repeat immediately
+`{bin}/guardian_host.py --root {root} receive --wait` in the foreground, with a tool timeout
+above 300 seconds so the runtime never ends the wait first. Repeat immediately
 after each reply or empty timeout. While busy, drain `receive` between delivery steps and
 resume the wait loop when idle. The wrapper releases the inbox lock while waiting, checks
 for changes every second and revalidates the caller and live binding before claiming a

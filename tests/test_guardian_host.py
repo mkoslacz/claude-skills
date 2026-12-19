@@ -809,6 +809,49 @@ class SharedGuardianTests(unittest.TestCase):
             json.loads(self.invoke(self.guardian, "receive"))["text"], "arrived"
         )
 
+    def test_idle_receive_waits_five_minutes_and_wakes_on_the_first_tick(self) -> None:
+        self.assertEqual(guardian_host.RECEIVE_SECONDS, 300)
+        binding = self.attach()
+        clock = [1000.0]
+        sleeps: list[float] = []
+
+        def run(arrival: str | None, refuse: bool = False) -> str:
+            sleeps.clear()
+
+            def tick(seconds: float) -> None:
+                sleeps.append(seconds)
+                clock[0] += seconds
+                if arrival is not None and len(sleeps) == 1:
+                    self.invoke(self.client, "send", binding, "report", arrival)
+                    os.utime(self.inbox, (1, 1))
+                    if refuse:
+                        runtime_record(
+                            self.home,
+                            self.root,
+                            "codex",
+                            GUARDIAN,
+                            guardian_host.DANGER,
+                        )
+
+            with (
+                mock.patch.object(guardian_host.time, "sleep", side_effect=tick),
+                mock.patch.object(
+                    guardian_host.time, "monotonic", side_effect=lambda: clock[0]
+                ),
+            ):
+                return self.invoke(self.guardian, "receive", "--wait", refuse=refuse)
+
+        self.assertEqual(json.loads(run("early"))["text"], "early")
+        self.assertEqual(sleeps, [1])
+        self.assertEqual(run(None), "")
+        self.assertEqual((len(sleeps), sum(sleeps)), (300, 300))
+        self.assertIn("guardian changed while receiving", run("late", refuse=True))
+        self.assertEqual(sleeps, [1])
+        runtime_record(self.home, self.root, "codex", GUARDIAN)
+        self.assertEqual(
+            json.loads(self.invoke(self.guardian, "receive"))["text"], "late"
+        )
+
     def test_unavailable_codex_launcher_never_opens_a_pane(self) -> None:
         with mock.patch.object(
             guardian_host, "__file__", str(self.home / "guardian_host.py")
