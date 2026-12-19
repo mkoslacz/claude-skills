@@ -142,6 +142,7 @@ STEP_OBLIGATIONS = {
         "the lawful route the refusal now names",
         "the refused variant stays the cell's negative control, still refused",
         "no `no_chain_shape` exemption",
+        "declares `**chain shape:** option a` or `option b`",
     ),
     "the whole suite": ("whoever integrates the fix", "concurrent_test_run.py"),
     "pre-release replay": (
