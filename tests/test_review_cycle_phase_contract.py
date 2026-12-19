@@ -13856,6 +13856,29 @@ class ExactRefTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+class LedgerTerminatorVocabularyTests(unittest.TestCase):
+    def test_the_vocabulary_is_none_then_success_then_every_stop_reason(self) -> None:
+        expected = (
+            "none",
+            CONTRACT.Phase.SUCCESS.value,
+            *(reason.value for reason in CONTRACT.StopReason),
+        )
+        self.assertEqual(CONTRACT.LEDGER_TERMINATORS, expected)
+        self.assertEqual(len(set(expected)), len(expected))
+
+    def test_a_value_one_character_off_is_outside_the_vocabulary(self) -> None:
+        for admitted in CONTRACT.LEDGER_TERMINATORS:
+            for near in (
+                admitted.upper(),
+                f" {admitted}",
+                f"{admitted} ",
+                admitted[:-1],
+            ):
+                with self.subTest(admitted=admitted, near=near):
+                    self.assertNotIn(near, CONTRACT.LEDGER_TERMINATORS)
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
 class ResolvedPriorIVTests(unittest.TestCase):
     """OP-01 — a repair verification resolves a card-bound IV it freshly verifies."""
 

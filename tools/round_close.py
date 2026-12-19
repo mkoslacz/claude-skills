@@ -74,7 +74,14 @@ FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 OPEN_ROW = re.compile(r"\|[^|]+\|[^|]+\|[^|]+\|\s*`([^`|]+)`\s*\|[^|]+\|")
 LEDGER_HEADER = "| Iter |"
 STAGE_HEADER = "| Lifecycle (guide) |"
-STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
+STAGE_TERMINATOR = "Terminator"
+STAGE_COLUMNS = (
+    "Lifecycle (guide)",
+    "impl",
+    "impl-verify",
+    "outcome-review",
+    "Terminator",
+)
 # The durable receipt is the one-line status member of the rendered display. A
 # narrative Progress cell may contain the same numbers but cannot satisfy this shape.
 PROGRESS_STATUS_LINE = re.compile(r"\*\*ELI5:\*\* \S.*")
@@ -1655,10 +1662,18 @@ def observe(
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
+    round_bound: int | None = None,
 ) -> dict[str, Any]:
     """Write one `O(n)` observation: digest, cardinality, left and entered.
     Every noninitial observation names this ledger’s previous snapshot, whose refs must equal the preceding observation."""
 
+    admitted = _phase_contract().LEDGER_TERMINATORS
+    if terminator not in admitted:
+        raise RoundCloseError(
+            f"observe/terminator: {terminator!r} is not one of the closed "
+            f"vocabulary {list(admitted)}"
+            f"; {next_step(NEXT_OBSERVE.replace('<n>', str(iteration)).replace('<terminator>', '|'.join(admitted)))}"
+        )
     if previous is None and iteration != 0:
         raise RoundCloseError(
             f"observe/previous: iteration {iteration} has no predecessor snapshot; "
@@ -1706,7 +1721,7 @@ def observe(
         left = sorted(prior - current)
         entered = sorted(current - prior)
         left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
-    cells = (
+    cells: tuple[str, ...] = (
         str(iteration),
         str(delivery_round),
         phase,
@@ -1720,6 +1735,16 @@ def observe(
         gate,
         terminator,
     )
+    columns = _table_columns(ledger, LEDGER_HEADER, step="observe/ledger")
+    if columns[12:] == (BOUND_COLUMN,):
+        # The effective bound: the Goal's, raised by the replayed amendments. Only a
+        # ledger whose own header carries the column records it.
+        if round_bound is None:
+            _, guide_text = _committed_text(root.resolve(), canonical_ref(guide))
+            round_bound = _resume_budget(
+                root.resolve(), _resume_package_tuple(guide_text), budget_amendments
+            )[2]
+        cells += (str(round_bound),)
     retained = (
         root.resolve()
         / EVIDENCE_ROOT
@@ -1744,6 +1769,7 @@ def observe(
         global_gate_resumption=global_gate_resumption,
         budget_amendments=budget_amendments,
     )
+    closing = _closing_stage_row(ledger, guide, terminator)
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
     )
@@ -1759,6 +1785,25 @@ def observe(
     # observation reports the file it already wrote rather than refusing on it.
     if not retained.exists():
         _write_exclusive(retained, canonical_json(snapshot), step="observe/snapshot")
+    stage_result = None
+    if closing is not None:
+        stages, row, already = closing
+        stage_result = (
+            {
+                "schema": "round-close-stage-row-v1",
+                "guide": row[0],
+                "stages": {"register": str(stages), "state": "done"},
+            }
+            if written["state"] == "done" and already
+            else stage_row(
+                stages=stages,
+                guide=row[0],
+                implementation=row[1],
+                verification=row[2],
+                outcome=row[3],
+                terminator=terminator,
+            )
+        )
     return {
         **snapshot,
         "schema": "round-close-observe-v1",
@@ -1767,7 +1812,72 @@ def observe(
         "previous_cardinality": None if prior is None else len(prior),
         "snapshot": str(retained),
         "ledger": written,
+        **({} if stage_result is None else {"stage_row": stage_result}),
     }
+
+
+def _closing_stage_row(
+    ledger: Path, guide: str, terminator: str
+) -> tuple[Path, tuple[str, str, str, str], bool] | None:
+    """The stage row a recorded terminator closes the guide with, checked before any write.
+
+    Only the table `ledger_init` created beside this ledger (the ledger's name with
+    `-ledger-` replaced by `-stages-`), when its header carries `Terminator`, takes a
+    closing row; any other table is left byte-identical. The row repeats the guide's
+    latest status cells, or three `**owed**` when it has none. The last member says
+    whether a row of the guide already carries this terminator.
+    """
+    if terminator == "none":
+        return None
+    head, found, tail = ledger.name.rpartition("-ledger-")
+    stages = ledger.with_name(f"{head}-stages-{tail}")
+    if not found or not stages.is_file():
+        return None
+    columns = _table_columns(stages, STAGE_HEADER, step="observe/stages")
+    if STAGE_TERMINATOR not in columns:
+        return None
+    plans = [
+        canonical_ref(
+            (
+                _package_field(path.read_text(encoding="utf-8"), "Cycle plan") or ""
+            ).strip("`")
+        )
+        for path in (stages, ledger)
+    ]
+    if plans[0] != plans[1]:
+        raise RoundCloseError(
+            f"observe/stages: {stages} names Cycle plan {plans[0]!r}, this ledger's is "
+            f"{plans[1]!r}; a stage table closes only its own cycle's ledger"
+            f"; {next_step()}"
+        )
+    _, _, rows = _register_rows(
+        stages.read_text(encoding="utf-8").splitlines(),
+        STAGE_HEADER,
+        step="observe/stages",
+    )
+    held = [
+        dict(zip(columns, row, strict=True))
+        for _, row in rows
+        if len(row) == len(columns)
+        and canonical_ref(row[0].strip("`")) == canonical_ref(guide)
+    ]
+    latest = held[-1] if held else {}
+    impl, verify, outcome = (
+        latest.get(column, STAGE_OWED)
+        for column in ("impl", "impl-verify", "outcome-review")
+    )
+    for column, status in (
+        ("impl", impl),
+        ("impl-verify", verify),
+        ("outcome-review", outcome),
+    ):
+        _require_stage_status(status, column=column)
+    own = latest.get(STAGE_COLUMNS[0], f"`{guide}`").strip("`")
+    return (
+        stages,
+        (own, impl, verify, outcome),
+        any(row[STAGE_TERMINATOR] == terminator for row in held),
+    )
 
 
 def _observation_verification_head(
@@ -2028,7 +2138,13 @@ def _stage_rank(value: str) -> int | None:
 
 
 def stage_row(
-    *, stages: Path, guide: str, implementation: str, verification: str, outcome: str
+    *,
+    stages: Path,
+    guide: str,
+    implementation: str,
+    verification: str,
+    outcome: str,
+    terminator: str = "none",
 ) -> dict[str, Any]:
     """Validate the row's own status cells, then move the guide's stages forward.
 
@@ -2037,7 +2153,9 @@ def stage_row(
     latest, and a move back is refused naming the guide. A `done` implementation
     report no earlier row of the guide named opens its next delivery round, with
     or without a verification (a pre-verify resumption), whose verification
-    starts again; a report an earlier round recorded is refused.
+    starts again; a report an earlier round recorded is refused. The `Terminator`
+    column, when the table has it, closes no status: a row after a closing row moves
+    forward by its status columns alone.
     """
 
     for column, value in (
@@ -2046,7 +2164,7 @@ def stage_row(
         ("outcome-review", outcome),
     ):
         _require_stage_status(value, column=column)
-    values = (f"`{guide}`", implementation, verification, outcome)
+    values = (f"`{guide}`", implementation, verification, outcome, terminator)
     by_column = dict(zip(STAGE_COLUMNS, values, strict=True))
     columns = _table_columns(stages, STAGE_HEADER, step="stage-row")
     try:
@@ -2083,7 +2201,7 @@ def stage_row(
                     "delivery round; a later round names its own reports"
                     f"; {next_step(NEXT_STAGE_ROW)}"
                 )
-            if opens and column in reports:
+            if column == STAGE_TERMINATOR or (opens and column in reports):
                 continue
             before, after = _stage_rank(old), _stage_rank(new)
             if old != new and (before is None or after is None or after <= before):
@@ -2917,8 +3035,10 @@ CYCLE_STATE_ROOT = Path("docs") / "cycle-state"
 LEDGER_TABLE = (
     "| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | "
     "exact entered(n) | exact target subset | Current guide | Round cost | "
-    "Progress | Gate | Terminator |\n|" + "---|" * 12
+    "Progress | Gate | Terminator | Round bound |\n|" + "---|" * 13
 )
+#: The ledger column an `observe` row records the effective round bound in.
+BOUND_COLUMN = "Round bound"
 STAGE_TABLE = "| " + " | ".join(STAGE_COLUMNS) + " |\n|" + "---|" * len(STAGE_COLUMNS)
 STAGE_OWED = "**owed**"
 
@@ -3124,6 +3244,7 @@ def ledger_init(
             gate="none",
             terminator="none",
             previous=None,
+            round_bound=int(pointers["round_bound"]),
         )
         expected = {canonical_ref(ref) for ref in pointers["global_open_set"]}
         if set(observed["refs"]) != expected:
@@ -4862,11 +4983,13 @@ def _entering_accounting(
     *,
     closing_emitted: frozenset[str] = frozenset(),
     effect_accounting: Mapping[str, Any] | None = None,
+    effect_route: str = NEXT_RESUME_OUTCOME,
 ) -> tuple[Any, ...]:
     """New IV/EFF subjects and cycle-local cost come from immutable finding rows.
 
     An entering `EFF-nn` is admitted only when a replayed closing outcome
-    report emitted it, with the accounting that report was replayed under.
+    report emitted it, with the accounting that report was replayed under;
+    any other one is refused naming ``effect_route``, the caller's own form.
     """
     guard = report_preflight._guard()
     result = []
@@ -4908,7 +5031,7 @@ def _entering_accounting(
                 continue
             raise RoundCloseError(
                 f"resume: entering subject needs explicit IV finding evidence: {ref}"
-                f"; {next_step()}"
+                f"; {next_step(effect_route if identifier.startswith('EFF-') else None)}"
             )
         # A fresh IV identity has no earlier cycle occurrence. Subject text is the
         # whole row, so unrelated findings never collapse to one invented label.
@@ -6918,6 +7041,14 @@ def resume_machine(
         )
     )
     caller_command += _budget_flags(budget_amendments)
+    # The entering-EFF refusal names the route that admits the EFF: the caller's own
+    # command carrying the two outcome arguments.
+    effect_route = (
+        NEXT_OBSERVE.replace("<n>", _prospective_observation[0])
+        + NEXT_RESUME_OUTCOME.removeprefix(NEXT_RESUME)
+        if _prospective_observation is not None
+        else NEXT_RESUME_OUTCOME
+    ) + _budget_flags(budget_amendments)
     guard, contract = report_preflight._guard(), _phase_contract()
     guide, guide_text = _committed_text(root, guide)
     guide_id = canonical_ref(guide)
@@ -7610,6 +7741,7 @@ def resume_machine(
                         number,
                         closing_emitted=frozenset(outcome_history.consumed),
                         effect_accounting=outcome_history.typed,
+                        effect_route=effect_route,
                     ),
                     repair_cards=_admitted_repair_selection(machine),
                     decision_closures=_decision_closures(
@@ -10231,7 +10363,15 @@ def _parser() -> argparse.ArgumentParser:
         help="repository-relative guide the progress render reads; defaults to --guide",
     )
     observation.add_argument("--gate", required=True)
-    observation.add_argument("--terminator", required=True)
+    observation.add_argument(
+        "--terminator",
+        required=True,
+        help=(
+            "the closed vocabulary `LEDGER_TERMINATORS` in the phase contract: "
+            "none, success, or a stop reason (round bound, stall, subject "
+            "recurrence, material decision, global gate, operator gate, scope gate)"
+        ),
+    )
     observation.add_argument(
         "--outcome",
         action="append",

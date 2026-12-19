@@ -77,7 +77,13 @@ ASKED_FOR_REQUIREMENT_IDS: tuple[str, ...] = tuple(
 REQUIREMENT_NEEDLES: dict[str, tuple[str, ...]] = {
     "R1": ("tools/tier_honouring.py", "launch value", "stops the wave"),
     "R2": ("written down here and checkable", "not part of the contract"),
-    "R3": ("impl-verify", "outcome-review", "illegal", "opens its next delivery round"),
+    "R3": (
+        "impl-verify",
+        "outcome-review",
+        "illegal",
+        "opens its next delivery round",
+        "the next row carries `none`",
+    ),
     "R4": ("adds no fifth", "redefines none of them"),
     "R5": ("never blocks on an unanswered question", "continues"),
     "R6": ("exact card ref", "re-test command", "never a silent omission"),

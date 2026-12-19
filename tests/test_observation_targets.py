@@ -63,7 +63,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             "--gate",
             "none",
             "--terminator",
-            "continue",
+            "none",
             "--previous",
             str(self.previous),
             *sum((("--target-subset", ref) for ref in targets), ()),

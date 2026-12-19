@@ -82,6 +82,16 @@ class StopReason(StrEnum):
     SCOPE_GATE = "scope gate"
 
 
+#: The closed vocabulary of an iteration-ledger row's `Terminator` cell: `none` for a
+#: running row, then the one terminal phase and every stop reason, never a spelling
+#: of its own.
+LEDGER_TERMINATORS = (
+    "none",
+    Phase.SUCCESS.value,
+    *(reason.value for reason in StopReason),
+)
+
+
 class HandoverRoute(StrEnum):
     """The lawful route a BLOCKED handover names as data beside its `next_action`.
 

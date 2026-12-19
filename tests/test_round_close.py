@@ -32,7 +32,7 @@ from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
 from tools.lifecycle_paths import physical_path
 from tools import report_preflight
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 from tools import inner_redispatch as redispatch_routes, wave_driver
 
 
@@ -1072,7 +1072,7 @@ class RoundCloseObserveTests(GitFixture):
             "--gate",
             "none fired",
             "--terminator",
-            "continue",
+            "none",
             *extra,
         )
 
@@ -1257,7 +1257,7 @@ class RoundCloseObserveTests(GitFixture):
             "--gate",
             "none fired",
             "--terminator",
-            "continue",
+            "none",
         )
         self.assertIn("observe/previous", error)
         self.assertIn("round 14", error, "the refusal names the round that owed it")
@@ -1271,6 +1271,49 @@ class RoundCloseObserveTests(GitFixture):
             (self.root / subject.EVIDENCE_ROOT / "round-15").exists(),
             "and retains no snapshot either",
         )
+
+    def tree_bytes(self) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(self.root)): path.read_bytes()
+            for path in sorted(self.root.rglob("*"))
+            if path.is_file() and ".git" not in path.relative_to(self.root).parts
+        }
+
+    def test_a_terminator_outside_the_closed_vocabulary_refuses_without_a_write(
+        self,
+    ) -> None:
+        admitted = subject._phase_contract().LEDGER_TERMINATORS
+        before = self.tree_bytes()
+        for value in (
+            "continue",
+            "floor met",
+            "bound",
+            "gate (BLOCKED)",
+            "Stall",
+            " stall",
+            "",
+        ):
+            with self.subTest(terminator=value):
+                error = refuses(self, *self.observe_argv(0, "--terminator", value))
+                self.assertEqual(before, self.tree_bytes())
+                route = untail(error.strip())[1]
+                self.assertIsNotNone(route)
+                self.assertTrue(
+                    route.startswith(
+                        "python3 <resolved-toolkit>/tools/round_close.py observe "
+                    )
+                )
+                self.assertIn(f"--terminator {'|'.join(admitted)} ", route)
+                self.assertNotIn("<terminator>", route)
+
+    def test_each_admitted_terminator_writes_its_row(self) -> None:
+        for value in subject._phase_contract().LEDGER_TERMINATORS:
+            with self.subTest(terminator=value):
+                self.ledger.write_text(LEDGER, encoding="utf-8")
+                shutil.rmtree(self.root / subject.EVIDENCE_ROOT, ignore_errors=True)
+                written = self.observe(0, "--terminator", value)
+                self.assertEqual("appended", written["ledger"]["state"])
+                self.assertTrue(written["ledger"]["row"].endswith(f"| {value} |"))
 
     def test_each_observation_retains_the_snapshot_the_next_one_consumes(self) -> None:
         first = self.observe(0)
@@ -7646,7 +7689,7 @@ class LedgerInitTests(GitFixture):
             [row[:3] + row[4:6] for _, row in rows],
         )
         self.assertEqual(
-            [f"`{self.GUIDE}`", "**owed**", "**owed**", "**owed**"],
+            [f"`{self.GUIDE}`", "**owed**", "**owed**", "**owed**", "none"],
             subject._last_row(self.root / self.STAGES, subject.STAGE_HEADER, step="t"),
         )
 
@@ -7703,6 +7746,216 @@ class LedgerInitTests(GitFixture):
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         launch = json.loads(Path(prepared["launch_input"]).read_text(encoding="utf-8"))
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), launch["base"])
+
+    def observe_one(
+        self, *amendments: str, terminator: str = "none", iteration: int = 1
+    ) -> tuple[int, str, str]:
+        previous = self.SNAPSHOT.replace("-open-refs-0", f"-open-refs-{iteration - 1}")
+        return drive(
+            "observe",
+            *("--root", str(self.root), "--ledger", str(self.root / self.LEDGER)),
+            *("--iter", str(iteration), "--delivery-round", "0", "--phase", "package"),
+            *("--guide", self.GUIDE, "--round-cost", "0", "--progress", "p"),
+            *("--gate", "none", "--terminator", terminator),
+            *("--target-subset", f"{self.SOURCE_REF}#OP-01"),
+            *("--previous", str(self.root / previous)),
+            *(arg for path in amendments for arg in ("--budget-amendment", path)),
+        )
+
+    def amendment(self, name: str, bound: int) -> str:
+        path = f"docs/cycle-state/{name}-decisions.md"
+        goal = self.GUIDE[:-3] + "-goal.md"
+        (self.root / path).write_text(
+            "**Status:** approved\n"
+            f"**Goal doc:** `{identity(goal)}`\n**First guide:** `{self.GUIDE_REF}`\n"
+            f"**Cycle plan:** `{self.PLAN_REF}`\n**New round bound:** {bound}\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_the_effective_round_bound_is_one_fixed_ledger_column(self) -> None:
+        self.write_package(self.GUIDE, self.PLAN, bound=5)
+        self.save_facts(self.package_facts(self.GUIDE, self.PLAN, bound=5))
+        self.commit("package at bound 5")
+        code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        ledger = self.root / self.LEDGER
+        columns = subject._table_columns(ledger, subject.LEDGER_HEADER, step="t")
+        self.assertEqual(("Round bound", 13), (columns[-1], len(columns)))
+
+        def bounds() -> list[list[str]]:
+            lines = ledger.read_text(encoding="utf-8").splitlines()
+            _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
+            return [[row[0], row[12]] for _, row in rows]
+
+        self.assertEqual([["0", "5"]], bounds())
+        first, second = self.amendment("a", 7), self.amendment("b", 9)
+        self.commit("the opened ledger and two approvals")
+        # An out-of-order chain refuses and writes nothing.
+        before = ledger.read_bytes()
+        code, _, err = self.observe_one(second, first)
+        self.assertEqual((1, before), (code, ledger.read_bytes()), err)
+        code, out, err = self.observe_one(first, second)
+        self.assertEqual(0, code, err)
+        self.assertEqual([["0", "5"], ["1", "9"]], bounds())
+        row = json.loads(out)["ledger"]["row"]
+        self.assertEqual(
+            [("9", 1)], [(cell, row.count(f"| {cell} |")) for cell in ("9",)]
+        )
+        # The same observation reports its thirteen-cell row done.
+        code, out, err = self.observe_one(first, second)
+        self.assertEqual(0, code, err)
+        self.assertEqual("done", json.loads(out)["ledger"]["state"])
+        self.assertEqual([["0", "5"], ["1", "9"]], bounds())
+
+    def test_a_twelve_column_ledger_keeps_observing_in_twelve_cells(self) -> None:
+        code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        ledger = self.root / self.LEDGER
+        legacy = ledger.read_text(encoding="utf-8").replace(
+            "| Terminator | Round bound |", "| Terminator |"
+        )
+        legacy = legacy.replace(
+            "|---|" * 1 + "---|" * 12 + "\n", "|---|" + "---|" * 11 + "\n"
+        )
+        lines = [
+            line.rsplit(" | ", 1)[0] + " |" if line.startswith("| 0 |") else line
+            for line in legacy.splitlines()
+        ]
+        ledger.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.commit("a legacy twelve-column ledger")
+        code, out, err = self.observe_one()
+        self.assertEqual(0, code, err)
+        lines = ledger.read_text(encoding="utf-8").splitlines()
+        _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
+        self.assertEqual([12, 12], [len(row) for _, row in rows])
+
+    def stage_rows(self) -> list[list[str]]:
+        lines = (self.root / self.STAGES).read_text(encoding="utf-8").splitlines()
+        return [
+            row for _, row in subject._register_rows(lines, "| Lifecycle", step="t")[2]
+        ]
+
+    def stage_cli(self, impl: str) -> tuple[int, str, str]:
+        return drive(
+            "stage-row",
+            *("--stages", str(self.root / self.STAGES), "--guide", self.GUIDE),
+            *(
+                "--impl",
+                impl,
+                "--impl-verify",
+                "**owed**",
+                "--outcome-review",
+                "**owed**",
+            ),
+        )
+
+    def test_a_recorded_terminator_closes_the_stage_table_once(self) -> None:
+        self.assertEqual(0, self.init()[0])
+        self.commit("the opened ledger")
+        guide = f"`{self.GUIDE}`"
+        owed = ["**owed**"] * 3
+        self.assertEqual([[guide, *owed, "none"]], self.stage_rows())
+        # A running observation appends nothing.
+        self.assertEqual(0, self.observe_one()[0])
+        self.assertEqual([[guide, *owed, "none"]], self.stage_rows())
+        code, out, err = self.observe_one(terminator="stall", iteration=2)
+        self.assertEqual(0, code, err)
+        closing = json.loads(out)["stage_row"]["stages"]
+        self.assertEqual("appended", closing["state"])
+        self.assertEqual(
+            [[guide, *owed, "none"], [guide, *owed, "stall"]], self.stage_rows()
+        )
+        # The same observation again reports it done and writes nothing.
+        code, out, err = self.observe_one(terminator="stall", iteration=2)
+        self.assertEqual(0, code, err)
+        self.assertEqual("done", json.loads(out)["stage_row"]["stages"]["state"])
+        self.assertEqual(2, len(self.stage_rows()))
+        # A lifted stop continues the one-way order: forward with `none`, never back.
+        self.assertEqual(0, self.stage_cli("**in flight**")[0])
+        self.assertEqual(
+            [guide, "**in flight**", "**owed**", "**owed**", "none"],
+            self.stage_rows()[-1],
+        )
+        self.assertEqual(3, len(self.stage_rows()))
+        self.assertEqual(1, self.stage_cli("**owed**")[0])
+        self.assertEqual(3, len(self.stage_rows()))
+        # The opened ledger still replays over its five-column table.
+        self.commit("closed and resumed")
+        replayed = drive(
+            "replay",
+            *("--facts", str(self.facts)),
+            *("--ledger", str(self.root / self.LEDGER)),
+            *("--stages", str(self.root / self.STAGES)),
+        )
+        self.assertEqual(0, replayed[0], replayed[2])
+
+    def test_a_terminator_leaves_a_four_column_or_absent_stage_table_alone(
+        self,
+    ) -> None:
+        self.assertEqual(0, self.init()[0])
+        stages = self.root / self.STAGES
+        legacy = "\n".join(
+            line.rsplit(" | ", 1)[0] + " |"
+            if line.startswith(("| Lifecycle", "| `"))
+            else line
+            for line in stages.read_text(encoding="utf-8").splitlines()
+        )
+        legacy = legacy.replace("|---|---|---|---|---|", "|---|---|---|---|")
+        stages.write_text(legacy + "\n", encoding="utf-8")
+        self.commit("a four-column stage table")
+        before = stages.read_bytes()
+        code, out, err = self.observe_one(terminator="stall")
+        self.assertEqual(0, code, err)
+        self.assertEqual(
+            (before, False), (stages.read_bytes(), "stage_row" in json.loads(out))
+        )
+        stages.unlink()
+        self.commit("no stage table")
+        code, out, err = self.observe_one(terminator="stall")
+        self.assertEqual((0, False), (code, (self.root / self.STAGES).exists()), err)
+
+    def test_a_stage_table_of_another_plan_refuses_before_the_ledger_row(self) -> None:
+        self.assertEqual(0, self.init()[0])
+        stages = self.root / self.STAGES
+        stages.write_text(
+            stages.read_text(encoding="utf-8").replace(
+                self.PLAN_REF, "docs/impl-guides/other.md"
+            ),
+            encoding="utf-8",
+        )
+        self.commit("a stage table of another cycle")
+        ledger, before = self.root / self.LEDGER, stages.read_bytes()
+        kept = ledger.read_bytes()
+        code, _, err = self.observe_one(terminator="stall")
+        self.assertEqual(
+            (1, kept, before), (code, ledger.read_bytes(), stages.read_bytes())
+        )
+        self.assertIn("observe/stages", err)
+
+    def test_the_stage_row_unit_closes_a_row_of_identical_statuses_once(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "stages.md"
+            table.write_text(subject.STAGE_TABLE + "\n", encoding="utf-8")
+
+            def write(terminator: str = "none", impl: str = "**owed**") -> str:
+                written = subject.stage_row(
+                    stages=table,
+                    guide="docs/impl-guides/g.md",
+                    implementation=impl,
+                    verification="**owed**",
+                    outcome="**owed**",
+                    terminator=terminator,
+                )
+                return str(written["stages"]["state"])
+
+            self.assertEqual("appended", write())
+            self.assertEqual("appended", write("stall"))
+            self.assertEqual("done", write("stall"))
+            self.assertEqual("appended", write(impl="**in flight**"))
+            lines = table.read_text(encoding="utf-8").splitlines()
+            rows = subject._register_rows(lines, subject.STAGE_HEADER, step="t")[2]
+            self.assertEqual(["none", "stall", "none"], [row[4] for _, row in rows])
 
     def test_the_opened_ledger_commits_through_the_consumer_gate(self) -> None:
         # The fixture is a consumer, not this toolkit: a snapshot the dispatcher

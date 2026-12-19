@@ -18,7 +18,7 @@ from tests.test_round_close import LEDGER, REPORT, decision_report, drive, git
 from tools import report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 #: The three identities a protected launch records, each of which must be fresh.
 IDENTITY_FIELDS = ("no_history_run_id", "execution_owner", "verdict_owner")
@@ -1112,11 +1112,87 @@ class CycleScopedReconcileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = MidCycleEntryFixture(Path(directory), {own: text})
             status, _, err = fixture.cli()
+            # Unwrite O(1): the same entry is then an `observe` prospective row.
+            fixture.ledger.write_text(
+                fixture.ledger.read_text().replace(fixture.rows[-1] + "\n", "")
+            )
+            (
+                fixture.root
+                / subject.EVIDENCE_ROOT
+                / "round-1"
+                / "ledger-open-refs-1.json"
+            ).unlink()
+            fixture.commit("observation 1 not yet written")
+            observed = drive(
+                "observe",
+                *("--root", str(fixture.root), "--ledger", str(fixture.ledger)),
+                *("--iter", "1", "--delivery-round", "1", "--phase", "verify-complete"),
+                *(
+                    "--guide",
+                    fixture.guide,
+                    "--round-cost",
+                    "1",
+                    "--progress",
+                    "measured",
+                ),
+                *("--gate", "none", "--terminator", "none"),
+                *(
+                    "--previous",
+                    str(
+                        fixture.root
+                        / subject.EVIDENCE_ROOT
+                        / "round-0"
+                        / "ledger-open-refs-0.json"
+                    ),
+                ),
+            )
         self.assertEqual(status, 1)
         self.assertIn(
             f"entering subject needs explicit IV finding evidence: {own}#EFF-01",
             err,
         )
+        self.assertEqual(untail(err.strip())[1], subject.NEXT_RESUME_OUTCOME)
+        self.assertEqual(observed[0], 1)
+        self.assertEqual(
+            untail(observed[2].strip())[1],
+            subject.NEXT_OBSERVE.replace("<n>", "1")
+            + " --outcome <closing report> --outcome-accounting <accounting.json>",
+        )
+
+    def test_an_entering_non_eff_ref_keeps_the_none_route(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docs/audits").mkdir(parents=True)
+            (root / "docs/audits/o.md").write_text(
+                REPORT.format(name="o.md")  # an `OP-01` row
+            )
+            git(root, "init", "--quiet")
+            git(root, "-c", "user.email=a@b", "-c", "user.name=a", "add", "--all")
+            git(root, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "f")
+            for ref, route in (
+                ("docs/audits/o.md#OP-01", None),
+                ("docs/audits/o.md#EFF-01", subject.NEXT_RESUME_OUTCOME),
+            ):
+                with self.assertRaises(subject.RoundCloseError) as raised:
+                    subject._entering_accounting(None, root, frozenset({ref}), 1)
+                self.assertEqual(untail(str(raised.exception))[1], route)
+
+    def test_committed_free_text_terminators_still_replay(self):
+        # The closed vocabulary binds what `observe` writes; no reader reads the cell
+        # back, so rows committed before it keep their own spelling.
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+            plain = fixture.cli(outcomes=[], accounting=False)
+            fixture.ledger.write_text(
+                fixture.ledger.read_text().replace(
+                    "| measured | none | none |",
+                    "| measured | none | floor met (gate) |",
+                )
+            )
+            fixture.commit("rows carrying a free-text terminator")
+            free = fixture.cli(outcomes=[], accounting=False)
+        self.assertEqual((0, ""), (plain[0], plain[2]))
+        self.assertEqual(plain, free)
 
     def test_a_sibling_finding_the_guide_prose_names_stays_outside_the_cycle(self):
         # pragmatic v170 CR-01: a guide naming another cycle's EFF to keep it out
