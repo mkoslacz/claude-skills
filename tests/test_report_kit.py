@@ -1057,8 +1057,8 @@ class CollectionCoverageTests(unittest.TestCase):
         self.guide = self.root / "docs" / "impl-guides" / "fixture.md"
         self.guide.parent.mkdir(parents=True)
         self.guide.write_text(
-            "### IMPL-1: first\n\n#### Definition of Done\n- [ ] Complete.\n\n"
-            "### IMPL-2: second\n\n#### Definition of Done\n- [ ] Complete.\n",
+            "### IMPL-1: first\n\n**Wave:** 1\n\n#### Definition of Done\n- [ ] Complete.\n\n"
+            "### IMPL-2: second\n\n**Wave:** 2\n\n#### Definition of Done\n- [ ] Complete.\n",
             encoding="utf-8",
         )
         self.run_paths = [self.root / "runs" / f"wave-{number}" for number in (1, 2)]
@@ -1191,6 +1191,38 @@ class CollectionCoverageTests(unittest.TestCase):
                 "- `runs/wave-2` — exit unavailable, log unavailable",
                 brief.split("## Wave gate evidence\n\n")[1].split("\n\n")[0],
             )
+
+    def test_receipt_cards_order_close_only_runs_without_readable_handover(
+        self,
+    ) -> None:
+        first, second = self.run_paths
+        guide_ref = self.guide.relative_to(self.root).as_posix()
+        for wave, collection in enumerate(self.collection_paths, 1):
+            self.write_collection(collection, [f"{guide_ref}#IMPL-{wave}"])
+        (second / "launch-input.json").write_text('{"wave": 2}', encoding="utf-8")
+        close = first / "close-round"
+        close.mkdir()
+        (close / "06-gate.log").write_bytes(b"unbound")
+        for metadata in ("missing", "unreadable"):
+            with self.subTest(metadata=metadata):
+                if metadata == "unreadable":
+                    (close / "handover.md").write_bytes(b"\xff")
+                    (first / "launch-input.json").write_bytes(b"\xff")
+                self.generate([second], self.collection_paths[::-1], metadata)
+                brief = (self.root / metadata / "signer-brief.md").read_text(
+                    encoding="utf-8"
+                )
+                self.assertEqual(
+                    ["  - `runs/wave-1`", "  - `runs/wave-2`"],
+                    brief.split("- Run directories:\n", 1)[1]
+                    .split("- Collections:", 1)[0]
+                    .splitlines(),
+                )
+                self.assertEqual(
+                    "- `runs/wave-1` — exit unavailable, log unavailable\n"
+                    "- `runs/wave-2` — exit unavailable, log unavailable",
+                    brief.split("## Wave gate evidence\n\n")[1].split("\n\n")[0],
+                )
 
     def test_gate_evidence_requires_a_unique_steps_row_with_a_numeric_exit(
         self,

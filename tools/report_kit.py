@@ -168,6 +168,8 @@ def verify_collections_cover_runs(
     run_paths: Sequence[Path],
     collection_paths: Sequence[Path],
     attempt_context_cards: set[str] | None,
+    *,
+    unavailable_launches: frozenset[Path] = frozenset(),
 ) -> None:
     """Refuse a report kit when its collections omit cards from any wave."""
     guide_ref = _display(guide_path, root)
@@ -197,7 +199,7 @@ def verify_collections_cover_runs(
 
     for run_path in run_paths:
         launch_path = run_path / "launch-input.json"
-        if launch_path.is_file():
+        if run_path not in unavailable_launches and launch_path.is_file():
             launch = json.loads(launch_path.read_text(encoding="utf-8"))
             agents = launch.get("agents") if isinstance(launch, dict) else ()
             for agent in agents or ():
@@ -654,6 +656,7 @@ def generate(
     run_paths = list(dict.fromkeys([*collection_runs, *explicit_runs]))
     handovers = {path: _read_handover(path) for path in run_paths}
     wave_numbers = {}
+    unavailable_launches: set[Path] = set()
     # One attempt reads one context, identified by its content, never its path
     # (`pragmatic-review-report-v163.md#CR-01`).
     attempt_contexts: dict[str, set[Path]] = {}
@@ -667,7 +670,10 @@ def generate(
             continue
         try:
             launch = json.loads(launch_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            if run_path in collection_runs and (run_path / "close-round").is_dir():
+                unavailable_launches.add(run_path)
+                continue
             raise round_close.RoundCloseError(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
@@ -743,27 +749,16 @@ def generate(
                 f"report-kit: attempt context names no card from {guide_ref}: {context_path}"
                 f"; {next_step(KIT_COMMAND)}"
             )
-    run_paths.sort(
-        key=lambda path: (path not in wave_numbers, wave_numbers.get(path, 0))
-    )
     collection_paths = [
         _input_path(root, path, directory=False) for path in collections
     ]
-    required_readings: list[dict[str, str]] = []
-    for run_path in run_paths:
-        readings_path = run_path / "close-round" / "required-readings.json"
-        if not readings_path.is_file():
-            continue
-        try:
-            required_readings.extend(
-                json.loads(readings_path.read_text(encoding="utf-8"))
-            )
-        except (OSError, json.JSONDecodeError) as error:
-            raise round_close.RoundCloseError(
-                f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
-                f"; {next_step()}"
-            ) from error
     predicted: dict[str, str] = {}
+    guide_waves = {
+        block.group(1): int(wave.group(1))
+        for block in round_close.CARD_BLOCK.finditer(guide_text)
+        if (wave := round_close.WAVE_FIELD.search(block.group(0)))
+    }
+    receipt_waves: dict[Path, set[int | None]] = {}
     for path in collection_paths:
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
@@ -783,6 +778,10 @@ def generate(
             state = receipt.get("terminal_state")
             for card in attempt_identity.record_value(receipt, "cards") or ():
                 name = _guide_card(str(card), guide_ref, receipt_spellings)
+                if path.parent in collection_runs and path.parent not in wave_numbers:
+                    receipt_waves.setdefault(path.parent, set()).add(
+                        guide_waves.get(name) if name is not None else None
+                    )
                 if name is None:
                     continue
                 key = f"{guide_ref}#{name}"
@@ -790,8 +789,33 @@ def generate(
                     predicted.setdefault(key, "implemented")
                 else:
                     predicted[key] = str(state)
+    for path, waves in receipt_waves.items():
+        if len(waves) == 1 and (wave_number := next(iter(waves))) is not None:
+            wave_numbers[path] = wave_number
+    run_paths.sort(
+        key=lambda path: (path not in wave_numbers, wave_numbers.get(path, 0))
+    )
+    required_readings: list[dict[str, str]] = []
+    for run_path in run_paths:
+        readings_path = run_path / "close-round" / "required-readings.json"
+        if not readings_path.is_file():
+            continue
+        try:
+            required_readings.extend(
+                json.loads(readings_path.read_text(encoding="utf-8"))
+            )
+        except (OSError, json.JSONDecodeError) as error:
+            raise round_close.RoundCloseError(
+                f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
+                f"; {next_step()}"
+            ) from error
     verify_collections_cover_runs(
-        root, guide_path, run_paths, collection_paths, attempt_context_cards
+        root,
+        guide_path,
+        run_paths,
+        collection_paths,
+        attempt_context_cards,
+        unavailable_launches=frozenset(unavailable_launches),
     )
     if report is None:
         draft = None
