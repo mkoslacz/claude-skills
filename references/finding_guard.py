@@ -2945,21 +2945,17 @@ _DEPENDENCY_MANIFEST = re.compile(
 )
 
 
-# Repairs through v16.13.1 were admitted with a named test in the primary
-# slot, provided the supplementary test only added lines.
-_INLINE_TEST_EDIT_BOUNDARY = "66b7066eeb530b8149cc1e8824fe3347ab6688eb"
-
-
 def inline_repair_bound(
-    numstat: Sequence[tuple[str, str, str]], named: str, *, _legacy: bool = False
+    numstat: Sequence[tuple[str, str, str]], named: str
 ) -> str | None:
     """Why one inline repair's change set exceeds its bound, or ``None``.
 
     The bound `references/inline-repair.md` states: at most one changed file
     within `INLINE_REPAIR_LINES` added and removed lines that the finding's own
-    rows name, plus at most one test file with no limit on additions and at
-    most `INLINE_REPAIR_LINES` removed lines, and
-    never a lifecycle artifact or a dependency manifest. ``numstat`` is
+    rows name. The primary file can itself be a test. One supplementary test
+    file can have unlimited additions and at most `INLINE_REPAIR_LINES`
+    removals. Lifecycle artifacts and dependency manifests are excluded.
+    ``numstat`` is
     ``(added, removed, path)`` per changed path as Git prints it, so a binary
     path's ``-`` is no number; ``named`` is the text of the finding's own
     `## Findings` and `## Expected effects` rows.
@@ -2969,24 +2965,9 @@ def inline_repair_bound(
     for _added, _removed, path in numstat:
         if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
-    tests = [
-        row
-        for row in numstat
-        if _INLINE_TEST_PATH.search(row[2]) and (not _legacy or row[1] == "0")
-    ]
-    rest = [row for row in numstat if row not in tests]
-    if len(tests) > 1 or len(rest) > 1:
-        return "it changes more than one production file or more than one test file"
-    for added, removed, path in tests:
-        if (
-            not (added.isdigit() and removed.isdigit())
-            or int(removed) > INLINE_REPAIR_LINES
-        ):
-            return (
-                f"it changes {path} without a numeric diff or removes more than "
-                f"{INLINE_REPAIR_LINES} test lines"
-            )
-    for added, removed, path in rest:
+
+    def primary_refusal(row: tuple[str, str, str]) -> str | None:
+        added, removed, path = row
         if not (added.isdigit() and removed.isdigit()) or (
             max(int(added), int(removed)) > INLINE_REPAIR_LINES
         ):
@@ -2996,7 +2977,27 @@ def inline_repair_bound(
             )
         if not re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named):
             return f"it changes {path}, which the finding's own rows do not name"
-    return None
+        return None
+
+    tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
+    primary = [row for row in numstat if row not in tests]
+    if len(tests) == 2 and not primary:
+        named_test = next((row for row in tests if primary_refusal(row) is None), None)
+        if named_test is not None:
+            tests.remove(named_test)
+            primary.append(named_test)
+    if len(tests) > 1 or len(primary) > 1:
+        return "it needs more than one primary file or more than one test file"
+    for added, removed, path in tests:
+        if (
+            not (added.isdigit() and removed.isdigit())
+            or int(removed) > INLINE_REPAIR_LINES
+        ):
+            return (
+                f"it changes {path} without a numeric diff or removes more than "
+                f"{INLINE_REPAIR_LINES} test lines"
+            )
+    return primary_refusal(primary[0]) if primary else None
 
 
 def finding_rows(
@@ -3116,21 +3117,7 @@ def inline_repair_refusal(
                 "is a second attempt"
             )
     finding, effect = finding_rows(root, artifacts, finding_ref)
-    named = " ".join([*finding, *effect])
-    refusal = inline_repair_bound(numstat, named)
-    if (
-        refusal
-        and commit is not None
-        and len(numstat) == 2
-        and all(_INLINE_TEST_PATH.search(path) for _, _, path in numstat)
-        and inline_repair_bound(numstat, named, _legacy=True) is None
-    ):
-        ancestor = _git(
-            root, "merge-base", "--is-ancestor", commit, _INLINE_TEST_EDIT_BOUNDARY
-        )
-        if not isinstance(ancestor, str) and ancestor.returncode == 0:
-            return None
-    return refusal
+    return inline_repair_bound(numstat, " ".join([*finding, *effect]))
 
 
 def _inline_repair_errors(

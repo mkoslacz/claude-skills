@@ -4396,7 +4396,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     self.assertIn(reason, refusal or "")
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_existing_landed_test_pair_retains_its_committed_bound(self) -> None:
+    def test_a_named_primary_test_and_supplementary_test_close_the_finding(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             ref = self.inline_tree(root)
@@ -4409,7 +4411,6 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             )
             self.git(root, "add", "--", "docs/audits/inline.md")
             self.git(root, "commit", "-qm", "name the primary test")
-            previous = self.git(root, "rev-parse", "HEAD").stdout.strip()
             self.write(
                 root, "tests/test_mod.py", INLINE_TEST.replace("value = 0", "value = 1")
             )
@@ -4417,13 +4418,26 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 root, "tests/test_extra.py", "def test_extra():\n    assert True\n"
             )
             commit = self.inline_commit(root, ref)
-            with patch.object(GUARD, "_INLINE_TEST_EDIT_BOUNDARY", previous):
-                refused = self.inline_decision(root, ref, commit)
-            self.assert_inline_refused(refused, ref, "more than one test file")
-            with patch.object(GUARD, "_INLINE_TEST_EDIT_BOUNDARY", commit):
-                historical = GUARD.analyze(root)
-            self.assertEqual(historical.errors, [])
-            self.assertNotIn(ref, self.open_refs(historical))
+            analysis = self.inline_decision(root, ref, commit)
+            self.assertEqual(analysis.errors, [])
+            self.assertNotIn(ref, self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_test_pair_requires_a_named_primary_within_its_own_bound(self) -> None:
+        primary = ("3", "3", "tests/test_primary.py")
+        supplementary = ("20", "3", "tests/test_supplementary.py")
+        for rows in ([primary, supplementary], [supplementary, primary]):
+            with self.subTest(rows=rows):
+                self.assertIsNone(GUARD.inline_repair_bound(rows, primary[2]))
+                self.assertIsNotNone(GUARD.inline_repair_bound(rows, ""))
+        for rows in (
+            [("4", "3", primary[2]), supplementary],
+            [("3", "4", primary[2]), supplementary],
+            [primary, ("20", "4", supplementary[2])],
+            [primary, supplementary, ("1", "0", "tests/test_third.py")],
+        ):
+            with self.subTest(rows=rows):
+                self.assertIsNotNone(GUARD.inline_repair_bound(rows, primary[2]))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_refuses_an_out_of_bound_inline_row_and_omits_an_in_bound_one(

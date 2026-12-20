@@ -2855,7 +2855,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             [("1", "4", "tests/test_a.py")],
             [production, ("12", "4", "tests/test_a.py")],
             [("-", "-", "tests/test_a.py")],
-            [("1", "0", "tests/test_b.py"), ("1", "1", "tests/test_a.py")],
+            [("1", "0", "tests/test_b.py"), ("1", "1", "tests/test_c.py")],
             [("4", "1", "tools/a.py"), ("12", "3", "tests/test_a.py")],
             [("2", "4", "tools/a.py"), ("12", "3", "tests/test_a.py")],
         ):
