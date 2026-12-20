@@ -1179,11 +1179,12 @@ class CollectionCoverageTests(unittest.TestCase):
             brief = (self.root / destination / "signer-brief.md").read_text(
                 encoding="utf-8"
             )
-            self.assertIn(
-                "- Run directories:\n  - `runs/wave-1`\n  - `runs/wave-2`\n"
-                "- Collections:",
-                brief,
+            run_rows = (
+                brief.split("- Run directories:\n", 1)[1]
+                .split("- Collections:", 1)[0]
+                .splitlines()
             )
+            self.assertEqual(["  - `runs/wave-1`", "  - `runs/wave-2`"], run_rows)
             self.assertEqual(
                 "- `runs/wave-1` — gate exit 7, log 6 B; "
                 "target-gate exit 0, log 0 B; full-gate exit 0, log 4 B\n"
@@ -1215,6 +1216,37 @@ class CollectionCoverageTests(unittest.TestCase):
         self.assertEqual(
             "exit unavailable, log unavailable",
             report_kit._wave_gate_evidence(run, f"## Other\n\n{table}"),
+        )
+
+    def test_wave_gate_evidence_reads_the_captured_close_substep(self) -> None:
+        run = self.run_paths[0]
+        close = run / "close-round"
+        close.mkdir()
+        (close / "02-close.out").write_text(
+            json.dumps(
+                {
+                    "command": "close",
+                    "steps": [
+                        {"step": "collect", "exit": 0},
+                        {"step": "gate", "exit": 7},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        handover = (
+            "## Steps\n\n| # | Step | Status | Exit | Detail |\n"
+            "|---|---|---|---|---|\n"
+            "| 2 | close | failed | 1 | close:gate refused |\n"
+        )
+        self.assertEqual(
+            "gate exit 7, log unavailable",
+            report_kit._wave_gate_evidence(run, handover),
+        )
+        (close / "02-close.out").unlink()
+        self.assertEqual(
+            "exit unavailable, log unavailable",
+            report_kit._wave_gate_evidence(run, handover),
         )
 
     def test_padded_and_unpadded_receipts_use_the_exact_guide_spelling(self) -> None:

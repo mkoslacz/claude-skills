@@ -120,7 +120,7 @@ attempt. Outcome is legal only after cumulative clean. It runs no opening review
 Before every `/start-impl`, print `begin_implementation_attempt` admission: phase, cards and bound
 pass before agents. `accept_implementation` attaches its report without another round. Cumulatively
 dirty cards take precedence over target-IV replan: same-guide repair carries every IV through
-verification.
+verification. Once clean, admit the required IV guide before another attempt.
 A `Reach: pipeline` IV opens no repair attempt.
 
 **Delivery-round identity.** `delivery_round` is one executable implementation → fresh independent
@@ -138,8 +138,8 @@ When a ledger diverges or a combined projection dispatches, read `references/div
 `partial`, `failed`, or `blocked` card: repair the phase reference's exact selection, emit a new
 implementation report, then use `/impl-verify {guide} {newer-impl-report}`.
 
-Outside the inline route: Unplanned findings need a guide; dirty cards repair first under the
-oracle. Retain each IV for its subsequent guide; operator gates stop. Outside the attempted set, re-measure a previously
+Unplanned work outside inline repair needs a guide; repair dirty cards first.
+Carry IVs forward. Outside the attempted set, re-measure a previously
 `verified` card only when a file in its declared scope changed since the commit the latest committed
 verification report names; every other card abstains, and its row records `not checked` — the
 abstention a non-re-measured card records, never a `partial`, and outside the downgrade rule.

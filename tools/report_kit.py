@@ -79,6 +79,26 @@ def _read_handover(run_path: Path) -> str:
         return ""
 
 
+def _close_gate_exit(directory: Path, number: str) -> int | None:
+    try:
+        result = json.loads(
+            (directory / f"{number.zfill(2)}-close.out").read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not isinstance(result, dict) or result.get("command") != "close":
+        return None
+    steps = result.get("steps")
+    if not isinstance(steps, list):
+        return None
+    gates = [
+        step.get("exit")
+        for step in steps
+        if isinstance(step, dict) and step.get("step") == "gate"
+    ]
+    return gates[0] if len(gates) == 1 and type(gates[0]) is int else None
+
+
 def _wave_gate_evidence(run_path: Path, handover: str) -> str:
     rows = re.findall(
         r"(?m)^## Steps[ \t]*\n\s*\| # \| Step \| Status \| Exit \| Detail \|"
@@ -86,16 +106,22 @@ def _wave_gate_evidence(run_path: Path, handover: str) -> str:
         handover,
     )
     gates: dict[str, list[tuple[str, str]]] = {}
+    close_steps = []
     if len(rows) == 1:
         for number, name, exit_code in re.findall(
-            r"(?m)^\|[ \t]*([0-9]+)\s*\|\s*(gate|target-gate|full-gate)\s*\|"
+            r"(?m)^\|[ \t]*([0-9]+)\s*\|\s*(gate|target-gate|full-gate|close)\s*\|"
             r"[^|\n]*\|([^|\n]*)\|[^\n]*\|[ \t]*$",
             rows[0],
         ):
-            gates.setdefault(name, []).append((number, exit_code.strip()))
-    if not gates:
-        return "exit unavailable, log unavailable"
+            if name == "close":
+                close_steps.append(number)
+            else:
+                gates.setdefault(name, []).append((number, exit_code.strip()))
     evidence = []
+    if "gate" not in gates and len(close_steps) == 1:
+        exit_code = _close_gate_exit(run_path / "close-round", close_steps[0])
+        if exit_code is not None:
+            evidence.append(f"gate exit {exit_code}, log unavailable")
     for name, entries in gates.items():
         if len(entries) != 1:
             evidence.append(f"{name} exit unavailable, log unavailable")
@@ -109,7 +135,7 @@ def _wave_gate_evidence(run_path: Path, handover: str) -> str:
         except OSError:
             size = "unavailable"
         evidence.append(f"{name} exit {exit_code}, log {size}")
-    return "; ".join(evidence)
+    return "; ".join(evidence) or "exit unavailable, log unavailable"
 
 
 def _receipt_spellings(cards: Sequence[str]) -> dict[str, str]:
@@ -615,15 +641,15 @@ def generate(
         )
     guide_ref = _display(guide_path, root)
     card_ids = [f"{guide_ref}#{name}" for name in card_names]
-    collection_paths = [
-        _input_path(root, path, directory=False) for path in collections
-    ]
-    collection_runs = [
-        path.parent
-        for path in collection_paths
-        if (path.parent / "launch-input.json").is_file()
-        or (path.parent / "close-round").is_dir()
-    ]
+    collection_runs = []
+    for path in collections:
+        candidate = (root / path).resolve()
+        parent = candidate.parent
+        if candidate.is_file() and (
+            (parent / "launch-input.json").is_file()
+            or (parent / "close-round").is_dir()
+        ):
+            collection_runs.append(parent)
     explicit_runs = [_input_path(root, path, directory=True) for path in run_dirs]
     run_paths = list(dict.fromkeys([*collection_runs, *explicit_runs]))
     handovers = {path: _read_handover(path) for path in run_paths}
@@ -715,6 +741,9 @@ def generate(
     run_paths.sort(
         key=lambda path: (path not in wave_numbers, wave_numbers.get(path, 0))
     )
+    collection_paths = [
+        _input_path(root, path, directory=False) for path in collections
+    ]
     required_readings: list[dict[str, str]] = []
     for run_path in run_paths:
         readings_path = run_path / "close-round" / "required-readings.json"
