@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.0] - 2026-12-20
+
+Run-wave readability, operator-directed minor release ([source](docs/audits/operator-findings-20261219-2310-rw-run-wave-readability.md), [outcome review](docs/audits/outcome-review-operator-findings-20261219-2310-rw-run-wave-readability-20261220-0308.md)): a cycle's stage table and run directory now show wave progress without inference, with no separate status file.
+
+### Added
+- **Wave-start stage row (`OP-01`)**: `wave_driver.py prepare` appends the guide's `**in flight** — wave k of n launched · dispatch `<dispatch>` · run `<run directory>`` row inside the existing planned-dispatch reservation commit (`inner_redispatch.admit`); `STAGE_STATUS_SHAPE` admits that suffix and `stage_row` admits in flight → in flight. A missing table, a refused row or a later round of a `done` guide is skipped and named in the JSON, never blocking.
+- **Wave-end stage row (`OP-02`)**: a `close-round` that exits `ok` ends with a docs-only commit of the `… collected …` row; the handed `prepare` base names that commit. A failed close writes no row.
+- **Per-agent report files (`OP-03`, `OP-04`)**: `prepare` creates `<run_dir>/reports/`; Claude writer briefs save their final workstream report to `reports/<agent-slug>.md` before returning, and the Codex wrapper (`workflow_codex.run`, the gone-wrapper branch and `rebind`) copies the published `.out` there. Both copies are non-authoritative: collect, close, readiness and verification never read them.
+
+### Changed
+- **Guardian delivery route**: `references/guardian-mode.md` §8.2 now runs any full toolkit `review-cycle` in a fresh dedicated tmux session, never inside the `plumbrule-guardian` session (`94c235f0`).
+
 ## [16.12.97] - 2026-12-19
 
 Consolidated delivery release combining Package B-17 ([outcome review](docs/audits/outcome-review-operator-findings-20261219-0818-b17-guardian-wait-chain-shape-and-progress-20261219-1153.md)), RS run-state readability ([outcome review](docs/audits/outcome-review-operator-findings-20261219-1435-rs-run-state-readability-20261219-1704.md)), and Package B-18 subtractive simplification & deduplication ([outcome review](docs/audits/outcome-review-operator-findings-20261219-1725-b18-simplification-and-dedup-20261219-2002.md)).

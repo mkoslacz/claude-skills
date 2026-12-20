@@ -136,6 +136,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   native writer collection reads completion from the accepted turn's own terminal event, so a same-turn item landing after `task_complete` no longer refuses (pragmatic v172 CR-01, landed under G-458). 16.12.96:
   a Workflow writer that ends its turn with `SubagentHandback` is retained, and the guardian admits Claude `auto` callers and launches in its configured `guardian.permission_mode`, `auto` by default (pragmatic v173 CR-01 and CR-02, landed under G-459 and G-460). 16.12.97:
   consolidated B-17 (300 s guardian idle wait, self-evidenced Option A/B chain-shape check, pre-verify-stopped progress display), RS run-state readability (effective `Round bound`, closed `LEDGER_TERMINATORS`, closing `Terminator` stage row, signer brief and entering-EFF route alignment), and B-18 subtractive simplification (deleted obsolete Claude `permissionMode` allowlist in `guardian_host._caller`, resolved `--records-root`/`--message-file` in `wave_driver`, deduplicated `## RESUME-nn` parsing into `global_gate_resumption`, and surfaced explicit multi-`Source` replan guide causes).
+  16.13.0 (minor, operator-approved): run-wave readability — `wave_driver.py prepare` writes an
+  `**in flight** — wave k of n launched · dispatch … · run …` stage row inside its reservation
+  commit, `close-round` ends with a docs-only `… collected …` row, Claude writer briefs save their
+  final report to `<run_dir>/reports/<agent>.md`, and the Codex wrapper copies `.out` there; both
+  copies are non-authoritative and never read by collect, close or verification.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
