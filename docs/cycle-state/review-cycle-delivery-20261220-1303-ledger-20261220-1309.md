@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b19-inline-repair-low-iv-planner-report-kit-headroom-impl-guide-20261220-1303.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | b19-r1-w1 | launch:041cc425afca2845b8117e51d4e31d66a4e08f3f65ca59ddcdc4d296f506aff2 |
+| docs/impl-guides/b19-inline-repair-low-iv-planner-report-kit-headroom-impl-guide-20261220-1303.md | initial | 1 | 1 | repair | 1 | Agent 1,Agent 2,Agent 3 | b19-r1-w1-env | launch:7dd204ba2d382e89323358fd8ca032513cdbc48b2b5676b27f94f88e68b9c345 |
