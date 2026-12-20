@@ -5,3 +5,4 @@
 | Lifecycle (guide) | impl | impl-verify | outcome-review | Terminator |
 |---|---|---|---|---|
 | `docs/impl-guides/b19-inline-repair-low-iv-planner-report-kit-headroom-impl-guide-20261220-1303.md` | **owed** | **owed** | **owed** | none |
+| `docs/impl-guides/b19-inline-repair-low-iv-planner-report-kit-headroom-impl-guide-20261220-1303.md` | **in flight** — wave 1 of 2 launched · dispatch `b19-r1-w1` · run `.plumbrule/tmp.noindex/b19-cycle/runs/b19-r1-w1` | **owed** | **owed** | none |
