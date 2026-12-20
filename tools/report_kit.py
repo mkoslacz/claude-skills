@@ -72,6 +72,46 @@ def _display(path: Path, root: Path) -> str:
         return str(path)
 
 
+def _read_handover(run_path: Path) -> str:
+    try:
+        return (run_path / "close-round" / "handover.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _wave_gate_evidence(run_path: Path, handover: str) -> str:
+    rows = re.findall(
+        r"(?m)^## Steps[ \t]*\n\s*\| # \| Step \| Status \| Exit \| Detail \|"
+        r"\n\|(?:[ :\-]+\|){5}[ \t]*\n((?:\|[^\n]*\n?)+)",
+        handover,
+    )
+    gates: dict[str, list[tuple[str, str]]] = {}
+    if len(rows) == 1:
+        for number, name, exit_code in re.findall(
+            r"(?m)^\|[ \t]*([0-9]+)\s*\|\s*(gate|target-gate|full-gate)\s*\|"
+            r"[^|\n]*\|([^|\n]*)\|[^\n]*\|[ \t]*$",
+            rows[0],
+        ):
+            gates.setdefault(name, []).append((number, exit_code.strip()))
+    if not gates:
+        return "exit unavailable, log unavailable"
+    evidence = []
+    for name, entries in gates.items():
+        if len(entries) != 1:
+            evidence.append(f"{name} exit unavailable, log unavailable")
+            continue
+        number, raw_exit = entries[0]
+        exit_code = raw_exit if re.fullmatch(r"-?[0-9]+", raw_exit) else "unavailable"
+        log_name = f"{number.zfill(2)}-gate.log" if name == "gate" else f"{name}.log"
+        log = run_path / "close-round" / log_name
+        try:
+            size = f"{log.stat().st_size} B" if log.is_file() else "unavailable"
+        except OSError:
+            size = "unavailable"
+        evidence.append(f"{name} exit {exit_code}, log {size}")
+    return "; ".join(evidence)
+
+
 def _receipt_spellings(cards: Sequence[str]) -> dict[str, str]:
     """Map normalized card IDs to the guide's one authoritative spelling."""
     spellings: dict[str, str] = {}
@@ -266,6 +306,7 @@ def _brief(
     card_ids: Sequence[str],
     run_dirs: Sequence[str],
     collections: Sequence[str],
+    gate_evidence: Sequence[str] = (),
     summary_labels: Sequence[str],
     sections: Sequence[str],
     card_walk_table: tuple[str, str],
@@ -304,6 +345,10 @@ def _brief(
         *(f"  - `{path}`" for path in run_dirs),
         "- Collections:",
         *(f"  - `{path}`" for path in collections),
+        "",
+        "## Wave gate evidence",
+        "",
+        *(gate_evidence or ("- unavailable",)),
         "",
         "## Card IDs",
         "",
@@ -570,12 +615,27 @@ def generate(
         )
     guide_ref = _display(guide_path, root)
     card_ids = [f"{guide_ref}#{name}" for name in card_names]
-    run_paths = [_input_path(root, path, directory=True) for path in run_dirs]
+    collection_paths = [
+        _input_path(root, path, directory=False) for path in collections
+    ]
+    collection_runs = [
+        path.parent
+        for path in collection_paths
+        if (path.parent / "launch-input.json").is_file()
+        or (path.parent / "close-round").is_dir()
+    ]
+    explicit_runs = [_input_path(root, path, directory=True) for path in run_dirs]
+    run_paths = list(dict.fromkeys([*collection_runs, *explicit_runs]))
+    handovers = {path: _read_handover(path) for path in run_paths}
+    wave_numbers = {}
     # One attempt reads one context, identified by its content, never its path
     # (`pragmatic-review-report-v163.md#CR-01`).
     attempt_contexts: dict[str, set[Path]] = {}
     attempt_context_cards: set[str] | None = None
     for run_path in run_paths:
+        wave_match = re.search(r"(?m)^- Wave: ([0-9]+) \(run ", handovers[run_path])
+        if wave_match:
+            wave_numbers[run_path] = int(wave_match[1])
         launch_path = run_path / "launch-input.json"
         if not launch_path.is_file():
             continue
@@ -586,6 +646,8 @@ def generate(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
             ) from error
+        if isinstance(launch, dict) and type(launch.get("wave")) is int:
+            wave_numbers[run_path] = launch["wave"]
         context = (
             attempt_identity.record_value(launch, "attempt_context")
             if isinstance(launch, dict)
@@ -650,9 +712,9 @@ def generate(
                 f"report-kit: attempt context names no card from {guide_ref}: {context_path}"
                 f"; {next_step(KIT_COMMAND)}"
             )
-    collection_paths = [
-        _input_path(root, path, directory=False) for path in collections
-    ]
+    run_paths.sort(
+        key=lambda path: (path not in wave_numbers, wave_numbers.get(path, 0))
+    )
     required_readings: list[dict[str, str]] = []
     for run_path in run_paths:
         readings_path = run_path / "close-round" / "required-readings.json"
@@ -779,6 +841,10 @@ def generate(
             card_ids=card_ids,
             run_dirs=displayed_runs,
             collections=displayed_collections,
+            gate_evidence=[
+                f"- `{_display(path, root)}` — {_wave_gate_evidence(path, handovers[path])}"
+                for path in run_paths
+            ],
             summary_labels=summary_labels,
             sections=sections,
             card_walk_table=card_walk_table[0],

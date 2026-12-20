@@ -1147,6 +1147,76 @@ class CollectionCoverageTests(unittest.TestCase):
             [identity(card) for card in cards],
         )
 
+    def test_inferred_runs_contribute_ordered_gate_evidence(self) -> None:
+        first, second = self.run_paths
+        for wave, (run, collection) in enumerate(
+            zip(self.run_paths, self.collection_paths, strict=True), 1
+        ):
+            card = f"IMPL-{wave}"
+            (run / "launch-input.json").write_text(
+                json.dumps({"wave": wave, "agents": [{"cards": [card]}]}),
+                encoding="utf-8",
+            )
+            self.write_collection(collection, [card])
+        close = first / "close-round"
+        close.mkdir()
+        (close / "handover.md").write_text(
+            "## Steps\n\n| # | Step | Status | Exit | Detail |\n"
+            "|---|---|---|---|---|\n"
+            "| 6 | gate | failed | 7 | failed |\n"
+            "| 7 | target-gate | ok | 0 | done |\n"
+            "| 8 | full-gate | ok | 0 | done |\n"
+            "| 9 | readings | ok | 0 | done |\n",
+            encoding="utf-8",
+        )
+        (close / "06-gate.log").write_bytes("ą".encode() * 3)
+        (close / "target-gate.log").touch()
+        (close / "full-gate.log").write_bytes(b"full")
+        alias = self.root / "alias"
+        alias.symlink_to(second, target_is_directory=True)
+        for destination in ("gate-evidence", "gate-evidence-repeat"):
+            self.generate([second, alias], self.collection_paths[::-1], destination)
+            brief = (self.root / destination / "signer-brief.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn(
+                "- Run directories:\n  - `runs/wave-1`\n  - `runs/wave-2`\n"
+                "- Collections:",
+                brief,
+            )
+            self.assertEqual(
+                "- `runs/wave-1` — gate exit 7, log 6 B; "
+                "target-gate exit 0, log 0 B; full-gate exit 0, log 4 B\n"
+                "- `runs/wave-2` — exit unavailable, log unavailable",
+                brief.split("## Wave gate evidence\n\n")[1].split("\n\n")[0],
+            )
+
+    def test_gate_evidence_requires_a_unique_steps_row_with_a_numeric_exit(
+        self,
+    ) -> None:
+        run = self.run_paths[0]
+        close = run / "close-round"
+        close.mkdir()
+        (close / "06-gate.log").touch()
+        (close / "full-gate.log").write_bytes(b"unbound")
+        table = (
+            "| # | Step | Status | Exit | Detail |\n"
+            "|---|---|---|---|---|\n"
+            "| 6 | gate | skipped | | no exit |\n"
+            "| 7 | target-gate | ok | 0 | no log |\n"
+            "| 8 | full-gate | ok | 0 | ambiguous |\n"
+            "| 9 | full-gate | failed | 2 | ambiguous |\n"
+        )
+        self.assertEqual(
+            "gate exit unavailable, log 0 B; target-gate exit 0, log unavailable; "
+            "full-gate exit unavailable, log unavailable",
+            report_kit._wave_gate_evidence(run, f"## Steps\n\n{table}"),
+        )
+        self.assertEqual(
+            "exit unavailable, log unavailable",
+            report_kit._wave_gate_evidence(run, f"## Other\n\n{table}"),
+        )
+
     def test_padded_and_unpadded_receipts_use_the_exact_guide_spelling(self) -> None:
         for heading, receipt in (("IMPL-01", "IMPL-1"), ("IMPL-1", "IMPL-01")):
             with self.subTest(heading=heading, receipt=receipt):
