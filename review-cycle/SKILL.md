@@ -31,7 +31,7 @@ occurrences with those resolved directories before saving.
 in the cycle plan's metadata header.
 
 Read `references/goal-loop.md` before emission; it owns package creation, activation, condition, and
-the filled-string ceiling; the whole pipeline must fit that ceiling.
+the filled-string ceiling.
 
 For repair, cumulative verification, multiple sources, or effects, **MUST** dispatch to
 `references/prototype-delivery-phase-machine.md`.
@@ -512,7 +512,7 @@ planning scope. Otherwise: scope from the entry artifact.}
 | 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
 | 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
 | 4b | closing measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
-| 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | after `references/goal-loop.md` IV/EFF check, resume step 2 |
+| 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | after `references/goal-loop.md` IV/EFF check, its output replaces the current guide |
 | 6 | code re-review (`full` only) | `/redo-code-review`; target CRs: `/impl-guide {fresh report} {floor}{PROFILE}` → `accept_full_reaudit` | yes | at drained outcome: clean closes; target replaces the guide and resumes step 2, counters intact |
 
 Each row uses `{PROFILE}`: empty for `default`, exact ` --runtime-profile promoted` for `promoted`;
