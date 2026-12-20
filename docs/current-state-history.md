@@ -144,6 +144,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.13.1: `guardian_host.py` raises `RECEIVE_SECONDS` to `LIFETIME` (24 h) and Claude Code
   guardians run `receive --wait` in the background (`run_in_background: true`) and end their turn,
   eliminating idle 5-minute LLM wakeups while waking reactively on arrival.
+  16.13.2: Package B-19 — uniform two-slot `inline-repair` bound (`<= 3` removed test lines) with
+  an explicit pre-replan check (`OP-01`), `standard/promoted` planning variant strictly for
+  low-only IV replans (`OP-02`), multi-wave run-dir derivation and deterministic `## Wave gate
+  evidence` in `tools/report_kit.py` (`OP-03`), and orchestration-code headroom recovery to
+  `4,383,254 B` (`OP-04`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

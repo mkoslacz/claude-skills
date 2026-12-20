@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.2] - 2026-12-20
+
+Package B-19 delivery release ([source](docs/audits/operator-findings-20261220-1240-b19-inline-repair-low-iv-planner-report-kit-headroom.md), [outcome review](docs/audits/outcome-review-operator-findings-20261220-1240-b19-inline-repair-low-iv-planner-report-kit-headroom-20261220-1722.md)): pre-replan `inline-repair` gate, low-only IV planner rung, multi-wave signer gate evidence, and orchestration-code headroom recovery.
+
+### Changed
+- **Uniform two-slot `inline-repair` bound & pre-replan check (`OP-01`)**: `references/finding_guard.py::inline_repair_bound` now enforces one uniform two-slot rule — at most one named primary file (`<= 3` added and `<= 3` removed lines, which may itself be a test) plus at most one supplementary test file (`<= 3` removed lines, unlimited additions), with zero legacy flags or hardcoded commit boundaries. `references/goal-loop.md`, `references/inline-repair.md`, and `review-cycle/SKILL.md` explicitly check `inline-repair` before invoking `/impl-guide` on open IV/EFF findings.
+- **Lighter planner rung for low-only IV replans (`OP-02`)**: `references/runtime-execution.md` and `references/judgment-routing.md` add `; standard/promoted for low-only IV replan` (`--variant standard`) on the `planning` row while keeping initial planning, medium/critical IV, EFF, and redesign replans on `high/promoted`.
+- **Orchestration-code headroom recovered (`OP-04`)**: behaviour-preserving docstring compression in `tools/round_close.py` and `tools/round_evidence.py` lowers orchestration code from `4,403,618 B` to `4,383,254 B` (`36,746 B` under the `4,420,000 B` cap).
+
+### Fixed
+- **Multi-wave signer gate evidence (`OP-03`)**: `tools/report_kit.py::generate` automatically includes wave run directories derived from `--collection` inputs in wave order, fails closed on corrupted `launch-input.json`, and renders a deterministic `## Wave gate evidence` section in `signer-brief.md` from each wave's `close-round/handover.md` and gate logs.
+
 ## [16.13.1] - 2026-12-20
 
 Patch release eliminating idle token burn in Claude Code `plumbrule-guardian` sessions (`00998e2d`).
