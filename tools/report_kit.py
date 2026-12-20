@@ -672,8 +672,13 @@ def generate(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
             ) from error
-        if isinstance(launch, dict) and type(launch.get("wave")) is int:
-            wave_numbers[run_path] = launch["wave"]
+        wave = (
+            attempt_identity.record_value(launch, "wave")
+            if isinstance(launch, dict)
+            else None
+        )
+        if type(wave) is int:
+            wave_numbers[run_path] = wave
         context = (
             attempt_identity.record_value(launch, "attempt_context")
             if isinstance(launch, dict)
