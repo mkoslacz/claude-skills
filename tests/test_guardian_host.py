@@ -671,7 +671,12 @@ class SharedGuardianTests(unittest.TestCase):
                         ],
                     )
                 self.assertIn("references/untrusted-content.md", argv[-1])
-                self.assertIn("Repeat receive --wait", argv[-1])
+                self.assertIn(
+                    "in the background and end your turn"
+                    if argv[9] == "claude"
+                    else "Keep this turn open. Repeat receive --wait",
+                    argv[-1],
+                )
 
     def test_a_claude_guardian_launches_in_the_configured_mode_never_the_callers(
         self,
@@ -863,13 +868,13 @@ class SharedGuardianTests(unittest.TestCase):
             json.loads(self.invoke(self.guardian, "receive"))["text"], "arrived"
         )
 
-    def test_idle_receive_waits_five_minutes_and_wakes_on_the_first_tick(self) -> None:
-        self.assertEqual(guardian_host.RECEIVE_SECONDS, 300)
+    def test_idle_receive_waits_for_lifetime_and_wakes_on_the_first_tick(self) -> None:
+        self.assertEqual(guardian_host.RECEIVE_SECONDS, guardian_host.LIFETIME)
         binding = self.attach()
         clock = [1000.0]
         sleeps: list[float] = []
 
-        def run(arrival: str | None, refuse: bool = False) -> str:
+        def run(arrival: str | None, refuse: bool = False, window: int = 5) -> str:
             sleeps.clear()
 
             def tick(seconds: float) -> None:
@@ -888,6 +893,7 @@ class SharedGuardianTests(unittest.TestCase):
                         )
 
             with (
+                mock.patch.object(guardian_host, "RECEIVE_SECONDS", window),
                 mock.patch.object(guardian_host.time, "sleep", side_effect=tick),
                 mock.patch.object(
                     guardian_host.time, "monotonic", side_effect=lambda: clock[0]
@@ -897,8 +903,8 @@ class SharedGuardianTests(unittest.TestCase):
 
         self.assertEqual(json.loads(run("early"))["text"], "early")
         self.assertEqual(sleeps, [1])
-        self.assertEqual(run(None), "")
-        self.assertEqual((len(sleeps), sum(sleeps)), (300, 300))
+        self.assertEqual(run(None, window=5), "")
+        self.assertEqual((len(sleeps), sum(sleeps)), (5, 5))
         self.assertIn("guardian changed while receiving", run("late", refuse=True))
         self.assertEqual(sleeps, [1])
         runtime_record(self.home, self.root, "codex", GUARDIAN)
