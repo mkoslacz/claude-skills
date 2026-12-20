@@ -21,7 +21,7 @@ Steps 1–2 resolve each class's route, authority, and capability. `evidence-onl
 | Task class | Minimum route, authority, capability |
 |---|---|
 | coordination | `standard/default`, `advisory`; scheduling and exact evidence transport, no semantic verdict; binds a delegated coordination child, not the main session the operator chose. |
-| planning | `high/promoted`, `final`; `high/promoted` for architecture/security/lifecycle redesign. |
+| planning | `high/promoted`, `final`; `standard/promoted` for low-only IV replan; `high/promoted` for architecture/security/lifecycle redesign. |
 | implementation | card route, `advisory`; economy only for bounded mechanics; verification closes. |
 | mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit; [report drafting](#implementation-report-authorship). |
 | research and drafting | `standard/default`, `advisory`; read-only research, code mapping and drafts whose every claim the orchestrator or a judgment owner re-verifies; it never signs, verifies, measures an outcome, plans a guide or owns a gate. |

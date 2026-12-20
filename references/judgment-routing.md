@@ -7,8 +7,12 @@ Every `final` action takes the maximum of its task-class/judged route and this r
 Resolve it with `tools/launch_preconditions.py`'s `resolve_judgment_route`; the existing advisory
 table supplies model and effort. These are judgment floors, not implementation Start profiles.
 For a planner, run `launch_preconditions.py rung --task-class planning --variant default --runtime claude-code --selectors model,effort`
-(Codex: `--runtime codex --selectors model,effort --catalogue <live catalogue>`; `--variant high`
-for redesign) and pass its generated coordinates to the same-family launch.
+(Codex: `--runtime codex --selectors model,effort --catalogue <live catalogue>`) and pass its
+generated coordinates to the same-family launch. Use `--variant high` for
+architecture/security/lifecycle redesign. After the inline check, use `--variant standard` only
+for a replan with a nonempty open target set consisting entirely of low-severity IV findings.
+Use `--variant default` for all other planning, including initial planning and replans with an
+empty target set, any EFF, or any non-low IV.
 Verification/outcome keep their generated protected admission routes.
 
 The operator-selected main-session coordinator is exempt from the `coordination` row's minimum,

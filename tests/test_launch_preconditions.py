@@ -1492,7 +1492,7 @@ class CardlessRungTests(unittest.TestCase):
                     _routing_row(contract, task_class),
                 )
         # Read off the table by hand, not by the parser under test: `gates` names
-        # a runner and an owner route, `planning` a default and a conditional one.
+        # a runner and an owner route, `planning` a default and two conditional routes.
         self.assertEqual(
             refused,
             {
@@ -1510,6 +1510,7 @@ class CardlessRungTests(unittest.TestCase):
         variants = {
             "planning": {
                 "default": ("high", "promoted", "final", None),
+                "standard": ("standard", "promoted", "final", "low-only IV replan"),
                 "high": (
                     "high",
                     "promoted",
@@ -1524,8 +1525,9 @@ class CardlessRungTests(unittest.TestCase):
         }
         self.assertEqual(
             self.refuse("planning", "model,effort"),
-            "RUNG_VARIANT_REQUIRED: 'planning' names 2 routes by role or condition; "
-            "pass --variant default (`high/promoted`, `final`) or --variant high "
+            "RUNG_VARIANT_REQUIRED: 'planning' names 3 routes by role or condition; "
+            "pass --variant default (`high/promoted`, `final`) or --variant standard "
+            "(`standard/promoted`, `final`, for low-only IV replan) or --variant high "
             "(`high/promoted`, `final`, for architecture/security/lifecycle redesign)",
         )
         self.assertEqual(
@@ -1566,7 +1568,8 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(
             self.refuse("planning", "model,effort", "--variant", "owner"),
             "RUNG_VARIANT_UNKNOWN: 'planning' takes --variant default "
-            "(`high/promoted`, `final`) or --variant high (`high/promoted`, "
+            "(`high/promoted`, `final`) or --variant standard "
+            "(`standard/promoted`, `final`, for low-only IV replan) or --variant high (`high/promoted`, "
             "`final`, for architecture/security/lifecycle redesign), not 'owner'",
         )
         self.assertEqual(
@@ -1578,9 +1581,9 @@ class CardlessRungTests(unittest.TestCase):
         # with no variant at all.
         planning = _routing_cell(contract, "planning")
         gates = _routing_cell(contract, "gates")
-        plain = contract.replace(
-            planning, planning.split("; `high/promoted`", 1)[0] + ".", 1
-        ).replace(gates, gates.replace("economy runner; ", "", 1), 1)
+        plain = contract.replace(planning, planning.split(";", 1)[0] + ".", 1).replace(
+            gates, gates.replace("economy runner; ", "", 1), 1
+        )
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "runtime-execution.md"
             copy.write_text(plain, encoding="utf-8")
@@ -1598,9 +1601,13 @@ class CardlessRungTests(unittest.TestCase):
                         )
                         self.assertIsNone(record.get("variant"))
 
-    def test_planning_uses_high_promoted_opus_pair(self) -> None:
+    def test_planning_uses_calibrated_opus_pairs(self) -> None:
         contract = _live_contract()
-        for variant in ("default", "high"):
+        for variant, effort in (
+            ("default", "xhigh"),
+            ("standard", "high"),
+            ("high", "xhigh"),
+        ):
             with self.subTest(variant=variant):
                 record = launch_preconditions.resolve_cardless_rung(
                     contract,
@@ -1611,7 +1618,7 @@ class CardlessRungTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     record["arguments"],
-                    {"model": "claude-opus-5-5", "effort": "xhigh"},
+                    {"model": "claude-opus-5-5", "effort": effort},
                 )
 
         semantic = launch_preconditions.resolve_cardless_rung(
@@ -1668,20 +1675,22 @@ class CardlessRungTests(unittest.TestCase):
                     )
 
     def test_a_codex_variant_refusal_names_the_floor_resolved_routes(self) -> None:
-        # Both planning variants retain the high/promoted route on Codex.
+        # Codex advertises the standard selector at its final-action floor.
         contract = _live_contract()
         for variant, expected in (
             (
                 None,
-                "RUNG_VARIANT_REQUIRED: 'planning' names 2 routes by role or "
+                "RUNG_VARIANT_REQUIRED: 'planning' names 3 routes by role or "
                 "condition; pass --variant default (`high/promoted`, `final`) or "
+                "--variant standard (`high/default`, `final`, for low-only IV replan) or "
                 "--variant high (`high/promoted`, `final`, for "
                 "architecture/security/lifecycle redesign)",
             ),
             (
                 "owner",
                 "RUNG_VARIANT_UNKNOWN: 'planning' takes --variant default "
-                "(`high/promoted`, `final`) or --variant high (`high/promoted`, "
+                "(`high/promoted`, `final`) or --variant standard "
+                "(`high/default`, `final`, for low-only IV replan) or --variant high (`high/promoted`, "
                 "`final`, for architecture/security/lifecycle redesign), not 'owner'",
             ),
         ):
@@ -2032,6 +2041,7 @@ class CardlessRungTests(unittest.TestCase):
                 ("coordination", None, "standard", "default"),
                 ("research and drafting", None, "standard", "default"),
                 ("planning", "default", "high", "promoted"),
+                ("planning", "standard", "high", "default"),
                 ("planning", "high", "high", "promoted"),
                 ("semantic review", None, "high", "default"),
                 ("synthesis/integration", None, "high", "default"),

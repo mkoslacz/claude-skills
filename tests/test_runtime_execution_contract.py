@@ -4045,9 +4045,8 @@ def task_class_policy_defects(text: str) -> list[str]:
             "delegated coordination child",
         ),
         "planning": (
-            "`high/promoted`",
-            "`final`",
-            "architecture/security/lifecycle redesign",
+            "`high/promoted`, `final`; `standard/promoted` for low-only IV replan; "
+            "`high/promoted` for architecture/security/lifecycle redesign.",
         ),
         "implementation": ("card route", "`advisory`", "verification closes"),
         "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
