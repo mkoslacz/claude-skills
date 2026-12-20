@@ -1126,6 +1126,50 @@ class CollectionCoverageTests(unittest.TestCase):
         self.assertEqual(["IMPL-1"], re.findall(r"IMPL-\d+", str(refused.exception)))
         self.assertFalse((self.root / "omitted-wave").exists())
 
+    def test_corrupt_launch_cannot_hide_a_missing_receipt(self) -> None:
+        guide_ref = self.guide.relative_to(self.root).as_posix()
+        cards = [f"{guide_ref}#IMPL-{wave}" for wave in (1, 2)]
+        context = self.root / "attempt.json"
+        context.write_text(json.dumps({"attempted_cards": cards}), encoding="utf-8")
+        for wave, (run, collection, card) in enumerate(
+            zip(self.run_paths, self.collection_paths, cards, strict=True), 1
+        ):
+            self.write_launch(run, [card], attempt_context=context.name)
+            self.write_collection(collection, [card])
+            close = run / "close-round"
+            close.mkdir()
+            (close / "handover.md").write_text(
+                f"- Wave: {wave} (run {run.name})\n\n## Steps\n\n"
+                "| # | Step | Status | Exit | Detail |\n"
+                "|---|---|---|---|---|\n"
+                "| 6 | gate | ok | 0 | done |\n",
+                encoding="utf-8",
+            )
+            (close / "06-gate.log").write_bytes(b"passed")
+
+        self.generate(self.run_paths, self.collection_paths, "complete")
+        brief = (self.root / "complete" / "signer-brief.md").read_text(encoding="utf-8")
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual([f"- `{card}`" for card in cards], card_section.splitlines())
+
+        self.collection_paths[0].write_text('{"receipts": []}', encoding="utf-8")
+        with self.assertRaisesRegex(
+            round_close.RoundCloseError, "collections do not cover cards IMPL-1"
+        ):
+            self.generate(self.run_paths, self.collection_paths, "missing-receipt")
+        self.assertFalse((self.root / "missing-receipt").exists())
+
+        launch = self.run_paths[0] / "launch-input.json"
+        for output, unreadable in (("bad-json", b"{"), ("bad-utf8", b"\xff")):
+            with self.subTest(output=output):
+                launch.write_bytes(unreadable)
+                with self.assertRaisesRegex(
+                    round_close.RoundCloseError,
+                    r"launch input is not readable JSON: .*wave-1/launch-input\.json",
+                ):
+                    self.generate(self.run_paths, self.collection_paths, output)
+                self.assertFalse((self.root / output).exists())
+
     def test_every_waves_collection_covers_its_cards(self) -> None:
         self.write_launch(self.run_paths[0], ["IMPL-1"])
         self.write_launch(self.run_paths[1], ["IMPL-2"])
@@ -1207,7 +1251,6 @@ class CollectionCoverageTests(unittest.TestCase):
             with self.subTest(metadata=metadata):
                 if metadata == "unreadable":
                     (close / "handover.md").write_bytes(b"\xff")
-                    (first / "launch-input.json").write_bytes(b"\xff")
                 self.generate([second], self.collection_paths[::-1], metadata)
                 brief = (self.root / metadata / "signer-brief.md").read_text(
                     encoding="utf-8"

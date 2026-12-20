@@ -168,8 +168,6 @@ def verify_collections_cover_runs(
     run_paths: Sequence[Path],
     collection_paths: Sequence[Path],
     attempt_context_cards: set[str] | None,
-    *,
-    unavailable_launches: frozenset[Path] = frozenset(),
 ) -> None:
     """Refuse a report kit when its collections omit cards from any wave."""
     guide_ref = _display(guide_path, root)
@@ -199,7 +197,7 @@ def verify_collections_cover_runs(
 
     for run_path in run_paths:
         launch_path = run_path / "launch-input.json"
-        if run_path not in unavailable_launches and launch_path.is_file():
+        if launch_path.is_file():
             launch = json.loads(launch_path.read_text(encoding="utf-8"))
             agents = launch.get("agents") if isinstance(launch, dict) else ()
             for agent in agents or ():
@@ -656,7 +654,6 @@ def generate(
     run_paths = list(dict.fromkeys([*collection_runs, *explicit_runs]))
     handovers = {path: _read_handover(path) for path in run_paths}
     wave_numbers = {}
-    unavailable_launches: set[Path] = set()
     # One attempt reads one context, identified by its content, never its path
     # (`pragmatic-review-report-v163.md#CR-01`).
     attempt_contexts: dict[str, set[Path]] = {}
@@ -666,14 +663,11 @@ def generate(
         if wave_match:
             wave_numbers[run_path] = int(wave_match[1])
         launch_path = run_path / "launch-input.json"
-        if not launch_path.is_file():
-            continue
         try:
             launch = json.loads(launch_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            if run_path in collection_runs and (run_path / "close-round").is_dir():
-                unavailable_launches.add(run_path)
-                continue
             raise round_close.RoundCloseError(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
@@ -815,7 +809,6 @@ def generate(
         run_paths,
         collection_paths,
         attempt_context_cards,
-        unavailable_launches=frozenset(unavailable_launches),
     )
     if report is None:
         draft = None
