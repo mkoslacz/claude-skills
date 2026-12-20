@@ -2841,6 +2841,28 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
 @test_level(E2E_LEVEL)
 class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_inline_repair_bounds_test_removals_separately_from_production(
+        self,
+    ) -> None:
+        named = "tools/a.py tests/test_a.py"
+        production = ("2", "1", "tools/a.py")
+        for removed in ("0", "1", "2", "3"):
+            with self.subTest(removed=removed):
+                test = ("12", removed, "tests/test_a.py")
+                self.assertIsNone(GUARD.inline_repair_bound([production, test], named))
+                self.assertIsNone(GUARD.inline_repair_bound([test], named))
+        for rows in (
+            [("1", "4", "tests/test_a.py")],
+            [production, ("12", "4", "tests/test_a.py")],
+            [("-", "-", "tests/test_a.py")],
+            [("1", "0", "tests/test_b.py"), ("1", "1", "tests/test_a.py")],
+            [("4", "1", "tools/a.py"), ("12", "3", "tests/test_a.py")],
+            [("2", "4", "tools/a.py"), ("12", "3", "tests/test_a.py")],
+        ):
+            with self.subTest(rows=rows):
+                self.assertIsNotNone(GUARD.inline_repair_bound(rows, named))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_naming_cells_preserve_prefix_related_cards(self) -> None:
         cards = {"IMPL-2", "IMPL-7", "IMPL-8", "IMPL-20"}
         cases = {

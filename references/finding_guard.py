@@ -2952,7 +2952,8 @@ def inline_repair_bound(
 
     The bound `references/inline-repair.md` states: at most one changed file
     within `INLINE_REPAIR_LINES` added and removed lines that the finding's own
-    rows name, plus at most one test file whose change only adds lines, and
+    rows name, plus at most one test file with no limit on additions and at
+    most `INLINE_REPAIR_LINES` removed lines, and
     never a lifecycle artifact or a dependency manifest. ``numstat`` is
     ``(added, removed, path)`` per changed path as Git prints it, so a binary
     path's ``-`` is no number; ``named`` is the text of the finding's own
@@ -2963,12 +2964,19 @@ def inline_repair_bound(
     for _added, _removed, path in numstat:
         if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
-    tests = [
-        row for row in numstat if row[1] == "0" and _INLINE_TEST_PATH.search(row[2])
-    ]
+    tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
     rest = [row for row in numstat if row not in tests]
     if len(tests) > 1 or len(rest) > 1:
-        return "it changes more than one file plus one added-only test file"
+        return "it changes more than one production file or more than one test file"
+    for added, removed, path in tests:
+        if (
+            not (added.isdigit() and removed.isdigit())
+            or int(removed) > INLINE_REPAIR_LINES
+        ):
+            return (
+                f"it changes {path} without a numeric diff or removes more than "
+                f"{INLINE_REPAIR_LINES} test lines"
+            )
     for added, removed, path in rest:
         if not (added.isdigit() and removed.isdigit()) or (
             max(int(added), int(removed)) > INLINE_REPAIR_LINES

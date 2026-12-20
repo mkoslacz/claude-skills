@@ -13,7 +13,7 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   finding an active card plans.
 - **The bound.** One commit holding at most one changed file within 3 added and 3 removed lines that
   the finding's own `## Findings` row or `## Expected effects` row names, plus at most one test file
-  whose change only adds lines, and nothing else. Never a lifecycle artifact or a dependency
+  with unlimited additions and at most 3 removed lines, and nothing else. Never a lifecycle artifact or a dependency
   manifest. One inline attempt per finding. The finding's published `Read how` is an executable
   command.
 - **The commit.** Stage the fix, then commit it through the inline form of the index-commit route:

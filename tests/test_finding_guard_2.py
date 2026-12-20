@@ -111,7 +111,7 @@ INLINE_SOURCE = """# Inline repair source
 - Evidence: `uncommitted`
 - Next: `none`
 """
-INLINE_TEST = "def test_value_0():\n    pass\n"
+INLINE_TEST = "def test_value_0():\n    value = 0\n    expected = 0\n    assert value == expected\n"
 INLINE_ADDED_TEST = INLINE_TEST + "\n\ndef test_value_1():\n    pass\n"
 INLINE_REFUSED = "an Inline-repair commit outside its bound"
 
@@ -4235,6 +4235,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         edits = {
             "line-fix": ("pkg/mod.py", inline_module(range(1, 2))),
             "missing-test": ("tests/test_mod.py", INLINE_ADDED_TEST),
+            "test-edit": (
+                "tests/test_mod.py",
+                INLINE_TEST.replace("value = 0", "value = 1"),
+            ),
         }
         for finding in ("OP-01", "IV-01", "EFF-01"):
             for arm, (path, content) in edits.items():
@@ -4272,10 +4276,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 "OTHER = 1\n",
                 "it changes pkg/other.py, which the finding's own rows do not name",
             ),
-            "a test that also removes a line": (
+            "a test that removes four lines": (
                 "tests/test_mod.py",
                 "def test_value_1():\n    pass\n",
-                "it changes tests/test_mod.py, which the finding's own rows do not name",
+                "removes more than 3 test lines",
             ),
             "a lifecycle artifact": (
                 "docs/audits/review.md",
@@ -4368,7 +4372,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             "one added test alone": ([("3", "0", "tests/test_mod.py")], None),
             "a test removing a line": (
                 [("3", "1", "tests/test_mod.py")],
-                "do not name",
+                None,
             ),
             "a fix and one added test": (
                 [("1", "1", "pkg/mod.py"), ("9", "0", "tests/test_mod.py")],
@@ -4376,7 +4380,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             ),
             "two added tests": (
                 [("1", "0", "tests/test_a.py"), ("1", "0", "tests/test_b.py")],
-                "more than one file",
+                "more than one test file",
             ),
             "a binary path": ([("-", "-", "pkg/mod.py")], "by more than 3"),
             "a lifecycle artifact": ([("1", "0", "docs/audits/x.md")], "lifecycle"),
@@ -4450,7 +4454,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         for required in (
             "One commit holding at most one changed file within 3 added and 3 removed "
             "lines that the finding's own `## Findings` row or `## Expected effects` "
-            "row names, plus at most one test file whose change only adds lines, and "
+            "row names, plus at most one test file with unlimited additions and at most 3 removed lines, and "
             "nothing else.",
             "Never a lifecycle artifact or a dependency manifest. One inline attempt "
             "per finding.",

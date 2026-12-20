@@ -209,7 +209,14 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
    report, named as `/impl-verify`'s second argument.
 4. Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs.
    Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
-   cumulatively dirty, admit the required IV guide before another implementation attempt.
+   cumulatively dirty, check all open target IV/EFF findings against
+   `references/inline-repair.md` before invoking `/impl-guide`. If every item qualifies, use
+   `--inline-repair` in place once per exact finding ref, following that procedure through its
+   targeted gate, independent re-verification of touched cards, and closing outcome. Escalate
+   to the full route if a gate fails, the reading is unchanged, or judgment is required.
+   For a replan, use `--variant standard` only for a nonempty selection consisting entirely
+   of low IVs, and `--variant default` otherwise. Use `--variant high` for redesign under
+   `references/judgment-routing.md`.
    Clean verification may enter closing outcome only with the current conformance branch's target
    OP/IV/EFF subset empty, complete global checks, and the supplied closing chain head.
 5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
@@ -286,7 +293,8 @@ Przed /start-impl: begin_implementation_attempt exact guide/cards; tylko admitte
 agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
 Najpierw napraw cumulatively dirty cards na tym samym guide; pełna regresja, gates i holistic audit.
-Każdy otwarty IV zachowaj w repair verify. IV guide dopiero po domknięciu dirty cards.
+Każdy otwarty IV zachowaj w repair verify. Po domknięciu dirty cards stosuj kolejność IV/EFF
+z Loop playbook, z oceną inline-repair przed re-planem.
 Closing outcome dopiero po
 clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.
 Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_floor, start_profile;

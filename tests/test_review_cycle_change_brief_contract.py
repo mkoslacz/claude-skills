@@ -515,6 +515,10 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
     def test_the_handoff_replans_from_the_latest_verification(self) -> None:
         skill = normalized(read(SKILL_PATH))
         self.assertRegex(
+            skill,
+            r"\| 5 \| re-plan [^\n]*after `references/goal-loop\.md` IV/EFF check",
+        )
+        self.assertRegex(
             skill, re.compile(r"(?:latest|newest)[^.]*verify-report", re.I)
         )
         self.assertRegex(skill, re.compile(r"/impl-guide[^.]*verify-report", re.I))

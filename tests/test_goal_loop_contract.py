@@ -764,6 +764,22 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             planner.index("fresh impl-verify"), planner.index("cumulative clean")
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dirty_repair_and_inline_check_precede_replan_variants(self) -> None:
+        playbook = self.goal_loop_text.split("## Loop playbook", 1)[1]
+        repair = " ".join(playbook.split("\n4. ", 1)[1].split("\n5. ", 1)[0].split())
+        markers = (
+            "dirty cards repair their exact selection",
+            "check all open target IV/EFF findings",
+            "before invoking `/impl-guide`",
+            "`--inline-repair`",
+            "`--variant standard` only for a nonempty selection consisting entirely of low IVs",
+            "`--variant default` otherwise",
+        )
+        positions = [repair.index(marker) for marker in markers]
+        self.assertEqual(positions, sorted(positions))
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_goal_profile_is_recorded_and_preserved_without_inference(self) -> None:
         self.assertIn(
