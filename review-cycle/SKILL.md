@@ -98,7 +98,7 @@ The lists below are both persisted plan and executable procedure.
 2. `/impl-guide` → `/start-impl` → fresh `/impl-verify` against a newer exact implementation report.
 3. If target cards are cumulatively dirty, repair the exact selection on the same guide, even
    with open target IVs. Record those IVs in `O(n)` and carry each through the repair verification.
-   Only after no target card is cumulatively dirty, apply the IV/EFF check in row 5 under Steps.
+   Only after no target card is cumulatively dirty, admit the required IV guide from the current head.
 4. Closing `/outcome-review` on every
    original source and the closing report requires cumulative clean; loop target IV/EFF work
    until a terminator fires.
@@ -138,8 +138,8 @@ When a ledger diverges or a combined projection dispatches, read `references/div
 `partial`, `failed`, or `blocked` card: repair the phase reference's exact selection, emit a new
 implementation report, then use `/impl-verify {guide} {newer-impl-report}`.
 
-Unplanned work outside inline repair needs a guide; repair dirty cards first.
-Carry IVs forward. Outside the attempted set, re-measure a previously
+Unplanned findings need a guide; dirty cards repair first under the oracle. Retain each IV for
+its subsequent guide; operator gates stop. Outside the attempted set, re-measure a previously
 `verified` card only when a file in its declared scope changed since the commit the latest committed
 verification report names; every other card abstains, and its row records `not checked` — the
 abstention a non-re-measured card records, never a `partial`, and outside the downgrade rule.
@@ -512,7 +512,7 @@ planning scope. Otherwise: scope from the entry artifact.}
 | 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
 | 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
 | 4b | closing measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
-| 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | after `references/goal-loop.md` IV/EFF check, its output replaces the current guide; resume step 2 |
+| 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | after `references/goal-loop.md` IV/EFF check, resume step 2 |
 | 6 | code re-review (`full` only) | `/redo-code-review`; target CRs: `/impl-guide {fresh report} {floor}{PROFILE}` → `accept_full_reaudit` | yes | at drained outcome: clean closes; target replaces the guide and resumes step 2, counters intact |
 
 Each row uses `{PROFILE}`: empty for `default`, exact ` --runtime-profile promoted` for `promoted`;
