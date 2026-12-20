@@ -141,6 +141,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   commit, `close-round` ends with a docs-only `… collected …` row, Claude writer briefs save their
   final report to `<run_dir>/reports/<agent>.md`, and the Codex wrapper copies `.out` there; both
   copies are non-authoritative and never read by collect, close or verification.
+  16.13.1: `guardian_host.py` raises `RECEIVE_SECONDS` to `LIFETIME` (24 h) and Claude Code
+  guardians run `receive --wait` in the background (`run_in_background: true`) and end their turn,
+  eliminating idle 5-minute LLM wakeups while waking reactively on arrival.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

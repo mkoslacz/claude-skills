@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.1] - 2026-12-20
+
+Patch release eliminating idle token burn in Claude Code `plumbrule-guardian` sessions (`00998e2d`).
+
+### Changed
+- **Zero-token idle wait for Claude Code guardians**: `RECEIVE_SECONDS` in `tools/guardian_host.py` increases from `300` s to `LIFETIME` (`86,400` s / 24 hours), and Claude Code guardians now launch `receive --wait` in the background (`run_in_background: true`) and end their turn (`references/guardian-mode.md` §4/§6), waking reactively on message arrival instead of waking Opus every 5 minutes on an empty inbox. Codex guardians keep their foreground receive loop unchanged.
+
 ## [16.13.0] - 2026-12-20
 
 Run-wave readability, operator-directed minor release ([source](docs/audits/operator-findings-20261219-2310-rw-run-wave-readability.md), [outcome review](docs/audits/outcome-review-operator-findings-20261219-2310-rw-run-wave-readability-20261220-0308.md)): a cycle's stage table and run directory now show wave progress without inference, with no separate status file.
