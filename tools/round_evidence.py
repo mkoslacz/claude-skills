@@ -167,13 +167,7 @@ class RoundEvidenceError(ValueError):
 
 
 class OwnershipRefusal(RoundEvidenceError):
-    """A writer produced bytes no agent line admits, carrying the repair for them.
-
-    The refusal itself is unchanged — admission is not weakened by knowing what
-    would fix it. What the subclass adds is the structured diagnosis a caller
-    asks for with ``--diagnose``: the writer, the unadmitted paths, the cards
-    whose own instructions name them, and the minimal edit that would admit them.
-    """
+    """Carry a structured diagnosis alongside the ownership refusal."""
 
     def __init__(self, message: str, diagnosis: dict[str, Any]) -> None:
         super().__init__(message)
@@ -322,14 +316,7 @@ def _receipted_role_holds(
 def _staged_gate_commit_proof(
     root: Path, commit: str, receipt_roles: frozenset[str]
 ) -> tuple[set[str], set[str]]:
-    """The paths one single-parent commit changes, and the ones its receipt admits.
-
-    Proven only when the commit changes nothing outside the lifecycle roots,
-    holds exactly one well-formed receipt naming exactly those paths, and that
-    receipt's digest and gate list re-derive from the commit's own diff and blobs.
-    A proven path is admitted when the role its receipt records is one of
-    ``receipt_roles`` and its committed blob classifies to that role.
-    """
+    """Admit only lifecycle-only single-parent changes with one exact receipt, re-derived gates and blob roles."""
     tokens = git(
         root,
         *("diff-tree", "-r", "--no-renames", "--no-abbrev", "--no-commit-id"),
@@ -398,14 +385,7 @@ def _staged_gate_commit_proof(
 def staged_gate_receipted_paths(
     root: Path, measured: str, head: str, receipt_roles: frozenset[str]
 ) -> frozenset[str]:
-    """Lifecycle paths changed after ``measured`` only by commits a staged role gate receipted.
-
-    A path qualifies when every commit in ``measured..head`` that touches it is
-    proven and admits it: its receipt records a role in ``receipt_roles``, the roles
-    the gate's owner declared, and its committed blob is of that role. With none
-    declared nothing qualifies. A merge or a parentless commit anywhere in the range
-    admits nothing.
-    """
+    """Admit lifecycle paths proved by every touching commit. Merges and parentless commits block reuse."""
     if not receipt_roles:
         return frozenset()
     admitted: set[str] = set()
@@ -444,16 +424,7 @@ def _undeclared_boundary() -> dict[str, Any]:
 
 
 def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, Any]:
-    """Lifecycle prefixes the target gate's owner commits as never read by it.
-
-    Read from the blob ``head_tree`` records, never the worktree; ``declared`` is
-    true only for a well-formed declaration. Missing, it declares nothing;
-    malformed, it declares nothing and says why in ``error``. Each prefix must be
-    a canonical directory at or below a lifecycle root, so the declaration,
-    outside them all, can never declare itself unread. A v2 declaration may also
-    list ``receipt_roles``, unique lifecycle staged roles whose receipted commits
-    leave the gate inputs; v1 declares none.
-    """
+    """Read canonical lifecycle prefixes and optional v2 receipt roles from the committed declaration."""
     found = _undeclared_boundary()
     entry = head_tree.get(FULL_GATE_BOUNDARY)
     if entry is None:
@@ -745,16 +716,7 @@ def _recorded_path(root: Path, located: Path) -> str:
 def _resolve_gate_name(
     root: Path, name: object, kind: str, environ: Mapping[str, str] | None = None
 ) -> Path:
-    """Locate a NAME without running it: the absolute path the gate would start.
-
-    A bare name resolves on PATH the way the gate's child resolves it, relative
-    entries against ``root``; a name holding ``/`` is absolute or lexically
-    repository-relative (no ``..``). Its real path may leave the repository, as
-    a virtual environment's ``bin/python`` symlink does, and must be an existing
-    regular file. A python must be named like an interpreter. The located path
-    is returned unresolved, because a virtual environment is chosen by the path
-    an interpreter is started through, never by its real path.
-    """
+    """Resolve via the child's PATH or a safe path. Keep symlink paths to preserve interpreter environment."""
     if not isinstance(name, str) or not name or "\0" in name:
         raise RoundEvidenceError(
             f"{kind} name must be a non-empty string; {next_step(ROUTE_GATE_RUN)}"
@@ -909,15 +871,7 @@ def full_gate_identity(
     environment_names: Sequence[str],
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The executables, pythons and environment sub-objects of a run record.
-
-    Probed in the current process environment, or in ``environ`` when given:
-    executables are resolved and hashed, never run, and so is each of
-    ``FULL_GATE_TOOLS`` that resolves on that PATH; each Python interpreter runs
-    only the code-owned identity snippet; environment values are recorded as
-    digests, never in clear. The consumer calls this same function to re-probe
-    what a record names.
-    """
+    """Hash resolved tools and environment values. Run only the owned Python identity snippet."""
     environment = os.environ if environ is None else environ
     root = Path(os.path.realpath(root))
     found: dict[str, Any] = {"executables": {}, "pythons": {}, "environment": {}}
@@ -1318,16 +1272,7 @@ def _full_gate_record(data: object) -> dict[str, Any]:
 
 
 def full_gate_records(text: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """Every well-formed full-gate-run-v1 record in the ``## Full-gate runs`` section.
-
-    Read as CommonMark, so only what a reader sees counts: the section runs from
-    its level-2 heading to the next level-1 or level-2 heading, and each
-    top-level fenced block whose info string is ``json`` is one record. A fence
-    inside an HTML comment, a quote, a list, a longer fence or an indented code
-    block is not a record; other content is prose. An absent section yields
-    nothing, a repeated one refuses, and each malformed record yields one named
-    error and no record.
-    """
+    """Read well-formed full-gate-run-v1 rows from the report's Full-gate runs section."""
     tokens = MarkdownIt("commonmark").parse(text)
     title = FULL_GATE_RUNS_HEADING.removeprefix("## ")
     starts = [
@@ -1632,14 +1577,7 @@ def full_gate_reuse(
 
 
 def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
-    """Read the files cell in the same original agent bullets the tier reader uses.
-
-    A boundary admits an exact path, a directory ending in a slash, or the
-    ``none`` cell for no owned paths. Minute-stamped artifacts use a directory
-    boundary rather than a placeholder no writer can produce before stamping.
-    An owned `tests/<m>.py` also owns its `tests/<m>_2.py` shard
-    (`with_test_shards`), exactly as a card's Scope does.
-    """
+    """Read ownership from the guide's original agent bullets using the tier reader's grammar."""
     plan = tier.plan_section(guide)
     declared_waves = {
         int(match.group(1))
@@ -1817,14 +1755,7 @@ def card_sections(guide: str) -> dict[str, str]:
 
 
 def with_test_shards(paths: Sequence[str]) -> list[str]:
-    """*paths* in order, each named `tests/<m>.py` followed by its `_2` shard.
-
-    Owning a test module owns the shard that reaches it by attribute, on both
-    sides of the plan: a card's Scope (`card_scope_paths`) and an agent line's
-    files cell (`plan_ownership`). Applying it to one side only turns a derived
-    shard into a path the other side must name, which refuses every plan whose
-    Scope names a test module (v165 wave 4).
-    """
+    """Expand each test module with its existing _2 shard, preserving order."""
     owned: list[str] = []
     for path in paths:
         if path not in owned:
@@ -2105,18 +2036,7 @@ def unadmitted_writer_acts(
 def ownership_diagnosis(
     guide: str, wave: int, owner: str | None, agent: str | None, outside: Sequence[str]
 ) -> dict[str, Any]:
-    """Name the writer, the unadmitted paths, the cards naming them, and the repair.
-
-    A refusal that prints only the paths leaves its reader to find the edit, and by
-    then the guide is immutable. This record names it: the agent line whose files cell
-    would admit each path, and the `#### Scope` of every card whose own instruction
-    already names it. It widens nothing (the collection still refuses).
-
-    ``agent`` is ``None`` for the integration writer, which belongs to no agent
-    line; its repair names the integration-path flags, leaving the guide unchanged.
-    A collected named writer (``owner`` set) gets those flags beside the guide
-    edit: they adopt its path once the guide is committed.
-    """
+    """Name the writer, unadmitted paths, source cards and smallest qualifying correction."""
     named = agent if agent is not None else "an agent line"
     bodies = card_sections(guide)
     plan = {
@@ -2171,14 +2091,7 @@ def ownership_diagnosis(
 def plan_admission(
     guide: str, wave: int, cards: Sequence[str] | None = None
 ) -> dict[str, Any]:
-    """Dry-run the wave's collection over the plan alone, with no writers at all.
-
-    The cause of an ownership refusal is knowable while the guide is still
-    editable: a card whose own `#### Scope` names a path its agent line does not
-    admit will refuse the round after the guide is immutable. Reading both sides
-    of the plan against each other refuses the **guide** instead, with the same
-    diagnosis a collection would have produced.
-    """
+    """Dry-run collection against the wave plan without launching writers."""
     planned = [agent for agent in tier.read_plan(guide) if agent.wave == wave]
     launched = wave_card_subset(planned, cards, wave)
     ownership = plan_ownership(guide, wave)
@@ -2882,14 +2795,7 @@ def reader_file(reader_scope: str) -> str:
 
 
 def immutable_reader(correction: Mapping[str, str]) -> str | None:
-    """The reader file when it lies in a lifecycle artifact, which no writer edits.
-
-    A guide's Read how is committed history (`references/review-lifecycle.md`:
-    a committed lifecycle artifact is immutable) under the integration boundary
-    no writer produces. Supplement admission, `repair-preflight`, the scope
-    projection and the writer brief all read this one predicate
-    (`docs/audits/pragmatic-review-report-v161.md#CR-01`).
-    """
+    """Recognize lifecycle readers whose committed bytes require a correction supplement."""
     reader = READER_FILE.match(correction["reader_scope"])
     path = PurePosixPath(reader[1]).as_posix() if reader is not None else ""
     return path if lifecycle_record(path) else None
@@ -3157,14 +3063,7 @@ def _register_entries(text: str, entry: str) -> list[dict[str, Any]]:
 def parked_decision_entries(
     root: Path, guide: str, references: Sequence[str], *, revision: str = "HEAD"
 ) -> tuple[list[dict[str, str]], list[str]]:
-    """Read each `<register path>#D-nn` a repair parks a dirty card behind (R6).
-
-    The entry is read from its register as committed at *revision*, never from
-    the working tree. It parks the one card of *guide* its `Gate / card ref` cell
-    names, and only while it carries its question and a re-test command
-    (`references/continuous-mode.md` R6 and P3). Any other entry parks nothing;
-    its reason is returned in place of a parked row.
-    """
+    """Resolve exact decision entries cited for dirty cards parked by a repair."""
     from tools.delegated_routing import _DECISION_LOCATION
     from tools.round_close import canonical_ref
 
@@ -3222,17 +3121,7 @@ DECISION_ROW = re.compile(r"^[ \t]*\|[ \t]*(D-\d+)[ \t]*\|.*$", re.MULTILINE)
 def committed_parked_cards(
     root: Path, guide: str, cards: Iterable[str], revision: str
 ) -> list[dict[str, str]]:
-    """The entry committed at *revision* that parks each of *cards*, where one does.
-
-    `repair-preflight --parked` admits an attempt omitting exactly the cards the
-    entries it is given park, and records none of them, so a replay of that
-    committed attempt reads them back: every `| D-nn |` row naming *guide* in a
-    Markdown file of a decision location at *revision*, judged by
-    :func:`parked_decision_entries` as preflight judged it. *cards* are exact
-    refs in the guide's own spelling, which each returned row keeps; a card no
-    entry parks is left out, and of several entries parking one card the first,
-    in path and row order, is kept.
-    """
+    """Bind each parked card to its committed decision at the requested revision."""
     from tools.delegated_routing import _DECISION_LOCATION
 
     found = subprocess.run(
@@ -3293,14 +3182,7 @@ def repair_preflight(
     evidence_only: bool = False,
     pending_attempt: attempt_identity.AttemptIdentity | None = None,
 ) -> dict[str, Any]:
-    """Reconstruct and price the real attempt before any execution is dispatched.
-
-    *parked* names the committed decision-register entries a repair parks a dirty
-    card behind (`parked_decision_entries`): the attempt omits exactly those cards,
-    and omitting any other dirty card is still refused, naming the card.
-    *evidence_only* admits `## Evidence-only repair`, whose final close needs no
-    writer commit (`wave_driver.evidence_only_admission`).
-    """
+    """Reconstruct the attempt and its cost before dispatch."""
     from tools import round_close
 
     machine, state = round_close.resume_machine(
@@ -3568,15 +3450,7 @@ def effect_first_pass_admission(
     attempt_context: Path | None,
     verification: str | None,
 ) -> bool:
-    """Admit an EFF replan guide's first dispatch only through the phase oracle.
-
-    Its oracle inputs, the ordered closing outcomes and the entering-ref
-    accounting, exist only in `repair-preflight`'s JSON
-    (`references/continuous-mode.md`), so this pass carries it as the attempt
-    context; `--verification` may name the outcome's closing report. Returns
-    whether the dispatch was such a pass; the caller then launches it without a
-    verification, as its budget feedback is the outcome report.
-    """
+    """Require the phase oracle to admit an EFF replan's first dispatch."""
     from tools import inner_redispatch, round_close
 
     feedback = request.get("feedback") if isinstance(request, Mapping) else None
@@ -3795,15 +3669,7 @@ def repair_dispatch_context(
 def append_failure_row(
     register: Path, diagnosis: Mapping[str, Any], observed_against: str
 ) -> str:
-    """Append one complete failure-register row, by the route a human uses.
-
-    `references/continuous-mode.md` fixes both the register's fields — the guard,
-    the property it was meant to hold, the reading that showed it silent, and the
-    artifact or commit it was observed against — and its rules: append-only,
-    written at the moment of observation, complete or not written. A diagnosis
-    that cannot name all four writes nothing, because a half-entry reads as
-    evidence.
-    """
+    """Append a complete failure record. Incomplete evidence leaves the register untouched."""
     cells = [str(diagnosis.get(field, "")).strip() for field in FAILURE_CELLS]
     cells.append(observed_against.strip())
     empty = [
@@ -3850,17 +3716,7 @@ CAPABILITIES = DELEGABLE_CAPABILITIES + ORCHESTRATOR_ONLY_CAPABILITIES
 
 @dataclass(frozen=True)
 class RuntimeEntry:
-    """One registered runtime and every property a launch reads about it.
-
-    This replaces the literal comparisons this module made against one runtime's
-    name. A literal ``!= "codex"`` is a two-valued assumption: an unregistered
-    third runtime is not refused by it, it silently takes the other branch —
-    which is the orchestrator's own harness. Reading a declared property instead
-    means a name nobody registered reaches no branch at all.
-
-    Adding a runtime is an advisory section in ``references/runtime-execution.md``
-    plus a native adapter plus one row in :data:`RUNTIME_REGISTRY`.
-    """
+    """One registered runtime and its declared launch properties."""
 
     name: str
     runtime_family: str
@@ -3956,19 +3812,7 @@ def resolve_delegated_pair(
     *,
     contract: str | None = None,
 ) -> tuple[str, str]:
-    """Resolve one plan tier and start profile on *runtime*'s own advisory section.
-
-    The generalisation of ``resolve_codex_pair``: the registry says which
-    resolver reads which section of ``references/runtime-execution.md``, and that
-    resolver keeps its contract-and-catalogue derivation intact. No model id and
-    no effort list is written here — the section and the live catalogue are read,
-    so adding a runtime stays a Markdown section plus an adapter.
-
-    ``tier`` is this parameter's name in the card specifying the signature; the
-    module-level ``tier_honouring`` import is not reached from this body.
-    ``contract`` is the runtime contract text the caller already read; it is
-    forwarded so one declaration resolves and records one contract.
-    """
+    """Use the registered resolver with the runtime's contract section and live catalogue."""
 
     entry = registered_runtime(runtime)
     if entry.pair_resolver is None:
@@ -3982,15 +3826,7 @@ def resolve_delegated_pair(
 def admit_capability(
     runtime: object, capability: str, *, orchestrator_runtime: object | None = None
 ) -> RuntimeEntry:
-    """Admit *capability* on *runtime* against the declared capability floor.
-
-    Implementation and probes may be delegated to any registered runtime; guide
-    authoring, verification and review never leave the orchestrator's own
-    runtime. An explicit orchestrator runtime admits a protected capability only
-    when both runtime names normalize to the same registered family. The absent
-    value retains the historical registry-only branch for existing callers; it
-    does not make Codex a protected executor by default.
-    """
+    """Require the orchestrator's runtime family for protected capabilities when explicitly supplied."""
 
     if capability not in CAPABILITIES:
         raise RoundEvidenceError(
@@ -4294,17 +4130,7 @@ def wave_card_subset(
     wave: int,
     closed: Mapping[str, str] | None = None,
 ) -> list[tier.PlanAgent]:
-    """Intersect each selected agent's cards with the admitted repair scope.
-
-    Preserve plan order and ownership while excluding that agent's other cards.
-    A card no agent of the wave owns is refused; ``None`` keeps the whole wave.
-
-    *closed* names a card the repair closes without a writer of its own: a
-    sibling card, already owned by an agent selected here, whose captured
-    bytes close it. Its key is exempt from the wave-ownership check above —
-    it is declared, not owned — while its value must resolve inside this
-    wave exactly as any other requested card would.
-    """
+    """Keep selected cards in plan order. A sibling closure must name an owned card in this wave."""
     if cards is None:
         if closed:
             raise RoundEvidenceError(
@@ -4577,15 +4403,7 @@ def declare(
     contract: str | None = None,
     budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Write one wave's pre-launch resolution record.
-
-    ``contract`` is the runtime contract text the launcher already resolved
-    with; omitted, this toolkit's shipped contract is read once. A Codex
-    CLI/app-server entry whose pair is that contract's resolution carries a
-    typed ``calibration`` naming the contract's Git blob and the catalogue's
-    digest, which ``tier_honouring`` re-derives; ``resolution_reason`` stays
-    human text and grants nothing.
-    """
+    """Write the pre-launch resolution and record re-derivable Codex calibration where applicable."""
     guide_text = guide.read_text()
     if attempt_context is not None and verification is None:
         raise RoundEvidenceError(
@@ -6154,14 +5972,7 @@ def _commit_delta(
 def _writer_precedes(
     root: Path, earlier: Mapping[str, Any], later: Mapping[str, Any]
 ) -> bool:
-    """Prove the earlier writer's exact bytes landed before the later base.
-
-    Ancestry is the cheap proof. Otherwise one commit on the ancestry path from
-    the earlier base to the later base must hold, for every path the earlier
-    writer changed, exactly the entry (mode and blob, or absence) its head holds.
-    That one reading covers a squash and verbatim cherry-picks in any order,
-    which per-card close admission produces; an edited byte or mode refuses.
-    """
+    """Prove ancestry or one intervening commit with the earlier writer's exact mode and blob entries."""
 
     def ancestor(before: str, after: str) -> bool:
         result = subprocess.run(
@@ -6217,14 +6028,7 @@ def collection_card_coverage(
     *,
     root: Path | None = None,
 ) -> None:
-    """Bind all required cards to their collected, non-integration writers.
-
-    Git's union can start at a later wave and still be complete from that base.
-    Its completeness therefore says nothing about cards from earlier waves. The
-    separate scope comes from the report or the guide/selected repair, never from
-    the collection that is being checked. Legal no-op and retained receipts keep
-    their original attribution; Git still validates their delivered bytes.
-    """
+    """Bind required cards from the execution scope to collected non-integration writers."""
     required = required_card_ids(required_cards)
     cache_key = None
     try:
@@ -6337,13 +6141,7 @@ def collection_reaches(
     *,
     required_cards: Sequence[str] | None = None,
 ) -> list[Any]:
-    """Derive the collection side of admission and return its writer projection.
-
-    The projection must be the receipts themselves, the writer union must produce
-    exactly the tree at ``head``, and every closeout must be clean. Verifier
-    launch additionally supplies the execution's required cards; the optional
-    form remains the historical Git-only freshness read, never proof of scope.
-    """
+    """Require matching receipts, clean closeouts and a writer union producing the requested head."""
     writers = collected["writers"]
     if [row["terminal_receipt"] for row in writers] != sorted(
         collected["receipts"], key=lambda row: row["owner"]
@@ -6366,14 +6164,7 @@ def collection_reaches(
 def merge_collections(
     collected: Mapping[str, Any] | Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """Merge one or more independent ``collect`` outputs into one writer union.
-
-    A cross-wave repair collects once per wave subset, each against that
-    subset's own producing head; admission merges their disjoint writer sets
-    here before validating the union against the checkout's actual HEAD. A
-    single mapping — the ordinary one-collection round — is the trivial
-    one-member merge.
-    """
+    """Merge disjoint per-wave collections before checking joint freshness against HEAD."""
     collections = [collected] if isinstance(collected, Mapping) else list(collected)
     if not collections:
         raise RoundEvidenceError(
@@ -6416,16 +6207,7 @@ def admitted_probe(
     *,
     required_cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Answer the collection half of admission with no verifier record at all.
-
-    The full form reads a verifier's native launch record, which does not exist until
-    that verifier is launched, so the check both skills owe *before* a launch could
-    only run against a borrowed transcript, whose coordinates then read as `writer
-    joins at or after admission start`. This form asks what the orchestrator actually
-    has: does the collection reach the head it claims. Both owners are ``probe`` and no
-    verifier coordinate is recorded, so `protected_runtime_record.py --state` refuses
-    this state rather than admitting a launch from it.
-    """
+    """Check collection freshness before launch without inventing a verifier record or admitting a launch."""
     checkout = git(root, "rev-parse", "HEAD").decode().strip()
     if head != checkout:
         raise RoundEvidenceError(

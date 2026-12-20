@@ -294,13 +294,7 @@ def step_route(detail: str, rerun: str | None) -> tuple[str, str | None]:
 
 
 def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
-    """Run one step as its own command and read its own exit status.
-
-    A compound command's status says nothing about the step inside it, so every
-    caller passes an exact argument vector here and gets either that step's stdout
-    or a refusal naming the step, its exit code and its stderr. Its `Next:` is the
-    step's own, else the step itself run alone.
-    """
+    """Run exact argv and report its own exit status and refusal route."""
 
     result = subprocess.run(
         list(argv),
@@ -379,13 +373,7 @@ def integration_capture_owner_for_commit(
 
 
 def _require_capture_owner(value: str) -> str:
-    """The report's capture owner, refused before anything is written.
-
-    One collection admits one receipt per owner, so the report's owner cannot be
-    the wave's: `collect_receipts` appends ``duplicate terminal worker receipt``
-    and `merge_collections` refuses ``writer ... is admitted by more than one
-    collection``, both only once the launch they block has been paid for.
-    """
+    """Require a report owner distinct from all wave integration capture owners."""
 
     if not value or value.strip() != value or any(c.isspace() for c in value):
         raise RoundCloseError(
@@ -481,14 +469,7 @@ def _rows_appended(before: str, after: str) -> bool:
 
 
 def _appended_registers(root: Path) -> list[str]:
-    """The cycle's own registers whose only change is appended rows (`OP-18`).
-
-    Continuous mode writes a decision or failure row when it is observed, which is
-    mid-wave. A register qualifies when it sits directly under `docs/cycle-state/`,
-    its committed bytes name a `**Cycle plan:**` whose stem names the file, its
-    index holds either its committed or its working bytes, and its working bytes
-    are the committed ones plus whole rows appended after the last table row.
-    """
+    """Admit only cycle registers with whole rows appended to committed bytes."""
 
     admitted = []
     for path in git(
@@ -581,13 +562,7 @@ def _suspended(
 
 
 def _write_exclusive(path: Path, text: str, *, step: str) -> None:
-    """Write one generated artifact via a temporary sibling, never over a stale one.
-
-    A stale file left by an earlier attempt is one of the failures this tool
-    exists to stop, so the content is written to a temporary path first and
-    only linked into `path` once complete; the link is exclusive (it fails
-    rather than replacing an existing file) and its refusal names the path.
-    """
+    """Publish complete bytes via an exclusive link from a temporary sibling."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temp_name = tempfile.mkstemp(
@@ -836,13 +811,7 @@ def guide_scope_files(guide_text: str) -> dict[str, str]:
 
 
 def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
-    """Render one implementation report from the shipped template and the facts.
-
-    The template supplies the shape — the Summary labels in their published order
-    and every section heading — so a template edit moves this renderer with it.
-    The facts supply the values, and a label or section the facts do not cover is a
-    refusal rather than an empty cell nobody notices.
-    """
+    """Render ordered template labels and sections, refusing any missing facts."""
 
     labels, sections = template_shape(template)
     summary = facts.get("summary")
@@ -1057,14 +1026,7 @@ def _guide_alone(source_cell: str) -> str | None:
 
 
 def validate_facts_shapes(template: str, rendered: str) -> None:
-    """Refuse two pinned-shape defects before anything is written to disk.
-
-    Both cost a full ~90s gate cycle to discover the slow way (`OP-20`, `E-20`,
-    measured five times in one hour): the `## Card walk` table header must
-    match the template's own header exactly (an ASCII ``to`` in place of ``→``
-    is the measured mistake), and the Handoff `- Source:` line must equal the
-    standalone `**Source:**`'s guide alone, never the whole comma-joined line.
-    """
+    """Before writing, require the exact Card walk header and a guide-only Handoff Source."""
 
     template_lines = template.splitlines()
     rendered_lines = rendered.splitlines()
@@ -1104,13 +1066,7 @@ def validate_facts_shapes(template: str, rendered: str) -> None:
 
 
 def _restore_refused_write(root: Path, relative: str, output: Path) -> None:
-    """Leave the index and working tree exactly as `report` found them.
-
-    A gate that refuses after this tool staged its own output would otherwise
-    leave the index carrying a file the next attempt's exclusive write refuses
-    to overwrite — measured five times in one hour as `OP-20`/`E-20`. Restore
-    the index entry `report/stage` added and remove the file it wrote.
-    """
+    """Remove the generated report and restore only the index entry this run added."""
 
     subprocess.run(
         ["git", "-C", str(root), "restore", "--staged", "--", relative],
@@ -1121,14 +1077,7 @@ def _restore_refused_write(root: Path, relative: str, output: Path) -> None:
 
 
 def dispatcher_forwards_capture_owner(dispatcher: Path | None = None) -> bool:
-    """Whether `tools/lifecycle_gate_dispatch.py` registers the owner argument.
-
-    Read by AST off the shipped module rather than by substring, so a mention in a
-    comment or a docstring is not mistaken for a registered option.  `report` cannot
-    take its own capture — the dispatcher takes it inside the commit `--then-commit`
-    makes — so the owner is forwarded only where the dispatcher accepts it, and the
-    caller is told in the result when it is not.
-    """
+    """Check the dispatcher's AST for the option because it takes the capture inside its commit."""
 
     path = dispatcher or TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"
     try:
@@ -1839,14 +1788,7 @@ def _paired_stage_table(
 ) -> (
     tuple[Path, tuple[str, ...], list[dict[str, str]], tuple[str, str, str]] | StageSkip
 ):
-    """The table `ledger_init` created beside this ledger and the guide's latest cells.
-
-    The table's name is the ledger's with `-ledger-` replaced by `-stages-`, and it
-    must name the ledger's own `**Cycle plan:**`. The members are the table, its
-    columns, the guide's rows and its latest `impl`, `impl-verify` and
-    `outcome-review` cells (three `**owed**` when it has no row), or the reason there
-    is no such table.
-    """
+    """Read the paired Cycle plan stage table and latest guide cells, defaulting to owed."""
     head, found, tail = ledger.name.rpartition("-ledger-")
     stages = ledger.with_name(f"{head}-stages-{tail}")
     if not found or not stages.is_file():
@@ -1892,14 +1834,7 @@ def _paired_stage_table(
 def _closing_stage_row(
     ledger: Path, guide: str, terminator: str
 ) -> tuple[Path, tuple[str, str, str, str], bool] | None:
-    """The stage row a recorded terminator closes the guide with, checked before any write.
-
-    Only the table `ledger_init` created beside this ledger (the ledger's name with
-    `-ledger-` replaced by `-stages-`), when its header carries `Terminator`, takes a
-    closing row; any other table is left byte-identical. The row repeats the guide's
-    latest status cells, or three `**owed**` when it has none. The last member says
-    whether a row of the guide already carries this terminator.
-    """
+    """Prepare a closing row only for the paired table with a Terminator column."""
     if terminator == "none":
         return None
     paired = _paired_stage_table(ledger, guide, step="observe/stages")
@@ -1993,15 +1928,7 @@ def target_subset_route(
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
 ) -> str | None:
-    """The lawful route of a refused observation target subset, from the replay's sets.
-
-    A typed row's route is `observe` with one `--target-subset` per lawful ref:
-    the row's own refs, the open prior targets and the held target IVs, less refs
-    outside the open set, decision-closed refs and held below-floor refs. A
-    committed row has no route: observe's pre-write replay mirrors every refusal
-    of a committed row (pragmatic v165 CR-02). A replay under a Global-gate
-    resumption act names that act on the route.
-    """
+    """Route pending invalid subsets to observe with lawful refs and any resumption act."""
 
     act = (
         ""
@@ -2155,14 +2082,7 @@ def _recorded_observation(ledger: Path, iteration: int) -> str | None:
 
 
 def _require_stage_status(value: str, *, column: str) -> None:
-    """Refuse a status cell before it is ever written to the table.
-
-    The table's own reader (`references/continuous-mode.md:42`) bounds every
-    status cell to `**owed**`, `**in flight**`, or one exact `` done — `path` ``
-    — never a narrative. A close that skipped this reddened the tree behind a
-    green report (`IV-01`, measured as `2f40cdc`); checking it here means a
-    close can never write that regression again.
-    """
+    """Check the status cell against the continuous-mode grammar before writing."""
 
     if STAGE_STATUS_SHAPE.match(value) is None:
         raise RoundCloseError(
@@ -2218,12 +2138,7 @@ def stage_in_flight_cell(
 def stage_row_target(
     root: Path, ledger: Path, guide: str
 ) -> tuple[Path, tuple[str, str, str]] | str:
-    """The paired stage table a wave's row may join and the guide's latest cells, or why not.
-
-    The reason is a skip, never a refusal: no paired table, a table naming another
-    Cycle plan, a malformed table, or a table whose working bytes differ from HEAD,
-    which a docs-only commit of the table alone would otherwise carry.
-    """
+    """Find the paired stage table and latest cells, skipping unavailable or dirty tables."""
 
     try:
         paired = _paired_stage_table(ledger, guide, step="stage-row")
@@ -2258,19 +2173,7 @@ def stage_row(
     outcome: str,
     terminator: str = "none",
 ) -> dict[str, Any]:
-    """Validate the row's own status cells, then move the guide's stages forward.
-
-    The table is append-only (`OP-33`): a row identical to the guide's latest is
-    reported done, a forward move appends a row readers take as that guide's
-    latest, and a move back is refused naming the guide. A `done` implementation
-    report no earlier row of the guide named opens its next delivery round, with
-    or without a verification (a pre-verify resumption), whose verification
-    starts again; a report an earlier round recorded is refused. One in-flight cell
-    moves to a different one (a wave's launched, then collected, then the next wave's),
-    and a `done` cell never moves back to any of them. The `Terminator`
-    column, when the table has it, closes no status: a row after a closing row moves
-    forward by its status columns alone.
-    """
+    """Append only forward stage transitions. A new implementation opens a new verification round."""
 
     for column, value in (
         ("impl", implementation),
@@ -2338,13 +2241,7 @@ def stage_row(
 def retain(
     *, root: Path, delivery_round: int, records: Path, files: Sequence[str]
 ) -> dict[str, Any]:
-    """Copy the round's generated inputs into the repository as read-only evidence.
-
-    Small JSON and text only, so a rollout transcript and a worktree stay outside;
-    a file above the byte limit and a name that escapes the records directory are
-    both refused by name.  A records directory that is gone is retained as an empty
-    round with one line saying so, never reconstructed from prose.
-    """
+    """Retain bounded generated JSON or text evidence. Record a missing directory as empty."""
 
     if delivery_round < 1:
         raise RoundCloseError(
@@ -2795,13 +2692,7 @@ def _blob_spent_rounds(blob: bytes, *, step: str) -> int:
 def cost_predecessor(
     root: Path, ledger_text: str
 ) -> tuple[str, str, str, bytes, int] | None:
-    """A ledger's proven `Cost predecessor`: path, commit, digest, blob, spent rounds.
-
-    None when the ledger names none. Otherwise the header must name an exact path
-    and full commit reachable from HEAD, and the committed blob must match the
-    recorded SHA-256 before its spent rounds are read: this is the only cost a
-    successor ledger may carry that its own guide did not spend.
-    """
+    """Read inherited cost only from a reachable commit and digest-matched ledger blob."""
     predecessor = _package_field(ledger_text, "Cost predecessor")
     if predecessor is None:
         return None
@@ -2999,14 +2890,7 @@ def _package_bootstrap(contract: Any, facts: Mapping[str, Any]) -> tuple[Any, An
 def replay(
     *, facts_file: Path, ledger: Path, stages: Path, draft_root: Path | None = None
 ) -> dict[str, Any]:
-    """Rehydrate the phase machine over the registers and print the admission.
-
-    The registers carry what the round already recorded — the guide the stage table
-    says is in flight and the last observation the ledger wrote — and the facts file
-    carries the package identity and open sets no Markdown cell holds. The current
-    scope starts at `O(0)`; a nonzero committed ledger count enters as cost only,
-    never as a historical verdict or predecessor head.
-    """
+    """Replay current scope from O(0). Import earlier ledger rounds as cost alone."""
 
     contract = _phase_contract()
     facts = _package_facts(facts_file)
@@ -3191,15 +3075,7 @@ def _remove_created(files: Sequence[Path], directories: Sequence[Path]) -> None:
 def ledger_init(
     *, root: Path, facts_file: Path, cost_predecessor: str | None
 ) -> dict[str, Any]:
-    """Create a new cycle's live execution ledger and stage table, once.
-
-    The ledger is the input every writer admission, replay, resume and the
-    terminal owner read; nothing else creates it. Its O(0) row is written by
-    `observe`, its first stage row by `stage_row`, and the full package check is
-    `replay` over the draft. A refusal anywhere removes only the files created
-    here. The outputs are staged, never committed, so the package commit stays
-    atomic; a second record for the same Cycle plan, in any tree, is refused.
-    """
+    """Create and stage the unique live ledger and stage table. Remove only new files on refusal."""
     from tools import inner_redispatch
 
     root = root.resolve()
@@ -3443,13 +3319,7 @@ def _committed_text(root: Path, value: str) -> tuple[str, str]:
 
 
 def _head_and_status(root: Path, physical: str) -> tuple[str, str] | None:
-    """HEAD and ``physical``'s porcelain status lines, from one `git status`.
-
-    Porcelain v2 names HEAD's commit on its `# branch.oid` header and prints one
-    non-`#` line for each changed path v1 prints a line for. ``None`` — a failed
-    status, an unborn branch, any other header — sends the caller to the two
-    separate reads, so every refusal is still theirs, word for word.
-    """
+    """Read HEAD and changed paths from porcelain v2, falling back to separate reads."""
     result = subprocess.run(
         [
             "git",
@@ -4073,14 +3943,7 @@ def _outcome_accounting(
 
 
 def measured_classes(rows: Iterable[tuple[str, str, str]]) -> dict[str, str] | None:
-    """Each measured finding's one class, from its `(ref, observable, class)` rows.
-
-    A finding may carry one `## Measurements` row per distinct Observable: its
-    source's Expected effects row, and an acceptance the source attaches to it.
-    Its class is its one non-achieved row's class, else `achieved`, so the one
-    `EFF-nn` row that carries it binds that row. Two rows with one Observable,
-    or two non-achieved rows for one finding, are a duplicate: ``None``.
-    """
+    """Choose the sole non-achieved class per finding, refusing duplicate observables or classes."""
     classes: dict[str, str] = {}
     observed: set[tuple[str, str]] = set()
     for ref, observable, found in rows:
@@ -4554,14 +4417,7 @@ def chain_closing_evidence(
 def _refuse_scoped_outcomes(
     root: Path, outcomes: Sequence[str], verifications: Iterable[str]
 ) -> None:
-    """Refuse by name every retired scoped outcome report resume would meet.
-
-    Scoped outcome is retired (OP-03, decision B-08). A committed `Mode: scoped`
-    report named by `--outcome`, or bound by its `Verification report` to any
-    verification of the reconstructed chain, refuses as soon as that chain is
-    known: ahead of the successor, head and outcome-order checks, so it is never
-    skipped nor reported as a generic order refusal.
-    """
+    """Refuse retired scoped outcomes linked to the chain before checking outcome order."""
     chain = {canonical_ref(path) for path in verifications}
     reports = dict(_committed_text(root, path) for path in outcomes)
     reports.update(
@@ -4621,13 +4477,7 @@ def closing_outcome_owner_errors(
 
 
 def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
-    """Every decision row the canonical reader accepted: identity -> (report, word).
-
-    `analyze` has already stripped each row it refused (a planned-work conflict, an
-    unresolved `landed` commit, a failed discharge), so `artifact.decisions` is the
-    admitted set; the word is read from it first because the `landed` and
-    `discharges` maps keep refused rows.
-    """
+    """Project only decisions accepted by the canonical reader."""
     decided: dict[str, list[tuple[str, str]]] = {}
     for artifact in analysis.artifacts:
         if not artifact.active:
@@ -4647,13 +4497,7 @@ def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
 
 
 def _discharged_cards(analysis: Any) -> dict[str, list[tuple[str, str]]]:
-    """Every residue card of an admitted `discharged` row: identity -> (report, card).
-
-    The canonical reader admits a row naming the sole planning card recorded
-    `partial`, or one `verified` card beside every planning card that ran and
-    stopped short (`partial` or `failed`). Each cited card that is not `verified`
-    is one the row closes; the verified card is closed by its own verification.
-    """
+    """Project cited residue cards from admitted discharges. Verified cards close independently."""
     active = [artifact for artifact in analysis.artifacts if artifact.active]
     verified = {
         card
@@ -4695,13 +4539,7 @@ def _blob_at(root: Path, commit: str, identity: str) -> bytes | None:
 def _history(
     root: Path, head: str, path: PhysicalPath
 ) -> list[tuple[str, PhysicalPath]]:
-    """``(commit, path at that commit)`` for every commit touching ``path``, oldest first.
-
-    `--follow` walks forward only; with `--reverse` Git drops the history beyond
-    a rename. `-M100%` follows an exact move (a lifecycle root migration) and
-    never a near-copy such as a successor ledger, a merge lists what it brings
-    in against its first parent, and paths stay unquoted.
-    """
+    """Return path history oldest first. Follow exact renames and use the first parent at merges."""
 
     def read() -> list[tuple[str, PhysicalPath]]:
         return lifecycle_paths.history(root, head, path)
@@ -4793,13 +4631,7 @@ def _require_history_order(
 
 
 def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
-    """The first commit whose ledger holds an O(``iteration``) row.
-
-    The first write is what orders the row against a decision. A later edit of
-    the row, even of its reading, never moves it later: a row rewritten to omit
-    an IV after the decision is itself history rewritten. Any line opening
-    `| n |` counts, so a version the register reader refuses cannot hide it.
-    """
+    """Locate the ledger row's first write, even if its contents later change."""
     row = re.compile(rf"^\|\s*{iteration}\s*\|", re.MULTILINE)
     for commit, path in _first_write(root, head, ledger):
         try:
@@ -4971,14 +4803,7 @@ def _closed_after_stop(
     ledger: str,
     iteration: int,
 ) -> tuple[Any, ...]:
-    """Held target refs a committed decision closed after the terminal stop.
-
-    No observation may follow a stop, so the live open set may differ from the
-    stopping O(n) only by held target refs leaving through a decision the
-    canonical reader admits, first written after that O(n). Nothing is recorded:
-    the stop stays the terminal truth. Any other difference closes nothing.
-    A target-IV replan holds its Source IVs as target refs, not `open_target_ivs`.
-    """
+    """Recognize only held refs removed by admitted decisions first written after the stop."""
     held = frozenset(machine.open_target_ivs) | effect_pending_refs(machine)
     held |= {ref for ref in machine.pointers.target_open_refs if "#IV-" in ref}
     if not moved <= held:
@@ -5520,14 +5345,7 @@ def _head_texts(
 def _attempt_report(
     root: Path, named: str, *, guide_id: str, previous: str | None
 ) -> tuple[str, str]:
-    """The implementation report that stands for the attempt a verification names.
-
-    The named report itself when its Source is `[guide, previous head]`. A committed
-    successor may correct its previous head or add its measurement supplement, each
-    under its exact byte comparison; none, several, a cycle, or one changing anything
-    else refuses. A successor keeping the Source and adding no supplement is not
-    followed here.
-    """
+    """Resolve the attempt through exact committed head or measurement corrections."""
     # A verification reusing the report its previous head verified re-measures
     # that attempt, whose Source names the head it was written against.
     walked: set[str] = set()
@@ -5656,14 +5474,7 @@ def _declared_successors(
 
 
 def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
-    """The committed reports ``report`` replaces as the same attempt, nearest first.
-
-    A report's own `## Superseded report` claim is read only once proven: the
-    report it names is an earlier committed implementation report of the same
-    attempt (`_same_attempt`) that no other report, committed or on disk,
-    already replaces. Anything else refuses; each step back is earlier, so the
-    walk ends.
-    """
+    """Walk proven earlier same-attempt reports, rejecting competing successors."""
     reports = _head_texts(
         root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
     )
@@ -5801,15 +5612,7 @@ def expected_previous_head(
 
 
 def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
-    """Write the same-attempt successor that corrects only a previous head.
-
-    ``report`` is a committed implementation report whose Source and Summary name a
-    wrong previous verification-chain head (a replan source written where its guide's
-    own head belongs). The successor at ``output`` (the same report name, a later
-    stamp) restates it byte for byte with the head corrected to
-    `expected_previous_head` and a `## Superseded report` section: the same attempt,
-    never new cost, no outcome changed. It is written, never staged or committed.
-    """
+    """Write an unstaged same-attempt restatement correcting the previous verification head."""
 
     root = root.resolve()
     old, text = _committed_text(root, report)
@@ -6083,30 +5886,14 @@ class _GuideSegment:
 
 
 def attempt_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
-    """Each chain link's delivery round, by attempt order alone.
-
-    A delivery round is one implementation attempt and its fresh verification
-    (`review-cycle/SKILL.md` "Delivery-round identity"). A link whose
-    implementation report differs from its predecessor's opens the next round;
-    one reusing it is a re-measurement and keeps the round. A report's own
-    `**Delivery round:**` ordinal is an author's label, never read here: a repair
-    report copying its predecessor's label must not cost the cycle its ledger
-    (pragmatic v155 CR-01).
-    """
+    """Count implementation attempts from chain order. Re-measurements keep the existing round."""
     return attempt_identity.delivery_rounds(implementations, first=first)
 
 
 def source_report_tuples(
     roots: tuple[str, ...], own: tuple[str, ...] = ()
 ) -> tuple[tuple[str, ...], ...]:
-    """The `Source reports` values one guide's reports may declare, the one to write first.
-
-    An EFF or target-IV replan guide's reports write that guide's own Source
-    (``own``); the Goal's roots stay accepted there too (2026-10-07 OP-01, v94
-    CR-01). Every other guide's reports write the Goal's roots. Resume, draft
-    preflight, the staged gate and the verifier payload read this one set
-    (pragmatic v159 CR-01).
-    """
+    """Prefer replan-specific roots for EFF and target-IV replans while still admitting Goal roots."""
     return (own, roots) if own else (roots,)
 
 
@@ -6842,15 +6629,7 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
 
 
 def _remeasured_cards(check: Any, attempted: frozenset[str]) -> frozenset[str]:
-    """Cards the verification measured outside the attempted set.
-
-    Its own outcome rows are the measurement; draft preflight requires each to be
-    declared in `Re-measured set`, and the contract admits only previously verified
-    target cards. Legacy rows that abstained stay `not checked` and declare none.
-    `attempted` is the implementation report's effective set
-    (`finding_guard.effective_attempted_cards`), so a card the report's prose
-    merely names stays a re-measurement and never becomes an attempt.
-    """
+    """Read measured outcomes outside the effective attempted set. Legacy abstentions remain unchecked."""
     return (
         frozenset(
             card
@@ -8588,14 +8367,7 @@ BACKTICKED = re.compile(r"`([^`]+)`")
 
 
 def source_entries(value: str | None) -> tuple[str, ...]:
-    """The one grammar of a lifecycle Source value: its code spans, else its comma-split items.
-
-    `impl-guide`'s template and `references/goal-loop.md` write a guide's
-    `**Source:**` bare; delivery reports write a backticked tuple. Every reader
-    of a guide, report, Goal or Handoff Source reads through here, so the two
-    surface forms can never mean different things to different readers
-    (`tests/test_source_field_census.py`).
-    """
+    """Parse backticked Source tuples and comma-separated bare guide sources consistently."""
     text = value or ""
     return tuple(BACKTICKED.findall(text)) or tuple(
         part.strip() for part in text.split(",") if part.strip()
@@ -8805,13 +8577,7 @@ def cited_source_reports(path: str, text: str) -> frozenset[str]:
 def cycle_membership(
     root: Path, sources: frozenset[str], parent_cycle: str, goal_doc: str | None = None
 ) -> Callable[[str], bool]:
-    """The one predicate that attributes an open ref to a Review Cycle.
-
-    A ref is the cycle's own when its report is one of ``sources``, or when it is
-    an ``IV-``/``EFF-`` ref whose report names this cycle as ``Parent cycle``. A
-    standalone goal shares that sentinel with every other one, so ``goal_doc``
-    must then also equal the report's own ``Goal doc``.
-    """
+    """Match sources or the parent cycle. Standalone goals also require the same Goal doc."""
 
     def in_cycle(ref: str) -> bool:
         report = canonical_ref(ref).rpartition("#")[0]
@@ -9115,15 +8881,7 @@ def _continued_initial_attempt(
 def _same_attempt(
     old: str, path: str, texts: Mapping[str, str], *, root: Path | None = None
 ) -> None:
-    """Refuse unless ``path`` restates ``old`` as the same attempt.
-
-    A same-attempt replacement is a report revision, never new cost. It keeps the
-    attempted cards, result commit, delivery round and Source tuple, or it is a
-    `head_correction`: the same bytes with only its previous verification-chain head
-    corrected (with ``root``, to the head `expected_previous_head` reads for ``old``'s
-    attempt, as resume requires). A changed result needs the committed operator grant
-    and bounded Git proof of `_continued_initial_attempt`; it never changes identity.
-    """
+    """Require unchanged attempt identity or a proven head correction or continued result."""
 
     def cards(report: str) -> set[str]:
         return {canonical_ref(ref) for ref in CARD_REF_ROW.findall(texts[report])}
@@ -9361,14 +9119,7 @@ def _named_attempts(text: str) -> set[LifecycleRef]:
 
 
 def _source_corrections(reports: Mapping[str, str]) -> frozenset[str]:
-    """The proven `Source reports` corrections among one guide's ``reports``.
-
-    `round_close.py correct-source` writes one beside the verification it
-    corrects, and the guard's `source_reports_restatement` proves it byte for
-    byte. The original stays the attempt's chain link, whose `Source reports`
-    resume reads from its correction, so a correction is never a chain tip
-    (pragmatic v159 CR-02).
-    """
+    """Use proven corrections for Source reports while keeping the original chain link."""
     guard = report_preflight._guard()
     by_identity = {canonical_ref(path): path for path in reports}
     corrections: set[str] = set()
@@ -9401,15 +9152,7 @@ def _source_correction(root: Path, path: str, text: str) -> str:
 
 
 def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
-    """One guide's reports that are no chain tip of their own.
-
-    A canonical `pre-admission-blocked-v1` report records no verdict, and `resume`
-    never walks it as a chain link: a later verification naming the same attempt and
-    previous head retries it, so the block is no second chain tip. A report with
-    verdicts is never dropped (two of those still fork the chain), and a proven
-    `Source reports` correction of a verification is no tip either
-    (`_source_corrections`).
-    """
+    """Exclude retried pre-admission blocks and proven Source corrections from chain tips."""
     blocked = {
         path
         for path, text in reports.items()
@@ -9553,13 +9296,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
     def placed(
         index: int, tip: str | None, source: str | None
     ) -> dict[str, tuple[int, int, int] | None]:
-        """Each of one guide's reports placed by its own links, None where they cannot.
-
-        Its verification chain walked back from `tip` orders the verifications;
-        each places the attempt it names just before itself, and an attempt none
-        names follows the head that fed it (`none`, or the replan `source`, first).
-        One fed by a verification off the walk is placed after all of it.
-        """
+        """Place verifications on their chain and attempts before their verification or after their feeding head."""
         segment = segments[index]
         chain = walk(segment, tip)[::-1]
         step = {canonical_ref(check): number for number, check in enumerate(chain)}
