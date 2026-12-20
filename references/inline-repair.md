@@ -11,11 +11,13 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   the running version under G-64
   (`docs/audits/operator-decisions-20261023-1242-v9-native-close-repair-run.md#G-64`). Never a
   finding an active card plans.
-- **The bound.** One commit holding at most one changed file within 3 added and 3 removed lines that
-  the finding's own `## Findings` row or `## Expected effects` row names, plus at most one test file
-  with unlimited additions and at most 3 removed lines, and nothing else. Never a lifecycle artifact or a dependency
-  manifest. One inline attempt per finding. The finding's published `Read how` is an executable
-  command.
+- **The bound.** One commit holding at most one primary file named in the finding's own
+  `## Findings` row or `## Expected effects` row, with at most 3 added and 3 removed lines, plus at
+  most one supplementary test file with unlimited additions and at most 3 removed lines. A test,
+  including a newly added test, may fill the primary slot if it is named and meets both primary
+  limits. Two test paths require one to fill that primary slot. The same bound applies at staged
+  admission and committed validation. Lifecycle artifacts and dependency manifests are excluded.
+  One inline attempt per finding. The finding's published `Read how` is an executable command.
 - **The commit.** Stage the fix, then commit it through the inline form of the index-commit route:
 
   ```text

@@ -4399,28 +4399,41 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
     def test_a_named_primary_test_and_supplementary_test_close_the_finding(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            ref = self.inline_tree(root)
-            self.write(
-                root,
-                "docs/audits/inline.md",
-                INLINE_SOURCE.format(finding="OP-01").replace(
-                    "pkg/mod.py", "tests/test_mod.py"
-                ),
-            )
-            self.git(root, "add", "--", "docs/audits/inline.md")
-            self.git(root, "commit", "-qm", "name the primary test")
-            self.write(
-                root, "tests/test_mod.py", INLINE_TEST.replace("value = 0", "value = 1")
-            )
-            self.write(
-                root, "tests/test_extra.py", "def test_extra():\n    assert True\n"
-            )
-            commit = self.inline_commit(root, ref)
-            analysis = self.inline_decision(root, ref, commit)
-            self.assertEqual(analysis.errors, [])
-            self.assertNotIn(ref, self.open_refs(analysis))
+        for primary_path, primary_content in (
+            ("tests/test_primary.py", "def test_primary():\n    assert True\n"),
+            ("tests/test_mod.py", INLINE_TEST.replace("value = 0", "value = 1")),
+        ):
+            with (
+                self.subTest(primary_path=primary_path),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                ref = self.inline_tree(root)
+                self.write(
+                    root,
+                    "docs/audits/inline.md",
+                    INLINE_SOURCE.format(finding="OP-01").replace(
+                        "pkg/mod.py", primary_path
+                    ),
+                )
+                self.git(root, "add", "--", "docs/audits/inline.md")
+                self.git(root, "commit", "-qm", "name the primary test")
+                self.write(root, primary_path, primary_content)
+                self.write(
+                    root,
+                    "tests/test_extra.py",
+                    "def test_extra():\n    assert True\n\n\n",
+                )
+                self.git(root, "add", "--", primary_path, "tests/test_extra.py")
+                self.assertIsNone(
+                    GUARD.inline_repair_refusal(
+                        root, GUARD.analyze(root).artifacts, ref
+                    )
+                )
+                commit = self.inline_commit(root, ref)
+                analysis = self.inline_decision(root, ref, commit)
+                self.assertEqual(analysis.errors, [])
+                self.assertNotIn(ref, self.open_refs(analysis))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_test_pair_requires_a_named_primary_within_its_own_bound(self) -> None:
@@ -4496,12 +4509,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             for name in ("inline-repair.md", "review-lifecycle.md")
         )
         for required in (
-            "One commit holding at most one changed file within 3 added and 3 removed "
-            "lines that the finding's own `## Findings` row or `## Expected effects` "
-            "row names, plus at most one test file with unlimited additions and at most 3 removed lines, and "
-            "nothing else.",
-            "Never a lifecycle artifact or a dependency manifest. One inline attempt "
-            "per finding.",
+            "at most one primary file named in the finding's own `## Findings` row "
+            "or `## Expected effects` row, with at most 3 added and 3 removed lines",
+            "at most one supplementary test file with unlimited additions and at most "
+            "3 removed lines",
+            "including a newly added test, may fill the primary slot if it is named "
+            "and meets both primary limits",
+            "Lifecycle artifacts and dependency manifests are excluded.",
+            "One inline attempt per finding.",
             "Never between a protected verifier's or outcome owner's start and its "
             "report commit, between a wave's prepare and its close, or during "
             "`close-round`.",
