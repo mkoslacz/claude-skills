@@ -2945,8 +2945,13 @@ _DEPENDENCY_MANIFEST = re.compile(
 )
 
 
+# Repairs through v16.13.1 were admitted with a named test in the primary
+# slot, provided the supplementary test only added lines.
+_INLINE_TEST_EDIT_BOUNDARY = "66b7066eeb530b8149cc1e8824fe3347ab6688eb"
+
+
 def inline_repair_bound(
-    numstat: Sequence[tuple[str, str, str]], named: str
+    numstat: Sequence[tuple[str, str, str]], named: str, *, _legacy: bool = False
 ) -> str | None:
     """Why one inline repair's change set exceeds its bound, or ``None``.
 
@@ -2964,7 +2969,11 @@ def inline_repair_bound(
     for _added, _removed, path in numstat:
         if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
-    tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
+    tests = [
+        row
+        for row in numstat
+        if _INLINE_TEST_PATH.search(row[2]) and (not _legacy or row[1] == "0")
+    ]
     rest = [row for row in numstat if row not in tests]
     if len(tests) > 1 or len(rest) > 1:
         return "it changes more than one production file or more than one test file"
@@ -3107,7 +3116,21 @@ def inline_repair_refusal(
                 "is a second attempt"
             )
     finding, effect = finding_rows(root, artifacts, finding_ref)
-    return inline_repair_bound(numstat, " ".join([*finding, *effect]))
+    named = " ".join([*finding, *effect])
+    refusal = inline_repair_bound(numstat, named)
+    if (
+        refusal
+        and commit is not None
+        and len(numstat) == 2
+        and all(_INLINE_TEST_PATH.search(path) for _, _, path in numstat)
+        and inline_repair_bound(numstat, named, _legacy=True) is None
+    ):
+        ancestor = _git(
+            root, "merge-base", "--is-ancestor", commit, _INLINE_TEST_EDIT_BOUNDARY
+        )
+        if not isinstance(ancestor, str) and ancestor.returncode == 0:
+            return None
+    return refusal
 
 
 def _inline_repair_errors(

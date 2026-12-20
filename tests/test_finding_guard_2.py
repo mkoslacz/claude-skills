@@ -4396,6 +4396,36 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     self.assertIn(reason, refusal or "")
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_existing_landed_test_pair_retains_its_committed_bound(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ref = self.inline_tree(root)
+            self.write(
+                root,
+                "docs/audits/inline.md",
+                INLINE_SOURCE.format(finding="OP-01").replace(
+                    "pkg/mod.py", "tests/test_mod.py"
+                ),
+            )
+            self.git(root, "add", "--", "docs/audits/inline.md")
+            self.git(root, "commit", "-qm", "name the primary test")
+            previous = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            self.write(
+                root, "tests/test_mod.py", INLINE_TEST.replace("value = 0", "value = 1")
+            )
+            self.write(
+                root, "tests/test_extra.py", "def test_extra():\n    assert True\n"
+            )
+            commit = self.inline_commit(root, ref)
+            with patch.object(GUARD, "_INLINE_TEST_EDIT_BOUNDARY", previous):
+                refused = self.inline_decision(root, ref, commit)
+            self.assert_inline_refused(refused, ref, "more than one test file")
+            with patch.object(GUARD, "_INLINE_TEST_EDIT_BOUNDARY", commit):
+                historical = GUARD.analyze(root)
+            self.assertEqual(historical.errors, [])
+            self.assertNotIn(ref, self.open_refs(historical))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_refuses_an_out_of_bound_inline_row_and_omits_an_in_bound_one(
         self,
     ) -> None:
