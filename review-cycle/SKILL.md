@@ -30,8 +30,7 @@ occurrences with those resolved directories before saving.
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.
 
-Read `references/goal-loop.md` before emission; it owns package creation, activation, condition, and
-the filled-string ceiling.
+Read `references/goal-loop.md` before emission. The whole pipeline must fit its filled-string ceiling.
 
 For repair, cumulative verification, multiple sources, or effects, **MUST** dispatch to
 `references/prototype-delivery-phase-machine.md`.
