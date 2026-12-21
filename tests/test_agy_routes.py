@@ -410,7 +410,7 @@ class AgyWriterPlanTests(AgyWriterFixture):
                     "antigravity",
                     "gemini-4-neon-medium",
                     "medium",
-                    {"model": "claude-sonnet-5-5", "effort": "high"},
+                    {"model": "claude-sonnet-5-6", "effort": "high"},
                     f"agent{index}-workstream-{letter}.jsonl",
                 )
                 for index, letter in ((1, "A"), (2, "B"))

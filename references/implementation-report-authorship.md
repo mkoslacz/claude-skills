@@ -313,7 +313,7 @@ These pairs grant no executor opt-in; the cycle's executor act under `## Delegat
 authority` does. Service-tier overrides remain independent of reasoning effort.
 
 Already committed launches and signer records continue to resolve through their recorded
-calibration. The scoped Claude report drafter remains Sonnet 5.5 `medium` for reliable transcription;
+calibration. The scoped Claude report drafter remains Sonnet 5.6 `medium` for reliable transcription;
 its reason and approval remain in `references/runtime-execution.md`.
 
 The GPT-6 column governs routes, never the catalogue-default label. Record the exact accepted

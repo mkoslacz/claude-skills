@@ -4584,7 +4584,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                     (
                         "claude-code",
                         claude_cache,
-                        ("claude-sonnet-5-5", "high"),
+                        ("claude-sonnet-5-6", "high"),
                     ),
                     ("codex", codex_cache, ("gpt-6.1-terra", "low")),
                 ):
@@ -4636,7 +4636,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         )
                         semantic = resolve("semantic review")
                         semantic_pair = (
-                            ("claude-opus-5-5", "high")
+                            ("claude-opus-5-6", "high")
                             if runtime == "claude-code"
                             else ("gpt-6.3-astra", "high")
                         )
@@ -7331,8 +7331,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         standard = next(row for row in rows if row[0] == "`standard`")
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
-                ("default", "Sonnet 5.5 at `high`"),
-                ("promoted", "Opus 5.5 at `high`"),
+                ("default", "Sonnet 5.6 at `high`"),
+                ("promoted", "Opus 5.6 at `high`"),
             ),
             "GPT-6 family ($/MTok in/out)": (
                 ("default", "Sol at `low`"),
@@ -7375,7 +7375,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
-            "Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
+            "Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.6 at `low` (`claude-sonnet-5-6`; report drafter effort `medium`)",
         )
         self.assertEqual(
             codex,
@@ -7394,8 +7394,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         standard = next(row for row in rows if row[0] == "`standard`")
         self.assertEqual(
             standard[header.index("Claude family ($/MTok in/out)")],
-            "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → "
-            "Opus 5.5 at `high` (`claude-opus-5-5`; `promoted`)",
+            "Sonnet 5.6 at `high` (`claude-sonnet-5-6`; `default`) → "
+            "Opus 5.6 at `high` (`claude-opus-5-6`; `promoted`)",
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -7592,8 +7592,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5.5 `high` → sole retry Opus 5.5 `high`",
-                    "promoted starts on Opus 5.5 `high` → sole retry high/Opus 5.5 `xhigh`",
+                    "default Sonnet 5.6 `high` → sole retry Opus 5.6 `high`",
+                    "promoted starts on Opus 5.6 `high` → sole retry high/Opus 5.6 `xhigh`",
                 ),
                 "Codex": (
                     "default Sol 6.2 `low` → sole retry Sol 6.2 `medium`",
@@ -7997,7 +7997,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
         self.assertIn(
-            "At `high`, Opus 5.5 and Astra advance from `high` to `xhigh`; Fable 5.2 is "
+            "At `high`, Opus 5.6 and Astra advance from `high` to `xhigh`; Fable 5.2 is "
             "operator-override only.",
             reference,
         )

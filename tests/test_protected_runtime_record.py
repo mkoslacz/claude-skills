@@ -439,7 +439,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "command": ["verifier", "--model", "explicit", "--effort", "high"],
                     "runtime": "claude-code",
                     "model_evidence": model_evidence(),
-                    "selectors": {"model": "claude-opus-5-5", "effort": "high"},
+                    "selectors": {"model": "claude-opus-5-6", "effort": "high"},
                     "proves": sorted(proves),
                 }
             ]
@@ -727,13 +727,13 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         }
         self.assertEqual({"claude-code", "codex"}, set(routes))
         floor_pair = {
-            "claude-code": ("claude-opus-5-5", "high"),
+            "claude-code": ("claude-opus-5-6", "high"),
             "codex": ("gpt-6.3-astra", "high"),
         }
         below_floor = {
             "claude-code": [
-                ("claude-opus-5-5", "medium"),
-                ("claude-sonnet-5-5", "high"),
+                ("claude-opus-5-6", "medium"),
+                ("claude-sonnet-5-6", "high"),
             ],
             "codex": [routes["codex"], ("gpt-6.3-astra", "low")],
         }
@@ -806,7 +806,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         inventory = self.inventory()
         launches: list[object] = []
         inventory["execution_context"] = self.judged_context(
-            model="claude-opus-5-5", effort="max"
+            model="claude-opus-5-6", effort="max"
         )
         self.blocked(
             inventory,
@@ -815,7 +815,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             "protected judgment launch differs from envelope pair",
         )
         inventory["execution_context"] = self.judged_context(
-            model="claude-opus-5-5", effort="high"
+            model="claude-opus-5-6", effort="high"
         )
         with patch("tools.launch_preconditions.assert_verifier_readiness"):
             self.assertEqual(
@@ -865,7 +865,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             inventory,
             launches,
             "accepted_effort",
-            self.claude_below_floor("high/default", "claude-opus-5-5/max"),
+            self.claude_below_floor("high/default", "claude-opus-5-6/max"),
         )
         self.assertEqual([], launches)
         call["selectors"]["effort"] = "high"
@@ -893,8 +893,8 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         launches: list[object] = []
         with patch("tools.launch_preconditions.assert_verifier_readiness"):
             for model, effort in (
-                ("claude-opus-5-5", "xhigh"),
                 ("claude-opus-5-6", "xhigh"),
+                ("claude-opus-5-7", "xhigh"),
                 (promoted, "xhigh"),
             ):
                 with self.subTest(model=model, effort=effort):
@@ -904,12 +904,12 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     self.assertEqual("ready", result["status"])
         self.assertEqual(3, len(launches))
         call["model_evidence"] = model_evidence()
-        call["selectors"] = {"model": "claude-opus-5-5", "effort": "high"}
+        call["selectors"] = {"model": "claude-opus-5-6", "effort": "high"}
         self.blocked(
             inventory,
             launches,
             "accepted_effort",
-            self.claude_below_floor("high/promoted", "claude-opus-5-5/high"),
+            self.claude_below_floor("high/promoted", "claude-opus-5-6/high"),
         )
 
     def test_opus_admission_uses_high_for_launch_verify_at_standard_and_high(
@@ -940,7 +940,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 call = {
                     "runtime": "claude-code",
                     "model_evidence": model_evidence(),
-                    "selectors": {"model": "claude-opus-5-5", "effort": effort},
+                    "selectors": {"model": "claude-opus-5-6", "effort": effort},
                 }
                 with self.subTest(judged=judged, model="opus", effort=effort):
                     if effort in ("high", "xhigh"):
@@ -974,9 +974,9 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             inventory,
             launches,
             "accepted_effort",
-            self.claude_below_floor("high/default", "claude-opus-5-5/max"),
+            self.claude_below_floor("high/default", "claude-opus-5-6/max"),
         )
-        call["selectors"] = {"model": "claude-opus-5-5", "effort": "high"}
+        call["selectors"] = {"model": "claude-opus-5-6", "effort": "high"}
         with patch("tools.launch_preconditions.assert_verifier_readiness"):
             self.assertEqual(
                 "ready", preflight_and_launch(inventory, launches.append)["status"]
@@ -990,7 +990,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         del call["selectors"]
         call.update(
             parameters={"model": None, "effort": None},
-            model_selector="claude-opus-5-5",
+            model_selector="claude-opus-5-6",
             effort_selector="high",
         )
         launches: list[object] = []
@@ -1089,7 +1089,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         # inventory knew the floor.
         promoted = _claude_combination(_live_contract(), "high", 1, 0)[0]
         for model, effort in (
-            ("claude-opus-5-5", "high"),
+            ("claude-opus-5-6", "high"),
             (promoted, "high"),
             (promoted, "xhigh"),
             ("accepted-model", "high"),
@@ -1104,9 +1104,9 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 )
         for model, effort in (
             ("claude-sonnet-5", "xhigh"),
-            ("claude-sonnet-5-5", "xhigh"),
-            ("claude-opus-5-5", "medium"),
-            ("claude-opus-5-5", "max"),
+            ("claude-sonnet-5-6", "xhigh"),
+            ("claude-opus-5-6", "medium"),
+            ("claude-opus-5-6", "max"),
             # ORCH-02 retired Fable 5.2 from the table: a new admission refuses it.
             ("claude-fable-5-2", "high"),
             ("claude-haiku-4-5-20251001", "low"),
@@ -1281,30 +1281,30 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             {"reasoning_tier": "high", "start_profile": "promoted"},
         ):
             context = {"protected_dispatch": {"envelope": envelope}}
-            with self.subTest(envelope=envelope, refused="claude-opus-5-5/max"):
+            with self.subTest(envelope=envelope, refused="claude-opus-5-6/max"):
                 with self.assertRaises(ProtectedAdmissionError) as refusal:
                     self.claude_admission(
-                        "claude-opus-5-5", "max", judgment_context=context
+                        "claude-opus-5-6", "max", judgment_context=context
                     )
                 self.assertEqual(
                     str(refusal.exception),
-                    "native verifier pair claude-opus-5-5/max is below the protected judgment floor "
+                    "native verifier pair claude-opus-5-6/max is below the protected judgment floor "
                     + (floor := "high/" + envelope.get("start_profile", "default"))
                     + ": expected one of "
                     + self.claude_minimums(floor),
                 )
-            with self.subTest(envelope=envelope, minted="claude-opus-5-5/xhigh"):
+            with self.subTest(envelope=envelope, minted="claude-opus-5-6/xhigh"):
                 receipt = json.loads(
                     self.claude_admission(
-                        "claude-opus-5-5", "xhigh", judgment_context=context
+                        "claude-opus-5-6", "xhigh", judgment_context=context
                     )
                 )["direct_launch_receipt"]
                 self.assertEqual(
                     (receipt["accepted_model"], receipt["accepted_effort"]),
-                    ("claude-opus-5-5", "xhigh"),
+                    ("claude-opus-5-6", "xhigh"),
                 )
         receipt = json.loads(
-            self.claude_admission("claude-opus-5-5", "high", judgment_context={})
+            self.claude_admission("claude-opus-5-6", "high", judgment_context={})
         )["direct_launch_receipt"]
         self.assertEqual(receipt["accepted_effort"], "high")
 
@@ -1340,12 +1340,12 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 "protected_dispatch": {"envelope": envelope},
             }
             for model, effort in (
-                ("claude-opus-5-5", "max"),
-                ("claude-opus-5-5", "medium"),
-                ("claude-opus-5-5", "high"),
+                ("claude-opus-5-6", "max"),
+                ("claude-opus-5-6", "medium"),
+                ("claude-opus-5-6", "high"),
                 (promoted, "xhigh"),
                 ("claude-fable-5-2", "high"),
-                ("claude-sonnet-5-5", "xhigh"),
+                ("claude-sonnet-5-6", "xhigh"),
             ):
                 with self.subTest(envelope=envelope, pair=f"{model}/{effort}"):
                     compare(
@@ -1391,7 +1391,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
     ) -> None:
         # OP-02: new admission uses today's floor; retained owners also keep pairs
         # from the guide-base contract. A listed pair is a family minimum at its own
-        # effort; `claude-opus-5-6` and `claude-opus-6` are not yet released (B-05).
+        # effort; `claude-opus-5-7` and `claude-opus-6` are not yet released (B-05).
         # A retained owner still reads the retired Fable 5.2 pairs (ORCH-02).
         from types import SimpleNamespace
 
@@ -1429,19 +1429,19 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
 
         high = {"required_reasoning_tier": "high"}
         for envelope, model, effort, expected in (
-            ({}, "claude-opus-5-5", "high", (True, True, True)),
-            ({}, "claude-opus-5-5", "medium", (False, False, False)),
             ({}, "claude-opus-5-6", "high", (True, True, True)),
             ({}, "claude-opus-5-6", "medium", (False, False, False)),
-            ({}, "claude-opus-5-5", "xhigh", (True, True, True)),
+            ({}, "claude-opus-5-7", "high", (True, True, True)),
+            ({}, "claude-opus-5-7", "medium", (False, False, False)),
+            ({}, "claude-opus-5-6", "xhigh", (True, True, True)),
             ({}, "claude-opus-6", "high", (True, True, True)),
             ({}, "claude-opus-5", "max", (False, False, False)),
             ({}, "claude-opus-5", "xhigh", (False, False, False)),
-            ({}, "claude-sonnet-5-6", "xhigh", (False, False, False)),
+            ({}, "claude-sonnet-5-7", "xhigh", (False, False, False)),
             ({}, "claude-fable-5-2", "medium", (False, False, True)),
             # Known counterexample: `max` was Opus's effort at retired high/default.
-            (high, "claude-opus-5-6", "max", (False, False, True)),
-            (high, "claude-opus-5-5", "xhigh", (True, True, True)),
+            (high, "claude-opus-5-7", "max", (False, False, True)),
+            (high, "claude-opus-5-6", "xhigh", (True, True, True)),
         ):
             with self.subTest(envelope=envelope, pair=f"{model}/{effort}"):
                 self.assertEqual(sites(model, effort, envelope), expected)
@@ -1453,8 +1453,8 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         call = inventory["launch_calls"][0]  # type: ignore[index]
         launches: list[object] = []
         for model, effort, coordinate in (
-            ("claude-opus-5-6", "max", "accepted_effort"),
-            ("claude-sonnet-5-6", "xhigh", "accepted_model"),
+            ("claude-opus-5-7", "max", "accepted_effort"),
+            ("claude-sonnet-5-7", "xhigh", "accepted_model"),
         ):
             with self.subTest(pair=f"{model}/{effort}"):
                 call["selectors"] = {"model": model, "effort": effort}
@@ -1467,11 +1467,11 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         # The envelope pair stays exact: a newer native release is not its pair.
         with self.assertRaises(ProtectedAdmissionError) as refusal:
             self.claude_admission(
-                "claude-opus-5-6",
+                "claude-opus-5-7",
                 "high",
                 judgment_context={
                     "protected_dispatch": {
-                        "envelope": {"model": "claude-opus-5-5", "effort": "high"}
+                        "envelope": {"model": "claude-opus-5-6", "effort": "high"}
                     }
                 },
             )
@@ -1496,7 +1496,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 (
                     "claude native, codex context",
                     lambda: self.claude_admission(
-                        "claude-opus-5-5",
+                        "claude-opus-5-6",
                         "high",
                         judgment_context={"execution_runtime": "codex"},
                     ),
@@ -1517,10 +1517,10 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 (
                     "envelope names another pair",
                     lambda: self.claude_admission(
-                        "claude-opus-5-5",
+                        "claude-opus-5-6",
                         "high",
                         judgment_context=envelope(
-                            model="claude-opus-5-5", effort="xhigh"
+                            model="claude-opus-5-6", effort="xhigh"
                         ),
                     ),
                     differs,
@@ -1528,9 +1528,9 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 (
                     "envelope names another model only",
                     lambda: self.claude_admission(
-                        "claude-opus-5-5",
+                        "claude-opus-5-6",
                         "high",
-                        judgment_context=envelope(model="claude-sonnet-5-5"),
+                        judgment_context=envelope(model="claude-sonnet-5-6"),
                     ),
                     differs,
                 ),
@@ -1544,13 +1544,13 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 ("claude-code", {"execution_runtime": "claude-code"}),
                 (
                     "the envelope's own pair",
-                    envelope(model="claude-opus-5-5", effort="high"),
+                    envelope(model="claude-opus-5-6", effort="high"),
                 ),
             ):
                 with self.subTest(minted=label):
                     receipt = json.loads(
                         self.claude_admission(
-                            "claude-opus-5-5", "high", judgment_context=context
+                            "claude-opus-5-6", "high", judgment_context=context
                         )
                     )["direct_launch_receipt"]
                     self.assertEqual(receipt["accepted_effort"], "high")
@@ -1638,12 +1638,12 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             not_an_object = root / "list.json"
             not_an_object.write_text("[]")
             opus = (
-                "BLOCKED: native verifier pair claude-opus-5-5/medium is below the "
+                "BLOCKED: native verifier pair claude-opus-5-6/medium is below the "
                 "protected judgment floor high/default: expected one of "
                 + self.claude_minimums("high/default")
             )
             opus_max = (
-                "BLOCKED: native verifier pair claude-opus-5-5/max is below the "
+                "BLOCKED: native verifier pair claude-opus-5-6/max is below the "
                 "protected judgment floor high/default: expected one of "
                 + self.claude_minimums("high/default")
             )
@@ -1680,39 +1680,39 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 ),
                 (
                     "opus high, runtime floor",
-                    ("claude", "claude-opus-5-5", "high"),
+                    ("claude", "claude-opus-5-6", "high"),
                     None,
                     (0, ""),
                 ),
                 (
                     "opus medium, high-judged context",
-                    ("claude", "claude-opus-5-5", "medium"),
+                    ("claude", "claude-opus-5-6", "medium"),
                     high_context,
                     (1, opus),
                 ),
                 (
                     "opus max, high-judged context",
-                    ("claude", "claude-opus-5-5", "max"),
+                    ("claude", "claude-opus-5-6", "max"),
                     high_context,
                     (1, opus_max),
                 ),
                 (
                     "a newer opus at max, high-judged context",
-                    ("claude", "claude-opus-5-6", "max"),
+                    ("claude", "claude-opus-5-7", "max"),
                     high_context,
                     (
                         1,
-                        opus_max.replace("claude-opus-5-5/max", "claude-opus-5-6/max"),
+                        opus_max.replace("claude-opus-5-6/max", "claude-opus-5-7/max"),
                     ),
                 ),
                 (
                     "a newer opus at medium, high-judged context",
-                    ("claude", "claude-opus-5-6", "medium"),
+                    ("claude", "claude-opus-5-7", "medium"),
                     high_context,
                     (
                         1,
                         opus.replace(
-                            "claude-opus-5-5/medium", "claude-opus-5-6/medium"
+                            "claude-opus-5-6/medium", "claude-opus-5-7/medium"
                         ),
                     ),
                 ),
@@ -1724,7 +1724,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 ),
                 (
                     "context is not an object",
-                    ("claude", "claude-opus-5-5", "max"),
+                    ("claude", "claude-opus-5-6", "max"),
                     not_an_object,
                     (1, "BLOCKED: launch context is not an object"),
                 ),
@@ -1798,9 +1798,9 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", _Utf8OnlyPath(live)
         ):
             self.assertEqual("ready", preflight_launch(self.inventory())["status"])
-            receipt = json.loads(self.claude_admission("claude-opus-5-5", "high"))
+            receipt = json.loads(self.claude_admission("claude-opus-5-6", "high"))
         self.assertEqual(
-            receipt["direct_launch_receipt"]["accepted_model"], "claude-opus-5-5"
+            receipt["direct_launch_receipt"]["accepted_model"], "claude-opus-5-6"
         )
 
     def test_resolved_claude_arguments_are_admitted_without_alias_translation(self):
@@ -1885,7 +1885,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "model_evidence": model_evidence(),
                     "selectors": {"model": "opus", "effort": "high"},
                 },
-                self.judged_context(model="claude-opus-5-5", effort="high"),
+                self.judged_context(model="claude-opus-5-6", effort="high"),
             )
         self.assertEqual(
             str(differs.exception),
@@ -1897,15 +1897,15 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
     ) -> None:
         # OP-03 integration: preflight is `ready` for the alias; a new admission under
         # the same (runtime-floor) context then admits a newer native release and
-        # refuses an older one. `claude-opus-5-6` is not yet released (B-05).
+        # refuses an older one. `claude-opus-5-7` is not yet released (B-05).
         inventory = self.inventory()
         call = inventory["launch_calls"][0]  # type: ignore[index]
-        call["selectors"] = {"model": "claude-opus-5-5", "effort": "high"}
+        call["selectors"] = {"model": "claude-opus-5-6", "effort": "high"}
         self.assertEqual("ready", preflight_launch(inventory)["status"])
         record = json.loads(
-            self.claude_admission("claude-opus-5-6", "high", judgment_context={})
+            self.claude_admission("claude-opus-5-7", "high", judgment_context={})
         )
-        self.assertEqual(record["verifier_resolved_model"], "claude-opus-5-6")
+        self.assertEqual(record["verifier_resolved_model"], "claude-opus-5-7")
         with self.assertRaises(ProtectedAdmissionError):
             self.claude_admission("claude-opus-5", "max", judgment_context={})
 
@@ -1919,7 +1919,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         del no_runtime["launch_calls"][0]["runtime"]  # type: ignore[index]
         below = self.inventory()
         below["launch_calls"][0]["selectors"] = {  # type: ignore[index]
-            "model": "claude-sonnet-5-5",
+            "model": "claude-sonnet-5-6",
             "effort": "xhigh",
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -1934,7 +1934,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "below-the-floor",
                     below,
                     self.claude_below_floor(
-                        "standard/promoted", "claude-sonnet-5-5/xhigh"
+                        "standard/promoted", "claude-sonnet-5-6/xhigh"
                     ),
                 ),
             ):

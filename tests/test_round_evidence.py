@@ -513,7 +513,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-opus-5-6", "effort": "high"},
         }
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError, "do not cover the guide wave exactly"
@@ -598,7 +598,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-opus-5-6", "effort": "high"},
         }
         declared = [
             evidence.declare(
@@ -685,7 +685,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-opus-5-6", "effort": "high"},
         }
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError,
@@ -1584,7 +1584,7 @@ class RoundEvidenceTests(unittest.TestCase):
 
     def test_declare_records_the_canonical_claude_id_untranslated(self) -> None:
         for model in (
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "claude-opus-5",
             "claude-sonnet-5",
             "claude-fable-5-1",
@@ -5603,7 +5603,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
                 "record": f"{agent.lower().replace(' ', '-')}.jsonl",
-                "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+                "arguments": {"model": "claude-opus-5-6", "effort": "high"},
             }
             for agent in ("Agent 1", "Agent 2")
         ]
@@ -5731,7 +5731,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
                 "record": "agent-1.jsonl",
-                "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+                "arguments": {"model": "claude-opus-5-6", "effort": "high"},
             }
         ]
         with (

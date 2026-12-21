@@ -406,8 +406,8 @@ def _pipeline_script() -> str:
         }
         for role, model, effort in (
             ("launcher", "claude-haiku-5-5", "low"),
-            ("integrator", "claude-sonnet-5-5", "high"),
-            ("fix", "claude-sonnet-5-5", "high"),
+            ("integrator", "claude-sonnet-5-6", "high"),
+            ("fix", "claude-sonnet-5-6", "high"),
         )
     ]
     return workflow_codex.render_workflow(

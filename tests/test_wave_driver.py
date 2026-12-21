@@ -910,7 +910,7 @@ class GitFixture(unittest.TestCase):
         self.records_root = self.directory / "runs"
 
     def routing_approval(
-        self, model: str = "claude-opus-5-5", effort: str = "xhigh"
+        self, model: str = "claude-opus-5-6", effort: str = "xhigh"
     ) -> str:
         register = self.root / "docs" / "cycle-state" / "decisions.md"
         register.parent.mkdir(parents=True, exist_ok=True)
@@ -1070,7 +1070,7 @@ class MixedTierWaveTests(GitFixture):
             "directive",
             "--json",
             "--operator-pair",
-            "claude-opus-5-5:xhigh=every agent at Opus/xhigh",
+            "claude-opus-5-6:xhigh=every agent at Opus/xhigh",
             "--routing-override",
             self.routing_approval(),
         )
@@ -1081,7 +1081,7 @@ class MixedTierWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            economy(self, prepared, "claude-opus-5-5", "xhigh"),
+            economy(self, prepared, "claude-opus-5-6", "xhigh"),
         )
 
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
@@ -1356,14 +1356,14 @@ class EconomyCardWaveTests(GitFixture):
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5-5", "low", "claude-sonnet-5-5")] * 2,
+            [("claude-sonnet-5-6", "low", "claude-sonnet-5-6")] * 2,
             [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-sonnet-5-5", "low", f"within-row alternative: {reason}")] * 2,
+            [("claude-sonnet-5-6", "low", f"within-row alternative: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -1375,12 +1375,12 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-sonnet-5-5", "low"),
+            self.honoured(prepared, "claude-sonnet-5-6", "low"),
         )
         # An effort-bearing model with no recorded effort is still half a pair.
         self.assertEqual(
             (tier_honouring.EXIT_MISMATCH, [tier_honouring.HALF_PAIR] * 2),
-            self.honoured(prepared, "claude-sonnet-5-5", None),
+            self.honoured(prepared, "claude-sonnet-5-6", None),
         )
 
     def test_an_operator_directive_launches_the_wave_at_its_named_pair(
@@ -1390,7 +1390,7 @@ class EconomyCardWaveTests(GitFixture):
         code, out, err = self.prepare_economy(
             "operator-pair",
             "--operator-pair",
-            f"claude-opus-5-5:xhigh={reason}",
+            f"claude-opus-5-6:xhigh={reason}",
             "--routing-override",
             self.routing_approval(),
         )
@@ -1400,7 +1400,7 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-opus-5-5", "xhigh", f"operator pair: {reason}")] * 2,
+            [("claude-opus-5-6", "xhigh", f"operator pair: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -1412,24 +1412,24 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-opus-5-5", "xhigh"),
+            self.honoured(prepared, "claude-opus-5-6", "xhigh"),
         )
         for flags, expected, route in (
             (
-                ("--operator-pair", "claude-opus-5-5:max=cheaper"),
-                "claude-opus-5-5:max is no combination the advisory Claude column "
+                ("--operator-pair", "claude-opus-5-6:max=cheaper"),
+                "claude-opus-5-6:max is no combination the advisory Claude column "
                 "lists",
                 subject._driver(*UNBOUND_PREPARE, LISTED_PAIR_ROUTE),
             ),
             (
-                ("--operator-pair", "claude-opus-5-5:max"),
-                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-opus-5-5:max'",
+                ("--operator-pair", "claude-opus-5-6:max"),
+                "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-opus-5-6:max'",
                 subject._driver(*UNBOUND_PREPARE, OPERATOR_PAIR_ROUTE),
             ),
             (
                 (
                     "--operator-pair",
-                    f"claude-opus-5-5:xhigh={reason}",
+                    f"claude-opus-5-6:xhigh={reason}",
                     "--alternative",
                     "economy=cheaper",
                 ),
@@ -1518,19 +1518,19 @@ class EconomyCardWaveTests(GitFixture):
 class FamilyMinimumPairTests(GitFixture):
     """OP-01: a listed Claude model is its family minimum for an operator pair.
 
-    `claude-sonnet-5-6`, `claude-opus-5-6` and `claude-opus-6` are not yet
+    `claude-sonnet-5-7`, `claude-opus-5-7` and `claude-opus-6` are not yet
     released (B-05): each is placed with no edit to any file, fixture or table.
     """
 
     def test_a_newer_release_sits_on_its_listed_minimums_rungs(self) -> None:
-        listed = subject._pair_rungs(ROOT, "claude-opus-5-5", "xhigh")
+        listed = subject._pair_rungs(ROOT, "claude-opus-5-6", "xhigh")
         self.assertEqual(
             listed,
             [
                 (tier_honouring.TIER_WORDS.index("high"), 1),
             ],
         )
-        for model in ("claude-opus-5-6", "claude-opus-6"):
+        for model in ("claude-opus-5-7", "claude-opus-6"):
             with self.subTest(model=model):
                 self.assertEqual(subject._pair_rungs(ROOT, model, "xhigh"), listed)
         self.assertEqual(subject._pair_rungs(ROOT, "claude-opus-5", "xhigh"), [])
@@ -1539,10 +1539,10 @@ class FamilyMinimumPairTests(GitFixture):
         self,
     ) -> None:
         self.assertEqual(
-            subject._operator_pair("claude-sonnet-5-6:high=named", ROOT),
-            ("claude-sonnet-5-6", "high", "named"),
+            subject._operator_pair("claude-sonnet-5-7:high=named", ROOT),
+            ("claude-sonnet-5-7", "high", "named"),
         )
-        for pair in ("sonnet:high", "claude-sonnet-5:high", "claude-sonnet-5-6:max"):
+        for pair in ("sonnet:high", "claude-sonnet-5:high", "claude-sonnet-5-7:max"):
             with self.subTest(pair=pair):
                 with self.assertRaises(subject.WaveDriverError) as refusal:
                     subject._operator_pair(f"{pair}=named", ROOT)
@@ -1558,7 +1558,7 @@ class FamilyMinimumPairTests(GitFixture):
     def test_prepare_declares_and_launches_an_enumerated_newer_canonical_release(
         self,
     ) -> None:
-        write_cache(self.claude_catalogue, extra={"claude-sonnet-5-6": ["high"]})
+        write_cache(self.claude_catalogue, extra={"claude-sonnet-5-7": ["high"]})
         code, out, err = drive(
             "prepare",
             GUIDE_PATH,
@@ -1572,27 +1572,27 @@ class FamilyMinimumPairTests(GitFixture):
             "newer-release",
             "--json",
             "--operator-pair",
-            "claude-sonnet-5-6:high=the newest Sonnet",
+            "claude-sonnet-5-7:high=the newest Sonnet",
             "--routing-override",
-            self.routing_approval("claude-sonnet-5-6", "high"),
+            self.routing_approval("claude-sonnet-5-7", "high"),
         )
         self.assertEqual(0, code, err)
         prepared = json.loads(out)
         self.assertEqual(
-            [("claude-sonnet-5-6", "high", "claude-sonnet-5-6")] * 2,
+            [("claude-sonnet-5-7", "high", "claude-sonnet-5-7")] * 2,
             [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         declared = json.loads(
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-sonnet-5-6", "high")] * 2,
+            [("claude-sonnet-5-7", "high")] * 2,
             [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
         )
         honoured = EconomyCardWaveTests.honoured
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            honoured(self, prepared, "claude-sonnet-5-6", "high"),
+            honoured(self, prepared, "claude-sonnet-5-7", "high"),
         )
 
 
@@ -1900,7 +1900,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 (agent["declared_model"], agent["declared_effort"])
                 for agent in resolution["agents"]
             ],
-            [("claude-sonnet-5-5", "high"), ("claude-sonnet-5-5", "high")],
+            [("claude-sonnet-5-6", "high"), ("claude-sonnet-5-6", "high")],
         )
 
     def test_each_agent_record_carries_a_canonical_model_and_an_effort(self) -> None:
@@ -1910,7 +1910,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         for agent, call in zip(record["agents"], calls, strict=True):
             self.assertRegex(agent["model"], r"\Aclaude-[a-z]+-\d+(-\d+)?\Z")
             self.assertTrue(agent["effort"])
-            self.assertEqual(agent["model"], "claude-sonnet-5-5")
+            self.assertEqual(agent["model"], "claude-sonnet-5-6")
             self.assertEqual(call["arguments"]["model"], agent["model"])
             self.assertEqual(call["arguments"]["effort"], agent["effort"])
             self.assertEqual(
@@ -1944,7 +1944,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 + tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
                     "override 'low' is below requested effort 'high' for "
-                    "claude-sonnet-5-5",
+                    "claude-sonnet-5-6",
                     EFFORT_BELOW_ROUTE,
                 )
                 + "\n",
@@ -1998,7 +1998,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 + tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
                     "override 'low' is below requested effort 'high' for "
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
                     EFFORT_BELOW_ROUTE,
                 )
                 + "\n",
@@ -2014,7 +2014,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            (False, [("claude-opus-5-5", "high")]),
+            (False, [("claude-opus-5-6", "high")]),
             (
                 "session_effort_override" in launch,
                 [
@@ -2034,12 +2034,12 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             "".join(
                 json.dumps(
                     {
-                        "model": "claude-opus-5-5",
+                        "model": "claude-opus-5-6",
                         "effort": effort,
                         "observed_at": now - 1000,
                         "accepted": True,
-                        "output": f"observed claude-opus-5-5 effort={effort}",
-                        "recorded_model": "claude-opus-5-5",
+                        "output": f"observed claude-opus-5-6 effort={effort}",
+                        "recorded_model": "claude-opus-5-6",
                         "recorded_effort": effort,
                     }
                 )
@@ -2058,7 +2058,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
                     "override 'low' is below requested effort 'xhigh' for "
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
                     EFFORT_BELOW_ROUTE,
                 ),
             ),
@@ -2068,7 +2068,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_UNPROVEN: the model evidence does "
                     "not order session effort override 'max' against requested "
-                    "effort 'xhigh' for claude-opus-5-5",
+                    "effort 'xhigh' for claude-opus-5-6",
                     EFFORT_UNPROVEN_ROUTE,
                 ),
             ),
@@ -2076,7 +2076,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             with self.subTest(kind=evidence["kind"], override=override):
                 try:
                     subject._admit_session_effort(
-                        override, [("claude-opus-5-5", "xhigh")], evidence
+                        override, [("claude-opus-5-6", "xhigh")], evidence
                     )
                 except subject.WaveDriverError as error:
                     self.assertEqual(refusal, str(error))
@@ -2147,7 +2147,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 + tailed(
                     "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
                     "override 'low' is below requested effort 'high' for "
-                    "claude-sonnet-5-5",
+                    "claude-sonnet-5-6",
                     EFFORT_BELOW_ROUTE,
                 )
                 + "\n",
@@ -2171,11 +2171,11 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-opus-5-5", "high"),
+            ("claude-opus-5-6", "high"),
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-opus-5-5", "high"),
+            ("claude-opus-5-6", "high"),
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
         self.assertEqual(
@@ -2183,7 +2183,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-sonnet-5-5", "low"),
+            ("claude-sonnet-5-6", "low"),
             subject.resolve_launch_pair(
                 "economy", "default", toolkit=ROOT, alternative=True
             ),
@@ -4118,7 +4118,7 @@ class NativeRecordRetentionTests(GitFixture):
                     "effort": "high",
                     "message": {
                         "role": "assistant",
-                        "model": "claude-sonnet-5-5",
+                        "model": "claude-sonnet-5-6",
                         "stop_reason": "end_turn",
                         "content": [{"type": "text", "text": "done"}],
                     },
@@ -4128,7 +4128,7 @@ class NativeRecordRetentionTests(GitFixture):
             path.write_text("".join(json.dumps(row) + "\n" for row in rows))
             path.with_suffix(".meta.json").write_text(
                 json.dumps(
-                    {"agentType": "general-purpose", "model": "claude-sonnet-5-5"}
+                    {"agentType": "general-purpose", "model": "claude-sonnet-5-6"}
                 )
             )
         with self.assertRaisesRegex(
@@ -9087,7 +9087,7 @@ class VerifyInventoryInstructionRoutingTests(GitFixture):
             launch_envelope={},
             launch_calls=[],
             arguments={"model": "opus", "effort": "high"},
-            resolved_model="claude-opus-5-5",
+            resolved_model="claude-opus-5-6",
             efforts=["high"],
             binding_path=self.directory / "binding.json",
             runtime="claude-code",

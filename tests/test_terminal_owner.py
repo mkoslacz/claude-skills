@@ -910,33 +910,33 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
         ):
             self.assertEqual(
-                ("claude-opus-5-5", "high"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-5", "high"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
         write_cache(
             self.records / ".claude/cache/model-catalog/newest.json",
-            extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-opus-5-7": ["low", "medium", "high", "xhigh", "max"]},
         )
         with patch.dict(
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
         ):
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-opus-5-7", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-opus-5-7", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
         changed = self.records / "runtime.md"
         changed.write_text(
             subject.RUNTIME_EXECUTION_CONTRACT.read_text()
-            .replace("Opus 5.5", "Opus 5.6")
-            .replace("claude-opus-5-5", "claude-opus-5-6")
+            .replace("Opus 5.6", "Opus 5.7")
+            .replace("claude-opus-5-6", "claude-opus-5-7")
         )
         with (
             patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed),
@@ -945,11 +945,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ),
         ):
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-opus-5-7", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-6", "high"),
+                ("claude-opus-5-7", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
 
@@ -1093,7 +1093,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.real_step = round_close.run_step
         with (
             patch.object(
-                subject, "_resolved_pair", return_value=("claude-opus-5-5", "high")
+                subject, "_resolved_pair", return_value=("claude-opus-5-6", "high")
             ),
             patch.object(round_close, "run_step", side_effect=self.fixture_gate),
         ):
@@ -1260,6 +1260,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ("claude", "default"): [
                 ("claude-fable-5-2", "medium"),
                 ("claude-fable-5-2", "high"),
+                ("claude-opus-5-5", "xhigh"),
                 ("claude-opus-5-5", "max"),
                 ("claude-fable-5-1", "xhigh"),
                 ("claude-fable-5-1", "high"),

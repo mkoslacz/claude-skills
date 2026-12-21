@@ -787,7 +787,7 @@ EVIDENCE_CLASS = "mechanical evidence gathering"
 #: Measured: every parent and helper assistant record of that session carried xhigh.
 ASYSTENT_SESSION_EFFORT = "xhigh"
 #: The DIX operator directive, recorded at its guide's header.
-DIX_DIRECTIVE = "Każde agent() w workflow: model 'claude-opus-5-5', effort 'max'."
+DIX_DIRECTIVE = "Każde agent() w workflow: model 'claude-opus-5-6', effort 'max'."
 EFFORTLESS_MARK = "**no `effort` parameter; do not send effort**"
 
 
@@ -856,7 +856,7 @@ def _canonical(model: str) -> str:
 class ClaudeFamilyReaderTests(unittest.TestCase):
     """OP-01: one family/version reader; a listed Claude model is a family minimum.
 
-    `claude-sonnet-5-6` and `claude-opus-6` are not-yet-released identifiers (B-05):
+    `claude-sonnet-5-7` and `claude-opus-6` are not-yet-released identifiers (B-05):
     they are placed with no edit to any file, fixture or table.
     """
 
@@ -874,8 +874,8 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
             "sonnet",
             "gpt-6.1-sol",
             "claude-3-5-sonnet-20241022",
-            "claude-sonnet-5-5[1m]",
-            "claude-opus-5-5-mini",
+            "claude-sonnet-5-6[1m]",
+            "claude-opus-5-6-mini",
             "Claude-opus-5-5",
         ):
             with self.subTest(model=model):
@@ -886,15 +886,15 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
     ) -> None:
         meets = launch_preconditions.model_at_or_above
         for model, minimum, expected in (
-            ("claude-sonnet-5-6", "claude-sonnet-5-5", True),
-            ("claude-opus-6", "claude-opus-5-5", True),
+            ("claude-sonnet-5-7", "claude-sonnet-5-6", True),
+            ("claude-opus-6", "claude-opus-5-6", True),
             ("claude-opus-5-10", "claude-opus-5-9", True),
             ("claude-haiku-4-5", "claude-haiku-4-5-20251001", True),
-            ("claude-sonnet-5", "claude-sonnet-5-5", False),
+            ("claude-sonnet-5", "claude-sonnet-5-6", False),
             ("claude-sonnet-4-20250514", "claude-sonnet-4-6", False),
-            ("claude-opus-5-5", "claude-sonnet-5-5", False),
-            ("sonnet", "claude-sonnet-5-5", False),
-            ("claude-sonnet-5-5[1m]", "claude-sonnet-5-5", False),
+            ("claude-opus-5-6", "claude-sonnet-5-6", False),
+            ("sonnet", "claude-sonnet-5-6", False),
+            ("claude-sonnet-5-6[1m]", "claude-sonnet-5-6", False),
             ("gpt-6.1-sol", "gpt-6.1-sol", True),
             ("gpt-6.1-sol", "gpt-6-sol", False),
         ):
@@ -909,18 +909,18 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
         column = launch_preconditions.advisory_claude_column(_live_contract())
         rungs = launch_preconditions._calibrated_rungs
         listed = rungs(
-            column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-5", "high"
+            column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-6", "high"
         )
         self.assertEqual(listed, ["standard/default"])
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-6", "high"),
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-7", "high"),
             listed,
         )
         self.assertEqual(
             rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5", "high"), []
         )
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-5", "xhigh"),
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-sonnet-5-6", "xhigh"),
             [],
         )
         self.assertEqual(
@@ -1044,7 +1044,7 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
     def test_the_ladder_is_one_ordering_and_one_set_of_pairs_per_floor(self) -> None:
         contract = _live_contract()
         pairs = launch_preconditions.judgment_pairs_at_or_above
-        opus = "claude-opus-5-5"
+        opus = "claude-opus-5-6"
         # standard/promoted and high/default list one pair; the floor names it once.
         high = [(opus, "high"), (opus, "xhigh")]
         self.assertEqual(
@@ -1065,7 +1065,7 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
         self.assertEqual(pairs("claude", ("high", "default"), contract), high)
         self.assertEqual(
             pairs("claude-code", ("high", "promoted"), contract),
-            [("claude-opus-5-5", "xhigh")],
+            [("claude-opus-5-6", "xhigh")],
         )
         catalogue = model_catalogue_fixture()
         self.assertEqual(
@@ -1301,7 +1301,7 @@ class CardlessRungTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     record["arguments"],
-                    {"model": "claude-opus-5-5", "effort": "max"},
+                    {"model": "claude-opus-5-6", "effort": "max"},
                 )
 
         semantic = launch_preconditions.resolve_cardless_rung(
@@ -1312,7 +1312,7 @@ class CardlessRungTests(unittest.TestCase):
         )
         self.assertEqual(
             semantic["arguments"],
-            {"model": "claude-opus-5-5", "effort": "high"},
+            {"model": "claude-opus-5-6", "effort": "high"},
         )
 
     def test_planning_effort_note_is_required_for_a_new_claude_rung(self) -> None:
@@ -1456,7 +1456,7 @@ class CardlessRungTests(unittest.TestCase):
                         task_class,
                         "model,effort",
                         "--operator-pair",
-                        "claude-opus-5-5:max",
+                        "claude-opus-5-6:max",
                         "--reason",
                         "no override reaches a protected route",
                     ),
@@ -1618,7 +1618,7 @@ class CardlessRungTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     record["arguments"],
-                    {"model": "claude-opus-5-5", "effort": effort},
+                    {"model": "claude-opus-5-6", "effort": effort},
                 )
 
         semantic = launch_preconditions.resolve_cardless_rung(
@@ -1629,7 +1629,7 @@ class CardlessRungTests(unittest.TestCase):
         )
         self.assertEqual(
             semantic["arguments"],
-            {"model": "claude-opus-5-5", "effort": "high"},
+            {"model": "claude-opus-5-6", "effort": "high"},
         )
 
     def test_codex_planning_variants_use_high_promoted(self) -> None:
@@ -1788,15 +1788,15 @@ class CardlessRungTests(unittest.TestCase):
                 arm(
                     "Haiku 4.5 ($1/$5; `claude-haiku-4-5-20251001`) — **no `effort` parameter**"
                 ),
-                arm("Opus 5.5 at `max` (`claude-opus-5-5`)"),
+                arm("Opus 5.6 at `max` (`claude-opus-5-6`)"),
                 arm(
                     "Haiku 4.5 (`claude-haiku-4-5-latest`) — **no `effort` parameter**"
                 ),
-                arm("Opus 5 at `max` (`claude-opus-5-5`)"),
+                arm("Opus 5 at `max` (`claude-opus-5-6`)"),
             ],
             [
                 launch_preconditions.ClaudeArm("claude-haiku-4-5-20251001", ()),
-                launch_preconditions.ClaudeArm("claude-opus-5-5", ("max",)),
+                launch_preconditions.ClaudeArm("claude-opus-5-6", ("max",)),
                 None,
                 None,
             ],
@@ -2163,10 +2163,10 @@ class CardlessRungTests(unittest.TestCase):
         )
         # Session effort stays independent of the exact calibrated dispatch pair.
         self.assertEqual(
-            low["arguments"], {"model": "claude-opus-5-5", "effort": "high"}
+            low["arguments"], {"model": "claude-opus-5-6", "effort": "high"}
         )
         self.assertEqual(
-            low["resolved"], {"model": "claude-opus-5-5", "effort": "high"}
+            low["resolved"], {"model": "claude-opus-5-6", "effort": "high"}
         )
 
     def test_model_only_judgment_uses_agent_alias_without_lowering_its_effort(
@@ -2187,7 +2187,7 @@ class CardlessRungTests(unittest.TestCase):
                 self.assertEqual(
                     workflow["arguments"],
                     {
-                        "model": "claude-opus-5-5",
+                        "model": "claude-opus-5-6",
                         "effort": "xhigh" if task_class == "planning" else "high",
                     },
                 )
@@ -2304,7 +2304,7 @@ class CardlessRungTests(unittest.TestCase):
     def test_a_free_text_operator_pair_needs_a_decision_row(self) -> None:
         contract = _live_contract()
         tier, profile, authority = _routing_row(contract, EVIDENCE_CLASS)
-        pair = ("--operator-pair", "claude-opus-5-5:max", "--reason", DIX_DIRECTIVE)
+        pair = ("--operator-pair", "claude-opus-5-6:max", "--reason", DIX_DIRECTIVE)
         self.assertEqual(
             self.refuse(EVIDENCE_CLASS, "model,effort", *pair),
             "ROUTING_OVERRIDE_REQUIRED: --operator-pair needs --routing-override "
@@ -2324,7 +2324,7 @@ class CardlessRungTests(unittest.TestCase):
         ):
             fields = {
                 "roles": EVIDENCE_CLASS,
-                "model": "claude-opus-5-5",
+                "model": "claude-opus-5-6",
                 "effort": "max",
                 **row,
             }
@@ -2335,7 +2335,7 @@ class CardlessRungTests(unittest.TestCase):
                     refusal,
                 )
         repository, override = self.cardless_row(
-            f"semantic review, {EVIDENCE_CLASS}", "claude-opus-5-5", "max"
+            f"semantic review, {EVIDENCE_CLASS}", "claude-opus-5-6", "max"
         )
         with chdir(repository):
             resolved = self.resolve(EVIDENCE_CLASS, "model,effort", *pair, *override)
@@ -2360,18 +2360,18 @@ class CardlessRungTests(unittest.TestCase):
                 "runtime": "claude-code",
                 "selectors": ["model", "effort"],
                 "source": "operator",
-                "resolved": {"model": "claude-opus-5-5", "effort": "max"},
-                "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+                "resolved": {"model": "claude-opus-5-6", "effort": "max"},
+                "arguments": {"model": "claude-opus-5-6", "effort": "max"},
                 "reason": DIX_DIRECTIVE,
             },
         )
         cases = (
             (
-                ("--operator-pair", "claude-opus-5-5:max"),
+                ("--operator-pair", "claude-opus-5-6:max"),
                 "RUNG_REASON_REQUIRED: --operator-pair needs --reason naming why",
             ),
             (
-                ("--operator-pair", "claude-opus-5-5:max", "--reason", "  "),
+                ("--operator-pair", "claude-opus-5-6:max", "--reason", "  "),
                 "RUNG_REASON_REQUIRED: --operator-pair needs --reason naming why",
             ),
             (
@@ -2379,8 +2379,8 @@ class CardlessRungTests(unittest.TestCase):
                 "RUNG_REASON_REQUIRED: --alternative needs --reason naming why",
             ),
             (
-                ("--operator-pair", "claude-opus-5-5", "--reason", "x"),
-                "RUNG_OPERATOR_PAIR: expected MODEL:EFFORT, not 'claude-opus-5-5'",
+                ("--operator-pair", "claude-opus-5-6", "--reason", "x"),
+                "RUNG_OPERATOR_PAIR: expected MODEL:EFFORT, not 'claude-opus-5-6'",
             ),
             (
                 ("--operator-pair", "opus:max", "--reason", "x"),
@@ -2404,7 +2404,7 @@ class CardlessRungTests(unittest.TestCase):
                 "model",
                 "--alternative",
                 "--operator-pair",
-                "claude-opus-5-5:max",
+                "claude-opus-5-6:max",
                 "--reason",
                 "x",
             )
@@ -2612,8 +2612,8 @@ class CardlessRungTests(unittest.TestCase):
             "## Advisory calibration\n\n"
             "| Tier | Claude family | Other family |\n"
             "|---|---|---|\n"
-            "| `high` | Opus 5.5 at `max` (`x`) or Fable 5 at `xhigh`/`high` | a |\n"
-            "| `standard` | Sonnet 5 at `xhigh` → Opus 5.5 at `xhigh` | b |\n"
+            "| `high` | Opus 5.6 at `max` (`x`) or Fable 5 at `xhigh`/`high` | a |\n"
+            "| `standard` | Sonnet 5 at `xhigh` → Opus 5.6 at `xhigh` | b |\n"
             "| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one "
             "errors** — or Sonnet 5 at `low` | c |\n"
             "| `short` |\n"
@@ -2625,13 +2625,13 @@ class CardlessRungTests(unittest.TestCase):
             {
                 "high": (
                     (
-                        arm("claude-opus-5-5", ("max",)),
+                        arm("claude-opus-5-6", ("max",)),
                         arm("claude-fable-5", ("xhigh", "high")),
                     ),
                 ),
                 "standard": (
                     (arm("claude-sonnet-5", ("xhigh",)),),
-                    (arm("claude-opus-5-5", ("xhigh",)),),
+                    (arm("claude-opus-5-6", ("xhigh",)),),
                 ),
                 "economy": (
                     (arm("claude-haiku-4-5", ()), arm("claude-sonnet-5", ("low",))),
@@ -2644,10 +2644,10 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(
             wave_driver.advisory_claude_routes(table),
             {
-                "high": (("claude-opus-5-5", "max"),),
+                "high": (("claude-opus-5-6", "max"),),
                 "standard": (
                     ("claude-sonnet-5", "xhigh"),
-                    ("claude-opus-5-5", "xhigh"),
+                    ("claude-opus-5-6", "xhigh"),
                 ),
                 "economy": (("claude-haiku-4-5", None),),
                 "blank": (),
@@ -2749,11 +2749,11 @@ class CardlessRungTests(unittest.TestCase):
     def test_the_live_standard_rungs_launch_sonnet_high_then_opus_high(self) -> None:
         self.assertEqual(
             wave_driver.resolve_launch_pair("standard", "default", toolkit=ROOT),
-            ("claude-sonnet-5-5", "high"),
+            ("claude-sonnet-5-6", "high"),
         )
         self.assertEqual(
             wave_driver.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
-            ("claude-opus-5-5", "high"),
+            ("claude-opus-5-6", "high"),
         )
 
     def test_the_shipped_entry_point_resolves_and_writes_no_file(self) -> None:
