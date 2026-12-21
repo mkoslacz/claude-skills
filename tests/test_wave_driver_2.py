@@ -4522,7 +4522,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
             sorted(calls[0]),
         )
-        self.assertEqual("opus", calls[0]["arguments"]["model"])
+        self.assertEqual(
+            context["envelope"]["resolved_model"], calls[0]["arguments"]["model"]
+        )
         self.assertEqual("xhigh", calls[0]["arguments"]["effort"])
         self.assertEqual(
             json.loads((self.out / "binding.json").read_text()),
@@ -4768,12 +4770,12 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             result["steps"][-1]["detail"],
         )
 
-    def test_a_dispatch_call_with_an_agent_key_an_inherited_effort_or_a_canonical_model_is_refused(
+    def test_a_dispatch_call_with_an_agent_key_an_inherited_effort_or_a_family_alias_is_refused(
         self,
     ) -> None:
         good = {
             "arguments": {
-                "model": "opus",
+                "model": "claude-opus-5-6",
                 "effort": "max",
                 "phase": "Verify",
                 "label": "x",
@@ -4784,11 +4786,12 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "runtime": "claude-code",
         }
         efforts = ["high", "max"]
-        subject.validate_verify_call(good, "claude-opus-5-5", efforts)
+        subject.validate_verify_call(good, "claude-opus-5-6", efforts)
         for label, change in (
             ("agent key", {"agent": "orchestrator"}),
+            ("family alias", {"arguments": {**good["arguments"], "model": "opus"}}),
             (
-                "canonical model",
+                "older release",
                 {"arguments": {**good["arguments"], "model": "claude-opus-5-5"}},
             ),
             ("inherited effort", {"arguments": {**good["arguments"], "effort": ""}}),
@@ -4796,11 +4799,14 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 "unenumerated effort",
                 {"arguments": {**good["arguments"], "effort": "ultra"}},
             ),
-            ("other family", {"arguments": {**good["arguments"], "model": "sonnet"}}),
+            (
+                "other family",
+                {"arguments": {**good["arguments"], "model": "claude-sonnet-5-5"}},
+            ),
         ):
             with self.subTest(case=label), self.assertRaises(subject.WaveDriverError):
                 subject.validate_verify_call(
-                    {**good, **change}, "claude-opus-5-5", efforts
+                    {**good, **change}, "claude-opus-5-6", efforts
                 )
         code, _, err = self.launch_verify(model="claude-opus-5-5")
         self.assertEqual(2, code)
@@ -7463,11 +7469,11 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
             )
             artifacts = []
-            for out, dispatch_model in ((verify.out, "opus"), (self.out, "opus")):
+            for out in (verify.out, self.out):
                 inventory = json.loads((out / "inventory.json").read_text())
                 launch_context = json.loads((out / "launch-context.json").read_text())
                 call = json.loads((out / "dispatch-calls.json").read_text())[0]
-                artifacts.append((inventory, launch_context, call, dispatch_model))
+                artifacts.append((inventory, launch_context, call))
         finally:
             verify.doCleanups()
             os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
@@ -7475,13 +7481,68 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 self.directory / "outcome-collect.json"
             )
         self.assertEqual(["verify", "outcome"], roles)
-        for inventory, launch_context, call, dispatch_model in artifacts:
+        for inventory, launch_context, call in artifacts:
             canonical = inventory["launch_calls"][0]["parameters"]["model"]
             envelope = launch_context["protected_dispatch"]["envelope"]
             self.assertEqual(canonical, envelope["resolved_model"])
             if "model" in envelope:
                 self.assertEqual(canonical, envelope["model"])
-            self.assertEqual(dispatch_model, call["arguments"]["model"])
+            self.assertEqual(canonical, call["arguments"]["model"])
+
+    def test_both_claude_launches_dispatch_the_pair_their_envelope_admits(
+        self,
+    ) -> None:
+        from tests.claude_model_fixture import write_cache
+        from tools import protected_runtime_record
+
+        newest = "claude-opus-5-6"
+        extra: dict[str, list[str] | None] = {
+            newest: ["low", "medium", "high", "xhigh", "max"]
+        }
+        verify = LaunchVerifyTests(
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
+        )
+        verify.setUp()
+        try:
+            write_cache(verify.claude_catalogue, extra=extra)
+            verify_code, verify_result, verify_err = verify.launch_verify()
+            self.assertEqual(
+                (0, "ok"), (verify_code, verify_result["status"]), verify_err
+            )
+            os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+            os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(
+                self.directory / "outcome-collect.json"
+            )
+            write_cache(self.claude_catalogue, extra=extra)
+            outcome_code, outcome_result, outcome_err = self.launch_outcome()
+            self.assertEqual(
+                (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
+            )
+            for out in (verify.out, self.out):
+                context = json.loads((out / "launch-context.json").read_text())
+                envelope = context["protected_dispatch"]["envelope"]
+                arguments = json.loads((out / "dispatch-calls.json").read_text())[0][
+                    "arguments"
+                ]
+                pair = (arguments["model"], arguments["effort"])
+                self.assertEqual(
+                    (envelope["resolved_model"], envelope["resolved_effort"]), pair
+                )
+                self.assertEqual(newest, pair[0])
+                protected_runtime_record._require_judgment_floor(
+                    "claude-code", *pair, context
+                )
+            # The loop ends on the outcome launch's context and pair.
+            with self.assertRaises(protected_runtime_record.ProtectedAdmissionError):
+                protected_runtime_record._require_judgment_floor(
+                    "claude-code", "claude-opus-5-5", pair[1], context
+                )
+        finally:
+            verify.doCleanups()
+            os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+            os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(
+                self.directory / "outcome-collect.json"
+            )
 
     def test_both_protected_payloads_dry_run_their_publication_gate(self) -> None:
         # G-399 (v147 CR-01): each protected report owner's generated envelope —

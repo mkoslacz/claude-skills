@@ -9655,10 +9655,9 @@ def validate_verify_call(
                 + next_step()
             )
         return
-    resolved = claude_model(resolved_model)
-    if resolved is None or model != resolved.family:
+    if claude_model(resolved_model) is None or model != resolved_model:
         raise WaveDriverError(
-            f"WAVE_DRIVER_DISPATCH: arguments.model must be the family alias {resolved.family if resolved else '?'}, not {model!r}; "
+            f"WAVE_DRIVER_DISPATCH: arguments.model must be the resolved model {resolved_model}, not {model!r}; "
             + next_step()
         )
     if not isinstance(effort, str) or effort not in efforts:
@@ -10802,7 +10801,7 @@ def launch_verify(
                 else {
                     "effort": effort,
                     "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
-                    "model": inputs.model,
+                    "model": canonical,
                     "phase": "Verify",
                     "prompt": str(prompt),
                 },
@@ -10903,7 +10902,7 @@ def launch_verify(
                 arguments = {
                     "effort": effort,
                     "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
-                    "model": inputs.model,
+                    "model": canonical,
                     "phase": "Verify",
                     "prompt": message,
                 }
@@ -11737,7 +11736,7 @@ def launch_outcome(
                 context_fields: dict[str, Any] = {}
                 call_fields: dict[str, Any] = {}
                 call_arguments: dict[str, Any] | None = {
-                    "model": inputs.model,
+                    "model": canonical,
                     "effort": inputs.effort,
                     "label": f"outcome-review {Path(inputs.source).stem}"[:60],
                     "phase": "Outcome",
@@ -12036,7 +12035,7 @@ def launch_outcome(
                 arguments = {
                     "effort": inputs.effort,
                     "label": f"outcome-review {Path(inputs.source).stem}"[:60],
-                    "model": inputs.model,
+                    "model": resolved["model"],
                     "phase": "Outcome",
                     "prompt": message,
                 }

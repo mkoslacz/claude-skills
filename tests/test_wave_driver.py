@@ -9074,6 +9074,7 @@ class VerifyInventoryInstructionRoutingTests(GitFixture):
         ready = self.directory / "before-verifier.json"
         ready.write_text(json.dumps({"admitted_head": head}), encoding="utf-8")
 
+        resolved_model = "claude-opus-5-5"
         bundle = subject.build_protected_launch_bundle(
             role="verify",
             root=self.root,
@@ -9086,8 +9087,8 @@ class VerifyInventoryInstructionRoutingTests(GitFixture):
             inventory_envelope={},
             launch_envelope={},
             launch_calls=[],
-            arguments={"model": "opus", "effort": "high"},
-            resolved_model="claude-opus-5-5",
+            arguments={"model": resolved_model, "effort": "high"},
+            resolved_model=resolved_model,
             efforts=["high"],
             binding_path=self.directory / "binding.json",
             runtime="claude-code",
