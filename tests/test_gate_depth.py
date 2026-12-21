@@ -409,8 +409,13 @@ class ConsumerTestReachTests(unittest.TestCase):
                     self.default(root, "scripts/orphan.py"),
                 ),
             )
-            # A product file imported only by the hidden copy stays unreached.
-            write_tree(root, {"lib/only.py": "", ".venv/test_only.py": "import only\n"})
+            # A product file imported only by the hidden copy stays unreached: the
+            # hidden test names it as the staged path derives it, so only the skip
+            # separates the two readings.
+            write_tree(
+                root,
+                {"lib/only.py": "", ".venv/test_only.py": "from lib import only\n"},
+            )
             self.assertEqual([], self.default(root, "lib/only.py"))
 
     def test_each_supported_import_form_reaches_its_importer(self) -> None:

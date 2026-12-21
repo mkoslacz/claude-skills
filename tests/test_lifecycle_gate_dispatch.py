@@ -4499,6 +4499,24 @@ class ConsumerTargetedGateTests(unittest.TestCase):
     def plan(*staged: str) -> SimpleNamespace:
         return SimpleNamespace(evidence=tuple(SimpleNamespace(path=p) for p in staged))
 
+    @staticmethod
+    def discover_argv(root: Path, relative: str, top: str = "") -> list[str]:
+        """The direct run of one test file: discovery from its first non-package ancestor."""
+
+        path = root / relative
+        return [
+            sys.executable,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            str(path.parent),
+            "-t",
+            str(root / top) if top else str(path.parent),
+            "-p",
+            path.name,
+        ]
+
     def gate(self, root: Path, *staged: str, inline: bool = False) -> tuple[int, str]:
         """The targeted gate's status and the output of everything it started."""
 
@@ -4576,9 +4594,10 @@ class ConsumerTargetedGateTests(unittest.TestCase):
                 {
                     "scripts/test_widget.py": self.PASSING,
                     "scripts/orphan.py": "X = 1\n",
-                    # Imported only by a test in a skipped directory.
+                    # Imported only by a test in a skipped directory, under a name the
+                    # staged path derives: the skip alone keeps `lib/only.py` unreached.
                     "lib/only.py": "",
-                    ".venv/test_only.py": "import only\n",
+                    ".venv/test_only.py": "from lib import only\n",
                 },
             )
             for staged in ("scripts/orphan.py", "lib/only.py"):
@@ -4687,6 +4706,57 @@ class ConsumerTargetedGateTests(unittest.TestCase):
                     "test_empty": 5,
                 },
                 results,
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_directory_named_like_an_importable_package_still_runs_its_tests(
+        self,
+    ) -> None:
+        # `test` is the standard library's regular package: a dotted `test.test_widget`
+        # resolves there, never to this directory, unless the file is imported by name.
+        for init in (False, True):
+            with self.subTest(init=init), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                files = {
+                    "test/widget.py": "def val():\n    return 1\n",
+                    "test/test_widget.py": self.PASSING,
+                }
+                if init:
+                    files["test/__init__.py"] = ""
+                self.write(root, files)
+                for staged in ("test/test_widget.py", "test/widget.py"):
+                    status, output = self.gate(root, staged, inline=True)
+                    self.assertEqual(0, status, output)
+                    self.assertIn("Ran 1 test", output)
+                # The negative control: the same file broken still fails.
+                self.write(
+                    root, {"test/test_widget.py": self.PASSING.replace("1)", "2)")}
+                )
+                status, output = self.gate(root, "test/widget.py", inline=True)
+                self.assertNotEqual(0, status)
+                self.assertIn("AssertionError", output)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_test_inside_a_package_chain_is_imported_from_the_chain_top(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                {
+                    "src/__init__.py": "",
+                    "src/helper.py": "VALUE = 1\n",
+                    "src/test_rel.py": "import unittest\nfrom . import helper\n"
+                    "class T(unittest.TestCase):\n"
+                    "    def test_v(self): self.assertEqual(helper.VALUE, 1)\n",
+                },
+            )
+            self.assertEqual(0, self.gate(root, "src/test_rel.py")[0])
+            argv = self.launches(root, "src/test_rel.py")[0][0]
+            # Discovery starts in the package and is rooted above it, so its
+            # relative import resolves; a directory without `__init__.py` roots itself.
+            self.assertEqual(
+                (str(root / "src"), str(root)),
+                (argv[argv.index("-s") + 1], argv[argv.index("-t") + 1]),
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4802,10 +4872,12 @@ class ConsumerTargetedGateTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(
-                [
-                    [sys.executable, "-m", "unittest", "scripts.test_gamma"],
-                    [sys.executable, "-m", "unittest", "tests.unit.test_beta"],
-                ],
+                sorted(
+                    [
+                        self.discover_argv(root, "scripts/test_gamma.py"),
+                        self.discover_argv(root, "tests/unit/test_beta.py"),
+                    ]
+                ),
                 sorted(argv for argv in argvs if "unittest" in argv),
             )
             for argv, options in launched:
@@ -4815,10 +4887,9 @@ class ConsumerTargetedGateTests(unittest.TestCase):
                     self.assertNotIn(dispatch.GATE_SCOPE_ENVIRONMENT, environment)
                     self.assertEqual("1", environment["PYTHONDONTWRITEBYTECODE"])
                     if "unittest" in argv:
-                        module = Path(*argv[-1].split("."))
                         self.assertEqual(
                             os.pathsep.join(
-                                [str(root / module.parent), str(root), "/elsewhere"]
+                                [argv[argv.index("-s") + 1], str(root), "/elsewhere"]
                             ),
                             environment["PYTHONPATH"],
                         )
@@ -4840,7 +4911,7 @@ class ConsumerTargetedGateTests(unittest.TestCase):
             )
             launched = self.launches(root, "tests/unit/test_x.py")
             self.assertEqual(
-                [[sys.executable, "-m", "unittest", "tests.unit.test_x"]],
+                [self.discover_argv(root, "tests/unit/test_x.py")],
                 [argv for argv, _options in launched],
             )
 
@@ -4885,7 +4956,7 @@ class ConsumerTargetedGateTests(unittest.TestCase):
             self.assertEqual(
                 [
                     "tests.test_alpha",
-                    [sys.executable, "-m", "unittest", "scripts.test_gamma"],
+                    self.discover_argv(root, "scripts/test_gamma.py"),
                 ],
                 [
                     argvs[0][argvs[0].index("--module") + 1],

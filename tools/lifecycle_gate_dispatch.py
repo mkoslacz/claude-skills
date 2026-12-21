@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ast
 import functools
+import glob
 import hashlib
 import importlib.util
 import json
@@ -1990,10 +1991,12 @@ def _is_main_guard(statement: ast.stmt) -> bool:
 def _run_test_file(root: Path, module: str, environment: dict[str, str]) -> int:
     """Run one test file outside the concurrent runner's universe.
 
-    A file defining a `unittest.TestCase` subclass runs through `-m unittest`, so its tests
-    execute with or without a `__main__` block and "no tests ran" fails; a file with only a
-    `__main__` block runs as a script. A file with neither is not a test this gate can run:
-    it fails closed, never 0.
+    A file defining a `unittest.TestCase` subclass runs through `-m unittest discover`, so its
+    tests execute with or without a `__main__` block and "no tests ran" fails; a file with only
+    a `__main__` block runs as a script. A file with neither is not a test this gate can run:
+    it fails closed, never 0. Discovery imports the file relative to its first ancestor that is
+    not a package, never by a dotted name from `root`: `test/test_x.py` without an
+    `__init__.py` would otherwise resolve `test` to the standard library's regular package.
     """
 
     relative = module.replace(".", "/") + ".py"
@@ -2006,7 +2009,11 @@ def _run_test_file(root: Path, module: str, environment: dict[str, str]) -> int:
         isinstance(node, ast.ClassDef) and any(_is_test_case(b) for b in node.bases)
         for node in ast.walk(tree)
     ):
-        argv = [_PYTHON, "-m", "unittest", module]
+        top = path.parent
+        while top != root and (top / "__init__.py").is_file():
+            top = top.parent
+        argv = [_PYTHON, "-m", "unittest", "discover", "-s", str(path.parent)]
+        argv += ["-t", str(top), "-p", glob.escape(path.name)]
     elif any(_is_main_guard(statement) for statement in tree.body):
         argv = [_PYTHON, str(path)]
     else:
