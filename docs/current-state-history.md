@@ -149,6 +149,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   low-only IV replans (`OP-02`), multi-wave run-dir derivation and deterministic `## Wave gate
   evidence` in `tools/report_kit.py` (`OP-03`), and orchestration-code headroom recovery to
   `4,383,254 B` (`OP-04`).
+  16.13.3: Package B-20 — consumer-layout Python test discovery, sibling-import reach, and isolated
+  non-`tests/` execution for inline repair (`OP-01`), one canonical guide-time reading reader in
+  `tools/report_preflight.py` (with bold-parenthetical leads, fenced code blocks, and prospective
+  enforcement in `references/finding_guard.py`, `OP-02`), plus `HostGateCase.setUp()` `SIGINT`
+  restoration under backgrounded shell jobs (`bd2f1527`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

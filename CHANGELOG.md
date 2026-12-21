@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.3] - 2026-12-21
+
+Package B-20 delivery release ([source](docs/audits/operator-findings-20261221-0905-b20-consumer-inline-repair-and-guide-readings.md), [outcome review](docs/audits/outcome-review-operator-findings-20261221-0905-b20-consumer-inline-repair-and-guide-readings-20261221-1336.md)) plus a background-shell `SIGINT` test-harness fix (`bd2f1527`): consumer-layout inline repair, one canonical guide-time reading reader enforced at commit time, and fast backgrounded `test_host_gate_lock` execution.
+
+### Fixed
+- **Consumer-layout Python test discovery and execution for inline repair (`OP-01`)**: `tools/gate_depth.py::discover_test_files`, `module_identifier`, and `test_reach` generalize Python test discovery to `test_*.py` / `*_test.py` anywhere in the repository (skipping hidden, virtualenv, build, and `node_modules` directories) with sibling-import reach outside top-level `tests/`. `tools/lifecycle_gate_dispatch.py::_run_test_file` runs reached non-`tests/` `TestCase` modules via `python3 -P -m unittest <name>` from their first non-package ancestor (avoiding stdlib `test` shadowing and sub-package discovery) and `__main__`-only scripts directly, while keeping `tests.*` on `concurrent_test_run.py` and failing closed on unrunnable tests or untested `.py` files (`TARGETED_GATE_SELECTS_NOTHING`).
+- **Single canonical guide-time reading reader and commit-time enforcement (`OP-02`)**: `tools/report_preflight.py` is now the sole owner of `GUIDE_READING_BLOCK`, `GUIDE_READING_LEAD`, `GUIDE_READING_SHAPES`, `guide_readings`, and `unrecognised_reading_cards` (with `tools/wave_driver.py` and `tests/test_runtime_execution_contract.py` delegating to it). Supports bold-parenthetical leads (`**Read how** (qualifier):`) and closed backtick/tilde fenced code blocks, drops empty `manual — ` outputs, and enforces parseability prospectively in `references/finding_guard.py::_guide_reading_errors` for new guides in both toolkit and consumer repositories.
+- **Backgrounded-shell `SIGINT` handling in `tests/test_host_gate_lock.py` (`bd2f1527`)**: `HostGateCase.setUp()` restores `signal.default_int_handler` (reinstating `SIG_IGN` on cleanup) when `SIGINT` is inherited as `SIG_IGN` from backgrounded POSIX shell jobs, preventing the three `SIGINT` tests from hanging until their 180 s timeouts.
+
 ## [16.13.2] - 2026-12-20
 
 Package B-19 delivery release ([source](docs/audits/operator-findings-20261220-1240-b19-inline-repair-low-iv-planner-report-kit-headroom.md), [outcome review](docs/audits/outcome-review-operator-findings-20261220-1240-b19-inline-repair-low-iv-planner-report-kit-headroom-20261220-1722.md)): pre-replan `inline-repair` gate, low-only IV planner rung, multi-wave signer gate evidence, and orchestration-code headroom recovery.
