@@ -154,6 +154,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   `tools/report_preflight.py` (with bold-parenthetical leads, fenced code blocks, and prospective
   enforcement in `references/finding_guard.py`, `OP-02`), plus `HostGateCase.setUp()` `SIGINT`
   restoration under backgrounded shell jobs (`bd2f1527`).
+  16.13.4: Claude 5.6 calibration (`c2aaf60b`) — `references/runtime-execution.md` advisory
+  calibration (`measured 2026-12-21`) and `Default orchestrator`, `handover/SKILL.md` start
+  command, and `references/implementation-report-authorship.md` drafter note updated to
+  `claude-opus-5-6` and `claude-sonnet-5-6` (Haiku stays `claude-haiku-5-5`), with retained
+  pre-5.6 `default` terminal-owner floor compatibility in `tools/terminal_owner.py`.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
