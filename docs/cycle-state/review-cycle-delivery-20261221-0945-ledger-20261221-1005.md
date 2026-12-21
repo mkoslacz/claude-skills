@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/b20-consumer-inline-repair-and-guide-readings-impl-guide-20261221-0945.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | b20-r1-w1 | launch:09b00e1fc0cb0379836e2fba33c0a8bd4c2a8edc3c3698a0ee061afc43e0006f |
+| docs/impl-guides/b20-consumer-inline-repair-and-guide-readings-impl-guide-20261221-0945.md | docs/impl-guides/b20-consumer-inline-repair-and-guide-readings-impl-guide-20261221-0945-verify-report-20261221-1122.md | 1 | 0 | planned | 1 | Agent 1 | b20-r2-w1 | launch:19978c4e11c72f77ce5b0127db172f292201caf913217bbbc60f1073a028e556 |
