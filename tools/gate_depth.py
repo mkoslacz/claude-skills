@@ -13,6 +13,7 @@ and never records a gate outcome.
 from __future__ import annotations
 
 import ast
+import os
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
@@ -115,6 +116,43 @@ def _path_strings(node: ast.AST) -> list[str]:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         parts.append(node.value)
     return _REPOSITORY_PY_PATH.findall("/".join(reversed(parts)))
+
+
+#: Directory names that never hold a repository's own tests, besides any name
+#: containing a dot (`.venv`, `.git`, `pkg.egg-info`) and a virtualenv root.
+_SKIPPED_DIRECTORIES = frozenset(
+    {"__pycache__", "node_modules", "site-packages", "build", "dist"}
+)
+
+
+def _skipped_directory(directory: Path) -> bool:
+    return (
+        "." in directory.name
+        or directory.name in _SKIPPED_DIRECTORIES
+        or (directory / "pyvenv.cfg").exists()
+    )
+
+
+def discover_test_files(root: Path) -> list[str]:
+    """Every `test_*.py` and `*_test.py` file under `root`, root-relative and sorted."""
+
+    found: list[str] = []
+    for current, directories, files in os.walk(root):
+        base = Path(current)
+        directories[:] = [d for d in directories if not _skipped_directory(base / d)]
+        found.extend(
+            (base / name).relative_to(root).as_posix()
+            for name in files
+            if (name.startswith("test_") and name.endswith(".py"))
+            or name.endswith("_test.py")
+        )
+    return sorted(found)
+
+
+def module_identifier(path: str) -> str:
+    """The dotted root-relative module path: `tests/test_x.py` is `tests.test_x`."""
+
+    return ".".join(PurePosixPath(path).with_suffix("").parts)
 
 
 def _validate_depth(depth: str) -> None:
@@ -275,6 +313,10 @@ def test_reach(
 ) -> dict[str, list[str]]:
     """Return the test modules reached by changed paths and source messages.
 
+    A test module is any `discover_test_files` file, named by `module_identifier`;
+    a test outside top-level `tests/` also reaches the modules it imports
+    relative to its own directory.
+
     `default` follows imports, file-loader paths and the tests prose sweep. It
     also includes each test module whose source spells a requested message.
     `new` is `default` intersected with `tests/artifact_layout.py`'s `LANE`
@@ -286,21 +328,27 @@ def test_reach(
 
     paths = tuple(changed_paths)
     requested_messages = tuple(message for message in messages if message)
-    tests = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))
-    test_set = set(tests)
+    test_files = discover_test_files(root)
+    test_set = {module_identifier(path) for path in test_files}
     importers: dict[str, set[str]] = {}
     reached: set[str] = set()
 
-    for path in sorted((root / "tests").glob("*.py")):
+    top_level = {
+        path.relative_to(root).as_posix() for path in (root / "tests").glob("*.py")
+    }
+    for relative in sorted(top_level | set(test_files)):
         try:
-            source = path.read_text(encoding="utf-8")
+            source = (root / relative).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        module = f"tests.{path.stem}"
+        module = module_identifier(relative)
+        directory = PurePosixPath(relative).parent.parts
+        # A test file outside top-level `tests/` also names its siblings bare.
+        local = directory != ("tests",)
         if any(message in source for message in requested_messages):
             reached.add(module)
         try:
-            tree = ast.parse(source, filename=str(path))
+            tree = ast.parse(source, filename=relative)
         except (SyntaxError, ValueError):
             continue
         by_path = _loads_by_path(tree)
@@ -318,6 +366,9 @@ def test_reach(
                 parts = name.split(".")
                 for end in range(1, len(parts) + 1):
                     importers.setdefault(".".join(parts[:end]), set()).add(module)
+                    if local:
+                        key = ".".join((*directory, *parts[:end]))
+                        importers.setdefault(key, set()).add(module)
 
     for changed_path in paths:
         pure = PurePosixPath(changed_path)

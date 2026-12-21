@@ -257,6 +257,257 @@ class TestReachTests(unittest.TestCase):
         self.assertIn("tests.test_round_close", reach["new"])
 
 
+def write_tree(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_text(text, encoding="utf-8")
+
+
+class ConsumerTestDiscoveryTests(unittest.TestCase):
+    """A repository that keeps its tests outside a top-level `tests/` package."""
+
+    SKIPPED = (
+        ".venv/test_x.py",
+        "node_modules/test_x.py",
+        "__pycache__/test_x.py",
+        "build/test_x.py",
+        "dist/test_x.py",
+        "pkg.egg-info/test_x.py",
+        ".hidden/test_x.py",
+        "scripts/a.b/test_x.py",
+        "site-packages/test_x.py",
+    )
+
+    def test_both_filename_shapes_are_found_anywhere_outside_skipped_directories(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_tree(
+                root,
+                {
+                    "tests/test_a.py": "",
+                    "tests/unit/test_b.py": "",
+                    "scripts/c_test.py": "",
+                    "test_d.py": "",
+                    # Negative controls: neither shape.
+                    "scripts/helper.py": "",
+                    "scripts/test_notes.txt": "",
+                    "scripts/contest.py": "",
+                    "env/pyvenv.cfg": "",
+                    "env/test_env.py": "",
+                }
+                | dict.fromkeys(self.SKIPPED, ""),
+            )
+            self.assertEqual(
+                [
+                    "scripts/c_test.py",
+                    "test_d.py",
+                    "tests/test_a.py",
+                    "tests/unit/test_b.py",
+                ],
+                gate_depth.discover_test_files(root),
+            )
+
+    def test_each_skipped_directory_hides_its_test_file(self) -> None:
+        for skipped in self.SKIPPED:
+            with self.subTest(skipped=skipped), TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_tree(root, {skipped: "", "scripts/test_keep.py": ""})
+                found = gate_depth.discover_test_files(root)
+                self.assertEqual(["scripts/test_keep.py"], found)
+
+    def test_a_directory_holding_pyvenv_cfg_is_never_descended(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_tree(root, {"env/test_env.py": "", "scripts/test_keep.py": ""})
+            # The negative control: without the marker the same file is discovered.
+            self.assertEqual(
+                ["env/test_env.py", "scripts/test_keep.py"],
+                gate_depth.discover_test_files(root),
+            )
+            write_tree(root, {"env/pyvenv.cfg": ""})
+            self.assertEqual(
+                ["scripts/test_keep.py"], gate_depth.discover_test_files(root)
+            )
+
+    def test_identifiers_are_the_dotted_root_relative_path(self) -> None:
+        self.assertEqual(
+            [
+                "tests.test_x",
+                "tests.unit.test_x",
+                "scripts.test_widget",
+                "scripts.widget_test",
+            ],
+            [
+                gate_depth.module_identifier(path)
+                for path in (
+                    "tests/test_x.py",
+                    "tests/unit/test_x.py",
+                    "scripts/test_widget.py",
+                    "scripts/widget_test.py",
+                )
+            ],
+        )
+
+    def test_this_repository_discovers_exactly_its_top_level_test_modules(
+        self,
+    ) -> None:
+        expected = sorted(f"tests/{path.name}" for path in ROOT.glob("tests/test_*.py"))
+        self.assertEqual(expected, gate_depth.discover_test_files(ROOT))
+        reach = gate_depth.test_reach(ROOT, ("tools/gate_depth.py",))["default"]
+        self.assertTrue(reach)
+        self.assertTrue(all(name.startswith("tests.test_") for name in reach), reach)
+
+
+class ConsumerTestReachTests(unittest.TestCase):
+    WIDGET = "def val():\n    return 1\n"
+    TEST_WIDGET = (
+        "import unittest, widget\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_v(self): self.assertEqual(widget.val(), 1)\n"
+    )
+
+    def consumer(self, directory: str) -> Path:
+        root = Path(directory)
+        write_tree(
+            root,
+            {
+                "scripts/widget.py": self.WIDGET,
+                "scripts/test_widget.py": self.TEST_WIDGET,
+                "scripts/orphan.py": "X = 1\n",
+                "other/widget.py": self.WIDGET,
+            },
+        )
+        return root
+
+    def default(self, root: Path, *paths: str, **options: tuple[str, ...]) -> list[str]:
+        return gate_depth.test_reach(root, paths, **options)["default"]
+
+    def test_a_staged_test_file_and_its_sibling_import_reach_the_test(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = self.consumer(directory)
+            self.assertEqual(
+                ["scripts.test_widget"], self.default(root, "scripts/test_widget.py")
+            )
+            self.assertEqual(
+                ["scripts.test_widget"], self.default(root, "scripts/widget.py")
+            )
+            # Negative controls: a file no test imports, and a same-named file elsewhere.
+            self.assertEqual([], self.default(root, "scripts/orphan.py"))
+            self.assertEqual([], self.default(root, "other/widget.py"))
+
+    def test_a_copy_under_a_skipped_directory_changes_no_reading(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = self.consumer(directory)
+            write_tree(root, {".venv/test_widget.py": self.TEST_WIDGET})
+            self.assertEqual(
+                (["scripts.test_widget"], ["scripts.test_widget"], []),
+                (
+                    self.default(root, "scripts/test_widget.py"),
+                    self.default(root, "scripts/widget.py"),
+                    self.default(root, "scripts/orphan.py"),
+                ),
+            )
+            # A product file imported only by the hidden copy stays unreached.
+            write_tree(root, {"lib/only.py": "", ".venv/test_only.py": "import only\n"})
+            self.assertEqual([], self.default(root, "lib/only.py"))
+
+    def test_each_supported_import_form_reaches_its_importer(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_tree(
+                root,
+                {
+                    "scripts/a.py": "",
+                    "scripts/pkg/__init__.py": "",
+                    "scripts/pkg/mod.py": "",
+                    "scripts/test_import.py": "import a\n",
+                    "scripts/test_dotted.py": "import pkg.mod\n",
+                    "scripts/test_from.py": "from pkg import mod\n",
+                    "scripts/test_fromdotted.py": "from pkg.mod import thing\n",
+                    "scripts/test_rooted.py": "from scripts.a import thing\n",
+                },
+            )
+            self.assertEqual(
+                ["scripts.test_import", "scripts.test_rooted"],
+                self.default(root, "scripts/a.py"),
+            )
+            self.assertEqual(
+                [
+                    "scripts.test_dotted",
+                    "scripts.test_from",
+                    "scripts.test_fromdotted",
+                ],
+                self.default(root, "scripts/pkg/mod.py"),
+            )
+
+    def test_a_loader_path_string_is_read_root_relative(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            loader = (
+                "import importlib.util\n"
+                "importlib.util.spec_from_file_location('m', {path!r})\n"
+            )
+            write_tree(
+                root,
+                {
+                    "scripts/a.py": "",
+                    "scripts/test_loads.py": loader.format(path="scripts/a.py"),
+                    "scripts/test_bare.py": loader.format(path="a.py"),
+                },
+            )
+            self.assertEqual(["scripts.test_loads"], self.default(root, "scripts/a.py"))
+
+    def test_the_out_of_scope_import_shapes_reach_nothing(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_tree(
+                root,
+                {
+                    "scripts/a.py": "",
+                    "scripts/test_relative.py": "from . import a\n",
+                    "scripts/test_dynamic.py": (
+                        "import importlib\nimportlib.import_module('a')\n"
+                    ),
+                    "scripts/test_syspath.py": (
+                        "import sys\nsys.path.insert(0, 'elsewhere')\nimport b\n"
+                    ),
+                },
+            )
+            self.assertEqual([], self.default(root, "scripts/a.py"))
+
+    def test_a_spelled_message_selects_a_discovered_test_file(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = self.consumer(directory)
+            write_tree(root, {".venv/test_message.py": "MESSAGE = 'refusal text'\n"})
+            self.assertEqual([], self.default(root, messages=("refusal text",)))
+            write_tree(root, {"scripts/test_message.py": "MESSAGE = 'refusal text'\n"})
+            self.assertEqual(
+                ["scripts.test_message"],
+                self.default(root, messages=("refusal text",)),
+            )
+
+    def test_a_top_level_tests_file_does_not_resolve_names_beside_itself(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_tree(
+                root,
+                {
+                    "tests/helper.py": "",
+                    "tests/test_top.py": "import helper\n",
+                    "tests/unit/helper.py": "",
+                    "tests/unit/test_nested.py": "import helper\n",
+                },
+            )
+            self.assertEqual([], self.default(root, "tests/helper.py"))
+            self.assertEqual(
+                ["tests.unit.test_nested"], self.default(root, "tests/unit/helper.py")
+            )
+
+
 class RunnerDepthContractTests(unittest.TestCase):
     def test_runner_defaults_to_full_without_selecting_a_shallower_depth(self) -> None:
         with TemporaryDirectory() as directory:

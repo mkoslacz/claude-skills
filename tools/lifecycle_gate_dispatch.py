@@ -1929,7 +1929,10 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     """
 
     staged = tuple(item.path for item in plan.evidence)
-    tests = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))
+    tests = sorted(
+        gate_depth.module_identifier(path)
+        for path in gate_depth.discover_test_files(root)
+    )
     if inline:
         unreached = [
             path
@@ -1966,26 +1969,97 @@ def _full_targeted_gate(
     )
 
 
+def _is_test_case(base: ast.expr) -> bool:
+    return (isinstance(base, ast.Name) and base.id == "TestCase") or (
+        isinstance(base, ast.Attribute) and base.attr == "TestCase"
+    )
+
+
+def _is_main_guard(statement: ast.stmt) -> bool:
+    test = statement.test if isinstance(statement, ast.If) else None
+    return (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "__name__"
+        and len(test.comparators) == 1
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value == "__main__"
+    )
+
+
+def _run_test_file(root: Path, module: str, environment: dict[str, str]) -> int:
+    """Run one test file outside the concurrent runner's universe.
+
+    A file defining a `unittest.TestCase` subclass runs through `-m unittest`, so its tests
+    execute with or without a `__main__` block and "no tests ran" fails; a file with only a
+    `__main__` block runs as a script. A file with neither is not a test this gate can run:
+    it fails closed, never 0.
+    """
+
+    relative = module.replace(".", "/") + ".py"
+    path = root / relative
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        tree = ast.Module(body=[], type_ignores=[])
+    if any(
+        isinstance(node, ast.ClassDef) and any(_is_test_case(b) for b in node.bases)
+        for node in ast.walk(tree)
+    ):
+        argv = [_PYTHON, "-m", "unittest", module]
+    elif any(_is_main_guard(statement) for statement in tree.body):
+        argv = [_PYTHON, str(path)]
+    else:
+        print(
+            f"targeted gate: {relative} defines no unittest.TestCase and no __main__ "
+            "block, so it cannot be run",
+            file=sys.stderr,
+        )
+        return 1
+    python_path = [str(path.parent), str(root)]
+    if environment.get("PYTHONPATH"):
+        python_path.append(environment["PYTHONPATH"])
+    run_environment = {**environment, "PYTHONPATH": os.pathsep.join(python_path)}
+    return int(_to_stderr(argv, cwd=root, env=run_environment).returncode)
+
+
 def _targeted_gate_status(
     root: Path, staged: Sequence[str], modules: Sequence[str], readers: Sequence[Any]
 ) -> int:
     if modules:
-        with tempfile.TemporaryDirectory(prefix="plumbrule-targeted-gate-") as scratch:
-            environment = {
-                name: value
-                for name, value in os.environ.items()
-                if name not in _GATE_SELECTORS
-            }
-            # Shards and bytecode stay out of the target tree being committed.
-            environment["COVERAGE_FILE"] = str(Path(scratch) / ".coverage")
-            environment["PYTHONDONTWRITEBYTECODE"] = "1"
-            argv = [_PYTHON, str(ROOT / "tools" / "concurrent_test_run.py")]
-            argv += ["--root", str(root)]
-            for module in modules:
-                argv += ["--module", module]
-            status = int(_to_stderr(argv, cwd=root, env=environment).returncode)
-        if status:
-            return status
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in _GATE_SELECTORS
+        }
+        # Bytecode stays out of the target tree being committed.
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        universe = set(gate_depth.discover_python_modules(root))
+        runner_modules = [module for module in modules if module in universe]
+        # An empty `--module` list would select every module, so it never starts.
+        if runner_modules:
+            with tempfile.TemporaryDirectory(
+                prefix="plumbrule-targeted-gate-"
+            ) as scratch:
+                # Shards stay out of the target tree too.
+                runner_environment = {
+                    **environment,
+                    "COVERAGE_FILE": str(Path(scratch) / ".coverage"),
+                }
+                argv = [_PYTHON, str(ROOT / "tools" / "concurrent_test_run.py")]
+                argv += ["--root", str(root)]
+                for module in runner_modules:
+                    argv += ["--module", module]
+                status = int(
+                    _to_stderr(argv, cwd=root, env=runner_environment).returncode
+                )
+            if status:
+                return status
+        for module in modules:
+            if module not in universe:
+                status = _run_test_file(root, module, environment)
+                if status:
+                    return status
     if not readers:
         return 0
     results = _run_fixed(commands_for_gate_ids(readers, root, staged), root, _to_stderr)

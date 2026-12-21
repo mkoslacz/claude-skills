@@ -4480,6 +4480,421 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
 
 
 @test_level(E2E_LEVEL)
+class ConsumerTargetedGateTests(unittest.TestCase):
+    """The targeted gate over a consumer that keeps its tests outside `tests/`."""
+
+    PASSING = (
+        "import unittest, widget\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_v(self): self.assertEqual(widget.val(), 1)\n"
+    )
+
+    @staticmethod
+    def write(root: Path, files: dict[str, str]) -> None:
+        for relative, text in files.items():
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def plan(*staged: str) -> SimpleNamespace:
+        return SimpleNamespace(evidence=tuple(SimpleNamespace(path=p) for p in staged))
+
+    def gate(self, root: Path, *staged: str, inline: bool = False) -> tuple[int, str]:
+        """The targeted gate's status and the output of everything it started."""
+
+        output: list[str] = []
+
+        def capture(argv: list[str], **options: object) -> SimpleNamespace:
+            result = subprocess.run(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                **options,  # type: ignore[arg-type]
+            )
+            output.append(result.stdout)
+            return SimpleNamespace(returncode=result.returncode)
+
+        with (
+            patch.object(dispatch, "_to_stderr", capture),
+            patch.object(dispatch, "_reader_gates", lambda _plan: ()),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            status = dispatch.targeted_gate(root, self.plan(*staged), inline=inline)
+        return status, "".join(output) + stderr.getvalue()
+
+    def launches(self, root: Path, *staged: str) -> list[tuple[list[str], dict]]:
+        """Every argv and options the targeted gate hands its process runner, run nothing."""
+
+        launched: list[tuple[list[str], dict]] = []
+
+        def record(argv: list[str], **options: dict) -> SimpleNamespace:
+            launched.append((list(argv), options))
+            return SimpleNamespace(returncode=0)
+
+        with (
+            patch.object(dispatch, "_to_stderr", record),
+            patch.object(dispatch, "_reader_gates", lambda _plan: ()),
+            patch.object(dispatch.host_gate_lock, "call", lambda _what, run: run()),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(0, dispatch.targeted_gate(root, self.plan(*staged)))
+        return launched
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_consumer_test_runs_and_a_broken_one_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                {
+                    "scripts/widget.py": "def val():\n    return 1\n",
+                    "scripts/test_widget.py": self.PASSING,
+                    "scripts/orphan.py": "X = 1\n",
+                },
+            )
+            for staged in ("scripts/test_widget.py", "scripts/widget.py"):
+                with self.subTest(staged=staged):
+                    status, output = self.gate(root, staged, inline=True)
+                    self.assertEqual(0, status, output)
+                    self.assertIn("Ran 1 test", output)
+            self.write(
+                root, {"scripts/test_widget.py": self.PASSING.replace("1)", "2)")}
+            )
+            status, output = self.gate(root, "scripts/widget.py", inline=True)
+            self.assertNotEqual(0, status)
+            self.assertIn("AssertionError", output)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_file_no_test_reaches_still_refuses_with_the_unchanged_text(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                {
+                    "scripts/test_widget.py": self.PASSING,
+                    "scripts/orphan.py": "X = 1\n",
+                    # Imported only by a test in a skipped directory.
+                    "lib/only.py": "",
+                    ".venv/test_only.py": "import only\n",
+                },
+            )
+            for staged in ("scripts/orphan.py", "lib/only.py"):
+                with self.subTest(staged=staged):
+                    with self.assertRaises(dispatch.DispatchRefused) as raised:
+                        self.gate(root, staged, inline=True)
+                    self.assertEqual(
+                        f"TARGETED_GATE_SELECTS_NOTHING: {staged} reaches no test "
+                        "module; take the full route",
+                        str(raised.exception),
+                    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_dispatcher_reading_runs_end_to_end_on_a_staged_index(self) -> None:
+        def git(root: Path, *argv: str) -> None:
+            subprocess.run(["git", *argv], cwd=root, check=True, capture_output=True)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for argv in (
+                ("init", "-q"),
+                ("config", "user.email", "t@e"),
+                ("config", "user.name", "t"),
+            ):
+                git(root, *argv)
+            self.write(
+                root,
+                {
+                    "scripts/widget.py": "def val():\n    return 1\n",
+                    "scripts/test_widget.py": self.PASSING,
+                    "scripts/orphan.py": "X = 1\n",
+                },
+            )
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "seed")
+            outcomes = []
+            for path, text in (
+                ("scripts/test_widget.py", self.PASSING + "# ok\n"),
+                ("scripts/test_widget.py", self.PASSING.replace("1)", "2)")),
+                ("scripts/orphan.py", "X = 2\n"),
+            ):
+                self.write(root, {path: text})
+                git(root, "add", path)
+                try:
+                    with (
+                        patch.object(dispatch, "_to_stderr", self.quiet_run),
+                        redirect_stderr(io.StringIO()),
+                    ):
+                        plan = dispatch.derive_staged_gate_plan(root)
+                        outcomes.append(dispatch.targeted_gate(root, plan, inline=True))
+                except dispatch.DispatchRefused as refusal:
+                    outcomes.append(str(refusal).split(":")[0])
+                git(root, "reset", "-q", "--hard", "HEAD")
+            self.assertEqual([0, 1, "TARGETED_GATE_SELECTS_NOTHING"], outcomes)
+
+    @staticmethod
+    def quiet_run(argv: list[str], **options: object) -> SimpleNamespace:
+        result = subprocess.run(
+            argv,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **options,  # type: ignore[arg-type]
+        )
+        return SimpleNamespace(returncode=result.returncode)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_testcase_module_runs_with_or_without_a_main_block(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            main = 'if __name__ == "__main__":\n    unittest.main()\n'
+            body = "class T(unittest.TestCase):\n    def test_v(self): {check}\n"
+            self.write(
+                root,
+                {
+                    "scripts/test_plain.py": "import unittest\n"
+                    + body.format(check="self.assertTrue(True)"),
+                    "scripts/test_main.py": "import unittest\n"
+                    + body.format(check="self.assertTrue(True)")
+                    + main,
+                    "scripts/test_broken.py": "import unittest\n"
+                    + body.format(check="self.assertTrue(False)"),
+                    "scripts/test_broken_main.py": "import unittest\n"
+                    + body.format(check="self.assertTrue(False)")
+                    + main,
+                    # A `TestCase` class with no test method ran no test.
+                    "scripts/test_empty.py": "import unittest\n"
+                    "class T(unittest.TestCase):\n    pass\n",
+                },
+            )
+            results = {
+                name: self.gate(root, f"scripts/{name}.py")[0]
+                for name in (
+                    "test_plain",
+                    "test_main",
+                    "test_broken",
+                    "test_broken_main",
+                    "test_empty",
+                )
+            }
+            self.assertEqual(
+                {
+                    "test_plain": 0,
+                    "test_main": 0,
+                    "test_broken": 1,
+                    "test_broken_main": 1,
+                    "test_empty": 5,
+                },
+                results,
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_main_block_only_script_runs_as_a_script(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guard = 'if __name__ == "__main__":\n    {body}\n'
+            self.write(
+                root,
+                {
+                    "scripts/test_ok.py": guard.format(body="assert 1 + 1 == 2"),
+                    "scripts/test_bad.py": guard.format(body="assert 1 + 1 == 3"),
+                    "scripts/widget.py": "",
+                    "scripts/test_sibling.py": "import widget\n"
+                    + guard.format(body="print(widget.__name__)"),
+                },
+            )
+            self.assertEqual(0, self.gate(root, "scripts/test_ok.py")[0])
+            self.assertEqual(1, self.gate(root, "scripts/test_bad.py")[0])
+            status, output = self.gate(root, "scripts/widget.py")
+            self.assertEqual((0, True), (status, "widget" in output))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_module_with_neither_shape_fails_closed_naming_the_file(self) -> None:
+        for name, text in {
+            "test_pytest_only.py": "def test_v():\n    assert True\n",
+            "test_syntax.py": "def (:\n",
+            "test_main_elsewhere.py": "if __name__ == 'other':\n    pass\n",
+        }.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write(root, {f"scripts/{name}": text})
+                status, output = self.gate(root, f"scripts/{name}")
+                self.assertEqual(1, status)
+                self.assertEqual(
+                    [
+                        f"targeted gate: scripts/{name} defines no unittest.TestCase and "
+                        "no __main__ block, so it cannot be run"
+                    ],
+                    [
+                        line
+                        for line in output.splitlines()
+                        if line.startswith("targeted gate: scripts/")
+                    ],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_first_non_zero_file_status_is_returned_and_stops_the_rest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                {
+                    "scripts/test_a_bad.py": 'if __name__ == "__main__":\n    raise SystemExit(7)\n',
+                    "scripts/test_b_ok.py": 'if __name__ == "__main__":\n    print("B-RAN")\n',
+                },
+            )
+            status, output = self.gate(
+                root, "scripts/test_b_ok.py", "scripts/test_a_bad.py"
+            )
+            self.assertEqual(7, status)
+            # The failing file ran first and the passing one after it never started.
+            self.assertNotIn("B-RAN", output)
+            # The negative control: with nothing failing, both files run.
+            ran = [
+                argv
+                for argv, _options in self.launches(
+                    root, "scripts/test_b_ok.py", "scripts/test_a_bad.py"
+                )
+            ]
+            self.assertEqual(2, len(ran))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_runner_modules_keep_the_runner_and_other_files_run_directly(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = "import unittest\nclass T(unittest.TestCase):\n    pass\n"
+            self.write(
+                root,
+                {
+                    "tests/__init__.py": "",
+                    "tests/test_alpha.py": case,
+                    "tests/unit/test_beta.py": case,
+                    "scripts/test_gamma.py": case,
+                },
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    dispatch.GATE_SCOPE_ENVIRONMENT: "staged-artifact",
+                    "PYTHONPATH": "/elsewhere",
+                },
+            ):
+                launched = self.launches(
+                    root,
+                    "tests/test_alpha.py",
+                    "tests/unit/test_beta.py",
+                    "scripts/test_gamma.py",
+                )
+            argvs = [argv for argv, _options in launched]
+            runner_argvs = [argv for argv in argvs if "--module" in argv]
+            self.assertEqual(1, len(runner_argvs))
+            self.assertEqual(
+                ["tests.test_alpha"],
+                [
+                    value
+                    for flag, value in zip(
+                        runner_argvs[0], runner_argvs[0][1:], strict=False
+                    )
+                    if flag == "--module"
+                ],
+            )
+            self.assertEqual(
+                [
+                    [sys.executable, "-m", "unittest", "scripts.test_gamma"],
+                    [sys.executable, "-m", "unittest", "tests.unit.test_beta"],
+                ],
+                sorted(argv for argv in argvs if "unittest" in argv),
+            )
+            for argv, options in launched:
+                with self.subTest(argv=argv[-1]):
+                    self.assertEqual(root, options["cwd"])
+                    environment = options["env"]
+                    self.assertNotIn(dispatch.GATE_SCOPE_ENVIRONMENT, environment)
+                    self.assertEqual("1", environment["PYTHONDONTWRITEBYTECODE"])
+                    if "unittest" in argv:
+                        module = Path(*argv[-1].split("."))
+                        self.assertEqual(
+                            os.pathsep.join(
+                                [str(root / module.parent), str(root), "/elsewhere"]
+                            ),
+                            environment["PYTHONPATH"],
+                        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_set_reaching_only_non_runner_files_never_starts_the_runner(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                {
+                    "tests/__init__.py": "",
+                    "tests/test_alpha.py": "import unittest\n",
+                    "tests/unit/test_x.py": "import unittest\n"
+                    "class T(unittest.TestCase):\n    pass\n",
+                },
+            )
+            launched = self.launches(root, "tests/unit/test_x.py")
+            self.assertEqual(
+                [[sys.executable, "-m", "unittest", "tests.unit.test_x"]],
+                [argv for argv, _options in launched],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_this_repository_still_routes_its_tests_through_the_runner_alone(
+        self,
+    ) -> None:
+        for staged in (("tools/gate_depth.py",), ("tests/test_gate_depth.py",)):
+            with self.subTest(staged=staged):
+                launched = self.launches(ROOT, *staged)
+                self.assertEqual(1, len(launched))
+                argv = launched[0][0]
+                self.assertEqual(
+                    str(ROOT / "tools" / "concurrent_test_run.py"), argv[1]
+                )
+                modules = [
+                    value
+                    for flag, value in zip(argv, argv[1:], strict=False)
+                    if flag == "--module"
+                ]
+                self.assertTrue(modules)
+                self.assertTrue(
+                    all(re.fullmatch(r"tests\.test_\w+", name) for name in modules),
+                    modules,
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_non_python_path_runs_every_discovered_test_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = "import unittest\nclass T(unittest.TestCase):\n    pass\n"
+            self.write(
+                root,
+                {
+                    "tests/__init__.py": "",
+                    "tests/test_alpha.py": case,
+                    "scripts/test_gamma.py": case,
+                    ".venv/test_skipped.py": case,
+                },
+            )
+            argvs = [argv for argv, _options in self.launches(root, "notes.md")]
+            self.assertEqual(
+                [
+                    "tests.test_alpha",
+                    [sys.executable, "-m", "unittest", "scripts.test_gamma"],
+                ],
+                [
+                    argvs[0][argvs[0].index("--module") + 1],
+                    *argvs[1:],
+                ],
+            )
+            self.assertEqual(2, len(argvs))
+
+
 class ReaderBatchTests(unittest.TestCase):
     """One child runs a dispatch's consecutive staged-artifact readers.
 
