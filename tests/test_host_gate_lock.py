@@ -121,6 +121,12 @@ class HostGateCase(unittest.TestCase):
             subject.SLOTS_ENVIRONMENT,
         ):
             os.environ.pop(name, None)
+        # Backgrounded shell jobs inherit SIGINT=SIG_IGN, which Python preserves
+        # across execve; install the default handler so SIGINT cases and spawned
+        # children receive SIGINT instead of waiting out the 180s timeout.
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            self.addCleanup(signal.signal, signal.SIGINT, signal.SIG_IGN)
         self.processes: list[subprocess.Popen[str]] = []
 
     def tearDown(self) -> None:
@@ -984,6 +990,34 @@ class BoundAndReleaseTests(HostGateCase):
         self.assertEqual(returncode, 128 + signal.SIGINT, stderr)
         self.assertEqual(stderr.splitlines()[-1][:22], "HOST_GATE_INTERRUPTED:")
         self.assertEqual(self.status().split(" since ")[0], f"held by pid {holder.pid}")
+
+    def test_sigint_waiter_case_passes_when_started_with_sigint_ignored(self) -> None:
+        script = (
+            "import signal, subprocess, sys; "
+            "signal.signal(signal.SIGINT, signal.SIG_IGN); "
+            "raise SystemExit(subprocess.run(sys.argv[1:]).returncode)"
+        )
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                script,
+                sys.executable,
+                "-m",
+                "unittest",
+                f"{type(self).__module__}.{type(self).__qualname__}."
+                "test_an_interrupted_waiter_leaves_the_holder_holding",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
+        )
 
 
 class NestingTests(HostGateCase):
