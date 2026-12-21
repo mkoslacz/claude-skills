@@ -1214,6 +1214,119 @@ def dod_readings(guide_text: str) -> list[tuple[str, str]]:
     return readings
 
 
+#: The one block, lead and absent-row sentence a card's `#### Reading at guide time`
+#: is read by, for the final close (`wave_driver.guide_readings`) and for the
+#: commit-time guard (`finding_guard._guide_reading_errors`).
+GUIDE_READING_BLOCK = re.compile(
+    r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
+)
+#: A `` `ref` — Read how: `` or `` `ref` — From the … root …: `` lead, or the
+#: `Read how` label (bold, a ` (qualifier)`, a list marker) a copied cell opens with.
+GUIDE_READING_LEAD = re.compile(
+    r"^\s*(?:`[^`]+`\s+—\s+(?:From the [^`:]*root(?:[^`:]*:| run(?= `))|Read how:)"
+    r"|(?:[-*+]\s*)?(?:\*\*)?Read how(?:\*\*)?(?: \(.*?\))?(?:\*\*)?:(?:\*\*)?)\s*(.*)$"
+)
+GUIDE_READING_ABSENT = "source carries no expected-effect row"
+GUIDE_READING_SHAPES = (
+    "accepted leads are `ref` — Read how:, `ref` — From the … root …:, Read how:, "
+    "- Read how:, **Read how:**, **Read how (qualifier):** and **Read how** "
+    "(qualifier):, each followed by an inline backtick command, manual text, or "
+    "nothing and a closed backtick or tilde fence on the next line; the exact absent "
+    f"sentence is {GUIDE_READING_ABSENT}; or give the card a Definition of Done "
+    "`reading:` command"
+)
+
+
+def _fenced_command(lines: Sequence[str]) -> tuple[str, int] | None:
+    """The command of the closed fence opening *lines*' first non-blank line.
+
+    CommonMark reads the fence: an indented code block, prose or an unclosed
+    fence (which Markdown closes at the end of its input) is no command.
+    Returns it with the count of *lines* it spans, or `None`.
+    """
+    skipped = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if skipped is None:
+        return None
+    rest = list(lines[skipped:])
+    tokens = MarkdownIt("commonmark").parse("\n".join(rest))
+    fence = tokens[0] if tokens else None
+    if fence is None or fence.type != "fence" or fence.map is None:
+        return None
+    end = fence.map[1]
+    marker = fence.markup
+    closer = rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*"
+    if end < 2 or re.fullmatch(closer, rest[end - 1]) is None:
+        return None
+    command = fence.content.removesuffix("\n")
+    return (command, skipped + end) if command.strip() else None
+
+
+def guide_readings(guide: str) -> list[tuple[str, str]]:
+    """Each card's guide-time commands or manual readings, as (card, reading)."""
+
+    from tools.round_evidence import card_sections
+
+    readings: list[tuple[str, str]] = []
+
+    def keep(card: str, reading: str) -> None:
+        if (card, reading) not in readings:
+            readings.append((card, reading))
+
+    definition_readings: dict[str, list[str]] = {}
+    for card, command in dod_readings(guide):
+        definition_readings.setdefault(card, []).append(command)
+    for card, body in card_sections(guide).items():
+        block = GUIDE_READING_BLOCK.search(body)
+        block_lines = () if block is None else block[1].splitlines()
+        index = 0
+        while index < len(block_lines):
+            line = block_lines[index]
+            index += 1
+            if line.strip() == GUIDE_READING_ABSENT:
+                keep(card, f"manual — {GUIDE_READING_ABSENT}")
+                continue
+            lead = GUIDE_READING_LEAD.match(line)
+            if lead is None:
+                continue
+            text = lead[1].strip()
+            if not text:
+                fenced = _fenced_command(block_lines[index:])
+                if fenced is not None:
+                    keep(card, fenced[0])
+                    index += fenced[1]
+                continue
+            delimiter = re.match(r"(`+)", text)
+            if delimiter is None:
+                keep(card, f"manual — {text}")
+                continue
+            marker = delimiter[1]
+            command_start = delimiter.end()
+            close = re.search(rf"(?<!`){re.escape(marker)}(?!`)", text[command_start:])
+            if close is None:
+                continue
+            command = text[command_start : command_start + close.start()]
+            if command:
+                keep(card, command)
+        for command in definition_readings.get(card, []):
+            keep(card, command)
+    return readings
+
+
+def unrecognised_reading_cards(guide_text: str) -> list[str]:
+    """Each card, in card order, whose guide-time block yields no reading at all."""
+
+    from tools.round_evidence import card_sections
+    from tools.tier_honouring import normalise_card
+
+    readable = {normalise_card(card) for card, _reading in guide_readings(guide_text)}
+    return [
+        card
+        for card, body in card_sections(guide_text).items()
+        if GUIDE_READING_BLOCK.search(body) is not None
+        and normalise_card(card) not in readable
+    ]
+
+
 def dod_reading_errors(guide_text: str) -> list[str]:
     """Refuse each Definition-of-Done checkbox without a command or judgment."""
     errors: list[str] = []

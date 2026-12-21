@@ -51,7 +51,7 @@ from tests.gate_scope import (
     staged_subject_paths,
 )
 
-from tools import round_close, tier_honouring
+from tools import report_preflight, round_close, tier_honouring
 from tools import evidence_retention
 from tools.lifecycle_paths import physical_path, toolkit_root_spelling
 from tools import wave_driver as subject
@@ -9113,6 +9113,191 @@ class VerifyInventoryInstructionRoutingTests(GitFixture):
                 "launch needs exact execution_budget",
             ):
                 launch_preconditions.assert_verifier_readiness(hunt)
+
+
+class GuideReadingShapeTests(unittest.TestCase):
+    """`#### Reading at guide time` is read by one owner, shape by shape.
+
+    Each supported shape returns its exact `(card, command)` tuple; each
+    out-of-scope shape returns nothing for the card and is named by
+    `unrecognised_reading_cards`, the commit-time guard's subject.
+    """
+
+    TICK = chr(96)
+    REF = f"{TICK}docs/audits/a.md#OP-01{TICK}"
+
+    @staticmethod
+    def guide(block: str, definition: str = "- [ ] judgment: ok\n") -> str:
+        return (
+            "## Cards\n\n### IMPL-1: card\n\n#### Reading at guide time\n\n"
+            f"{block}\n\n#### Definition of Done\n{definition}"
+        )
+
+    def test_each_supported_lead_and_tail_returns_its_exact_reading(self) -> None:
+        t, ref = self.TICK, self.REF
+        cases = {
+            "ref read how": (f"{ref} — Read how: {t}echo a{t}", "echo a"),
+            "ref from the root": (
+                f"{ref} — From the repository root: {t}echo b{t}",
+                "echo b",
+            ),
+            "ref from the root run": (
+                f"{ref} — From the checkout root run {t}echo c{t}",
+                "echo c",
+            ),
+            "bare": (f"Read how: {t}echo d{t}", "echo d"),
+            "qualified": (f"Read how (verbatim): {t}echo e{t}", "echo e"),
+            "list marker": (f"- Read how: {t}echo f{t}", "echo f"),
+            "bold both": (f"**Read how:** {t}echo g{t}", "echo g"),
+            "bold qualified": (f"- **Read how (verbatim):** {t}echo h{t}", "echo h"),
+            "bold label": (
+                f"**Read how** (the source cell, verbatim): {t}echo i{t}",
+                "echo i",
+            ),
+            "bold label bare colon": (f"**Read how**: {t}echo j{t}", "echo j"),
+            "bold label list": (f"* **Read how** (verbatim): {t}echo k{t}", "echo k"),
+            "long run": (
+                f"Read how: {t}{t}echo '{t}x{t}'{t}{t}",
+                f"echo '{t}x{t}'",
+            ),
+            "manual": (
+                "- **Read how (verbatim):** the operator opens the page",
+                "manual — the operator opens the page",
+            ),
+            "absent": (
+                "source carries no expected-effect row",
+                "manual — source carries no expected-effect row",
+            ),
+        }
+        for name, (block, expected) in cases.items():
+            with self.subTest(name=name):
+                guide = self.guide(block)
+                self.assertEqual([("IMPL-1", expected)], subject.guide_readings(guide))
+                self.assertEqual([], report_preflight.unrecognised_reading_cards(guide))
+
+    def test_an_empty_tail_reads_the_closed_fence_that_follows(self) -> None:
+        t = self.TICK
+        cases = {
+            "backtick fence": (
+                f"**Read how** (the source's cell, verbatim):\n{t * 3}bash\necho ok\n{t * 3}",
+                "echo ok",
+            ),
+            "tilde fence": ("**Read how** (verbatim):\n~~~sh\necho ok\n~~~", "echo ok"),
+            "no info string": (f"Read how:\n{t * 3}\necho ok\n{t * 3}", "echo ok"),
+            "blank lines first": (
+                f"**Read how:**\n\n\n{t * 3}sh\necho ok\n{t * 3}",
+                "echo ok",
+            ),
+            "longer fence": (
+                f"Read how:\n{t * 4}\necho {t * 3}\n{t * 4}",
+                f"echo {t * 3}",
+            ),
+            "list lead": (f"- Read how:\n  {t * 3}sh\n  echo ok\n  {t * 3}", "echo ok"),
+            "ref lead": (
+                f"{self.REF} — Read how:\n{t * 3}\necho ok\n{t * 3}",
+                "echo ok",
+            ),
+            "multi-line": (
+                f"Read how:\n{t * 3}sh\necho one\necho two\necho three\n{t * 3}",
+                "echo one\necho two\necho three",
+            ),
+        }
+        for name, (block, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(
+                    [("IMPL-1", expected)], subject.guide_readings(self.guide(block))
+                )
+
+    def test_a_multi_line_fenced_reading_runs_through_run_guide_reading(self) -> None:
+        t = self.TICK
+        block = f"Read how:\n{t * 3}sh\necho one\necho two\n{t * 3}"
+        ((_card, command),) = subject.guide_readings(self.guide(block))
+        self.assertEqual(2, command.count("\n") + 1)
+        done = subject.run_guide_reading(command, Path.cwd())
+        self.assertEqual(("one\ntwo\n", 0), (done.stdout, done.returncode))
+
+    def test_a_fence_content_line_is_not_read_as_a_lead(self) -> None:
+        t = self.TICK
+        block = f"Read how:\n{t * 3}\nRead how: {t}echo inner{t}\n{t * 3}"
+        self.assertEqual(
+            [("IMPL-1", f"Read how: {t}echo inner{t}")],
+            subject.guide_readings(self.guide(block)),
+        )
+
+    def test_a_fence_after_a_non_empty_tail_adds_no_second_reading(self) -> None:
+        t = self.TICK
+        block = f"**Read how** (verbatim): {t}echo first{t}\n{t * 3}bash\necho second\n{t * 3}"
+        self.assertEqual(
+            [("IMPL-1", "echo first")], subject.guide_readings(self.guide(block))
+        )
+
+    def test_a_definition_reading_follows_the_block_and_alone_makes_a_card_readable(
+        self,
+    ) -> None:
+        t = self.TICK
+        bullet = f"- [ ] reading: {t}echo bullet{t}\n"
+        self.assertEqual(
+            [("IMPL-1", "echo bullet")],
+            subject.guide_readings(self.guide("prose without a lead", bullet)),
+        )
+        self.assertEqual(
+            [],
+            report_preflight.unrecognised_reading_cards(
+                self.guide("prose without a lead", bullet)
+            ),
+        )
+
+    def test_each_out_of_scope_shape_yields_no_reading_and_is_named(self) -> None:
+        t = self.TICK
+        cases = {
+            "lead label": f"Lead: {t}echo a{t}",
+            "source label": f"Source: {t}echo a{t}",
+            "corrected label": f"Corrected: {t}echo a{t}",
+            "read how without colon": f"**Read how** {t}echo a{t}",
+            "qualifier without colon": f"**Read how** (verbatim) {t}echo a{t}",
+            "empty tail then prose": "**Read how:**\nthe reader compares it by eye",
+            "empty tail alone": "**Read how:**",
+            "unclosed fence": f"Read how:\n{t * 3}sh\necho ok",
+            "unclosed inline run": f"Read how: {t}echo a",
+            "indented code block": "Read how:\n\n    echo ok",
+            "prose between lead and fence": f"Read how:\nsee below\n{t * 3}\necho ok\n{t * 3}",
+            "empty fence": f"Read how:\n{t * 3}\n{t * 3}",
+            "fence holding a heading": f"Read how:\n{t * 3}\necho ok\n#### Not a card\n{t * 3}",
+            "fence holding a level-3 heading": f"Read how:\n{t * 3}\necho ok\n### Not a card\n{t * 3}",
+            "shorter closer": f"Read how:\n{t * 4}\necho ok\n{t * 3}",
+            "mixed closer": f"Read how:\n{t * 3}\necho ok\n~~~",
+            "no lead": "prose without any reading lead",
+        }
+        for name, block in cases.items():
+            with self.subTest(name=name):
+                guide = self.guide(block)
+                self.assertEqual([], subject.guide_readings(guide))
+                self.assertEqual(
+                    ["IMPL-1"], report_preflight.unrecognised_reading_cards(guide)
+                )
+
+    def test_a_card_without_the_section_is_not_named(self) -> None:
+        guide = "## Cards\n\n### IMPL-1: card\n\n#### Definition of Done\n- [ ] judgment: ok\n"
+        self.assertEqual([], report_preflight.unrecognised_reading_cards(guide))
+
+    def test_the_unrecognised_cards_come_back_in_card_order(self) -> None:
+        t = self.TICK
+        guide = (
+            self.guide("nothing here")
+            + f"\n### IMPL-2: ok\n\n#### Reading at guide time\n\nRead how: {t}echo a{t}\n"
+            + "\n### IMPL-3: bad\n\n#### Reading at guide time\n\nnothing\n"
+        )
+        self.assertEqual(
+            ["IMPL-1", "IMPL-3"], report_preflight.unrecognised_reading_cards(guide)
+        )
+
+    def test_the_driver_delegates_and_compiles_no_reading_pattern(self) -> None:
+        guide = self.guide(f"Read how: {self.TICK}echo a{self.TICK}")
+        self.assertEqual(
+            report_preflight.guide_readings(guide), subject.guide_readings(guide)
+        )
+        for name in ("READING_BLOCK", "READING_LEAD"):
+            self.assertFalse(hasattr(subject, name), name)
 
 
 def load_tests(

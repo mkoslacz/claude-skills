@@ -111,6 +111,7 @@ from tools import (
     lifecycle_gate_dispatch,
     probe_runner,
     protected_runtime_record,
+    report_preflight,
     round_close,
     round_evidence,
     worker_terminal_record,
@@ -3550,11 +3551,10 @@ def guide_pinned_test_scope_defects(
 
 
 def cut_reading_cards(guide_text: str) -> list[str]:
-    import tools.wave_driver
     from tools.round_evidence import card_sections
 
     sections = card_sections(guide_text)
-    readings = tools.wave_driver.guide_readings(guide_text)
+    readings = report_preflight.guide_readings(guide_text)
     cut_cards = set()
     for card, reading in readings:
         if reading.startswith("manual — "):
@@ -3568,20 +3568,7 @@ def cut_reading_cards(guide_text: str) -> list[str]:
 
 
 def unrecognised_reading_cards(guide_text: str) -> list[str]:
-    import tools.wave_driver
-    from tools.round_evidence import card_sections
-
-    sections = card_sections(guide_text)
-    readable_cards = {
-        card for card, _reading in tools.wave_driver.guide_readings(guide_text)
-    }
-    unrecognised_cards = {
-        card
-        for card, body in sections.items()
-        if tools.wave_driver.READING_BLOCK.search(body) is not None
-        and card not in readable_cards
-    }
-    return [card for card in sections if card in unrecognised_cards]
+    return report_preflight.unrecognised_reading_cards(guide_text)
 
 
 def code_spans(path: Path) -> set[str]:
@@ -12848,10 +12835,8 @@ class CutGuideReadingTests(unittest.TestCase):
                 for card in cut_reading_cards(guide_text)
             )
             defects.extend(
-                f"{path}: card {card} has an unrecognised guide-time reading; accepted "
-                "leads are Read how:, - Read how:, **Read how:**, **Read how "
-                "(verbatim):**, `ref` — Read how:, and `ref` — From the … root; the "
-                "exact absent sentence is source carries no expected-effect row"
+                f"{path}: card {card} has an unrecognised guide-time reading; "
+                + report_preflight.GUIDE_READING_SHAPES
                 for card in unrecognised_reading_cards(guide_text)
             )
         self.assertEqual(defects, [], "\n".join(defects))
@@ -12918,7 +12903,7 @@ class CutGuideReadingTests(unittest.TestCase):
             "backtick run longer than any run inside it", str(raised.exception)
         )
         self.assertIn("has an unrecognised guide-time reading", str(raised.exception))
-        self.assertIn("accepted leads are Read how:", str(raised.exception))
+        self.assertIn(report_preflight.GUIDE_READING_SHAPES, str(raised.exception))
         self.assertNotIn(f"{path}: card IMPL-3", str(raised.exception))
 
 

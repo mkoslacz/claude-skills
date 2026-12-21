@@ -10046,5 +10046,148 @@ class RootRetainedEvidenceTests(unittest.TestCase):
                 self.assertEqual(plan.evidence[0].role, GUARD._fallback_role(path))
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
+class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase):
+    """`check` refuses a new guide card whose guide-time reading yields none.
+
+    The final close reads the same block hours later and refuses a selected
+    card without a reading; a consumer's staged gate runs only this check, so
+    this is the refusal that reaches it at commit. Committed guides predate the
+    lead patterns, so the scope is `_active_at_head`.
+    """
+
+    SOURCE = (
+        "# Operator findings\n\n## Findings\n\n"
+        "| ID | Severity | Area | Finding |\n|---|---|---|---|\n"
+        "| OP-01 | medium | a | gap |\n\n## Handoff\n- Source: op\n- Scope: OP-01\n"
+        "- State: reviewed\n- Evidence: seed\n- Next: plan\n"
+    )
+    PATH = "docs/impl-guides/g.md"
+    FENCED = "**Read how** (the source cell, verbatim):\n```bash\necho ok\n```"
+    PROSE = "prose without any reading lead"
+    DEFINITION = "- [ ] reading: `echo bullet`\n"
+
+    def guide(self, block: str | None, definition: str = "- [ ] judgment: ok\n") -> str:
+        section = "" if block is None else f"#### Reading at guide time\n{block}\n\n"
+        return (
+            "# Implementation guide\n\n**Source:** docs/audits/src.md\n\n## Cards\n\n"
+            "### IMPL-1: a\n\n**Source:** docs/audits/src.md#OP-01\n**Wave:** 1\n\n"
+            f"{section}#### Definition of Done\n{definition}\n"
+            "## Handoff\n- Source: docs/audits/src.md\n"
+            "- Scope: docs/audits/src.md#OP-01\n- State: planned\n"
+            "- Evidence: seed\n- Next: /start-impl docs/impl-guides/g.md\n"
+        )
+
+    def repository(self, root: Path, committed: str | None = None) -> None:
+        self.init_git(root)
+        self.write(root, "docs/audits/src.md", self.SOURCE)
+        if committed is not None:
+            self.write(root, self.PATH, committed)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "seed")
+
+    def stage(self, root: Path, text: str) -> None:
+        self.write(root, self.PATH, text)
+        self.git(root, "add", self.PATH)
+
+    def refusals(self, root: Path, base: str = "HEAD") -> list[str]:
+        analysis = GUARD.analyze(root)
+        self.assertEqual(analysis.errors, [])
+        return [
+            error
+            for error in GUARD.guard_changes(root, base, analysis)
+            if "yields no reading" in error
+        ]
+
+    def test_a_staged_fenced_guide_is_admitted_and_a_prose_one_refused(self) -> None:
+        for name, block, refused in (
+            ("fenced", self.FENCED, False),
+            ("prose", self.PROSE, True),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.stage(root, self.guide(block))
+                result = self.run_guard(root, "check", "--base", "HEAD")
+                self.assertEqual(refused, result.returncode != 0, result.stderr)
+                if refused:
+                    line = next(
+                        line
+                        for line in result.stderr.splitlines()
+                        if "yields no reading" in line
+                    )
+                    self.assertIn(f"{self.PATH}: card IMPL-1 ", line)
+                    self.assertIn("source carries no expected-effect row", line)
+
+    def test_an_empty_tail_followed_by_prose_is_refused_not_read_as_manual(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.stage(root, self.guide("**Read how:**\nthe reader compares by eye"))
+            self.assertEqual(1, len(self.refusals(root)))
+
+    def test_a_card_without_the_section_or_with_a_definition_reading_is_admitted(
+        self,
+    ) -> None:
+        for name, block, definition in (
+            ("no section", None, "- [ ] judgment: ok\n"),
+            ("definition reading", self.PROSE, self.DEFINITION),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.stage(root, self.guide(block, definition))
+                self.assertEqual([], self.refusals(root))
+
+    def test_a_committed_guide_is_never_refused_whatever_the_base(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.stage(root, self.guide(self.PROSE))
+            self.git(root, "commit", "-qm", "the guide")
+            # `HEAD~1` keeps the committed guide in `changed`: only the scope by
+            # `_active_at_head` admits it.
+            for base in ("HEAD", "HEAD~1"):
+                with self.subTest(base=base):
+                    self.assertEqual([], self.refusals(root, base=base))
+
+    def test_a_completed_handoff_less_stub_is_read_as_new(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root, committed="# Guide\n\nDraft.\n")
+            self.stage(root, self.guide(self.PROSE))
+            self.assertEqual(1, len(self.refusals(root)))
+
+    def test_a_git_that_never_answers_is_an_error_naming_the_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.stage(root, self.guide(self.PROSE))
+            current = {a.path: a for a in GUARD.analyze(root).artifacts}
+            with patch.object(
+                GUARD.subprocess, "run", side_effect=self.wedged_git("show")
+            ):
+                errors = GUARD._guide_reading_errors(root, {self.PATH}, current, "")
+        self.assertEqual([f"{self.PATH}: git show timed out (60s)"], errors)
+
+    def test_the_toolkit_root_is_imported_only_for_a_candidate(self) -> None:
+        toolkit = str(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.stage(root, self.guide(self.FENCED))
+            current = {a.path: a for a in GUARD.analyze(root).artifacts}
+            for changed, inserted in ((set(), False), ({self.PATH}, True)):
+                with patch.object(
+                    sys, "path", [p for p in sys.path if p != toolkit]
+                ) as path:
+                    self.assertEqual(
+                        [], GUARD._guide_reading_errors(root, changed, current, "")
+                    )
+                    self.assertEqual(inserted, toolkit in path)
+
+
 if __name__ == "__main__":
     unittest.main()

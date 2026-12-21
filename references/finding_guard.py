@@ -4723,6 +4723,50 @@ def _proxy_reading_errors(
     return errors
 
 
+def _guide_reading_errors(
+    root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
+) -> list[str]:
+    """Refuse a new guide card whose `#### Reading at guide time` yields no reading.
+
+    `final_readings` reads the same block hours later at `close-round --final` and
+    refuses a selected card without one, so a guide that passed this check could
+    still stop the close. A Definition of Done `reading:` command also counts, and
+    a card with no such section is not read. Prospective, scoped exactly as
+    `_proxy_reading_errors` is: committed guides predate the lead patterns and
+    carry blocks today's reader cannot parse, so only one its author can still
+    edit is read. The reader lives in `tools/report_preflight.py`, imported
+    lazily for the reason `_proxy_reading_errors` gives.
+    """
+    candidates = [
+        path
+        for path in sorted(changed)
+        if (artifact := current.get(path)) is not None and artifact.cards
+    ]
+    if not candidates:
+        return []
+    toolkit = str(Path(__file__).resolve().parents[1])
+    if toolkit not in sys.path:
+        sys.path.insert(0, toolkit)
+    from tools.report_preflight import GUIDE_READING_SHAPES, unrecognised_reading_cards
+
+    errors: list[str] = []
+    for path in candidates:
+        cards = unrecognised_reading_cards((root / path).read_text(encoding="utf-8"))
+        if not cards:
+            continue
+        history = _active_at_head(root, prefix, path)
+        if isinstance(history, str):
+            errors.append(f"{path}: {history}")
+        elif not history:
+            errors.extend(
+                f"{path}: card {card} has a `#### Reading at guide time` block that "
+                f"yields no reading, so the final close would refuse it; "
+                f"{GUIDE_READING_SHAPES}"
+                for card in cards
+            )
+    return errors
+
+
 def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     """Refuse a base comparison that reached fewer artifacts than it discovered.
     It allows zero-of-zero but refuses any shortfall; namespace mismatches that preserve counts belong to _namespace_error."""
@@ -4973,6 +5017,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(_repair_invocation_errors(root, changed, current, prefix))
     errors.extend(_effect_cell_count_errors(root, changed, current, prefix))
     errors.extend(_proxy_reading_errors(root, changed, current, prefix))
+    errors.extend(_guide_reading_errors(root, changed, current, prefix))
     errors.extend(_attempted_subset_errors(root, current, prefix))
     for path in sorted(changed):
         active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")

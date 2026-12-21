@@ -5479,15 +5479,6 @@ QUALITY_GATE_COMMANDS = (
     "python3 -m mypy",
     "sh -c \"git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error\"",
 )
-READING_BLOCK = re.compile(
-    r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
-)
-#: The `Read how:` label or a `From the … root …:` / `From the … root run` lead a
-#: copied cell opens with.
-READING_LEAD = re.compile(
-    r"^\s*(?:`[^`]+`\s+—\s+(?:From the [^`:]*root(?:[^`:]*:| run(?= `))|Read how:)"
-    r"|(?:[-*+]\s*)?(?:\*\*)?Read how(?: \(verbatim\))?:\s*(?:\*\*)?)\s*(.*)$"
-)
 READING_TIMEOUT_SECONDS = 1800
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
 #: What `round_evidence.py gate-run` writes beside its log: the run's selector values.
@@ -5849,54 +5840,15 @@ def quality_gate_script() -> str:
 
 
 def guide_readings(guide: str) -> list[tuple[str, str]]:
-    """Each card's guide-time commands or manual readings, as (card, reading)."""
+    """Each card's guide-time commands or manual readings, as (card, reading).
+
+    `tools/report_preflight.py` owns the reader; this is the importable name
+    the closes and the source reading call.
+    """
 
     from tools import report_preflight
-    from tools.round_evidence import card_sections
 
-    readings: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    definition_readings: dict[str, list[str]] = {}
-    for card, command in report_preflight.dod_readings(guide):
-        definition_readings.setdefault(card, []).append(command)
-    for card, body in card_sections(guide).items():
-        block = READING_BLOCK.search(body)
-        block_lines = () if block is None else block[1].splitlines()
-        for line in block_lines:
-            if line.strip() == "source carries no expected-effect row":
-                reading = (card, "manual — source carries no expected-effect row")
-                if reading not in seen:
-                    readings.append(reading)
-                    seen.add(reading)
-                continue
-            lead = READING_LEAD.match(line)
-            if lead is None:
-                continue
-            text = lead[1].strip()
-            delimiter = re.match(r"(`+)", text)
-            if delimiter is None:
-                reading = (card, f"manual — {text}")
-                if reading not in seen:
-                    readings.append(reading)
-                    seen.add(reading)
-                continue
-            marker = delimiter[1]
-            command_start = delimiter.end()
-            close = re.search(rf"(?<!`){re.escape(marker)}(?!`)", text[command_start:])
-            if close is None:
-                continue
-            command = text[command_start : command_start + close.start()]
-            if command:
-                reading = (card, command)
-                if reading not in seen:
-                    readings.append(reading)
-                    seen.add(reading)
-        for command in definition_readings.get(card, []):
-            reading = (card, command)
-            if reading not in seen:
-                readings.append(reading)
-                seen.add(reading)
-    return readings
+    return report_preflight.guide_readings(guide)
 
 
 def run_guide_reading(
