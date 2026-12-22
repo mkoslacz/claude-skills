@@ -798,7 +798,7 @@ class SharedGuardianContractTests(unittest.TestCase):
                 ),
                 *(
                     f"reply {{id}} {kind} '{{text}}'"
-                    for kind in ("ready", "answer", "notice")
+                    for kind in ("interim", "ready", "answer", "notice")
                 ),
             ],
         )

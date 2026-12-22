@@ -748,6 +748,18 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertFalse(self.copy_paths()[0].exists())
         self.assertEqual(self.rule_paths(), [])
 
+    def test_a_moved_codex_record_cannot_register(self) -> None:
+        env = runtime_record(self.home, self.base, "codex", CALLER)
+        env["CODEX_HOME"] = str(self.home / ".codex")
+        original = self.claude_file.read_bytes()
+        status, _, error = self.invoke(self.root, env)
+        self.assertEqual(
+            (status, error),
+            (2, "guardian_register: caller working directory mismatch\n"),
+        )
+        self.assertEqual(self.claude_file.read_bytes(), original)
+        self.assertEqual(self.rule_paths(), [])
+
     def test_installed_bridge_all_pairs_and_report_only(self) -> None:
         stubs = self.base / "stubs"
         stubs.mkdir()
@@ -779,7 +791,7 @@ elif args[0]=="new-session":
     assert args[6]=="-e"
     runtime = Path(args[8]).name
     with state.open("x") as f:
-        json.dump(["$1","%1","37","0",runtime,args[5],args[7].split("=")[1],""],f)
+        json.dump(["$1","%1","37","0",runtime,args[7].split("=")[1],""],f)
     os.execvp(args[8],args[8:])
 elif args[0]=="list-panes":
     assert args[1:5]==["-s","-t","=plumbrule-guardian:","-F"]
@@ -833,7 +845,7 @@ else:
                 self.assert_claude_only()
             launcher = runtime_record(self.home, self.root, runtime, CALLER)
             self.assertEqual(call(launcher, "start"), "guardian: spawned")
-            marker = json.loads(state.read_text())[6]
+            marker = json.loads(state.read_text())[5]
             host = dict(
                 runtime_record(self.home, self.root, runtime, GUARDIAN),
                 TMUX_PANE="%1",

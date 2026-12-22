@@ -25,12 +25,16 @@ UUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 MESSAGE_ID_BYTES = 8
 ID = re.compile(rf"[0-9a-f]{{{MESSAGE_ID_BYTES * 2}}}")
 BINDING = re.compile(r"[0-9a-f]{64}")
-INBOX_NAME = re.compile(rf"{BINDING.pattern}\.{ID.pattern}|[0-9a-f]{{32}}\.tmp")
+REQUEST_NAME = re.compile(rf"{BINDING.pattern}\.{ID.pattern}")
+INBOX_NAME = re.compile(rf"{REQUEST_NAME.pattern}|[0-9a-f]{{32}}\.tmp")
+INTERIM = ".interim"  # outside INBOX_NAME: a 16.13.7 process never opens one
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 EFFORT = re.compile(r"[a-z][a-z0-9-]*")
 DANGER = "danger-full-access"
 RUNTIMES = ("claude", "codex")
 REPLIES = {"hello": "ready", "question": "answer", "report": "notice"}
+REPLY_KINDS = (*REPLIES.values(), "interim")
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
 VERSION = "plumbrule-guardian/1"
 MAX_BYTES = 64 * 1024
 MAX_MESSAGES = 256
@@ -45,7 +49,6 @@ PANE = "\t".join(
         "#{pane_pid}",
         "#{pane_dead}",
         "#{pane_current_command}",
-        "#{pane_current_path}",
         f"#{{{MARKER}}}",
         f"#{{{THREAD_OPTION}}}",
     )
@@ -95,25 +98,29 @@ class Caller(NamedTuple):
     approval: str
     model: str
     effort: str
+    moved: bool = False
 
 
 def observe_caller() -> Caller:
     try:
         return _caller()
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        AttributeError,
-        RecursionError,
-    ) as error:
+    except UNREADABLE as error:
         raise GuardianHostRefusal("coordinates unobservable") from error
 
 
-def require_management(caller: Caller) -> None:
+def _require_place(caller: Caller) -> None:
+    if caller.moved:  # a client has no other link to its record
+        _refuse("caller working directory mismatch")
+
+
+def _require_mode(caller: Caller) -> None:
     if caller.mode == DANGER:
         _refuse("guardian: unavailable — danger-full-access")
+
+
+def require_management(caller: Caller) -> None:
+    _require_place(caller)
+    _require_mode(caller)
 
 
 def _caller() -> Caller:
@@ -157,8 +164,7 @@ def _caller() -> Caller:
                 if row.get("type") == "assistant":
                     model = row["message"]["model"]
                     effort = os.getenv("CLAUDE_EFFORT") or row.get("effort", "")
-    if context.get("cwd") != os.getcwd():
-        _refuse("caller working directory mismatch")
+    moved = context.get("cwd") != os.getcwd()
     if codex:
         mode = context["sandbox_policy"]["type"]
         approval = context["approval_policy"]
@@ -175,11 +181,12 @@ def _caller() -> Caller:
             approval,
             context.get("model", ""),
             context.get("effort", ""),
+            moved,
         )
     if context.get("sessionId") != address:
         _refuse("unrecognized Claude coordinates")
     mode = permission_mode if isinstance(permission_mode, str) else ""
-    return Caller("claude", address, mode, "", model, effort)
+    return Caller("claude", address, mode, "", model, effort, moved)
 
 
 def _guardian_settings() -> dict[str, Any]:
@@ -300,7 +307,12 @@ class Host(NamedTuple):
     own: bool
 
 
-def _host(root: str, caller: Caller, bind: bool = False) -> Host | None:
+class Leftover(NamedTuple):
+    session: str
+    pid: str
+
+
+def _host(root: str, caller: Caller, bind: bool = False) -> Host | Leftover | None:
     sessions = _tmux("list-sessions", "-F", "#{session_name}")
     if sessions.returncode:
         if sessions.returncode == 1 and re.fullmatch(
@@ -322,22 +334,24 @@ def _host(root: str, caller: Caller, bind: bool = False) -> Host | None:
     panes = _tmux("list-panes", "-s", "-t", f"{SESSION_TARGET}:", "-F", PANE)
     if panes.returncode or len(panes.stdout.splitlines()) != 1:
         _refuse("ambiguous or unavailable pane")
-    session, pane, pid, dead, command, directory, marker, recorded = (
-        panes.stdout.removesuffix("\n").split("\t")
-    )
-    runtime = marker.partition("-")[0]
-    valid_command = command == runtime or (
-        runtime == "claude"
-        and bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?", command))
-    )
+    session, pane, pid, dead, command, marker, recorded = panes.stdout.removesuffix(
+        "\n"
+    ).split("\t")
     if (
         not re.fullmatch(r"\$[0-9]+", session)
         or not re.fullmatch(r"%[0-9]+", pane)
         or not re.fullmatch(r"[1-9][0-9]*", pid)
         or dead != "0"
+    ):
+        _refuse("guardian collision")
+    shells = Path("/etc/shells").read_text(encoding="utf-8").splitlines()
+    shell = command in {Path(line).name for line in shells if line.startswith("/")}
+    if shell and not marker and not recorded:
+        return Leftover(session, pid)
+    runtime = marker.partition("-")[0]
+    if (
+        shell
         or runtime not in RUNTIMES
-        or not valid_command
-        or directory != root
         or not re.fullmatch(runtime + "-[0-9a-f]{32}", marker)
     ):
         _refuse("guardian collision")
@@ -345,7 +359,6 @@ def _host(root: str, caller: Caller, bind: bool = False) -> Host | None:
         caller.runtime == runtime
         and os.getenv("TMUX_PANE") == pane
         and os.getenv(MARKER) == marker
-        and os.getcwd() == root
     )
 
     def stamp(address: str) -> str:
@@ -369,14 +382,33 @@ def _host(root: str, caller: Caller, bind: bool = False) -> Host | None:
     )
 
 
-def _startup(root: str, caller: Caller, host: Host | None) -> None:
-    if host is None:
+def _end(leftover: Leftover) -> None:
+    ps = subprocess.run(
+        ["ps", "-Ao", "ppid="], capture_output=True, text=True, check=False, timeout=5
+    )
+    parents = ps.stdout.split()
+    if ps.returncode or not parents:
+        _refuse("process list unavailable")
+    if leftover.pid in parents:
+        _refuse("guardian collision")
+    # A restarted server reuses session IDs: it compares the pane PID itself.
+    _tmux(
+        "if-shell",
+        "-F",
+        "-t",
+        f"{leftover.session}:",
+        f"#{{==:#{{pane_pid}},{leftover.pid}}}",
+        f"kill-session -t '{leftover.session}'",
+    )
+
+
+def _startup(root: str, caller: Caller, host: Host | Leftover | None) -> None:
+    if not isinstance(host, Host):
+        launch = _child_command(root, caller)
+        if host is not None:
+            _end(host)
         result = subprocess.run(
-            _child_command(root, caller),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
+            launch, capture_output=True, text=True, check=False, timeout=10
         )
         if not result.returncode:
             print("guardian: spawned")
@@ -384,7 +416,7 @@ def _startup(root: str, caller: Caller, host: Host | None) -> None:
         if result.stderr.strip() != f"duplicate session: {SESSION}":
             _refuse("guardian launch failed")
         host = _host(root, caller)
-        if host is None:
+        if not isinstance(host, Host):
             _refuse("winner unavailable")
     print("guardian: attached")
     print(host.runtime, host.address, host.binding)
@@ -452,10 +484,10 @@ def _message(
     if (
         not ID.fullmatch(request)
         or not ID.fullmatch(mid)
-        or runtime not in RUNTIMES
-        or not UUID.fullmatch(client)
+        or not {runtime, host.runtime} <= set(RUNTIMES)
+        or not (UUID.fullmatch(client) and UUID.fullmatch(host.address))
         or not text.strip()
-        or (reply and (kind not in REPLIES.values() or request == mid))
+        or (reply and (kind not in REPLY_KINDS or request == mid))
         or (not reply and (kind not in REPLIES or mid != request))
     ):
         _refuse("invalid message")
@@ -479,7 +511,7 @@ def _message(
     }
 
 
-def _open_message(directory: int, name: str, root: str, host: Host) -> dict[str, str]:
+def _envelope(directory: int, name: str) -> tuple[dict[str, str], float]:
     with os.fdopen(
         os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory),
         "rb",
@@ -490,64 +522,82 @@ def _open_message(directory: int, name: str, root: str, host: Host) -> dict[str,
             or info.st_mode & 0o077
             or info.st_uid != os.getuid()
             or info.st_nlink != 1
-            or not 0 <= time.time() - info.st_mtime < LIFETIME
             or info.st_size > MAX_BYTES
         ):
-            _refuse("unsafe or expired envelope")
+            _refuse("unsafe envelope")
         message = _load(stream.read(MAX_BYTES + 1).decode())
         if message.pop("seal") != _seal(message, info):
             _refuse("altered or replayed envelope")
-    phase = message["phase"]
+    return message, time.time() - info.st_mtime
+
+
+def _open_message(directory: int, name: str, root: str) -> dict[str, str]:
+    message, age = _envelope(directory, name)
+    phase, kind = message["phase"], message["kind"]
     if phase not in ("pending", "received", "reply"):
         _refuse("unknown message phase")
-    client = message["recipient" if phase == "reply" else "sender"]
+    if age < 0 or (age >= LIFETIME and phase != "received"):
+        _refuse("expired envelope")
+    reply = phase == "reply"
+    host = Host(
+        message["host_runtime"],
+        message["sender" if reply else "recipient"],
+        message["binding"],
+        False,
+    )
+    request = message["re" if reply else "id"]
     expected = _message(
         root,
         host,
-        client,
+        message["recipient" if reply else "sender"],
         message["client_runtime"],
-        name.partition(".")[2],
-        message["kind"],
+        request,
+        kind,
         message["text"],
         phase,
         message["id"],
     )
-    if expected != message:
+    suffix = INTERIM if kind == "interim" else ""
+    if expected != message or name != f"{host.binding}.{request}{suffix}":
         _refuse("misdirected envelope")
     return expected
 
 
-def _claim(directory: int, root: str, host: Host) -> bool:
-    prefix = host.binding + "."
-    invalid = False
-    for name in os.listdir(directory):
-        if not INBOX_NAME.fullmatch(name):
+def _sweep(directory: int) -> None:
+    for name in sorted(os.listdir(directory)):  # request, then interim
+        base = name.removesuffix(INTERIM)
+        if not INBOX_NAME.fullmatch(base):
             continue
         info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-        if stat.S_ISREG(info.st_mode) and time.time() - info.st_mtime >= LIFETIME:
+        old = stat.S_ISREG(info.st_mode) and time.time() - info.st_mtime >= LIFETIME
+        if old and REQUEST_NAME.fullmatch(name):
+            with contextlib.suppress(GuardianHostRefusal, *UNREADABLE):
+                old = _envelope(directory, name)[0]["phase"] != "received"
+        if old or (name != base and base not in os.listdir(directory)):
             os.unlink(name, dir_fd=directory)
+
+
+def _claim(directory: int, root: str, host: Host) -> bool:
+    _sweep(directory)
+    for name in os.listdir(directory):
+        if not REQUEST_NAME.fullmatch(name):
             continue
-        if name.startswith(prefix):
-            try:
-                message = _open_message(directory, name, root, host)
-            except (
-                GuardianHostRefusal,
-                OSError,
-                ValueError,
-                KeyError,
-                TypeError,
-                AttributeError,
-                RecursionError,
-            ):
-                invalid = True
-                continue
-            if message["phase"] == "pending":
-                message["phase"] = "received"
-                _publish(directory, name, message)
-                print(json.dumps(message))
-                return True
-    if invalid:
-        _refuse("invalid envelope")
+        try:
+            message = _open_message(directory, name, root)
+        except (GuardianHostRefusal, *UNREADABLE):
+            print(f"GUARDIAN_HOST_SKIPPED: {name}", file=sys.stderr)
+            continue
+        phase, claimant = message["phase"], message["recipient"]
+        if phase == "reply" or (phase == "received" and claimant == host.address):
+            continue
+        message.update(
+            phase="received", host_runtime=host.runtime, recipient=host.address
+        )
+        _publish(directory, name, message)
+        if phase == "received":
+            message["claimed_earlier_by"] = claimant
+        print(json.dumps(message))
+        return True
     return False
 
 
@@ -568,18 +618,34 @@ def _receive(root: str, host: Host, caller: Caller, wait: bool) -> None:
                 return
         finally:
             os.close(directory)
-        if observe_caller() != caller or _host(root, caller) != host:
+        seen = observe_caller()._replace(moved=caller.moved)
+        if seen != caller or _host(root, caller) != host:
             _refuse("guardian changed while receiving")
+
+
+def _read(directory: int, root: str, caller: Caller, name: str) -> None:
+    message = _open_message(directory, name, root)
+    reply = message["phase"] == "reply"
+    client = message["recipient" if reply else "sender"]
+    if (message["client_runtime"], client) != (caller.runtime, caller.address):
+        _refuse("another client's exchange")
+    if not reply:
+        _sweep(directory)
+        name += INTERIM
+        if name not in os.listdir(directory):
+            return
+        message = _open_message(directory, name, root)
+    os.unlink(name, dir_fd=directory)
+    print(json.dumps(message))
 
 
 def _exchange(
     directory: int, root: str, host: Host, caller: Caller, args: list[str]
 ) -> None:
-    command = args[0]
-    prefix = host.binding + "."
-    if command == "send":
+    existing = os.listdir(directory)
+    if args[0] == "send":
         request = secrets.token_hex(MESSAGE_ID_BYTES)
-        name = prefix + request
+        name = f"{host.binding}.{request}"
         message = _message(
             root,
             host,
@@ -591,37 +657,39 @@ def _exchange(
             "pending",
             request,
         )
-        existing = os.listdir(directory)
         if name in existing or len(existing) >= MAX_MESSAGES:
             _refuse("duplicate request or full inbox")
         _publish(directory, name, message)
         print(request)
         return
-    request = args[2] if command == "read" else args[1]
-    name = prefix + request
-    message = _open_message(directory, name, root, host)
-    if command == "read":
-        client = message["recipient" if message["phase"] == "reply" else "sender"]
-        if (message["client_runtime"], client) != (caller.runtime, caller.address):
-            _refuse("another client's exchange")
-        if message["phase"] == "reply":
-            os.unlink(name, dir_fd=directory)
-            print(json.dumps(message))
-        return
-    if message["phase"] != "received" or REPLIES[message["kind"]] != args[2]:
+    request, kind = args[1], args[2]
+    found = (n for n in existing if REQUEST_NAME.fullmatch(n) and n.endswith(request))
+    name = next(found, request)
+    message = _open_message(directory, name, root)
+    if (message["phase"], message["recipient"]) != ("received", host.address) or (
+        kind not in ("interim", REPLIES[message["kind"]])
+    ):
         _refuse("no matching received request")
     response = _message(
         root,
-        host,
+        host._replace(binding=message["binding"]),
         message["sender"],
         message["client_runtime"],
         request,
-        args[2],
+        kind,
         args[3],
         "reply",
         secrets.token_hex(MESSAGE_ID_BYTES),
     )
+    interim = name + INTERIM
+    if kind == "interim":
+        if interim not in existing and len(existing) >= MAX_MESSAGES:
+            _refuse("full inbox")
+        _publish(directory, interim, response)
+        return
     _publish(directory, name, response)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(interim, dir_fd=directory)
 
 
 def run(arguments: list[str]) -> int:
@@ -647,25 +715,33 @@ def run(arguments: list[str]) -> int:
         ):
             pass
         case ["reply", request, kind, text] if (
-            ID.fullmatch(request) and kind in REPLIES.values() and text.strip()
+            ID.fullmatch(request) and kind in REPLY_KINDS and text.strip()
         ):
             pass
         case _:
             _refuse("unknown or malformed subcommand")
     command = args[0]
     caller = observe_caller()
-    if not (
-        command in ("start", "read") or (command == "send" and args[2] == "report")
-    ):
-        require_management(caller)
+    if command == "read":
+        _require_place(caller)
+        directory = _directory(False)
+        try:
+            _read(directory, root, caller, f"{args[1]}.{args[2]}")
+        finally:
+            os.close(directory)
+        return 0
+    if not (command == "start" or (command == "send" and args[2] == "report")):
+        _require_mode(caller)
     host = _host(root, caller, command == "bind")
+    if not (isinstance(host, Host) and host.own):
+        _require_place(caller)
     if command == "start":
         _startup(root, caller, host)
         return 0
-    if host is None:
-        require_management(caller)
-        _refuse("no guardian")
-    if command in ("send", "read"):
+    if not isinstance(host, Host):
+        _require_mode(caller)
+        _refuse("no guardian" if host is None else "guardian collision")
+    if command == "send":
         if args[1] != host.binding or (caller.runtime, caller.address) == (
             host.runtime,
             host.address,
@@ -698,15 +774,7 @@ def main(argv: list[str] | None = None) -> int:
         return run(list(sys.argv[1:] if argv is None else argv))
     except GuardianHostRefusal as error:
         print(f"GUARDIAN_HOST_REFUSED: {error}", file=sys.stderr)
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        AttributeError,
-        RecursionError,
-        subprocess.TimeoutExpired,
-    ) as error:
+    except (*UNREADABLE, subprocess.TimeoutExpired) as error:
         print(
             f"GUARDIAN_HOST_REFUSED: invalid or unavailable state ({type(error).__name__})",
             file=sys.stderr,
