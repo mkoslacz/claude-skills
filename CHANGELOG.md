@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.5] - 2026-12-22
+
+Package B-21 hotfix delivery release ([source](docs/audits/operator-findings-20261221-2229-b21-claude-alias-envelope.md), [outcome review](docs/audits/outcome-review-operator-findings-20261221-2229-b21-claude-alias-envelope-20261222-0950.md)): Claude protected `launch-verify` and `launch-outcome` now dispatch Workflow `agent()` with the exact canonical model ID resolved in their envelope rather than the family alias (`opus`).
+
+### Fixed
+- **Canonical Claude model ID in protected `launch-verify` and `launch-outcome` dispatch (`OP-01`, `OP-02`, `CR-01`)**: `tools/wave_driver.py` (`launch_verify`, `launch_outcome`, `validate_verify_call`) now passes the envelope's resolved canonical model identifier (e.g. `claude-opus-5-6`) into `dispatch-calls.json` and `agent()` instead of the `--model` family alias (`opus`), eliminating the alias/envelope mismatch that blocked consumer cycles when a newer Claude release landed in the catalogue while keeping `--model` intake and admission checks unchanged (`+6/-7` lines in `tools/wave_driver.py`).
+
 ## [16.13.4] - 2026-12-21
 
 Claude 5.6 calibration release (`c2aaf60b`): updates Plumbrule's Claude advisory calibration, default orchestrator launch pair (`subfloor-orchestrator-delegation`), and `/handover` launch template to **Opus 5.6** (`claude-opus-5-6`) and **Sonnet 5.6** (`claude-sonnet-5-6`), keeping Haiku at `claude-haiku-5-5`.

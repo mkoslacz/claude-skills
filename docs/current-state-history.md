@@ -159,6 +159,10 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   command, and `references/implementation-report-authorship.md` drafter note updated to
   `claude-opus-5-6` and `claude-sonnet-5-6` (Haiku stays `claude-haiku-5-5`), with retained
   pre-5.6 `default` terminal-owner floor compatibility in `tools/terminal_owner.py`.
+  16.13.5: Package B-21 hotfix (`fdc04208`) — `tools/wave_driver.py` (`launch_verify`,
+  `launch_outcome`, `validate_verify_call`) dispatches Workflow `agent()` with the envelope's
+  resolved canonical Claude model ID (e.g. `claude-opus-5-6`) instead of the family alias (`opus`),
+  removing the alias/envelope mismatch on new Claude releases (`OP-01`, `OP-02`, `CR-01`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
