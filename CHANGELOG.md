@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.4] - 2026-12-21
+
+Claude 5.6 calibration release (`c2aaf60b`): updates Plumbrule's Claude advisory calibration, default orchestrator launch pair (`subfloor-orchestrator-delegation`), and `/handover` launch template to **Opus 5.6** (`claude-opus-5-6`) and **Sonnet 5.6** (`claude-sonnet-5-6`), keeping Haiku at `claude-haiku-5-5`.
+
+### Changed
+- **Claude Opus 5.6 & Sonnet 5.6 calibration (`references/runtime-execution.md`, `handover/SKILL.md`, `references/implementation-report-authorship.md`)**: updated the dated advisory calibration (`measured 2026-12-21`), `Default orchestrator` (`claude-opus-5-6` at `high`), `/handover` start command (`claude --model claude-opus-5-6 --effort high`), and report-drafter note (`Sonnet 5.6 medium`). Subagents already resolved to `claude-opus-5-6` / `claude-sonnet-5-6` dynamically via `tools/claude_models.py`; coordinator sessions and handovers now default to `claude-opus-5-6` as well.
+- **Retained pre-5.6 terminal-owner compatibility (`tools/terminal_owner.py`)**: added `("claude-opus-5-5", "xhigh")` to `_LEGACY_CLAUDE_FLOOR_PAIRS["default"]` so retained pre-5.6 `default`-profile terminal owners remain readable under the 5.6 floor.
+
 ## [16.13.3] - 2026-12-21
 
 Package B-20 delivery release ([source](docs/audits/operator-findings-20261221-0905-b20-consumer-inline-repair-and-guide-readings.md), [outcome review](docs/audits/outcome-review-operator-findings-20261221-0905-b20-consumer-inline-repair-and-guide-readings-20261221-1336.md)) plus a background-shell `SIGINT` test-harness fix (`bd2f1527`): consumer-layout inline repair, one canonical guide-time reading reader enforced at commit time, and fast backgrounded `test_host_gate_lock` execution.

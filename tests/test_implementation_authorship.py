@@ -111,7 +111,7 @@ def signed_authorship_with_top_signer(text, directory, contract):
     def stable_route(role, runtime, **kwargs):
         result = resolve_route(role, runtime, **kwargs)
         if role == "signer" and runtime == "claude-code":
-            pair = {"model": "claude-opus-5-5", "effort": "xhigh"}
+            pair = {"model": "claude-opus-5-6", "effort": "xhigh"}
             result["resolved"] = pair
             result["arguments"] = pair.copy()
         return result
@@ -182,11 +182,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         self.assertEqual(subject.errors(self.signed, recheck_native=True), [])
         self.assertEqual(
             self.record["drafter"]["resolution"]["arguments"],
-            {"model": "claude-sonnet-5-5", "effort": "medium"},
+            {"model": "claude-sonnet-5-6", "effort": "medium"},
         )
         self.assertEqual(
             self.record["signer"]["resolution"]["arguments"],
-            {"model": "claude-opus-5-5", "effort": "high"},
+            {"model": "claude-opus-5-6", "effort": "high"},
         )
 
     def test_drafter_cannot_set_an_outcome_the_signer_did_not_record(self):
@@ -274,7 +274,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         r = json.loads(out.getvalue())
         self.assertEqual(code, 0)
         self.assertEqual(
-            r["arguments"], {"model": "claude-sonnet-5-5", "effort": "medium"}
+            r["arguments"], {"model": "claude-sonnet-5-6", "effort": "medium"}
         )
         self.assertEqual(r["authority"], "evidence-only")
         self.assertTrue(
@@ -293,7 +293,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 toolkit=Path(__file__).resolve().parents[1],
                 alternative=True,
             ),
-            ("claude-sonnet-5-5", "low"),
+            ("claude-sonnet-5-6", "low"),
         )
         changed = contract.replace(
             "report drafter effort `medium`", "report drafter effort `high`"
@@ -302,13 +302,13 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             "drafter", "claude-code", catalogue=cache, contract=changed
         )
         self.assertEqual(
-            route["resolved"], {"model": "claude-sonnet-5-5", "effort": "high"}
+            route["resolved"], {"model": "claude-sonnet-5-6", "effort": "high"}
         )
         listing = json.loads(cache.read_text())
         sonnet = next(
             m
             for m in listing["catalog"]["config"]["models"]
-            if m["id"] == "claude-sonnet-5-5"
+            if m["id"] == "claude-sonnet-5-6"
         )
         sonnet["thinking"]["effort_options"] = [{"id": "medium"}]
         cache.write_text(json.dumps(listing))
@@ -316,7 +316,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             subject.resolve_route("drafter", "claude-code", catalogue=cache)[
                 "arguments"
             ],
-            {"model": "claude-sonnet-5-5", "effort": "medium"},
+            {"model": "claude-sonnet-5-6", "effort": "medium"},
         )
         record = copy.deepcopy(self.record)
         r = record["drafter"]["resolution"]
@@ -911,12 +911,12 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         resolution.update(
             tier="standard",
             profile="promoted",
-            resolved={"model": "claude-opus-5-5", "effort": "xhigh"},
-            arguments={"model": "claude-opus-5-5", "effort": "xhigh"},
+            resolved={"model": "claude-opus-5-6", "effort": "xhigh"},
+            arguments={"model": "claude-opus-5-6", "effort": "xhigh"},
             placement={"tier": "high", "profile": "promoted"},
         )
         record["signer"]["launch_receipt"].update(
-            accepted_model="claude-opus-5-5", accepted_effort="xhigh"
+            accepted_model="claude-opus-5-6", accepted_effort="xhigh"
         )
         signed = subject.embed(three, record)
         history = self.root / "legacy-promoted-history"
@@ -1153,8 +1153,8 @@ class ImplementationAuthorshipTests(unittest.TestCase):
     def test_a_signer_above_the_floor_is_admitted(self):
         record = copy.deepcopy(self.record)
         resolution = copy.deepcopy(record["signer"]["resolution"])
-        resolution["resolved"] = {"model": "claude-opus-5-5", "effort": "xhigh"}
-        resolution["arguments"] = {"model": "claude-opus-5-5", "effort": "xhigh"}
+        resolution["resolved"] = {"model": "claude-opus-5-6", "effort": "xhigh"}
+        resolution["arguments"] = {"model": "claude-opus-5-6", "effort": "xhigh"}
         native = self.root / "signer-high.jsonl"
         native.write_text(
             json.dumps(
@@ -1163,7 +1163,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     "subtype": "init",
                     "agentId": "report-signer-high",
                     "timestamp": datetime.now(UTC).isoformat(),
-                    "model": "claude-opus-5-5",
+                    "model": "claude-opus-5-6",
                     "effort": "xhigh",
                 }
             )
@@ -1514,7 +1514,7 @@ class SingleAuthorReportTests(unittest.TestCase):
                     )
                 )
         for runtime, pair in (
-            ("claude-code", ("claude-sonnet-5-5", "high")),
+            ("claude-code", ("claude-sonnet-5-6", "high")),
             ("codex", ("gpt-6.1-terra", "low")),
         ):
             for name, outcomes in cases:

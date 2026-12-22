@@ -652,7 +652,7 @@ class DirectRunnerE2ETests(flow.DeliveryFlowFixture):
             "label": "native writer",
             "cards": ["IMPL-9"],
             "prompt": "Read the native brief.",
-            "model": "claude-sonnet-5-5",
+            "model": "claude-sonnet-5-6",
             "effort": "high",
             "model_evidence": claude_models.capture(self.claude_catalogue),
         }

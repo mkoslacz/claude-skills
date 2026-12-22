@@ -1058,6 +1058,7 @@ _LEGACY_CLAUDE_FLOOR_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
     "default": (
         ("claude-fable-5-2", "medium"),
         ("claude-fable-5-2", "high"),
+        ("claude-opus-5-5", "xhigh"),
         ("claude-opus-5-5", "max"),
         ("claude-fable-5-1", "xhigh"),
         ("claude-fable-5-1", "high"),

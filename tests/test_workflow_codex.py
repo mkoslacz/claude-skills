@@ -250,8 +250,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
             [(s["role"], s["model"], s["effort"]) for s in stage],
             [
                 ("launcher", "claude-haiku-5-5", "medium"),
-                ("integrator", "claude-sonnet-5-5", "high"),
-                ("fix", "claude-sonnet-5-5", "high"),
+                ("integrator", "claude-sonnet-5-6", "high"),
+                ("fix", "claude-sonnet-5-6", "high"),
             ],
         )
         self.assertEqual(stage[0]["label"], "impl:A:standard:codex-gpt-6.2-sol-low")
@@ -1083,14 +1083,14 @@ class WorkflowCodexTests(DelegatedRunFixture):
         briefs = {s["brief"]: Path(s["brief"]).read_bytes() for s in agent["stages"]}
         newer = write_cache(
             self.directory / "newer-catalogue.json",
-            extra={"claude-sonnet-5-6": ["low", "medium", "high", "xhigh", "max"]},
+            extra={"claude-sonnet-5-7": ["low", "medium", "high", "xhigh", "max"]},
         )
         with self.assertRaises(ValueError) as refused:
             subject.resume_workflow(spec_path, from_role="fix", catalogue=newer)
         self.assertEqual(
             str(refused.exception),
             "DELEGATED_RESUME_ROUTE: the fix stage no longer renders its retained "
-            "claude-sonnet-5-5 high brief (now claude-sonnet-5-6 high); prepare a "
+            "claude-sonnet-5-6 high brief (now claude-sonnet-5-7 high); prepare a "
             "successor run",
         )
         self.assertEqual({path: Path(path).read_bytes() for path in briefs}, briefs)
@@ -1396,7 +1396,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(closed(stage["model"], stage["effort"]), (["Agent 1"], []))
         for model, effort in (
             (stage["model"], "max"),
-            ("claude-opus-5-5", stage["effort"]),
+            ("claude-opus-5-6", stage["effort"]),
         ):
             with self.subTest(model=model, effort=effort):
                 self.assertEqual(
@@ -1417,7 +1417,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             (["Agent 1"], []),
         )
         self.assertEqual(
-            closed("claude-opus-5-5", "max", session_effort_override="max")[0], []
+            closed("claude-opus-5-6", "max", session_effort_override="max")[0], []
         )
         # A kept record no orchestrator runtime names the format of is refused.
         self.assertEqual(
@@ -1704,7 +1704,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 (stage["model"], stage["effort"])
                 for stage in second["agents"][0]["stages"]
             ],
-            [("claude-haiku-5-5", "medium"), *([("claude-opus-5-5", "high")] * 2)],
+            [("claude-haiku-5-5", "medium"), *([("claude-opus-5-6", "high")] * 2)],
         )
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
             self.prepare(run_id="foreign", invocation=CYCLE_B)
@@ -1732,7 +1732,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 self.assertEqual(len(seen), 4)
                 self.assertEqual(
                     {s["model"] for s in seen},
-                    {"claude-haiku-5-5", "claude-sonnet-5-5"},
+                    {"claude-haiku-5-5", "claude-sonnet-5-6"},
                 )
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
@@ -2607,8 +2607,8 @@ class DelegatedStageTests(DelegatedRunFixture):
         self.base = fixtures.git(self.root, "rev-parse", "HEAD")
         high = self.prepare(run_id="high-card", wave=2)
         for name, prepared, pair in (
-            ("standard", standard, ("claude-sonnet-5-5", "high")),
-            ("high", high, ("claude-opus-5-5", "high")),
+            ("standard", standard, ("claude-sonnet-5-6", "high")),
+            ("high", high, ("claude-opus-5-6", "high")),
         ):
             with self.subTest(card=name):
                 stages = self.stages_of(prepared)
@@ -3396,8 +3396,8 @@ class DirectRunnerTests(DelegatedRunFixture):
                 for s in prepared["agents"][0]["stages"]
             ],
             [
-                ("integrator", "claude-sonnet-5-5", "high"),
-                ("fix", "claude-sonnet-5-5", "high"),
+                ("integrator", "claude-sonnet-5-6", "high"),
+                ("fix", "claude-sonnet-5-6", "high"),
             ],
         )
         declared = json.loads(Path(prepared["tier_resolution"]).read_text())
@@ -3648,7 +3648,7 @@ class DirectRunnerTests(DelegatedRunFixture):
             "label": "native writer",
             "cards": ["IMPL-9"],
             "prompt": "Read the native brief.",
-            "model": "claude-sonnet-5-5",
+            "model": "claude-sonnet-5-6",
             "effort": "high",
             "model_evidence": claude_models.capture(self.claude_catalogue),
         }
@@ -3907,7 +3907,7 @@ class MixedWaveEvidenceTests(DelegatedRunFixture):
 
 
 #: The pair every stage of `CleanRemeasurementFixSkipTests` declares.
-CLEAN_PAIR = {"model": "claude-sonnet-5-5", "effort": "high"}
+CLEAN_PAIR = {"model": "claude-sonnet-5-6", "effort": "high"}
 
 
 def _stage_briefs_for_test(*, include_launcher=False) -> dict[str, str]:

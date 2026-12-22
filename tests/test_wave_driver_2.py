@@ -4511,7 +4511,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         context = json.loads((self.out / "launch-context.json").read_text())[
             "protected_dispatch"
         ]
-        self.assertEqual("claude-opus-5-5", context["envelope"]["resolved_model"])
+        self.assertEqual("claude-opus-5-6", context["envelope"]["resolved_model"])
         self.assertEqual("xhigh", context["envelope"]["resolved_effort"])
         self.assertEqual(
             f"/impl-verify {GUIDE_PATH} {self.REPORT}", context["instruction"]

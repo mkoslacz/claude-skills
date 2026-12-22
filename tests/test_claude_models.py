@@ -71,7 +71,7 @@ class ClaudeModelResolutionTests(unittest.TestCase):
                 subject.require_pair(model, "xhigh", self.proof)
         self.assertEqual(
             subject.resolve("claude-sonnet-5", "xhigh", self.proof),
-            ("claude-sonnet-5-5", "xhigh"),
+            ("claude-sonnet-5-6", "xhigh"),
         )
 
     def test_newer_family_release_uses_its_own_efforts(self) -> None:

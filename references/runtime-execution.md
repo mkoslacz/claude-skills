@@ -902,7 +902,7 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
 shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-12-12)
+## Advisory calibration (measured 2026-12-21)
 
 Step 2's enumerated values always win; record degradation.
 
@@ -913,9 +913,9 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5.5 at `high` (`claude-opus-5-5`; `default`) → Opus 5.5 at `xhigh` (`promoted` and planning) | Astra at `high` (`gpt-6.3-astra`; `default`) → Astra at `xhigh` (`promoted`) |
-| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`) → Opus 5.5 at `high` (`claude-opus-5-5`; `promoted`) | Sol at `low` (`gpt-6.2-sol`, 6.2; `default`) → Sol at `medium` (`promoted`) |
-| `economy` | Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Terra at `low` (`gpt-6.1-terra`, 6.1) |
+| `high` | Opus 5.6 at `high` (`claude-opus-5-6`; `default`) → Opus 5.6 at `xhigh` (`promoted` and planning) | Astra at `high` (`gpt-6.3-astra`; `default`) → Astra at `xhigh` (`promoted`) |
+| `standard` | Sonnet 5.6 at `high` (`claude-sonnet-5-6`; `default`) → Opus 5.6 at `high` (`claude-opus-5-6`; `promoted`) | Sol at `low` (`gpt-6.2-sol`, 6.2; `default`) → Sol at `medium` (`promoted`) |
+| `economy` | Haiku 5.5 at `medium` (`claude-haiku-5-5`) or Sonnet 5.6 at `low` (`claude-sonnet-5-6`; report drafter effort `medium`) | Terra at `low` (`gpt-6.1-terra`, 6.1) |
 
 **Economy reason:** Mateusz, 2026-12-09: reliability at negligible cost. Codex cardless coordination,
 research and drafting, probe, mechanical evidence, and report signer use the same
@@ -929,11 +929,11 @@ independent judgment floor.
 
 | Runtime | Default orchestrator |
 |---|---|
-| Claude Code | `claude-opus-5-5` at `high` |
+| Claude Code | `claude-opus-5-6` at `high` |
 | Codex | `gpt-6.2-sol` at `high` |
 
-- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `high` → sole
-  retry Opus 5.5 `high`; promoted starts on Opus 5.5 `high` → sole retry high/Opus 5.5 `xhigh`.
+- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.6 `high` → sole
+  retry Opus 5.6 `high`; promoted starts on Opus 5.6 `high` → sole retry high/Opus 5.6 `xhigh`.
   Codex: default Sol 6.2 `low` → sole retry Sol 6.2 `medium`; promoted starts on Sol 6.2 `medium`
   → sole retry high/Astra 6.3 `high`.
 - GPT-6 effort values are read from the active Codex call or complete `model/list`.
@@ -942,7 +942,7 @@ independent judgment floor.
   available option and recording degradation.
 - **Within a row, the first-listed combination is the default unless an ordered promoted
   rung is shown.** Record the named reason for an alternative with the resolved combination.
-  A prior `failed` attempt is evidence, not prediction. At `high`, Opus 5.5 and Astra advance
+  A prior `failed` attempt is evidence, not prediction. At `high`, Opus 5.6 and Astra advance
   from `high` to `xhigh`; Fable 5.2 is operator-override only. A promoted Sol card advances to
   Astra at `high` on failure. Only structural complexity such as a guard or lifecycle redesign
   warrants starting higher without failure or a named profile. Importance, dependents and

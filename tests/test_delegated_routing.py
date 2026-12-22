@@ -43,7 +43,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         self.guide = self.root / "guide.md"
         self.guide.write_text(
             "**Start profile:** default\n\n"
-            "Operator brief: Model sesji: dokładnie claude-opus-5-5.\n"
+            "Operator brief: Model sesji: dokładnie claude-opus-5-6.\n"
             "Handoff: delegated implementation and verification must use the same explicitly requested model.\n\n"
             "## Execution plan\n\n### Guide execution wave 1\n"
             + "".join(
@@ -62,8 +62,8 @@ class DelegatedRoutingTests(unittest.TestCase):
             for i, (model, effort) in enumerate(
                 [
                     ("claude-haiku-5-5", "medium"),
-                    ("claude-sonnet-5-5", "high"),
-                    ("claude-opus-5-5", "high"),
+                    ("claude-sonnet-5-6", "high"),
+                    ("claude-opus-5-6", "high"),
                 ],
                 1,
             )
@@ -74,7 +74,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         *,
         cards: str = "IMPL-1, IMPL-2, IMPL-3",
         role: str = "implementation",
-        model: str = "claude-opus-5-5",
+        model: str = "claude-opus-5-6",
         effort: str = "max",
         status: str = "approved",
     ) -> str:
@@ -108,7 +108,7 @@ class DelegatedRoutingTests(unittest.TestCase):
     def test_session_pin_all_opus_inherited_effort_is_refused(self) -> None:
         incident = copy.deepcopy(self.calls)
         for call in incident:
-            call["arguments"] = {"model": "claude-opus-5-5"}
+            call["arguments"] = {"model": "claude-opus-5-6"}
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError, "ROUTING_EXPLICIT_PAIR_REQUIRED"
         ):
@@ -130,11 +130,11 @@ class DelegatedRoutingTests(unittest.TestCase):
         )
         calls = copy.deepcopy(self.calls)
         for call in calls:
-            call["arguments"] = {"model": "claude-opus-5-5", "effort": "max"}
+            call["arguments"] = {"model": "claude-opus-5-6", "effort": "max"}
             call["routing_override"] = reference
         declared = self.declare(calls)
         self.assertEqual(
-            [("claude-opus-5-5", "max")] * 3,
+            [("claude-opus-5-6", "max")] * 3,
             [(a["requested_model"], a["requested_effort"]) for a in declared["agents"]],
         )
         self.assertTrue(
@@ -161,12 +161,12 @@ class DelegatedRoutingTests(unittest.TestCase):
                     self.request(call)
         # The strongest judged implementation rung is also a floor, even above promoted standard.
         self.approve(
-            role="independent verification", model="claude-opus-5-5", effort="high"
+            role="independent verification", model="claude-opus-5-6", effort="high"
         )
         call = {
             **calls[2],
             "task_class": "independent verification",
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-opus-5-6", "effort": "high"},
         }
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_VERIFICATION_FLOOR"):
             validate_request(
@@ -174,7 +174,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 cards=["IMPL-3"],
                 tier="high",
                 profile="promoted",
-                model="claude-opus-5-5",
+                model="claude-opus-5-6",
                 effort="high",
                 call=call,
                 contract=read_runtime_contract(),
@@ -188,7 +188,7 @@ class DelegatedRoutingTests(unittest.TestCase):
 
         opus = {
             **self.calls[0],
-            "arguments": {"model": "claude-opus-5-5", "effort": "xhigh"},
+            "arguments": {"model": "claude-opus-5-6", "effort": "xhigh"},
         }
         for role in (
             "semantic review",
@@ -881,7 +881,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 path.write_text(override)
                 call = {
                     **self.calls[0],
-                    "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+                    "arguments": {"model": "claude-opus-5-6", "effort": "max"},
                     "routing_override": f"{location}#D-01",
                 }
                 with self.assertRaises(RoutingRefusal) as raised:
@@ -912,7 +912,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             calls = copy.deepcopy(self.calls)
             for call in calls:
                 call["routing_override"] = reference
-                call["arguments"] = {"model": "claude-opus-5-5", "effort": "max"}
+                call["arguments"] = {"model": "claude-opus-5-6", "effort": "max"}
             del calls[0]["arguments"][missing]
             with (
                 self.subTest(missing=missing),
@@ -924,7 +924,7 @@ class DelegatedRoutingTests(unittest.TestCase):
 
     def test_reason_text_and_wrong_decision_scope_never_authorize_routing(self) -> None:
         call = copy.deepcopy(self.calls[0])
-        call["arguments"] = {"model": "claude-opus-5-5", "effort": "max"}
+        call["arguments"] = {"model": "claude-opus-5-6", "effort": "max"}
         call["resolution_reason"] = "operator pair: session says Opus"
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_OVERRIDE_REQUIRED"):
             self.request(call)
@@ -948,7 +948,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 routing_override=reference,
                 resolution_reason="operator pair: comparison",
             )
-            call["arguments"] = {"model": "claude-opus-5-5", "effort": "max"}
+            call["arguments"] = {"model": "claude-opus-5-6", "effort": "max"}
         self.declare(calls)
         (self.root / "calls.json").write_text(json.dumps(calls))
         declaration = tier.read_declaration(self.root / "tier-resolution.json")
@@ -957,7 +957,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             "claude",
             ("IMPL-1",),
             "Agent 1",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "max",
             "2099-01-01T00:00:00Z",
         )
@@ -975,9 +975,9 @@ class DelegatedRoutingTests(unittest.TestCase):
 
         for index, next_pair in enumerate(
             [
-                ("claude-sonnet-5-5", "high"),
-                ("claude-opus-5-5", "high"),
-                ("claude-opus-5-5", "xhigh"),
+                ("claude-sonnet-5-6", "high"),
+                ("claude-opus-5-6", "high"),
+                ("claude-opus-5-6", "xhigh"),
             ]
         ):
             with self.subTest(tier=tier.TIER_WORDS[index]):
@@ -1001,7 +1001,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                     call, assigned=tier.TIER_WORDS[index], card=f"IMPL-{index + 1}"
                 )
                 self.assertEqual(proof["routing_retry"], call["routing_retry"])
-                call["arguments"] = {"model": "claude-opus-5-5", "effort": "max"}
+                call["arguments"] = {"model": "claude-opus-5-6", "effort": "max"}
                 with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RUNG_MISMATCH"):
                     self.request(
                         call, assigned=tier.TIER_WORDS[index], card=f"IMPL-{index + 1}"
@@ -1014,15 +1014,15 @@ class DelegatedRoutingTests(unittest.TestCase):
             self.request(call, assigned="high", card="IMPL-3")
 
     def test_a_promoted_standard_retry_skips_the_equal_high_default_pair(self) -> None:
-        # ORCH-02: standard/promoted and high/default both list Opus 5.5 `high`, so
-        # a failed promoted standard launch retries at high/promoted Opus 5.5 `xhigh`.
+        # ORCH-02: standard/promoted and high/default both list Opus 5.6 `high`, so
+        # a failed promoted standard launch retries at high/promoted Opus 5.6 `xhigh`.
         from tests.test_tier_honouring import native_records
 
         previous = self.root / "failed-promoted-standard.jsonl"
         previous.write_text(
             "\n".join(
                 json.dumps(row)
-                for row in native_records(model="claude-opus-5-5", effort="high")
+                for row in native_records(model="claude-opus-5-6", effort="high")
             )
         )
         previous.with_suffix(".meta.json").write_text(
@@ -1033,7 +1033,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             call = {
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
-                "arguments": {"model": "claude-opus-5-5", "effort": effort},
+                "arguments": {"model": "claude-opus-5-6", "effort": effort},
                 "routing_retry": retry,
             }
             with self.subTest(effort=effort):
@@ -1043,7 +1043,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                     cards=["IMPL-2"],
                     tier="standard",
                     profile="promoted",
-                    model="claude-opus-5-5",
+                    model="claude-opus-5-6",
                     effort=effort,
                     call=call,
                     contract=read_runtime_contract(),
@@ -1067,7 +1067,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         previous.write_text(
             "\n".join(
                 json.dumps(row)
-                for row in native_records(model="claude-opus-5-5", effort="high")
+                for row in native_records(model="claude-opus-5-6", effort="high")
             )
         )
         previous.with_suffix(".meta.json").write_text(
@@ -1075,8 +1075,8 @@ class DelegatedRoutingTests(unittest.TestCase):
         )
         retry = {"record": str(previous), "reason": "targeted test failed"}
         contract = read_runtime_contract().replace(
-            "Opus 5.5 at `xhigh` (`promoted`)",
-            "Opus 5.5 at `high` (`promoted`)",
+            "Opus 5.6 at `xhigh` (`promoted`)",
+            "Opus 5.6 at `high` (`promoted`)",
             1,
         )
         for effort in ("xhigh", "high"):
@@ -1103,7 +1103,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         opus_call = {
             "runtime": "claude",
             "model_evidence": model_evidence(),
-            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "arguments": {"model": "claude-opus-5-6", "effort": "high"},
             "routing_retry": retry,
         }
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RUNG_MISMATCH"):
@@ -1112,7 +1112,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 cards=["IMPL-2"],
                 tier="standard",
                 profile="promoted",
-                model="claude-opus-5-5",
+                model="claude-opus-5-6",
                 effort="high",
                 call=opus_call,
                 contract=contract,
@@ -1124,7 +1124,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 cards=["IMPL-2"],
                 tier="high",
                 profile="default",
-                model="claude-opus-5-5",
+                model="claude-opus-5-6",
                 effort="high",
                 call=opus_call,
                 contract=contract,
@@ -1168,7 +1168,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             "claude",
             ("IMPL-1",),
             "Agent 1",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "max",
             "2099-01-01T00:00:00Z",
         )
@@ -1488,8 +1488,8 @@ class DelegatedRoutingTests(unittest.TestCase):
             (
                 "economy",
                 "IMPL-1",
-                ("claude-sonnet-5-5", "low"),
-                ("claude-sonnet-5-5", "high"),
+                ("claude-sonnet-5-6", "low"),
+                ("claude-sonnet-5-6", "high"),
                 True,
             ),
             (
