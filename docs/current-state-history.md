@@ -163,6 +163,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   `launch_outcome`, `validate_verify_call`) dispatches Workflow `agent()` with the envelope's
   resolved canonical Claude model ID (e.g. `claude-opus-5-6`) instead of the family alias (`opus`),
   removing the alias/envelope mismatch on new Claude releases (`OP-01`, `OP-02`, `CR-01`).
+  16.13.6: consumer hotfix (`33a2824e`) — `references/finding_guard.py::_parse_not_read_recovery`
+  reads a committed `not-read-recovery` report as history with or without the list marker and
+  backticks on its Mode line (pragmatic v176 `CR-01`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

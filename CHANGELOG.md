@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.6] - 2026-12-22
+
+Consumer hotfix release ([review](docs/audits/pragmatic-review-report-v176.md), [decision](docs/audits/operator-decisions-20261222-1754-v176-cr01-landed.md)): `finding_guard.py` reads a committed `not-read-recovery` report as history in every spelling of its Mode line.
+
+### Fixed
+- **Committed recovery reports without a list-marked Mode line (`CR-01`)**: `references/finding_guard.py::_parse_not_read_recovery` compared the whole line with `- **Mode:** not-read-recovery`, so a committed report that writes `**Mode:** not-read-recovery` never took the read-only branch, and every `check` and `open` in that repository refused with `Handoff Scope exact refs differ`. The match again accepts the optional list marker and backticks. A new recovery report is still refused as historical only, in every spelling. B-11 `OP-04` (16.12.87) aimed at the same report but its fixture used the list form.
+- **Native CLI smoke test under Claude CLI 2.1.355**: `tests/test_terminal_bootstrap_sandbox.py` compares the last stderr line with the expected empty-input error, because the CLI now prints a sandbox credentials notice before it. The exit status and empty stdout are still asserted.
+
 ## [16.13.5] - 2026-12-22
 
 Package B-21 hotfix delivery release ([source](docs/audits/operator-findings-20261221-2229-b21-claude-alias-envelope.md), [outcome review](docs/audits/outcome-review-operator-findings-20261221-2229-b21-claude-alias-envelope-20261222-0950.md)): Claude protected `launch-verify` and `launch-outcome` now dispatch Workflow `agent()` with the exact canonical model ID resolved in their envelope rather than the family alias (`opus`).
