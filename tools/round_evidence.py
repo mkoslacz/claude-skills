@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import Any
+from typing import Any, NamedTuple
 
 from markdown_it import MarkdownIt
 
@@ -499,6 +499,114 @@ def full_gate_boundary(root: Path, head_tree: Mapping[str, str]) -> dict[str, An
     return found
 
 
+INTEGRATION_GATE = ".plumbrule/integration-gate.json"
+INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
+
+
+class IntegrationGate(NamedTuple):
+    """A gate's command, host gate class and limit; the defaults are the undeclared ones."""
+
+    argv: tuple[str, ...]
+    lock_class: str = "heavy"
+    limit_seconds: int | None = None
+
+
+def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None:
+    """The gate ``commit`` declares, or ``None``: the one reader of that file.
+
+    Only the commit's tree is read, never the index or the worktree, so a staged
+    edit cannot authorize itself. A Git failure is ``RoundEvidenceError``, a
+    malformed declaration a plain ``ValueError`` naming why.
+    """
+
+    run = _staged_gate_planner()._git
+    head = run(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    if isinstance(head, str):
+        raise RoundEvidenceError(head)
+    if head.returncode:
+        return None
+    listed = run(root, "ls-tree", "-z", commit, "--", INTEGRATION_GATE)
+    if isinstance(listed, str) or listed.returncode:
+        detail = listed if isinstance(listed, str) else listed.stderr.strip()
+        raise RoundEvidenceError(f"cannot list {commit}: {detail}")
+    records = [record for record in listed.stdout.split("\0") if record]
+    if not records:
+        return None
+    fields = records[0].partition("\t")[0].split()
+    if (
+        len(records) != 1
+        or len(fields) != 3
+        or fields[1] != "blob"
+        or fields[0] not in _REGULAR_MODES
+    ):
+        raise ValueError("the declaration is not committed as a regular file")
+    shown = run(root, "cat-file", "blob", fields[2])
+    if isinstance(shown, str) or shown.returncode:
+        detail = shown if isinstance(shown, str) else shown.stderr.strip()
+        raise RoundEvidenceError(f"cannot read the declaration: {detail}")
+    try:
+        data = json.loads(
+            shown.stdout,
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_refuse_constant,
+        )
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"the declaration is not JSON: {error}") from error
+    required = {"schema", "argv", "reason"}
+    if not isinstance(data, dict) or not (
+        required <= set(data) <= required | {"lock_class", "limit_seconds"}
+    ):
+        raise ValueError(
+            "the declaration must be an object of exactly schema, argv and reason"
+        )
+    if data["schema"] != INTEGRATION_GATE_SCHEMA:
+        raise ValueError(f"schema must be {INTEGRATION_GATE_SCHEMA}")
+    argv = data["argv"]
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(part, str) and part and "\0" not in part for part in argv)
+    ):
+        raise ValueError("argv must be a non-empty list of non-empty strings")
+    if not isinstance(data["reason"], str) or not data["reason"].strip():
+        raise ValueError("reason must be a non-empty string")
+    lock_class = data.get("lock_class", "heavy")
+    if lock_class not in host_gate_lock.LOCK_CLASSES:
+        raise ValueError(
+            f"lock_class must be one of {', '.join(host_gate_lock.LOCK_CLASSES)}"
+        )
+    limit = data.get("limit_seconds")
+    if "limit_seconds" in data and (type(limit) is not int or limit <= 0):
+        raise ValueError("limit_seconds must be a positive whole number")
+    return IntegrationGate(tuple(argv), lock_class, limit)
+
+
+def _run_declaration(
+    root: Path, command: Sequence[str], declared_at: str | None
+) -> IntegrationGate:
+    """What gate-run holds ``command`` to: the declaration only when it is that argv."""
+    commit = "HEAD"
+    if declared_at is not None:
+        try:
+            spec = f"{declared_at}^{{commit}}"
+            found = git(root, "rev-parse", "--verify", "--end-of-options", spec)
+            commit = found.decode().strip()
+            git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+        except RoundEvidenceError as error:
+            raise RoundEvidenceError(
+                f"--declared-at {declared_at!r} is not a commit HEAD descends from; {next_step(ROUTE_GATE_RUN)}"
+            ) from error
+    try:
+        declared = integration_gate(root, commit)
+    except ValueError as error:
+        raise RoundEvidenceError(
+            f"{INTEGRATION_GATE} at {commit}: {error}; {next_step(ROUTE_GATE_RUN)}"
+        ) from error
+    if declared is None or declared.argv != tuple(command):
+        return IntegrationGate(tuple(command))
+    return declared
+
+
 def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any]:
     """The committed-tree half of ``full_gate_reuse``, unchanged since v2."""
     result: dict[str, Any] = {
@@ -936,13 +1044,13 @@ def _inside(root: Path, directory: Path) -> bool:
 
 
 class HostGateRefusal(RoundEvidenceError):
-    """The host gate lock refused, so the gate never ran and nothing was recorded."""
+    """The gate was refused by the host gate lock or ended at its limit: no record."""
 
-    def __init__(self, label: str, status: int, message: str) -> None:
+    def __init__(
+        self, label: str, status: int, message: str, route: str = ROUTE_HOST_GATE
+    ) -> None:
         self.label, self.status = label, status
-        super().__init__(
-            f"{message}; gate-run recorded nothing; {next_step(ROUTE_HOST_GATE)}"
-        )
+        super().__init__(f"{message}; gate-run recorded nothing; {next_step(route)}")
 
 
 @contextlib.contextmanager
@@ -971,19 +1079,16 @@ def full_gate_run(
     pythons: Sequence[str] = (),
     environment: Sequence[str] = (),
     log: Path,
-    lock_class: str = "heavy",
     gitlinks: Sequence[str] = (),
+    declared_at: str | None = None,
 ) -> dict[str, Any]:
     """Run one whole-tree gate over a clean checkout and record its identity.
 
-    The identity is captured before the run from the real environment the gate
-    inherits, the checkout must be clean before and after, and the combined output
-    lands in ``log`` outside the repository. The record's ``exit`` is the gate
-    process's own return code, recorded even when non-zero. Beside the log,
-    ``<log>.environment.json`` holds the value of every selector the record digests,
-    from that same environment snapshot. Each later argv element naming a file outside
-    the repository is recorded as an executable too (``_argv_files``), so a changed
-    script refuses reuse.
+    Identity comes from the gate's own environment, captured before the run; the
+    checkout is clean before and after; ``log`` is outside the repository. ``exit``
+    is recorded even when non-zero, selector values go to
+    ``<log>.environment.json``, and outside argv files are recorded as executables.
+    Class and limit: the declaration at HEAD, or at its ancestor ``declared_at``.
     """
     root = Path(os.path.realpath(root))
     gate_names = list(gates)
@@ -1023,9 +1128,10 @@ def full_gate_run(
         # No --python and no interpreter starting the gate: record the running
         # one, or the bound record is accepted now and refused at reuse.
         interpreters.append(sys.executable)
+    declared = _run_declaration(root, command, declared_at)
     with _host_gate(
         f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}",
-        lock_class,
+        declared.lock_class,
     ):
         measured = _clean_head(root, gitlinks)
         log = Path(log)
@@ -1067,7 +1173,15 @@ def full_gate_run(
                     stdout=stream,
                     stderr=subprocess.STDOUT,
                     env=environ,
+                    limit=declared.limit_seconds,
                 )
+        except host_gate_lock.HostGateLimit as error:
+            raise HostGateRefusal(
+                "HOST_GATE_LIMIT",
+                host_gate_lock.LIMIT_EXIT,
+                f"{error}; log {log}",
+                ROUTE_GATE_RUN,
+            ) from error
         except (FileNotFoundError, PermissionError) as error:
             log.unlink(missing_ok=True)
             raise RoundEvidenceError(
@@ -7443,7 +7557,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run.add_argument("--log", type=Path, required=True)
     run.add_argument(
-        "--lock-class", choices=host_gate_lock.LOCK_CLASSES, default="heavy"
+        "--declared-at",
+        metavar="COMMIT",
+        help=f"read {INTEGRATION_GATE} at this ancestor of HEAD, not at HEAD",
     )
     run.add_argument("gate_argv", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -7647,8 +7763,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     pythons=args.python,
                     environment=args.env,
                     log=args.log,
-                    lock_class=args.lock_class,
                     gitlinks=args.check_gitlink,
+                    declared_at=args.declared_at,
                 )
             except HostGateRefusal as refusal:
                 print(f"{refusal.label}: {refusal}", file=sys.stderr)

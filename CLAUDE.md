@@ -612,13 +612,19 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   See `docs/diagnostics/20260930-1810-terminal-abort-recovery.md`; no consumer recovery or global
   activation is implied by these toolkit changes.
 - Two full gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
-  of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all) and the runner at `--depth full`, the
-  dispatcher's integration gates, `gate-run` and protected `gate`/`acceptance` measurements take
-  `heavy`; a shell-started full gate runs under `run --lock-class heavy --`. A gate a holder starts
-  passes through, or is refused at once when its class needs slots the pool cannot give; exit 75/78/130 with a `HOST_GATE_*` line means it did not
-  run. The suite outside a real gate uses its own temporary lock. Writers run targeted checks
-  through `tools/writer_checks.py`, which measures capabilities in the writer's own sandbox and
-  leaves unrunnable checks pending for `final-integration`. See the
+  of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all). A repository's gate, its class and
+  its time limit are one committed declaration, `.plumbrule/integration-gate.json`, read by
+  `round_evidence.integration_gate` (`references/full-measurements.md` `## The gate
+  declaration`); `gate-run` and the staged and targeted gates take `heavy` and no limit unless
+  that file says otherwise for the argv they run. The runner at `--depth full` and protected
+  `gate`/`acceptance` measurements take `heavy`; a shell-started full gate runs under
+  `run --lock-class heavy --`. A gate a holder starts passes through, or is refused at once when
+  its class needs slots the pool cannot give. Exit 75/78/130 with a `HOST_GATE_*` line means it
+  did not run; exit 124 with `HOST_GATE_LIMIT:` means it ran past its declared limit and was
+  ended with its process group: no pass and no record. The suite outside a real gate uses its own
+  temporary lock. Writers run targeted checks through `tools/writer_checks.py`, which measures
+  capabilities in the writer's own sandbox and leaves unrunnable checks pending for
+  `final-integration`. See the
   [repair record](docs/diagnostics/20260929-1500-writer-environment-checks-and-host-gate-lock.md).
 - A held target IV that a committed operator decision closed before the terminal leaves at the
   first observation, verification or replan guide that omits it. `resume_machine` hands the phase

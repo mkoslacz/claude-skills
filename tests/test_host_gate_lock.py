@@ -1167,6 +1167,203 @@ class ScopeTests(HostGateCase):
         )
 
 
+#: A gate that records its own pid, then starts a child that starts a grandchild.
+#: Each of the three records its pid and sleeps; ``deaf`` makes all ignore SIGTERM.
+FAMILY = textwrap.dedent(
+    """
+    import os, pathlib, signal, subprocess, sys, time
+    where, depth, deaf = pathlib.Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+    if deaf == "deaf":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if depth:
+        subprocess.Popen([sys.executable, __file__, str(where), str(depth - 1), deaf])
+    (where / f"pid-{depth}").write_text(str(os.getpid()))
+    time.sleep(60)
+    """
+)
+
+
+class LimitTests(HostGateCase):
+    """A declared limit ends the gate and everything it started, and says so."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.family = self.scratch / "family.py"
+        self.family.write_text(FAMILY, encoding="utf-8")
+
+    def family_argv(self, name: str, deaf: str = "") -> list[str]:
+        where = self.scratch / name
+        where.mkdir()
+        return [sys.executable, str(self.family), str(where), "2", deaf]
+
+    def assert_gone(self, pid: int) -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.02)
+        os.kill(pid, signal.SIGKILL)
+        self.fail(f"process {pid} outlived the gate")
+
+    def pids(self, name: str) -> list[int]:
+        """The three recorded pids, waited for: the gate, child and grandchild."""
+        paths = [self.scratch / name / f"pid-{depth}" for depth in range(3)]
+        deadline = time.monotonic() + 30
+        while not all(path.exists() and path.read_text() for path in paths):
+            self.assertLess(time.monotonic(), deadline, "the family never started")
+            time.sleep(0.02)
+        return [int(path.read_text()) for path in paths]
+
+    def test_a_limit_has_its_own_outcome_and_an_exit_in_time_keeps_its_status(
+        self,
+    ) -> None:
+        with self.assertRaises(subject.HostGateLimit):
+            subject.spawn(["sleep", "30"], limit=1)
+        self.assertEqual(subject.spawn(["sh", "-c", "exit 3"], limit=30), 3)
+
+        class Late(subprocess.Popen):
+            """Exits, then reports the timeout: the same moment as the limit."""
+
+            def wait(self, timeout: float | None = None) -> int:
+                if timeout is None:
+                    return super().wait()
+                super().wait()
+                raise subprocess.TimeoutExpired(self.args, timeout)
+
+        with mock.patch.object(subject.subprocess, "Popen", Late):
+            self.assertEqual(subject.spawn(["sh", "-c", "exit 3"], limit=30), 3)
+
+    def test_at_the_limit_nothing_the_gate_started_lives_and_the_slots_are_free(
+        self,
+    ) -> None:
+        for name, deaf in (("polite", ""), ("deaf", "deaf")):
+            with self.subTest(name):
+                argv = self.family_argv(name, deaf)
+                with (
+                    mock.patch.object(subject, "STOP_GRACE_SECONDS", 0.5),
+                    self.assertRaises(subject.HostGateLimit),
+                    subject.hold("limited"),
+                ):
+                    subject.spawn(argv, limit=1.5)
+                for pid in self.pids(name):
+                    self.assert_gone(pid)
+                self.assertEqual(self.status(), "free")
+
+    def test_a_gate_that_ends_in_time_is_not_touched_nor_is_a_child_it_left(
+        self,
+    ) -> None:
+        left = self.scratch / "left"
+        status = subject.spawn(
+            [
+                "sh",
+                "-c",
+                f"sleep 30 >/dev/null 2>&1 & echo $! > {shlex.quote(str(left))}",
+            ],
+            limit=30,
+        )
+        pid = int(left.read_text())
+        self.addCleanup(os.kill, pid, signal.SIGKILL)
+        self.assertEqual(status, 0)
+        os.kill(pid, 0)  # raises if the child it left was ended
+
+    def test_waiting_for_a_slot_does_not_use_up_the_limit(self) -> None:
+        holder = self.holder(1.5)
+        with subject.hold("queued"):
+            self.assertEqual(subject.spawn(["sleep", "0.2"], limit=1), 0)
+        self.assertEqual(holder.wait(timeout=30), 0)
+
+    def test_a_nested_gate_is_ended_and_the_outer_holder_keeps_its_slots(
+        self,
+    ) -> None:
+        with subject.hold("outer"):
+            with self.assertRaises(subject.HostGateLimit), subject.hold("inner") as how:
+                self.assertEqual(how, "nested")
+                subject.spawn(["sleep", "30"], limit=0.5)
+            self.assertEqual(
+                subject.status().partition(" ")[0],
+                f"{subject.slot_count()}/{subject.slot_count()}",
+            )
+
+    def limited_holder(self, gate: list[str]) -> subprocess.Popen[str]:
+        """A holder running ``gate`` under a limit it never reaches."""
+        return self.spawn(
+            [
+                sys.executable,
+                "-c",
+                "import json, sys; sys.path.insert(0, sys.argv[1]); "
+                "from tools import host_gate_lock as lock; "
+                "lock.STOP_GRACE_SECONDS = 1.5; "
+                "sys.exit(lock.call('limited holder', "
+                "lambda: lock.spawn(json.loads(sys.argv[2]), limit=120)))",
+                str(ROOT),
+                json.dumps(gate),
+            ],
+            process_group=0,  # never an orphaned group, which ignores a stop
+        )
+
+    def test_a_stop_of_the_holder_ends_the_limited_gate_and_its_family(
+        self,
+    ) -> None:
+        for name, signum, deaf in (
+            ("interrupted", signal.SIGINT, ""),
+            ("terminated", signal.SIGTERM, "deaf"),
+        ):
+            with self.subTest(name):
+                holder = self.limited_holder(self.family_argv(name, deaf))
+                pids = self.pids(name)
+                self.assertNotEqual(os.getpgid(pids[0]), os.getpgid(holder.pid))
+                holder.send_signal(signum)
+                holder.communicate(timeout=60)
+                self.assertNotEqual(holder.returncode, 0)
+                for pid in pids:
+                    self.assert_gone(pid)
+                self.assertEqual(self.status(), "free")
+
+    def test_a_stop_and_a_continue_of_the_holder_reach_the_limited_gate(
+        self,
+    ) -> None:
+        beats = self.scratch / "beats"
+        holder = self.limited_holder(
+            [
+                sys.executable,
+                "-c",
+                "import pathlib, sys, time\n"
+                "while True:\n"
+                "    with open(sys.argv[1], 'a') as out:\n"
+                "        out.write('.')\n"
+                "    time.sleep(0.02)\n",
+                str(beats),
+            ]
+        )
+
+        def beating(seconds: float = 0.3) -> bool:
+            before = beats.stat().st_size
+            time.sleep(seconds)
+            return beats.stat().st_size > before
+
+        def within(expected: bool) -> None:
+            deadline = time.monotonic() + 20
+            while beating() is not expected:
+                self.assertLess(
+                    time.monotonic(), deadline, f"beating is {not expected}"
+                )
+
+        deadline = time.monotonic() + 30
+        while not beats.exists():
+            self.assertLess(time.monotonic(), deadline, "the gate never started")
+            time.sleep(0.02)
+        holder.send_signal(signal.SIGTSTP)
+        _, state = os.waitpid(holder.pid, os.WUNTRACED)
+        self.assertTrue(os.WIFSTOPPED(state))
+        within(False)
+        holder.send_signal(signal.SIGCONT)
+        within(True)
+        holder.send_signal(signal.SIGTERM)
+        self.assertEqual(holder.wait(timeout=60), 128 + signal.SIGTERM)
+
+
 class DispatcherStopTests(HostGateCase):
     def test_a_stopped_python_block_names_the_signal(self) -> None:
         from tools import lifecycle_gate_dispatch as dispatch

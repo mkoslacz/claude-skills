@@ -25,13 +25,12 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   ```
 
   It refuses, with HEAD and the index unchanged, unless the finding is open and unplanned, its
-  `Read how` holds a backticked command and the index meets the bound, and it refuses a staged
-  Python file no test module reaches. It then runs the targeted gate — every test module when a
-  staged path outside `docs/` is not a `.py` file or is a package `__init__.py`, because a test reads, runs or
-  fingerprints such a file by path and no import names it; otherwise the staged test modules and
-  every test module importing a staged module or loading it from its file, plus the
-  prose-assertion sweep whenever a test file is staged; and the corpus sweeps of the readers the
-  staged paths select, narrowed to those paths — and commits with the trailer
+  `Read how` holds a backticked command and the index meets the bound. It then runs the targeted
+  gate: the command declared at HEAD, behind `--allow-project-gate`
+  (`full-measurements.md` → `## The gate declaration`); with none declared, `unittest` modules,
+  refusing a staged Python file none reaches: all for a staged non-`.py` path outside `docs/` or
+  a package `__init__.py`, else the staged ones and those importing or loading a staged module.
+  The staged paths' reader sweeps follow, and it commits with the trailer
   `Inline-repair: <exact path#ID>`. The full gate still runs at the next close, verification and
   release.
 - **The closure.** An ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading

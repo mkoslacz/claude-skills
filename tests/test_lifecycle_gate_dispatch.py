@@ -841,6 +841,164 @@ class CycleStateHookTests(unittest.TestCase):
             ),
         )
 
+    # --- the declared command is the targeted gate ---------------------------
+
+    def declare(self, root: Path, argv: list[str], **fields: object) -> None:
+        """Commit a declaration of ``argv`` as ``root``'s gate."""
+        path = root / dispatch.round_evidence.INTEGRATION_GATE
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": dispatch.round_evidence.INTEGRATION_GATE_SCHEMA,
+                    "argv": argv,
+                    "reason": "the target's own gate",
+                    **fields,
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.git(root, "add", "--", str(path.relative_to(root)))
+        self.git(
+            root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "declare"
+        )
+
+    def declaring_repository(self, **fields: object) -> Path:
+        """The inline repository with a plain script declared: it reads `VALUE_2`."""
+        root = self.inline_repository()
+        check = "from pkg import mod\nassert mod.VALUE_2 == 2\n"
+        if "limit_seconds" in fields:
+            check = "import time\ntime.sleep(30)\n"
+        (root / "check.py").write_text(check, encoding="utf-8")
+        self.git(root, "add", "--", "check.py")
+        self.declare(root, [sys.executable, "check.py"], **fields)
+        return root
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_gate_that_admits_a_small_fix_is_the_declared_one(self) -> None:
+        # `VALUE_0` reddens the unittest module and not the declared script;
+        # `VALUE_2` the other way round.
+        green, red = range(1), range(2, 3)
+        opt_in = {dispatch.PROJECT_GATE_ENVIRONMENT: "1"}
+        forms = (("--inline-repair", INLINE_REF), ("--targeted-gate",))
+        cases = (
+            ("flag", {}, green, ("--allow-project-gate",), {}, True),
+            ("other flag", {}, green, ("--allow-package-scripts",), {}, True),
+            ("environment", {}, green, (), opt_in, True),
+            ("not opted in", {}, green, (), {}, False),
+            ("red gate", {}, red, (), opt_in, False),
+            ("past its limit", {"limit_seconds": 1}, green, (), opt_in, False),
+        )
+        for form in forms:
+            for name, fields, changed, flags, environment, admitted in cases:
+                with (
+                    self.subTest(form=form[0], case=name),
+                    patch.dict(os.environ, environment),
+                ):
+                    if not environment:
+                        os.environ.pop(dispatch.PROJECT_GATE_ENVIRONMENT, None)
+                        os.environ.pop(dispatch.PACKAGE_SCRIPTS_ENVIRONMENT, None)
+                    root = self.declaring_repository(**fields)
+                    before = self.git(root, "rev-parse", "HEAD")
+                    result = self.gated_route(root, *form, *flags, changed=changed)
+                    self.assertEqual(
+                        0 if admitted else 1, result.returncode, result.stderr
+                    )
+                    self.assertEqual(
+                        "1" if admitted else "0",
+                        self.git(root, "rev-list", "--count", f"{before}..HEAD"),
+                    )
+                    self.assertEqual(
+                        "" if admitted else "pkg/mod.py",
+                        self.git(root, "diff", "--cached", "--name-only"),
+                    )
+                    # No ignore rule, and the gate left no bytecode behind.
+                    if admitted:
+                        self.assertEqual("", self.git(root, "status", "--porcelain"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_declared_gate_keeps_the_inline_bound(self) -> None:
+        root = self.declaring_repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        result = self.gated_route(
+            root,
+            "--inline-repair",
+            INLINE_REF,
+            "--allow-project-gate",
+            changed=range(1, 9),
+        )
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("INLINE_REPAIR_OUT_OF_BOUND", result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_declaration_that_is_only_staged_runs_no_plain_script(self) -> None:
+        root = self.repository()
+        (root / "scripts").mkdir()
+        (root / "scripts" / "app.py").write_text("X = 1\n", encoding="utf-8")
+        (root / "scripts" / "test_app.py").write_text(
+            "import app\nassert app.X == 2\n", encoding="utf-8"
+        )
+        self.git(root, "add", "--", "scripts")
+        self.git(root, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "scripts")
+        before = self.git(root, "rev-parse", "HEAD")
+        (root / "scripts" / "app.py").write_text("X = 2\n", encoding="utf-8")
+        (root / ".plumbrule").mkdir(exist_ok=True)
+        (root / dispatch.round_evidence.INTEGRATION_GATE).write_text(
+            json.dumps(
+                {
+                    "schema": dispatch.round_evidence.INTEGRATION_GATE_SCHEMA,
+                    "argv": [sys.executable, "scripts/test_app.py"],
+                    "reason": "staged with the change it would admit",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.git(root, "add", "--", "scripts", ".plumbrule")
+        message = self.scratch() / "message.txt"
+        message.write_text("fix: in place\n", encoding="utf-8")
+        result = self.checked_route(
+            root,
+            "--commit-index",
+            "--targeted-gate",
+            "--allow-project-gate",
+            "--message-file",
+            str(message),
+        )
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertIn(dispatch.round_evidence.INTEGRATION_GATE, result.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_declared_command_runs_once_and_only_over_code(self) -> None:
+        root = self.declaring_repository()
+        launched: list[list[str]] = []
+
+        def record(argv: list[str], **_options: object) -> SimpleNamespace:
+            launched.append(list(argv))
+            return SimpleNamespace(returncode=0)
+
+        for staged, expected in (
+            (("pkg/mod.py", "tests/test_mod.py"), [[sys.executable, "check.py"]]),
+            (("README.md",), []),
+        ):
+            with self.subTest(staged=staged):
+                launched.clear()
+                for name in staged:
+                    with (root / name).open("a", encoding="utf-8") as stream:
+                        stream.write("\n")
+                self.git(root, "add", "--", *staged)
+                plan = dispatch.derive_staged_gate_plan(root)
+                with (
+                    patch.dict(os.environ, {dispatch.PROJECT_GATE_ENVIRONMENT: "1"}),
+                    patch.object(dispatch, "_held_run", record),
+                    patch.object(dispatch, "_reader_gates", lambda _plan: ()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    status = dispatch.targeted_gate(root, plan)
+                self.assertEqual((0, expected), (status, launched))
+                self.git(root, "reset", "-q", "--hard")
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_gated_form_is_refused_outside_commit_index(self) -> None:
         root = self.inline_repository()
@@ -4810,60 +4968,60 @@ class ConsumerTargetedGateTests(unittest.TestCase):
             self.assertEqual(0, self.gate(root, "pkg/test_b.py")[0])
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_main_block_only_script_runs_as_a_script(self) -> None:
+    def test_a_file_without_a_testcase_fails_closed_naming_the_declaration(
+        self,
+    ) -> None:
+        for path, text in {
+            "scripts/test_pytest_only.py": "def test_v():\n    assert True\n",
+            "scripts/test_syntax.py": "def (:\n",
+            "scripts/test_script.py": "if __name__ == '__main__':\n    pass\n",
+            # Inside the runner's universe the runner refuses it: no test ran.
+            "tests/test_pytest_style.py": "def test_v():\n    assert True\n",
+        }.items():
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write(root, {path: text})
+                if path.startswith("tests/"):
+                    self.write(root, {"tests/__init__.py": ""})
+                status, output = self.gate(root, path)
+                self.assertNotEqual(0, status)
+                lines = [
+                    line
+                    for line in output.splitlines()
+                    if line.startswith(f"targeted gate: {path} ")
+                ]
+                self.assertEqual(1, len(lines), output)
+                self.assertIn("cannot be run", lines[0])
+                self.assertIn(dispatch.round_evidence.INTEGRATION_GATE, lines[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_testcase_subclass_name_is_a_test_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            guard = 'if __name__ == "__main__":\n    {body}\n'
             self.write(
                 root,
                 {
-                    "scripts/test_ok.py": guard.format(body="assert 1 + 1 == 2"),
-                    "scripts/test_bad.py": guard.format(body="assert 1 + 1 == 3"),
-                    "scripts/widget.py": "",
-                    "scripts/test_sibling.py": "import widget\n"
-                    + guard.format(body="print(widget.__name__)"),
+                    "scripts/test_async.py": "import unittest\n"
+                    "class T(unittest.IsolatedAsyncioTestCase):\n"
+                    "    async def test_v(self): pass\n"
                 },
             )
-            self.assertEqual(0, self.gate(root, "scripts/test_ok.py")[0])
-            self.assertEqual(1, self.gate(root, "scripts/test_bad.py")[0])
-            status, output = self.gate(root, "scripts/widget.py")
-            self.assertEqual((0, True), (status, "widget" in output))
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_module_with_neither_shape_fails_closed_naming_the_file(self) -> None:
-        for name, text in {
-            "test_pytest_only.py": "def test_v():\n    assert True\n",
-            "test_syntax.py": "def (:\n",
-            "test_main_elsewhere.py": "if __name__ == 'other':\n    pass\n",
-        }.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                self.write(root, {f"scripts/{name}": text})
-                status, output = self.gate(root, f"scripts/{name}")
-                self.assertEqual(1, status)
-                self.assertEqual(
-                    [
-                        f"targeted gate: scripts/{name} defines no unittest.TestCase and "
-                        "no __main__ block, so it cannot be run"
-                    ],
-                    [
-                        line
-                        for line in output.splitlines()
-                        if line.startswith("targeted gate: scripts/")
-                    ],
-                )
+            status, output = self.gate(root, "scripts/test_async.py")
+            self.assertEqual(0, status, output)
+            self.assertIn("Ran 1 test", output)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_first_non_zero_file_status_is_returned_and_stops_the_rest(
         self,
     ) -> None:
+        case = "import unittest\nclass T(unittest.TestCase):\n    pass\n"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.write(
                 root,
                 {
-                    "scripts/test_a_bad.py": 'if __name__ == "__main__":\n    raise SystemExit(7)\n',
-                    "scripts/test_b_ok.py": 'if __name__ == "__main__":\n    print("B-RAN")\n',
+                    "scripts/test_a_bad.py": case + "raise SystemExit(7)\n",
+                    "scripts/test_b_ok.py": case + 'print("B-RAN")\n',
                 },
             )
             status, output = self.gate(

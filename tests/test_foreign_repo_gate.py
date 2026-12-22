@@ -31,6 +31,7 @@ import tempfile
 import time
 import unicodedata
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -2093,6 +2094,128 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
         self.assertEqual(status, 0, stderr)
         self.assertTrue((self.scratch / "committed-ran").exists())
         self.assertFalse((self.scratch / "edited-ran").exists())
+
+    def held(self, launch: Callable[[], int]) -> tuple[str, int | None] | None:
+        """The class and limit ``launch`` held its gate to, or ``None``: no gate ran."""
+        lock = dispatch.host_gate_lock
+        with (
+            patch.object(lock, "hold", wraps=lock.hold) as hold,
+            patch.object(lock, "spawn", wraps=lock.spawn) as spawn,
+        ):
+            status = launch()
+        if not spawn.called:
+            return None
+        self.assertEqual(0, status)
+        return hold.call_args.kwargs["lock_class"], spawn.call_args.kwargs.get("limit")
+
+    def gate_run(self, argv: list[str]) -> int:
+        log = (
+            self.scratch / f"gate-run-{len(list(self.scratch.glob('gate-run-*')))}.log"
+        )
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return dispatch.round_evidence.main(
+                ["gate-run", "--root", str(self.repo), "--gate", "full regression"]
+                + ["--log", str(log), "--", *argv]
+            )
+
+    def test_class_and_limit_come_from_the_declaration_or_are_heavy_and_none(
+        self,
+    ) -> None:
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
+        argv = self.marker_gate("gate-ran")
+        three = json.loads(self.declaration(argv))
+        unbounded = ("heavy", None)
+        for label, data, declared, staged in (
+            (
+                "five keys",
+                {**three, "lock_class": "light", "limit_seconds": 60},
+                ("light", 60),
+                ("light", 60),
+            ),
+            ("three keys", three, unbounded, unbounded),
+            ("undeclared", None, unbounded, None),
+        ):
+            with self.subTest(label):
+                if data is None:
+                    self.git("rm", "-q", DECLARATION)
+                    self.git("commit", "-qm", "undeclare")
+                else:
+                    self.commit_declaration(json.dumps(data))
+                got = (
+                    self.held(lambda: self.gate_run(argv)),
+                    self.held(lambda: self.gate_run([*argv, "one-more"])),
+                )
+                self.stage_product_change()
+                self.assertEqual(
+                    (declared, unbounded, staged),
+                    (*got, self.held(lambda: self.python_integration()[0])),
+                )
+                self.git("reset", "-q")
+                self.git("checkout", "--", "src/app.py")
+
+    def test_a_declared_light_gate_reads_its_one_slot_from_inside_itself(
+        self,
+    ) -> None:
+        lock = dispatch.host_gate_lock
+        os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
+        os.environ[lock.LOCK_ENVIRONMENT] = str(self.scratch / "pool.lock")
+        os.environ.pop(lock.HOLDER_ENVIRONMENT, None)
+        seen = self.scratch / "seen"
+        argv = [
+            sys.executable,
+            "-c",
+            "import json, os, pathlib; "
+            f"base = pathlib.Path(os.environ[{lock.LOCK_ENVIRONMENT!r}]); "
+            "held = [json.loads(t) for f in base.parent.glob('*slot-*') "
+            "if (t := f.read_text())]; "
+            f"pathlib.Path({str(seen)!r}).write_text("
+            "' '.join(f\"{r['class']}{r['slots']}\" for r in held))",
+        ]
+        data = {**json.loads(self.declaration(argv)), "lock_class": "light"}
+        self.commit_declaration(json.dumps(data))
+        for slots in ("6", "1"):
+            os.environ[lock.SLOTS_ENVIRONMENT] = slots
+            for staged, route in (
+                (False, lambda: self.gate_run(argv)),
+                (True, lambda: self.python_integration()[0]),
+            ):
+                with self.subTest(slots=slots, staged=staged):
+                    seen.unlink(missing_ok=True)
+                    if staged:
+                        self.stage_product_change()
+                    self.assertEqual(0, route())
+                    self.assertEqual("light1", seen.read_text())
+                    self.git("reset", "-q")
+                    self.git("checkout", "--", "src/app.py")
+
+    def test_a_declared_gate_past_its_limit_commits_nothing(self) -> None:
+        argv = [sys.executable, "-c", "import time; time.sleep(30)"]
+        data = {**json.loads(self.declaration(argv)), "limit_seconds": 1}
+        self.commit_declaration(json.dumps(data))
+        self.stage_product_change()
+        before = self.git("rev-parse", "HEAD")
+        message = self.scratch / "message.txt"
+        message.write_text("feat: product change\n", encoding="utf-8")
+
+        status, _, _ = self.main(
+            "--path",
+            "src/app.py",
+            "--execute",
+            "--then-commit",
+            "--allow-project-gate",
+            "--message-file",
+            str(message),
+            "--capture-base",
+            before,
+            "--capture-output",
+            str(self.scratch / "capture.json"),
+        )
+
+        limit = dispatch.host_gate_lock.LIMIT_EXIT
+        self.assertEqual(limit, status)
+        self.assertEqual(limit, self.launched[-1].returncode)
+        self.assertEqual("HOST_GATE_LIMIT:", self.launched[-1].stderr.split(" ", 1)[0])
+        self.assertEqual(before, self.git("rev-parse", "HEAD"))
 
     def test_a_malformed_declaration_is_a_named_refusal(self) -> None:
         good = json.loads(self.declaration(["true"]))

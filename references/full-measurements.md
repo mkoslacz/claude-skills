@@ -266,14 +266,45 @@ that wrap on this route, so a gate started from a shell without it is not serial
 started under a holder passes through instead of waiting for it. A `HOST_GATE_BUSY` (exit
 75), `HOST_GATE_UNAVAILABLE` (exit 78) or `HOST_GATE_INTERRUPTED` (exit 130) line means the
 gate did not run: record `blocked — {that line}`, never a result. A stopped holder ends the
-gate it started within 10 s (5 s to stop by itself, then SIGTERM, then SIGKILL), and the stop
-then ends the holder, so it records and commits nothing. Processes that gate started itself,
-and a gate whose holder got `kill -9`, can outlive the lock.
+gate it started within 10 s, and the stop then ends the holder, so it records and commits
+nothing. A declared limit ends a gate the same way, counted from the gate's start and never from
+the queue: the gate and every process it started get SIGTERM, then SIGKILL 10 s later, the slots
+are free, and a `HOST_GATE_LIMIT:` line with exit 124 means the gate neither passed nor stayed
+unrun. `gate-run` then prints no record and names the log, and the staged gate commits nothing.
+A gate with a limit runs in a process group of its own, to which its holder passes Ctrl-C,
+Ctrl-Z and the continue after it; it cannot read the terminal. A process that detached into its
+own session is outside the limit's promise. Without a limit, processes a stopped gate started
+itself can outlive the lock, as can a gate whose holder got `kill -9`.
 
 **Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
 runs no measurement: its tools are `Read`, `Glob`, `Grep`, its read-only bootstrap
 commands, and launch-bound `context_packet.py read-source` reads, so it reads committed
 measurement evidence and never produces any.
+
+## The gate declaration
+
+A repository names its own gate, and what that gate weighs, in one committed file,
+`.plumbrule/integration-gate.json`:
+
+```json
+{"schema": "plumbrule-integration-gate-v1", "argv": ["./check.sh"], "reason": "why this is the gate", "lock_class": "medium", "limit_seconds": 1800}
+```
+
+`schema`, `argv` and `reason` are required. `lock_class` (`light`, `medium` or `heavy`; absent
+means `heavy`) is the share of the host gate pool the gate holds. `limit_seconds` (a positive
+whole number; absent means no limit) bounds its run. Any other key or value is refused by name.
+
+It is read from a commit, never from the index or the worktree, so a change to it takes effect
+once committed:
+
+- **The staged gate** (`lifecycle_gate_dispatch.py --execute`) and **the targeted gate** of an
+  index commit (`inline-repair.md`) read it at HEAD and run `argv` with its class and limit. Both
+  run the repository's own code, so they need the opt-in: `--allow-project-gate` or
+  `--allow-package-scripts`, or `PLUMBRULE_ALLOW_PROJECT_GATE=1` or
+  `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`.
+- **`gate-run`** (below) reads it at HEAD, or with `--declared-at <commit>` at that ancestor of
+  HEAD, and applies the class and limit only when the typed argv equals `argv` element by element.
+  A typed command that differs is undeclared: `heavy`, no limit. No option sets either.
 
 ## Full-gate runs
 
