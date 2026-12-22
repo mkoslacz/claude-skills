@@ -302,7 +302,8 @@ class ClaudeModelResolutionTests(unittest.TestCase):
             (self.now, {"model": "claude-haiku-5-5", "effort": "low"}),
             (
                 subject.expires_at(self.proof),
-                "CLAUDE_MODEL_EVIDENCE_STALE: prepare again before launch",
+                "CLAUDE_MODEL_EVIDENCE_STALE: run wave_driver.py resume <run-id>, "
+                "or prepare it again under the same run id if it never launched",
             ),
         ):
             program = (

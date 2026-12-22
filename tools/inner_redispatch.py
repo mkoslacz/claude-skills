@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -114,6 +114,11 @@ REPLAN_COMMAND = (
     "<replan guide> <wave> <base> "
     "--execution-budget <request> --verification <verification report> "
     "--cards <cards>"
+)
+#: A reserved dispatch is closed by the run that reserved it.
+RESERVED_CLOSE_COMMAND = (
+    "python3 <resolved-toolkit>/tools/wave_driver.py close-round <wave> "
+    "<the run id that reserved it> --workflow-dir <its Workflow directory>"
 )
 LEDGER_INIT_COMMAND = (
     "python3 <resolved-toolkit>/tools/round_close.py ledger-init "
@@ -424,16 +429,30 @@ def _safe_cell(value: object) -> bool:
     )
 
 
-def _workflow_launch(
-    prompts: Sequence[str], since: float, matcher: Callable[[str], bool] | None = None
-) -> Path | None:
-    """A Claude Workflow transcript written since *since* whose task is a prompt."""
+def _workflow_launches(
+    prompts: Sequence[str],
+    since: float,
+    matcher: Callable[[str], bool] | None = None,
+    directories: Iterable[Path] | None = None,
+) -> Iterator[Path]:
+    """Every Claude Workflow transcript written since *since* whose task is a prompt.
+
+    *directories* reads those Workflow directories instead of every session's.
+    """
     if not prompts and matcher is None:
-        return None
+        return
     from tools import wave_driver
 
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    for path in home.glob("projects/*/*/subagents/**/agent-*.jsonl"):
+    for path in (
+        home.glob("projects/*/*/subagents/**/agent-*.jsonl")
+        if directories is None
+        else (
+            path
+            for directory in directories
+            for path in directory.glob("agent-*.jsonl")
+        )
+    ):
         # A minute absorbs timestamp granularity; it only adds candidates.
         if path.stat().st_mtime < since - 60:
             continue
@@ -457,8 +476,8 @@ def _workflow_launch(
                     )
                 )
                 if launched:
-                    return path
-    return None
+                    yield path
+                    break
 
 
 def _calls_carry_dispatch(calls_path: Path, dispatch: str) -> bool:
@@ -521,7 +540,9 @@ def _refused_prepare_evidence(run: Path, dispatch: str, since: float) -> str | N
             or _calls_carry_dispatch(brief_run / "calls.json", dispatch)
         )
 
-    transcript = _workflow_launch((), since, matcher=workflow_may_carry_dispatch)
+    transcript = next(
+        _workflow_launches((), since, matcher=workflow_may_carry_dispatch), None
+    )
     if transcript is not None:
         return (
             f"Workflow transcript {transcript} launched a run that is gone or carries "
@@ -610,7 +631,7 @@ def _launch_evidence(
                     return f"its run's calls name {path} outside the run"
                 if path.exists() or path.is_symlink():
                     return f"its run holds launch evidence {path.name}"
-        transcript = _workflow_launch(prompts, declared)
+        transcript = next(_workflow_launches(prompts, declared), None)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         return f"its launch evidence cannot be read: {error}"
     if transcript is not None:
@@ -1770,7 +1791,7 @@ def admit(
         if any(row[7] == dispatch for row in rows):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: dispatch already reserved; use its existing execution, do not relaunch"
-                f"; {next_step(prepare_command('<request with a new dispatch>'))}"
+                f"; {next_step(RESERVED_CLOSE_COMMAND)}"
             )
         used = max((int(row[3]) for row in same), default=0)
         identity_error = cycle_identity_error(str(kind), cycle, used, effective)

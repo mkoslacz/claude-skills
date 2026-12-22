@@ -75,7 +75,7 @@ from tools.lifecycle_paths import (
     physical_path,
     read_artifact,
 )
-from tools.refusal_route import next_step, untail
+from tools.refusal_route import advisory_warning, next_step, untail
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -130,6 +130,14 @@ NEXT_PREPARE_AGY = _driver(
 )
 NEXT_CLOSE_SKIP_READINGS = _driver(
     "close-round", "<wave>", "<run-id>", "--final --skip readings=REASON"
+)
+#: A writer that returned has no later return: its cards go to a repair dispatch.
+NEXT_REPAIR = _driver(
+    "prepare",
+    "<guide>",
+    "<wave>",
+    "<base>",
+    "--execution-budget <request with kind repair>",
 )
 
 
@@ -1835,7 +1843,7 @@ def render_launch_script(
         + f'phase("Wave {wave}");\n'
         + "const reports = await parallel(\n"
         + "  AGENTS.map((entry) => () => {\n"
-        + '    if (launchedAt >= entry.modelEvidenceExpiresAt) throw new Error("CLAUDE_MODEL_EVIDENCE_STALE: prepare again before launch");\n'
+        + '    if (launchedAt >= entry.modelEvidenceExpiresAt) throw new Error("CLAUDE_MODEL_EVIDENCE_STALE: run wave_driver.py resume <run-id>, or prepare it again under the same run id if it never launched");\n'
         + "    return agent(entry.prompt, {\n"
         + "      label: entry.label,\n"
         + "      model: entry.model,\n"
@@ -3421,7 +3429,7 @@ def _declared_writer_cards(launch: Mapping[str, Any]) -> dict[str, list[str]]:
 
 
 def _require_writer_report(
-    agent: str, rows: Sequence[Mapping[str, Any]], cards: Sequence[str], run_name: str
+    agent: str, rows: Sequence[Mapping[str, Any]], cards: Sequence[str]
 ) -> None:
     """Refuse a native writer whose final reply is no workstream report for its cards."""
 
@@ -3447,15 +3455,7 @@ def _require_writer_report(
     if problem:
         raise WaveDriverError(
             f"WAVE_DRIVER_WRITER_REPORT: {agent} returned no workstream report for "
-            f"{', '.join(cards)}: {problem}; "
-            + next_step(
-                _driver(
-                    "close-round",
-                    "<wave>",
-                    run_name,
-                    "--workflow-dir <the Workflow directory after the writer returned its workstream report>",
-                )
-            )
+            f"{', '.join(cards)}: {problem}; " + next_step(NEXT_REPAIR)
         )
 
 
@@ -3754,16 +3754,26 @@ def retain_workflow_records(
                     + next_step()
                 )
             digest = digest_match.group(1)
+            spec = next(
+                executor
+                for name, _record, executor, _stages in expected_by_call
+                if name == agent
+            )
+            # A native writer with none resumes; with several, one directory
+            # dropped would hide a return. A delegated stage has its own resume.
+            route: str | None
+            if role == "writer":
+                route = NEXT_REPAIR if matches else _driver("resume", run_dir.name)
+            else:
+                route = (
+                    None
+                    if matches
+                    else f"{_tool('workflow_codex.py')} resume --spec {spec}"
+                )
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: {agent}/{role} needs exactly one completed "
                 f"transcript for brief {digest}; found {len(matches)}; "
-                + next_step(
-                    _driver(
-                        "retain",
-                        run_dir.name,
-                        f"--workflow-dir <the Workflow directory holding {agent}/{role}'s one completed transcript>",
-                    )
-                )
+                + next_step(route)
             )
         source, raw, meta_bytes, _rows, _launched, _directory, _results = matches[0]
         claim_digest(agent, role, prompt)
@@ -3932,17 +3942,17 @@ def retain_workflow_records(
     for agent, record, executor, stages in expected_by_call:
         launcher = next((stage for stage in stages if stage[0] == "launcher"), None)
         if launcher is None and not isinstance(executor, str):
+            # One return per native writer: two are never ranked by attempt.
             role, target, prompt = stages[0]
-            chosen = retain_role(agent, role, record, target, prompt)
-            if chosen is None:
-                retain_match(agent, role, target, prompt, [])
-            else:
-                _require_writer_report(
-                    agent,
-                    _jsonl_rows(chosen[0], snapshot=chosen[1]),
-                    declared_cards.get(agent, ()),
-                    run_dir.name,
-                )
+            matches = [transcript for _attempt, transcript in attempts_at(prompt)]
+            kept = None if matches else existing_record(target, f"{agent}/{role}")
+            chosen = kept or retain_match(agent, role, target, prompt, matches)
+            add_selected(chosen)
+            _require_writer_report(
+                agent,
+                _jsonl_rows(chosen[0], snapshot=chosen[1]),
+                declared_cards.get(agent, ()),
+            )
             continue
         if launcher is None:
             # A direct run's published receipt decides, as `stage_due` reads it.
@@ -4149,6 +4159,424 @@ def retain_workflow_records(
         ],
         "not_run": not_run,
         "owed": owed,
+    }
+
+
+# --- resume ---------------------------------------------------------------------------
+
+#: A writer whose newest transcript is younger than this may still be running:
+#: the harness's 600-second tool limit plus a margin.
+RESUME_ACTIVE_SECONDS = 900
+#: The one line `resume` adds after an unfinished writer's generated prompt.
+RESUME_LINE = (
+    "Restart written by `wave_driver.py resume`: you are this brief's own agent, "
+    "started again after an interruption; HEAD must still equal the brief's base; the "
+    "brief's CLEAN condition does not apply to your own uncommitted edits; read them "
+    "with `git status --short` and `git diff`, continue from them, and record the "
+    "restart in your report."
+)
+
+
+def resume_run(
+    *,
+    root: Path,
+    run_dir: Path,
+    claude_catalogue: Path | None = None,
+    session_effort_override: str | None = None,
+) -> dict[str, Any]:
+    """Render the script that restarts only the native writers that never returned.
+
+    It continues the run's own dispatch: no ledger row, no commit, and no run
+    file changes; the one write is the new ``resume-<n>.workflow.js``. Every
+    check runs before the evidence capture and that write.
+    """
+
+    from tools import claude_models, round_evidence, workflow_codex
+    from tools.worker_terminal_record import git_changed_paths
+
+    run_dir = run_dir.resolve()
+    unreadable = (OSError, ValueError, KeyError, TypeError, AttributeError)
+    head = _git(root, "rev-parse", "HEAD")
+    try:
+        launch = json.loads((run_dir / LAUNCH_INPUT_NAME).read_text(encoding="utf-8"))
+        calls = json.loads((run_dir / CALLS_NAME).read_text(encoding="utf-8"))
+        guide, base = str(launch["guide"]), launch["base"]
+        wave = int(attempt_identity.record_value(launch, "wave"))
+        agents = {row["name"]: row for row in launch["agents"]}
+        names = [call["agent"] for call in calls]
+        rows = {name: agents[name] for name in names}
+        request: Any = inner_redispatch.calls_budget(calls)
+    except unreadable as error:
+        detail, route = untail(error, NEXT_REPAIR)
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RESUME: launch files are unreadable: {detail}; "
+            + next_step(route)
+        ) from error
+    repair = _driver(
+        "prepare", guide, wave, head, "--execution-budget <request with kind repair>"
+    )
+
+    for call in calls:
+        if isinstance(call.get("workflow_executor"), str):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {call['agent']} is a delegated writer; "
+                + next_step(
+                    f"{_tool('workflow_codex.py')} run-wave --run-dir {run_dir}"
+                )
+            )
+        if call.get("transport") == "native" or call.get("runtime") != LAUNCH_RUNTIME:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {call['agent']} is no native Claude writer; "
+                + next_step(repair)
+            )
+
+    try:
+        prompts = {call["agent"]: call["arguments"]["prompt"] for call in calls}
+        declaration = tier.read_declaration(Path(launch["tier_resolution"]))
+        since = declaration.declared_at.timestamp()
+        # A transcript written since the declaration names a Workflow directory
+        # of this run; every transcript of the prompt there is the writer's.
+        launched_in = {
+            path.parent
+            for path in inner_redispatch._workflow_launches([*prompts.values()], since)
+        }
+        transcripts = {
+            name: sorted(
+                inner_redispatch._workflow_launches(
+                    [prompt], 0, directories=launched_in
+                )
+            )
+            for name, prompt in prompts.items()
+        }
+    except unreadable as error:
+        detail, route = untail(error, repair)
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RESUME: the launch cannot be read: {detail}; "
+            + next_step(route)
+        ) from error
+
+    if not any(transcripts.values()):
+        home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+        route = repair
+        if head == base:
+            words = ["prepare", guide, wave, base, "--run-id", run_dir.name]
+            if request is not None:
+                words.append("--execution-budget <the run's execution request>")
+            for flag, value in (
+                (
+                    "--cards",
+                    ",".join(attempt_identity.record_value(launch, "cards") or ()),
+                ),
+                ("--verification", launch.get("verification")),
+                ("--measurement-repairs", launch.get("measurement_repairs")),
+                (
+                    "--attempt-context",
+                    attempt_identity.record_value(launch, "attempt_context"),
+                ),
+            ):
+                if value:
+                    words += [flag, shlex.quote(str(value))]
+            route = _driver(*words)
+        elif isinstance(request, Mapping) and request.get("kind") == "planned":
+            replaced = attempt_identity.record_value(request, "dispatch")
+            route = _driver(
+                "prepare",
+                guide,
+                wave,
+                head,
+                "--execution-budget <request with a new dispatch whose abandons "
+                f"names {replaced}>",
+            )
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RESUME: no transcript under {home} carries a prompt of "
+            f"{run_dir.name}; " + next_step(route)
+        )
+
+    returned: list[str] = []
+    for name, paths in transcripts.items():
+        try:
+            done = [
+                path.stem.removeprefix("agent-")
+                in _workflow_result_ids(path.parent / "journal.jsonl")
+                for path in paths
+            ]
+        except unreadable as error:
+            detail, route = untail(error)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name} has no readable Workflow journal: "
+                f"{detail}; " + next_step(repair)
+            ) from error
+        if any(done):
+            returned.append(name)
+    workflow_dirs = sorted(
+        {str(path.parent) for paths in transcripts.values() for path in paths}
+    )
+    unfinished = [name for name in names if name not in returned]
+    if not unfinished:
+        raise WaveDriverError(
+            "WAVE_DRIVER_RESUME: every writer returned; "
+            + next_step(
+                _driver(
+                    "close-round",
+                    wave,
+                    run_dir.name,
+                    *(f"--workflow-dir {shlex.quote(path)}" for path in workflow_dirs),
+                )
+            )
+        )
+
+    declared_cards = _declared_writer_cards(launch)
+    for name in unfinished:
+        try:
+            # A report: any card status or a terminal state in a completed reply.
+            reported = any(
+                _workflow_transcript_complete(transcript)
+                and any(
+                    workflow_codex._executor_report_lines(
+                        _workflow_final_text(transcript),
+                        declared_cards.get(name, ()),
+                        require_complete=False,
+                    )
+                )
+                for transcript in map(_jsonl_rows, transcripts[name])
+            )
+        except unreadable as error:
+            detail, route = untail(error, repair)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s report cannot be read: {detail}; "
+                + next_step(route)
+            ) from error
+        if reported:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name} ended in a workstream report, but its "
+                "journal holds no result row; " + next_step(repair)
+            )
+
+    if request is not None or inner_redispatch.requires_budget(
+        (root / guide).read_text(encoding="utf-8")
+    ):
+        try:
+            record = attempt_identity.record_value(request, "record")
+            reservation = inner_redispatch._reservation_row(
+                root, base, record, request, guide, wave, names
+            )
+            ledger = inner_redispatch._rows(_git(root, "show", f"HEAD:{record}"))
+            position = [row[-1] for row in ledger].index(reservation[-1])
+        except unreadable as error:
+            detail, route = untail(error, repair)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: the run's base did not reserve its calls: "
+                f"{detail}; " + next_step(route)
+            ) from error
+        later = inner_redispatch._repeated_batch(ledger[position + 1 :], wave, names)
+        if later:
+            runs: list[tuple[Path, Any]] = []
+            for path in sorted(run_dir.parent.glob(f"*/{CALLS_NAME}")):
+                try:
+                    runs.append((path, json.loads(path.read_text(encoding="utf-8"))))
+                except (OSError, ValueError):
+                    continue
+            holder = next(
+                (
+                    path.parent.name
+                    for path in attempt_identity.dispatch_holders(
+                        runs, later[-1][7], record=record
+                    )
+                ),
+                "<the run id that reserved it>",
+            )
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: the ledger holds a later {later[-1][4]} row "
+                f"for wave {wave}, {later[-1][7]}; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        wave,
+                        holder,
+                        "--workflow-dir <its Workflow directory>",
+                    )
+                )
+            )
+
+    for name in unfinished:
+        try:
+            brief = next(
+                Path(call["writer_dispatch"]["brief"])
+                for call in calls
+                if call["agent"] == name
+            )
+            data = brief.read_bytes()
+            stated = re.search(rb"(?m)^Resolved toolkit: (.+)$", data)
+            intact = (
+                stated is not None
+                and prompts[name]
+                == brief_instruction(str(brief), hashlib.sha256(data).hexdigest())
+                and data.startswith(
+                    context_packet.full_worker_prefix(Path(os.fsdecode(stated[1])))
+                )
+            )
+        except (*unreadable, context_packet.PacketRefused) as error:
+            detail, route = untail(error, repair)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s brief cannot be read: {detail}; "
+                + next_step(route)
+            ) from error
+        if not intact:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s brief, or the protocol file it names, "
+                "changed since prepare; " + next_step(repair)
+            )
+
+    declared = {entry.agent: entry for entry in declaration.agents}
+    recorded = launch.get("session_effort_override")
+    for name in unfinished:
+        try:
+            resolution = declared[name]
+            arguments = next(c["arguments"] for c in calls if c["agent"] == name)
+            honoured = all(
+                (pair["model"], pair["effort"]) == (resolution.model, resolution.effort)
+                for pair in (arguments, rows[name])
+            )
+            for path in transcripts[name]:
+                launched = tier.read_record(path, LAUNCH_RUNTIME)
+                if launched.model is None:
+                    continue
+                honoured = honoured and (
+                    tier._honours(resolution, launched)
+                    or recorded is not None
+                    and launched.effort == recorded
+                    and tier._model_honoured(resolution, launched)
+                )
+        except unreadable as error:
+            detail, route = untail(error, repair)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s launched pair cannot be read: {detail}; "
+                + next_step(route)
+            ) from error
+        if not honoured:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s pair is not the declared "
+                f"{resolution.model}:{resolution.effort}; " + next_step(repair)
+            )
+
+    for name in unfinished:
+        effort = declared[name].effort
+        if session_effort_override not in (None, effort, recorded):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: session effort override "
+                f"{session_effort_override!r} differs from {name}'s declared "
+                f"{effort!r}; "
+                + next_step(
+                    f"env -u CLAUDE_CODE_EFFORT_LEVEL {_driver('resume', run_dir.name)}"
+                )
+            )
+
+    for name in unfinished:
+        try:
+            worktree = Path(rows[name]["worktree"]).resolve()
+            at_base = (
+                worktree.is_dir()
+                and any(
+                    Path(entry.get("worktree", "")).resolve() == worktree
+                    for entry in _worktree_entries(root)
+                )
+                and _git(worktree, "rev-parse", "HEAD") == base
+            )
+            outside = (
+                round_evidence.outside_ownership(
+                    round_evidence.with_test_shards(rows[name]["files"]),
+                    sorted(git_changed_paths(worktree, base)),
+                )
+                if at_base
+                else []
+            )
+        except unreadable as error:
+            detail, route = untail(error, repair)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s worktree cannot be read: {detail}; "
+                + next_step(route)
+            ) from error
+        if not at_base:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name}'s worktree {worktree} is not a registered "
+                f"checkout at {base}; " + next_step(repair)
+            )
+        if outside:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RESUME: {name} changed paths outside its files: "
+                f"{', '.join(outside)}; " + next_step(repair)
+            )
+
+    try:
+        evidence = claude_models.capture(claude_catalogue)
+        claude_models.require_launch_margin(evidence)
+    except claude_models.ModelRefusal as error:
+        detail, route = untail(error, f"{_tool('claude_models.py')} refresh")
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RESUME: {detail}; " + next_step(route)
+        ) from error
+    try:
+        for name in unfinished:
+            claude_models.require_pair(
+                rows[name]["model"], rows[name]["effort"], evidence
+            )
+    except claude_models.ModelRefusal as error:
+        detail, route = untail(error, repair)
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RESUME: {detail}; " + next_step(route)
+        ) from error
+
+    now = datetime.now(UTC).timestamp()
+    ages = {
+        name: now - max(path.stat().st_mtime for path in transcripts[name])
+        for name in unfinished
+        if transcripts[name]
+    }
+    script = render_launch_script(
+        guide=Path(guide),
+        wave=wave,
+        agents=[
+            {
+                **rows[name],
+                "model_evidence": evidence,
+                "prompt": f"{prompts[name]}\n{RESUME_LINE}",
+            }
+            for name in unfinished
+        ],
+    )
+    number = 1
+    while True:
+        script_path = run_dir / f"resume-{number}.workflow.js"
+        try:
+            with script_path.open("x", encoding="utf-8") as stream:
+                stream.write(script)
+            break
+        except FileExistsError:
+            number += 1
+    recent = ", ".join(
+        f"{name} {int(age)} s ago"
+        for name, age in ages.items()
+        if age < RESUME_ACTIVE_SECONDS
+    )
+    return {
+        "command": "resume",
+        "run_dir": str(run_dir),
+        "launch_script": str(script_path),
+        "relaunched": unfinished,
+        "returned": returned,
+        "workflow_dirs": workflow_dirs,
+        "model_evidence_stale_at": claude_models.validity(evidence)[0],
+        **(
+            {
+                "advisory_warning": advisory_warning(
+                    "WAVE_DRIVER_RESUME_RECENT_TRANSCRIPT",
+                    f"transcript written recently by {recent}; stop the original "
+                    "Workflow before launching this script",
+                )
+            }
+            if recent
+            else {}
+        ),
     }
 
 
@@ -12349,6 +12777,13 @@ def _parser() -> argparse.ArgumentParser:
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path)
     retention.add_argument("--workflow-dir", action="append", type=Path, required=True)
+    resuming = commands.add_parser(
+        "resume", help="restart only the native writers that never returned"
+    )
+    resuming.add_argument("run_id")
+    resuming.add_argument("--root", type=Path, default=Path.cwd())
+    resuming.add_argument("--records-root", type=Path)
+    resuming.add_argument("--claude-catalogue", type=Path)
     return parser
 
 
@@ -12612,6 +13047,18 @@ def main(
         if args.command == "retain":
             result = retain_workflow_records(
                 args.records_root / args.run_id, args.workflow_dir
+            )
+            json.dump(result, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0
+        if args.command == "resume":
+            result = resume_run(
+                root=args.root.resolve(),
+                run_dir=args.records_root / args.run_id,
+                claude_catalogue=args.claude_catalogue,
+                session_effort_override=_session_effort_override(environ)
+                if environ is not None
+                else None,
             )
             json.dump(result, sys.stdout, indent=2, sort_keys=True)
             sys.stdout.write("\n")

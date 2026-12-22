@@ -67,6 +67,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/wave_driver.py:_worker_redispatch_arguments": "Reads the prior run’s launch-call JSON to preserve its execution budget and route.",
     "tools/wave_driver.py:close_round": "Builds an owner-run-and-agent lookup key, not a Git object name.",
     "tools/wave_driver.py:prepare": "Reads the installed toolkit runtime contract, not a target artifact.",
+    "tools/wave_driver.py:resume_run": "Reads the prepared run's launch input and the execution ledger.",
     "tools/wave_driver.py:retain_workflow_records": "Reads launch-call JSON from the prepared workflow directory.",
     "tools/wave_driver.py:validate_worker_recovery": "Checks the launch calls, tier declaration and blocked close JSON in the prior run directory.",
     "tools/worker_terminal_record.py:_commit_tree": "Lists a writer commit tree to compare changed-path inventories.",

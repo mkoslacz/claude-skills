@@ -118,8 +118,11 @@ Native protected launch inventories carry the same metadata as `execution_contex
 For a native protected batch launched outside that callback, call `tools/inner_redispatch.py --root . --guide <guide> --wave <N>
 --agent <whole-scope-batch-owner> --request <existing-launch-request> --reserve` before launching,
 adding `--hunt-brief <brief.json>` when the request's kind is `hunt`.
-Never reuse a dispatch ID or relaunch a batch whose execution started. A started or aborted batch is
-spent; only a prepared `planned` run with no launch evidence can use the `abandons` relaunch above.
+A dispatch ID is never reused for another batch. A batch that started or aborted stays spent, and
+only a prepared `planned` run with no launch evidence can use the `abandons` relaunch above.
+`wave_driver.py resume <run-id>` continues the dispatch already reserved: it relaunches only that
+run's native Claude writers that never returned, adds no row and spends no cycle. A completed or
+`FAILED` writer, a changed brief or pair, and a new dispatch keep today's cost.
 
 At the cap, do not start another batch, raise the limit, or mint a package. Complete the
 implementation evidence and hand off to formal independent verification when its existing

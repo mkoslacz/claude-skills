@@ -1371,14 +1371,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         opening = "WaveDriverError: WAVE_DRIVER_WRITER_REPORT: Agent 1 returned"
         self.assertEqual(opening, detail[: len(opening)])
         self.assertEqual(
-            "Next: "
-            + subject._driver(
-                "close-round",
-                "<wave>",
-                "run-1",
-                "--workflow-dir <the Workflow directory after the writer returned "
-                "its workstream report>",
-            ),
+            "Next: " + subject.NEXT_REPAIR,
             detail[detail.index("Next: ") :],
         )
         self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))

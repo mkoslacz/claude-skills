@@ -207,6 +207,14 @@ published, is recovered by rerunning the same prepared `launch.workflow.js`; the
 `workflow_codex.py status --spec <spec>` names each workstream's state first. `workflow_codex.py
 resume` keeps its own purpose, re-rendering stages from fresh model evidence.
 
+For an interrupted native Claude writer wave, stop the original Workflow, run
+`wave_driver.py resume <run-id>`, launch the script it prints with the real `args.launchedAt`, and
+name both the original and the new Workflow directory in `close-round`. The command refuses a
+delegated, native Codex or Antigravity writer, a run that never launched or whose writers all
+returned, a report its journal does not record, a missing or superseded reservation, a changed
+brief, protocol, pair or session effort, a moved worktree or a change outside the writer's files,
+and missing, expiring or no longer admitting model evidence, naming the route in each case.
+
 The wrapper pins `codex exec` model/effort, `workspace-write`, network/shared roots, workstream
 worktree, stdin brief, `--json`, and last-message output. It retains the native rollout and writes
 `.out` with `CODEX-EXIT`, `WRAPPER-EXIT`, observed model/effort, sandbox, usage, and final message,

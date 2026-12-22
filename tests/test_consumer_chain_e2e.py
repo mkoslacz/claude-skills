@@ -512,6 +512,30 @@ CHAIN_MATRIX = (
         "NewHandbackChainTests.test_with_run",
         (identity("docs/audits/pragmatic-review-report-v173.md#CR-01"),),
     ),
+    ChainCell(
+        "legacy",
+        "interrupted-writer",
+        THROUGH_TERMINAL,
+        "tests.test_interrupted_writer_chain_e2e",
+        "LegacyInterruptedWriterChainTests.test_interrupted_writer",
+        (
+            identity(
+                "docs/audits/operator-findings-20261222-2111-native-writer-resume.md#OP-03"
+            ),
+        ),
+    ),
+    ChainCell(
+        "new",
+        "interrupted-writer",
+        THROUGH_TERMINAL,
+        "tests.test_interrupted_writer_chain_e2e",
+        "NewInterruptedWriterChainTests.test_interrupted_writer",
+        (
+            identity(
+                "docs/audits/operator-findings-20261222-2111-native-writer-resume.md#OP-03"
+            ),
+        ),
+    ),
 )
 
 
@@ -790,6 +814,7 @@ class ChainCensusTests(unittest.TestCase):
                 "same-wave-redispatch",
                 "pre-verify-resumption",
                 "handback-writer",
+                "interrupted-writer",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})

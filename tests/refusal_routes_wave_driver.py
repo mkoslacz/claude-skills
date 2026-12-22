@@ -58,7 +58,7 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
     ),
     ("_require_writer_report", "WAVE_DRIVER_WRITER_REPORT:"): (
         "live",
-        "refuses a writer transcript before any record is retained; its Next: re-runs close-round once the writer returned its workstream report",
+        "refuses a writer transcript before any record is retained; the writer ended its turn, so its Next: prepares a repair dispatch",
     ),
     ("require_plain_gate_command", "WAVE_DRIVER_GATE_COMMAND:"): (
         "live",

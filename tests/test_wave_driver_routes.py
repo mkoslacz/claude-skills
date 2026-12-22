@@ -2,23 +2,30 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import tempfile
+import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 from tests import test_wave_driver as wave_driver_tests
+from tests.claude_model_fixture import write_cache
 from tests.test_wave_driver import (
     GUIDE_PATH,
     drive,
     git,
+    harness_task,
     launcher_receipt,
     launch_entries,
     stage_task,
 )
-from tools import round_evidence
+from tools import inner_redispatch, round_evidence
 from tools import wave_driver as subject
 
 
@@ -1373,6 +1380,462 @@ class WaveDriverRefusalRouteTests(unittest.TestCase):
                 subject.ROUND_CLOSE_CLI,
             ),
         )
+
+
+class ResumeRunTests(unittest.TestCase):
+    """`resume` relaunches only the native writers of a run that never returned."""
+
+    fixture = WaveDriverRouteTests.fixture
+
+    def interrupted(self) -> Any:
+        """A two-writer run: writer 1 returned, writer 2 cut at a tool call."""
+
+        run = self.fixture(wave_driver_tests.NativeRecordRetentionTests)
+        run.home = run.directory / "claude-home"
+        self.enterContext(
+            patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": str(run.home)})
+        )
+        run.first = self.launched(run, "wf_1")
+        run.prompts = [call["arguments"]["prompt"] for call in run.calls]
+        run.transcript("a", run.prompts[0], workflow_dir=run.first)
+        run.cut = self.cut(run, "b", run.prompts[1], run.first)
+        (run.first / "journal.jsonl").write_text(run.result_event("a") + "\n")
+        run.worktree = Path(run.calls[1]["worktree"])
+        (run.worktree / "src" / "b.py").write_text("half finished\n")
+        return run
+
+    def launched(self, run: Any, name: str) -> Path:
+        path = run.home / "projects/p/s/subagents/workflows" / name
+        path.mkdir(parents=True)
+        (path / "journal.jsonl").write_text("")
+        return path
+
+    def cut(
+        self, run: Any, identity: str, prompt: str, workflow: Path, **coordinates: str
+    ) -> Path:
+        arguments = run.calls[1]["arguments"]
+        model = coordinates.get("model", arguments["model"])
+        rows = [
+            {"type": "user", "message": {"content": harness_task(prompt)}},
+            {
+                "type": "assistant",
+                "timestamp": "2026-12-22T18:43:13Z",
+                "model": model,
+                "effort": coordinates.get("effort", arguments["effort"]),
+                "message": {
+                    "model": model,
+                    "stop_reason": "tool_use",
+                    "content": [
+                        {"type": "tool_use", "id": "x", "name": "Bash", "input": {}}
+                    ],
+                },
+            },
+        ]
+        path = workflow / f"agent-{identity}.jsonl"
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        path.with_suffix(".meta.json").write_text("{}")
+        # Old enough that the original Workflow cannot still be writing it.
+        os.utime(path, (time.time() - 3600,) * 2)
+        return path
+
+    def resume(self, run: Any, **environ: str) -> tuple[int, str, str]:
+        return drive(
+            "resume",
+            "run-1",
+            "--root",
+            str(run.root),
+            "--records-root",
+            str(run.records_root),
+            "--claude-catalogue",
+            str(run.claude_catalogue),
+            environ=environ or None,
+        )
+
+    def resumed(self, run: Any, **environ: str) -> dict[str, Any]:
+        code, out, err = self.resume(run, **environ)
+        self.assertEqual((0, ""), (code, err))
+        return dict(json.loads(out))
+
+    def state(self, run: Any) -> tuple[Any, ...]:
+        return (
+            {
+                str(path): path.read_bytes()
+                for path in run.run_dir.rglob("*")
+                if path.is_file()
+            },
+            (run.root / "execution.md").read_bytes(),
+            git(run.root, "rev-parse", "HEAD"),
+            git(run.root, "diff", "--cached", "--raw"),
+        )
+
+    def assert_refused(self, run: Any, route: str, **environ: str) -> str:
+        before = self.state(run)
+        code, out, err = self.resume(run, **environ)
+        self.assertEqual((2, ""), (code, out), err)
+        self.assertEqual("wave driver: WAVE_DRIVER_RESUME: ", err[:33])
+        self.assertEqual(1, err.count("Next: "), err)
+        self.assertEqual(route + "\n", err.split("Next: ")[1])
+        self.assertEqual(before, self.state(run))
+        return err
+
+    def repair(self, run: Any) -> str:
+        return subject._driver(
+            "prepare",
+            GUIDE_PATH,
+            1,
+            git(run.root, "rev-parse", "HEAD"),
+            "--execution-budget <request with kind repair>",
+        )
+
+    @contextmanager
+    def changed(self, *paths: Path) -> Iterator[None]:
+        """Restore each path's bytes, or its absence, after the block."""
+
+        kept = [
+            (path, path.read_bytes() if path.exists() else None, path.stat().st_mtime)
+            if path.exists()
+            else (path, None, 0.0)
+            for path in paths
+        ]
+        try:
+            yield
+        finally:
+            for path, data, mtime in kept:
+                if data is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(data)
+                    os.utime(path, (mtime, mtime))
+
+    def test_only_the_writer_that_never_returned_is_relaunched(self) -> None:
+        run = self.interrupted()
+        # A returned writer keeps its result, whatever its card says.
+        source = run.first / "agent-a.jsonl"
+        source.write_text(source.read_text().replace("IMPL-1: OK", "IMPL-1: FAILED"))
+        before = self.state(run)
+        result = self.resumed(run)
+        self.assertEqual(before[1:], self.state(run)[1:])
+        self.assertEqual(before[0].items() - self.state(run)[0].items(), set())
+        self.assertEqual(
+            (["Agent 2"], ["Agent 1"], [str(run.first)], False),
+            (
+                result["relaunched"],
+                result["returned"],
+                result["workflow_dirs"],
+                "advisory_warning" in result,
+            ),
+        )
+        first_script = Path(result["launch_script"])
+        self.assertEqual(run.run_dir / "resume-1.workflow.js", first_script)
+        (entry,) = launch_entries(first_script.read_text())
+        arguments = run.calls[1]["arguments"]
+        self.assertEqual(
+            (
+                arguments["model"],
+                arguments["effort"],
+                arguments["cwd"],
+                f"{run.prompts[1]}\n{subject.RESUME_LINE}",
+            ),
+            (entry["model"], entry["effort"], entry["cwd"], entry["prompt"]),
+        )
+
+        # A second interruption: the relaunched writer is cut again.
+        second = self.launched(run, "wf_2")
+        os.utime(self.cut(run, "c", entry["prompt"], second))
+        self.assertEqual(
+            2,
+            len(list(inner_redispatch._workflow_launches([run.prompts[1]], 0))),
+        )
+        kept = first_script.read_bytes()
+        again = self.resumed(run)
+        self.assertEqual(
+            run.run_dir / "resume-2.workflow.js", Path(again["launch_script"])
+        )
+        self.assertEqual(kept, first_script.read_bytes())
+        self.assertEqual([str(run.first), str(second)], again["workflow_dirs"])
+        self.assertEqual(
+            1, len(launch_entries(Path(again["launch_script"]).read_text()))
+        )
+
+        # The completed restart is retained beside the original directory only.
+        run.transcript("d", entry["prompt"], workflow_dir=second)
+        (second / "journal.jsonl").write_text(run.result_event("d") + "\n")
+        with self.assertRaises(subject.WaveDriverError):
+            subject.retain_workflow_records(run.run_dir, run.first)
+        retained = subject.retain_workflow_records(run.run_dir, [run.first, second])
+        self.assertEqual(
+            ["Agent 1/writer", "Agent 2/writer"],
+            [row["owner"] for row in retained["retained"]],
+        )
+
+    def test_a_writer_that_never_started_is_relaunched_and_a_recent_one_named(
+        self,
+    ) -> None:
+        run = self.interrupted()
+        os.utime(run.cut)
+        warned = self.resumed(run)["advisory_warning"]
+        self.assertEqual(
+            ("WAVE_DRIVER_RESUME_RECENT_TRANSCRIPT", False, True),
+            (warned["code"], warned["blocking"], "Agent 2" in warned["detail"]),
+        )
+        run.cut.unlink()
+        result = self.resumed(run)
+        self.assertEqual(["Agent 2"], result["relaunched"])
+        self.assertNotIn("advisory_warning", result)
+
+    def test_every_run_that_may_not_continue_is_refused_with_its_route(self) -> None:
+        run = self.interrupted()
+        calls = run.run_dir / subject.CALLS_NAME
+        journal = run.first / "journal.jsonl"
+        ledger = run.root / "execution.md"
+        head = git(run.root, "rev-parse", "HEAD")
+
+        def call(**member: Any) -> None:
+            declared = json.loads(calls.read_text())
+            declared[1].update(member)
+            calls.write_text(json.dumps(declared))
+
+        for member, route in (
+            (
+                {"workflow_executor": "x.launch.json"},
+                f"{subject._tool('workflow_codex.py')} run-wave --run-dir {run.run_dir}",
+            ),
+            ({"runtime": "codex", "transport": "native"}, self.repair(run)),
+            ({"runtime": "antigravity"}, self.repair(run)),
+        ):
+            with self.subTest(member=member), self.changed(calls):
+                call(**member)
+                self.assert_refused(run, route)
+
+        with self.subTest("unreadable launch files"), self.changed(calls):
+            calls.write_text("{")
+            self.assert_refused(run, subject.NEXT_REPAIR)
+
+        with self.subTest("every writer returned"), self.changed(run.cut, journal):
+            run.transcript("b", run.prompts[1], workflow_dir=run.first)
+            journal.write_text(
+                "".join(run.result_event(identity) + "\n" for identity in "ab")
+            )
+            self.assert_refused(
+                run,
+                subject._driver(
+                    "close-round", 1, "run-1", f"--workflow-dir {run.first}"
+                ),
+            )
+            # The directories the route names are the ones retention accepts.
+            retained = subject.retain_workflow_records(run.run_dir, run.first)
+            self.assertEqual(2, len(retained["retained"]))
+            for declared in run.calls:
+                Path(declared["record"]).unlink()
+                Path(declared["record"]).with_suffix(".meta.json").unlink()
+
+        with self.subTest("report without a result row"), self.changed(run.cut):
+            run.transcript("b", run.prompts[1], workflow_dir=run.first)
+            self.assert_refused(run, self.repair(run))
+
+        with self.subTest("no journal beside it"), self.changed(journal):
+            journal.unlink()
+            self.assert_refused(run, self.repair(run))
+
+        with self.subTest("another dispatch"), self.changed(calls):
+            declared = json.loads(calls.read_text())
+            for row in declared:
+                row["execution_budget"]["dispatch"] = "other"
+            calls.write_text(json.dumps(declared))
+            self.assert_refused(run, self.repair(run))
+
+        brief = Path(run.calls[1]["writer_dispatch"]["brief"])
+        with self.subTest("changed brief"), self.changed(brief):
+            brief.write_bytes(brief.read_bytes() + b"x")
+            self.assert_refused(run, self.repair(run))
+
+        # Another checkout's brief: admitted with the same protocol bytes only.
+        toolkit = run.directory / "other-toolkit"
+        protocol = toolkit / "references/worker-execution-protocol.md"
+        protocol.parent.mkdir(parents=True)
+        root = Path(__file__).resolve().parents[1]
+        data = (root / protocol.relative_to(toolkit)).read_bytes()
+        for label, contents in (("same", data), ("changed", data + b"\nchanged\n")):
+            with self.subTest(protocol=label), self.changed(brief, calls):
+                protocol.write_bytes(data)
+                brief.write_bytes(
+                    brief.read_bytes().replace(
+                        f"Resolved toolkit: {root}\n".encode(),
+                        f"Resolved toolkit: {toolkit}\n".encode(),
+                        1,
+                    )
+                )
+                prompt = subject.brief_instruction(
+                    str(brief), hashlib.sha256(brief.read_bytes()).hexdigest()
+                )
+                declared = json.loads(calls.read_text())
+                declared[1]["arguments"]["prompt"] = prompt
+                calls.write_text(json.dumps(declared))
+                protocol.write_bytes(contents)
+                if label == "same":
+                    before = self.state(run)
+                    script = Path(self.resumed(run)["launch_script"])
+                    script.unlink()
+                    self.assertEqual(before, self.state(run))
+                else:
+                    self.assert_refused(run, self.repair(run))
+
+        with self.subTest("another launched model"), self.changed(run.cut):
+            self.cut(run, "b", run.prompts[1], run.first, model="claude-opus-5-6")
+            self.assert_refused(run, self.repair(run))
+
+        with self.subTest("another declared effort"), self.changed(calls):
+            call(arguments={**run.calls[1]["arguments"], "effort": "low"})
+            self.assert_refused(run, self.repair(run))
+
+        for effort in ("low", "max"):
+            with self.subTest("session effort", effort=effort):
+                self.assert_refused(
+                    run,
+                    "env -u CLAUDE_CODE_EFFORT_LEVEL "
+                    + subject._driver("resume", "run-1"),
+                    CLAUDE_CODE_EFFORT_LEVEL=effort,
+                )
+
+        launch_input = run.run_dir / subject.LAUNCH_INPUT_NAME
+        for environ in ({}, {"CLAUDE_CODE_EFFORT_LEVEL": "max"}):
+            with (
+                self.subTest("recorded override", environ=environ),
+                self.changed(run.cut, launch_input),
+            ):
+                launch = json.loads(launch_input.read_text())
+                launch["session_effort_override"] = "max"
+                launch_input.write_text(json.dumps(launch))
+                self.cut(run, "b", run.prompts[1], run.first, effort="max")
+                Path(self.resumed(run, **environ)["launch_script"]).unlink()
+
+        with self.subTest("cut before the first assistant row"), self.changed(run.cut):
+            run.cut.write_text(run.cut.read_text().splitlines()[0] + "\n")
+            Path(self.resumed(run)["launch_script"]).unlink()
+
+        with self.subTest("standalone run"), self.changed(calls, ledger):
+            declared = json.loads(calls.read_text())
+            for row in declared:
+                row["execution_budget"] = None
+            calls.write_text(json.dumps(declared))
+            Path(self.resumed(run)["launch_script"]).unlink()
+
+        away = run.worktree.with_name("away")
+        with self.subTest("missing worktree"):
+            run.worktree.rename(away)
+            try:
+                self.assert_refused(run, self.repair(run))
+            finally:
+                away.rename(run.worktree)
+
+        with self.subTest("moved worktree HEAD"):
+            identity = ("-c", "user.name=x", "-c", "user.email=x@x")
+            git(run.worktree, *identity, "commit", "--quiet", "-am", "moved")
+            try:
+                self.assert_refused(run, self.repair(run))
+            finally:
+                git(run.worktree, "reset", "--quiet", "HEAD~1")
+
+        outside = run.worktree / "src" / "c.py"
+        with self.subTest("outside its files"), self.changed(outside):
+            outside.write_text("edited\n")
+            self.assert_refused(run, self.repair(run))
+
+        stale = write_cache(
+            run.directory / "stale.json", now=time.time() * 1000 - 3_300_000
+        )
+        with self.subTest("expiring evidence"), self.changed(run.claude_catalogue):
+            run.claude_catalogue.write_bytes(stale.read_bytes())
+            self.assert_refused(run, f"{subject._tool('claude_models.py')} refresh")
+
+        newer = write_cache(
+            run.directory / "newer.json", extra={"claude-sonnet-5-7": ["high"]}
+        )
+        with (
+            self.subTest("pair no longer admitted"),
+            self.changed(run.claude_catalogue),
+        ):
+            run.claude_catalogue.write_bytes(newer.read_bytes())
+            self.assert_refused(run, self.repair(run))
+
+        with self.subTest("never launched, HEAD elsewhere"), self.changed(run.cut):
+            (run.first / "agent-a.jsonl").rename(run.directory / "agent-a.jsonl")
+            run.cut.unlink()
+            git(run.root, "commit", "--quiet", "--allow-empty", "-m", "later")
+            try:
+                err = self.assert_refused(
+                    run,
+                    subject._driver(
+                        "prepare",
+                        GUIDE_PATH,
+                        1,
+                        git(run.root, "rev-parse", "HEAD"),
+                        "--execution-budget <request with a new dispatch whose "
+                        "abandons names fixture-wave>",
+                    ),
+                )
+                self.assertIn(str(run.home), err)
+            finally:
+                git(run.root, "reset", "--quiet", "--soft", head)
+                (run.directory / "agent-a.jsonl").rename(run.first / "agent-a.jsonl")
+
+        # A real repair of the cut writer reserves a later row.
+        budget = run.directory / "repair.json"
+        budget.write_text(
+            json.dumps(
+                {**run.budget, "kind": "repair", "cycle": 1, "dispatch": "repair-1"}
+            )
+        )
+        code, _out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            head,
+            "--root",
+            str(run.root),
+            "--records-root",
+            str(run.records_root),
+            "--run-id",
+            "run-2",
+            "--execution-budget",
+            str(budget),
+            "--cards",
+            "IMPL-2",
+        )
+        self.assertEqual(0, code, err)
+        self.assert_refused(
+            run,
+            subject._driver(
+                "close-round", 1, "run-2", "--workflow-dir <its Workflow directory>"
+            ),
+        )
+
+    def test_a_never_launched_run_is_prepared_again_by_the_named_route(self) -> None:
+        run = self.interrupted()
+        shutil.rmtree(run.first)
+        (run.worktree / "src" / "b.py").write_text("# b.py\n")
+        route = subject._driver(
+            "prepare",
+            GUIDE_PATH,
+            1,
+            run.base,
+            "--run-id",
+            "run-1",
+            "--execution-budget <the run's execution request>",
+        )
+        self.assert_refused(run, route)
+        words = route.replace(
+            "<the run's execution request>",
+            str(run.directory / "execution-budget.json"),
+        ).split()[2:]
+        code, _out, err = drive(
+            *words,
+            "--root",
+            str(run.root),
+            "--records-root",
+            str(run.records_root),
+        )
+        self.assertEqual(0, code, err)
 
 
 if __name__ == "__main__":
