@@ -4223,11 +4223,13 @@ def _replay_outcome_group(
                 added,
             )
         )
+        emitted_by = machine.terminal_report_inventory  # this cycle's own reports
         admitted = required | {
             ref
             for refs in trailers.values()
             for ref in refs
             if ref.rpartition("#")[0] == source
+            or (ref.rpartition("#")[0] in emitted_by and re.search(r"#(IV|EFF)-", ref))
         }
         if not required <= set(measured) <= admitted:
             raise RoundCloseError(

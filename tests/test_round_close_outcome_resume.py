@@ -1784,6 +1784,53 @@ class InlineLandedReReadTests(unittest.TestCase):
                 if expected == (0, ""):
                     self.assertIs(json.loads(out)["cycle_complete"], True)
 
+    def test_a_roots_outcome_may_re_read_an_inline_landed_iv_of_its_own_cycle(self):
+        refused = (
+            1,
+            "round close blocked: resume/outcome: measurements must cover exactly "
+            f"the source findings; {next_step()}\n",
+        )
+        own = OutcomeResumeFixture.verification
+        foreign = "docs/impl-guides/foreign-guide-verify-report-20260101-1100.md"
+        cases = (
+            ("own verification", own, own, (0, "")),
+            ("no trailer", own, None, refused),
+            ("foreign verification", foreign, foreign, refused),
+        )
+        for name, measured, trailer, (code, error) in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+                if trailer is not None:
+                    git(
+                        fixture.root,
+                        "commit",
+                        "--allow-empty",
+                        "-qm",
+                        f"inline repair evidence\n\nInline-repair: {trailer}#IV-07",
+                    )
+                row = (
+                    "| `{}` | achieved | product marker | absent | present | "
+                    "independent fixture read |"
+                )
+                first_row = row.format(f"{fixture.sources[0]}#OP-01")
+                text = fixture.closing_outcome_text(achieved=True)
+                self.assertEqual(1, text.count(first_row))
+                fixture.write(
+                    fixture.outcome,
+                    text.replace(
+                        first_row, f"{first_row}\n{row.format(f'{measured}#IV-07')}"
+                    ),
+                )
+                fixture.commit("publish first achieved closing outcome")
+                fixture.write(
+                    fixture.second_outcome, fixture.closing_outcome_text(second=True)
+                )
+                fixture.commit("publish second achieved closing outcome")
+                status, out, err = fixture.cli(second=True, accounting=False)
+                self.assertEqual((status, err), (code, error))
+                if status == 0:
+                    self.assertIs(json.loads(out)["cycle_complete"], True)
+
     def test_an_outcome_past_the_drained_queue_is_refused_by_name(self):
         fixture = self.fixture
         fixture.write(
