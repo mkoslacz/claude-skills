@@ -470,16 +470,15 @@ def read_how_defect(command: str) -> str | None:
         argv = shlex.split(command)
     except ValueError as error:
         return f"unbalanced quote: {error}"
-    if argv and argv[0] in {"python", "python3"}:
-        for index, token in enumerate(argv):
-            if token == "-c" and index + 1 < len(argv):
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", SyntaxWarning)
-                    try:
-                        ast.parse(argv[index + 1])
-                    except SyntaxError as error:
-                        return f"unbalanced bracket or quote in the -c payload: {error}"
-                break
+    payload = _dash_c_payload(argv)
+    if payload is None:
+        return None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        try:
+            ast.parse(payload)
+        except SyntaxError as error:
+            return f"unbalanced bracket or quote in the -c payload: {error}"
     return None
 
 
@@ -3998,6 +3997,138 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             with self.subTest(read_how=read_how):
                 self.assertEqual(proxy_reading_defects(self.table(read_how)), [])
 
+    # `OP-12`: each supported shape of leading assignment, `{}` being the program.
+    ASSIGNMENT_SHAPES = (
+        "LC_ALL=C {}",
+        'LC_ALL=C PATH="/opt/x bin:$PATH" {}',
+        'NOTE="a quoted value" {}',
+        "LC_ALL=C && {}",
+        "d=$(mktemp -d) && {}",
+        'd=$(dirname "$(pwd)") && LC_ALL=C {}',
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_program_of_a_reading_ignores_leading_assignments(self) -> None:
+        programs = (
+            "grep -c x f",
+            'python3 -c "import re;print(re.findall(chr(120), str(1)))"',
+            "python3 -m unittest tests.test_x",
+            'php -r \'echo preg_match("/x/", "x");\'',
+            "git log -Sfoo",
+        )
+        for shape in self.ASSIGNMENT_SHAPES:
+            for bare in programs:
+                prefixed = shape.format(bare)
+                with self.subTest(prefixed=prefixed):
+                    self.assertEqual(read_how_command(f"`{prefixed}`"), prefixed)
+                    self.assertEqual(
+                        proxy_reading_reasons(prefixed), proxy_reading_reasons(bare)
+                    )
+                    self.assertEqual(
+                        _dash_c_payload(shlex.split(prefixed)),
+                        _dash_c_payload(shlex.split(bare)),
+                    )
+            with self.subTest(prose=shape):
+                prose = shape.format("is shown on the settings page")
+                self.assertIsNone(read_how_command(f"`{prose}`"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_assignment_without_a_known_program_stays_manual(self) -> None:
+        for command in (
+            "LC_ALL=C",
+            "LC_ALL=C &&",
+            "d=$(mktemp -d)",
+            "d=$(mktemp -d && grep x f",
+            "LC_ALL=C grep 'x f",
+            "LC_ALL=C printf x",
+            "d=$(mktemp -d) && cp a b && grep x f",
+            "d=out && mkdir out && grep x f",
+            "LC_ALL=C .venv/bin/python -c 1",
+            "env LC_ALL=C grep x f",
+            "export LC_ALL=C && grep x f",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(read_how_command(f"`{command}`"))
+                self.assertEqual(proxy_reading_reasons(command), [])
+        # Only the first program is read; a later command of the chain is not.
+        self.assertEqual(
+            proxy_reading_reasons("LC_ALL=C python3 -m unittest t && grep x f"), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_row_behind_an_assignment_owes_the_same_declaration(self) -> None:
+        command = 'LC_ALL=C PATH="/opt/x bin:$PATH" grep -c x f'
+        self.assertEqual(read_how_command(f"`{command}`"), command)
+        (reason,) = proxy_reading_reasons(command)
+        self.assertEqual(reason.split()[0], "`grep`")
+        (defect,) = proxy_reading_defects(self.table(f"`{command}`"))
+        self.assertEqual(defect.split(":")[0], "`docs/audits/review.md#CR-01`")
+        for read_how in (
+            f"`{command}`" + self.DECLARED,
+            "`LC_ALL=C python3 -m unittest tests.test_x`",
+            "X=1 is shown by grep on the settings page",
+        ):
+            with self.subTest(read_how=read_how):
+                self.assertEqual(proxy_reading_defects(self.table(read_how)), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_check_refuses_a_new_prefixed_proxy_and_admits_it_once_committed(
+        self,
+    ) -> None:
+        path = "docs/audits/review.md"
+        report = "\n".join(
+            (
+                "# Review",
+                "",
+                "## Findings",
+                "| ID | Severity | Problem |",
+                "|---|---|---|",
+                "| CR-01 | medium | first |",
+                "",
+                self.HEADING,
+                "| Finding | Observable | Read how | Value at emission |",
+                "|---|---|---|---|",
+                f"| `{path}#CR-01` | x | `LC_ALL=C grep -c x f` | 1 |",
+                "",
+                "## Handoff",
+                "- Source: `operator request`",
+                "- Scope: `CR-01`",
+                "- State: `reviewed`",
+                "- Evidence: `uncommitted`",
+                f"- Next: `/impl-guide {path}`",
+                "",
+            )
+        )
+
+        def refused(root: Path, base: str) -> list[str]:
+            analysis = GUARD.analyze(root)
+            self.assertEqual(analysis.errors, [])
+            return [
+                error.split(":")[0]
+                for error in GUARD.guard_changes(root, base, analysis)
+                if "proxy" in error.split()
+            ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args: str) -> None:
+                identity_options = ("-c", "user.name=T", "-c", "user.email=t@x")
+                subprocess.run(
+                    ["git", "-C", str(root), *identity_options, *args],
+                    check=True,
+                    capture_output=True,
+                )
+
+            git("init", "-q")
+            git("commit", "-qm", "base", "--allow-empty")
+            (root / path).parent.mkdir(parents=True)
+            (root / path).write_text(report, encoding="utf-8")
+            self.assertEqual(refused(root, "HEAD"), [path])
+            git("add", path)
+            git("commit", "-qm", "the report")
+            self.assertEqual(refused(root, "HEAD~1"), [])
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_outcome_measurement_of_a_source_reading_is_not_an_emission(
         self,
@@ -7415,13 +7546,15 @@ class FindingClassReaderTests(unittest.TestCase):
         )
         census = "Prior fix: none found — `grep -rn previous docs/audits`. "
         consumer = "First found by: consumer — v163. "
+        swept = f"Class: one named issue; sweep: `{CLASS_SWEEP}`; instances: 1"
+        swept_value = "1 instances: `src/a.py:2`; target: 0"
         cases = {
             "consumer without prior fix": (
                 self.source(class_clause, "1", first_found_by=consumer),
                 ["CR-01: consumer finding requires a Prior fix clause"],
             ),
             "consumer with relation": (
-                self.source(relation + class_clause, "1", first_found_by=consumer),
+                self.source(relation + swept, swept_value, first_found_by=consumer),
                 [],
             ),
             "invalid relation letter": (
@@ -7436,8 +7569,8 @@ class FindingClassReaderTests(unittest.TestCase):
             "two prior relations": (
                 self.source(
                     relation + "Prior fix: `docs/audits/older.md#LCR-01` — a: "
-                    '"the earlier fix did not fix this". ' + class_clause,
-                    "1",
+                    '"the earlier fix did not fix this". ' + swept,
+                    swept_value,
                     first_found_by=consumer,
                 ),
                 [],
@@ -7456,8 +7589,8 @@ class FindingClassReaderTests(unittest.TestCase):
             ),
             "none found cannot be combined": (
                 self.source(
-                    census + relation + class_clause,
-                    "1",
+                    census + relation + swept,
+                    swept_value,
                     first_found_by=consumer,
                 ),
                 ["CR-01: Prior fix: none found must be the only clause"],
@@ -7501,14 +7634,14 @@ class FindingClassReaderTests(unittest.TestCase):
         }
 
         iv_before_reach = class_finding_report(
-            relation + class_clause,
+            relation + swept,
             f"`{CLASS_SWEEP}`",
-            "1",
+            swept_value,
             identifier="IV-01",
             first_found_by=consumer,
         ).replace(
-            f"{class_clause} |",
-            f"{class_clause}; Reach: reachable; trigger: sample; evidence: test |",
+            f"{swept} |",
+            f"{swept}; Reach: reachable; trigger: sample; evidence: test |",
         )
         cases["iv consumer without prior fix"] = (
             class_finding_report(
@@ -7526,11 +7659,11 @@ class FindingClassReaderTests(unittest.TestCase):
         cases["iv relation before reach"] = (iv_before_reach, [])
         cases["iv relation after reach"] = (
             class_finding_report(
-                class_clause
+                swept
                 + "; Reach: reachable; trigger: sample; evidence: test; "
                 + relation,
                 f"`{CLASS_SWEEP}`",
-                "1",
+                swept_value,
                 identifier="IV-01",
                 first_found_by=consumer,
             ),
@@ -7542,6 +7675,51 @@ class FindingClassReaderTests(unittest.TestCase):
                 self.assertEqual(
                     report_preflight.finding_class_errors(report), expected
                 )
+
+    def test_no_row_is_both_singular_and_related_to_an_earlier_fix(self) -> None:
+        singular = "Class: singular — one named issue"
+        swept = f"Class: one named issue; sweep: `{CLASS_SWEEP}`; instances: 1"
+
+        def read(
+            identifier: str, clauses: str
+        ) -> tuple[dict[str, report_preflight.FindingClass], list[str]]:
+            return report_preflight.finding_classes(
+                class_finding_report(
+                    clauses,
+                    f"`{CLASS_SWEEP}`",
+                    "1 instances: `src/a.py:2`; target: 0",
+                    identifier=identifier,
+                )
+            )
+
+        for prefix in report_preflight.CLASS_ROW_PREFIXES:
+            identifier = f"{prefix}01"
+            for letter in "abc":
+                relation = (
+                    f'Prior fix: `docs/audits/previous.md#CR-02` — {letter}: "quote". '
+                )
+                with self.subTest(identifier=identifier, letter=letter):
+                    declared, errors = read(identifier, relation + singular)
+                    # Reported beside the declaration, never instead of it.
+                    self.assertTrue(declared[identifier].singular)
+                    (error,) = errors
+                    self.assertEqual(error.split(":")[0], identifier)
+                    self.assertIn("sweep:", error)
+                    declared, errors = read(identifier, relation * 2 + swept)
+                    self.assertEqual(errors, [])
+                    self.assertEqual(declared[identifier].instances, 1)
+            census = "Prior fix: none found — `git log --oneline`. "
+            relation = 'Prior fix: `docs/audits/previous.md#CR-02` — c: "quote". '
+            for name, clauses in (
+                ("none found", census),
+                ("hidden in a comment", f"<!-- {relation} -->"),
+                ("struck through", f"~~{relation}~~"),
+            ):
+                with self.subTest(identifier=identifier, name=name):
+                    self.assertEqual(read(identifier, clauses + singular)[1], [])
+            with self.subTest(identifier=identifier, name="malformed relation"):
+                malformed = relation.replace("— c:", "— z:")
+                self.assertEqual(len(read(identifier, malformed + singular)[1]), 1)
 
     def test_op02_fixtures_pin_card_and_writer_results(self) -> None:
         scope_all = ", ".join(f"`{path.split(':', 1)[0]}`" for path in CLASS_INSTANCES)
@@ -8721,6 +8899,37 @@ class StagedFindingClassTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.test_staged_source_reports_have_no_class_defects()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_singular_row_with_an_earlier_fix_is_refused_only_while_new(
+        self,
+    ) -> None:
+        path = "docs/audits/operator-findings-20991231-2359-singular.md"
+        report = class_finding_report(
+            'Prior fix: `docs/audits/previous.md#CR-02` — c: "quote". '
+            "Class: singular — one named issue",
+            "`grep -c execute src/a.py`",
+            "1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            file_path = target / path
+            file_path.parent.mkdir(parents=True)
+            file_path.write_text(report, encoding="utf-8")
+            with (
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+                mock.patch(f"{__name__}.staged_subject_paths") as staged,
+            ):
+                staged.return_value = frozenset({path})
+                with self.assertRaisesRegex(AssertionError, "CR-01"):
+                    self.test_staged_source_reports_have_no_class_defects()
+                # A report active at HEAD is no part of the staged subject.
+                staged.return_value = frozenset({"docs/audits/later.md"})
+                with self.assertRaises(unittest.SkipTest):
+                    self.test_staged_source_reports_have_no_class_defects()
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_instance_only_source_reddens_and_class_wide_passes(self) -> None:

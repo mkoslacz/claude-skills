@@ -24,8 +24,10 @@ and `Value at emission` lists the population: `{N} instances: `{path}`, …; tar
 exception must be one of the listed instances and carry its reason. The reader checks the visible
 declaration and value; it never runs a sweep.
 
-Use `Class: singular — {reason}` only for a named unique subject. The reader checks that a reason
-is present; a verifier who finds a sibling disproves the exemption and records a class-form `IV-nn`.
+Use `Class: singular — {reason}` only for a named unique subject with no earlier fix of its class.
+A row with a `Prior fix:` relation `a`, `b` or `c` is refused as singular: a related finding with one
+instance left declares the class with a sweep that prints that instance. A verifier who finds a
+sibling disproves the exemption and records a class-form `IV-nn`.
 These rules are prospective: only new source and verification reports owe either clause.
 
 ## Readers

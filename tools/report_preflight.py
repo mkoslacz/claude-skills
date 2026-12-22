@@ -499,6 +499,7 @@ CLASS_DECLARATION = re.compile(
     r"`(?P<sweep>[^`\r\n]+)`\s*;\s*instances:\s*(?P<count>\d+)"
 )
 SINGULAR_DECLARATION = re.compile(r"Class:\s*singular\s*—(?P<reason>[^\n]*)")
+PRIOR_FIX_RELATION = re.compile(r"\s*`[^`\s]+\.md#(?:CR|LCR|IV)-\d+`\s+—\s+[abc]:\s*\S")
 CLASS_PLACEHOLDERS = frozenset(
     {"", "-", "—", "none", "n/a", "unknown", "todo", "tbd", "pending"}
 )
@@ -636,6 +637,7 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
         ]
         if first_origin_word == "consumer" and not prior_fix_clauses:
             errors.append(f"{identifier}: consumer finding requires a Prior fix clause")
+        clause_texts: list[str] = []
         if prior_fix_clauses:
             if identifier.startswith("IV-"):
                 reach = row.get("problem", "").find("Reach:")
@@ -647,7 +649,6 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
                         f"{identifier}: Prior fix clause must precede Reach: in the Problem cell"
                     )
 
-            clause_texts = []
             for index, start, end in prior_fix_clauses:
                 next_start = next(
                     (
@@ -672,13 +673,7 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
                     errors.append(
                         f"{identifier}: Prior fix: none found needs a backticked census command"
                     )
-            elif any(
-                re.match(
-                    r"\s*`[^`\s]+\.md#(?:CR|LCR|IV)-\d+`\s+—\s+[abc]:\s*\S", clause
-                )
-                is None
-                for clause in clause_texts
-            ):
+            elif not all(map(PRIOR_FIX_RELATION.match, clause_texts)):
                 errors.append(
                     f"{identifier}: Prior fix clause needs a ref, relation letter and quote"
                 )
@@ -718,6 +713,11 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
                 errors.append(f"{identifier}: singular Class clause names no reason")
                 continue
             declarations[identifier] = FindingClass(None, None, None, True, reason)
+            if any(map(PRIOR_FIX_RELATION.match, clause_texts)):
+                errors.append(
+                    f"{identifier}: singular Class beside a Prior fix relation; declare "
+                    "Class: {invariant}; sweep: `{command}`; instances: {N} (may be 1)"
+                )
             continue
 
         match = CLASS_DECLARATION.search(clause_text)
@@ -2929,22 +2929,44 @@ READ_HOW_COMMAND_HEADS = frozenset(
 INLINE_CODE_SPAN = re.compile(r"^`{1,2}\s*(?P<span>[^`]+?)\s*`{1,2}")
 
 
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
+
+
+def program_words(argv: list[str]) -> list[str]:
+    """The words from the program on: leading assignments and their `&&` dropped."""
+    index = 0
+    while index < len(argv) and _ASSIGNMENT.match(argv[index]):
+        # `shlex` splits an unquoted `$(command words)`, so read to its `)`.
+        substitution, depth = "$(" in argv[index], 0
+        while index < len(argv):
+            if substitution:
+                depth += argv[index].count("(") - argv[index].count(")")
+            index += 1
+            if depth <= 0:
+                break
+        if argv[index : index + 1] == ["&&"]:
+            index += 1
+    return argv[index:]
+
+
 def read_how_command(cell: str) -> str | None:
     """The shell command a `Read how` cell prescribes, or None for a manual reading.
 
-    `## Expected effects` deliberately admits a cell that names a manual observation
-    ("the bar is reproducibility, not automation"), so classification comes first and
-    fails toward *manual*: an unrecognised leading word is prose, and prose is never
-    parsed as a command. The only direction that error can move a verdict is toward
-    admitting a cell, never toward refusing one an author wrote in good faith.
+    A manual observation is admissible, so this fails toward *manual*: an unknown
+    program, read after any leading assignments, is prose and never parsed.
     """
     cell = cell.strip()
     span = INLINE_CODE_SPAN.match(cell)
     text = (span.group("span") if span else cell.split(" — ")[0]).strip()
     if not text:
         return None
-    head = text.split(maxsplit=1)[0]
-    return text if head in READ_HOW_COMMAND_HEADS else None
+    words = text.split(maxsplit=1)
+    if _ASSIGNMENT.match(words[0]):
+        try:
+            words = program_words(shlex.split(text))
+        except ValueError:
+            return None
+    return text if words and words[0] in READ_HOW_COMMAND_HEADS else None
 
 
 # `OP-02` — a reading that reaches its observable through a proxy declares it and
@@ -2965,6 +2987,7 @@ PROXY_DECLARATION = re.compile(
 
 def _dash_c_payload(argv: list[str]) -> str | None:
     """The `-c` payload of a Python invocation, or None when there is not one."""
+    argv = program_words(argv)
     if not argv or argv[0] not in {"python", "python3"}:
         return None
     for index, token in enumerate(argv):
@@ -2981,7 +3004,7 @@ def proxy_reading_reasons(command: str) -> list[str]:
     reader that guessed would refuse rows written in good faith.
     """
     try:
-        argv = shlex.split(command)
+        argv = program_words(shlex.split(command))
     except ValueError:
         return []
     if not argv:
