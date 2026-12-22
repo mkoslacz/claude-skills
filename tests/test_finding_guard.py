@@ -9832,6 +9832,38 @@ Recovered reading.
                     )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_mode_spelling_reads_committed_history_and_refuses_a_new_copy(
+        self,
+    ) -> None:
+        bulleted = "- **Mode:** not-read-recovery"
+        for spelling in (
+            "**Mode:** not-read-recovery",
+            "- **Mode:** `not-read-recovery`",
+            "**Mode:** `not-read-recovery`",
+        ):
+            with (
+                self.subTest(spelling=spelling),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.RECOVERY = type(self).RECOVERY.replace(bulleted, spelling)
+                self.repository(root)
+                for command in (("check", "--base", "HEAD"), ("open",)):
+                    historical = self.run_guard(root, *command)
+                    self.assertEqual(0, historical.returncode, historical.stderr)
+                self.write(root, "docs/audits/prospective.md", self.RECOVERY)
+                prospective = self.run_guard(root, "check", "--base", "HEAD")
+                self.assertEqual(
+                    (1, True),
+                    (
+                        prospective.returncode,
+                        "not-read-recovery reports are historical only"
+                        in prospective.stderr,
+                    ),
+                    prospective.stderr,
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_committed_recovery_scope_must_resolve_to_source_findings(self) -> None:
         for missing_ref in (
             f"{self.SOURCE_PATH}#EFF-99",

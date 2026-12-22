@@ -1347,8 +1347,9 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
 
 
 def _parse_not_read_recovery(lines: list[str], artifact: Artifact) -> None:
+    mode = re.compile(r"(?:- )?\*\*Mode:\*\* `?not-read-recovery`?")
     artifact.not_read_recovery = (
-        "- **Mode:** not-read-recovery" in lines and "## Recovery evidence" in lines
+        any(map(mode.fullmatch, lines)) and "## Recovery evidence" in lines
     )
 
 
