@@ -609,6 +609,37 @@ class LosslessContextPacketTests(unittest.TestCase):
                 )
                 self.assertEqual(decision["decision"], "full-read")
 
+    def test_only_a_real_html_comment_is_refused_as_packet_structure(self) -> None:
+        def refused(body: str) -> bool:
+            try:
+                context_packet._document(
+                    "docs/audits/a.md", f"# G\n\n{body}\n".encode()
+                )
+            except context_packet.PacketRefused as error:
+                self.assertEqual(
+                    "HTML comments are unsupported packet structure: docs/audits/a.md",
+                    str(error),
+                )
+                return True
+            return False
+
+        cases = {
+            "arrow in a code span": ("Run `grep -- '--> x'`.", False),
+            "arrow in a table code span": ("| A |\n|---|\n| `^ +--> (.+)` |", False),
+            "arrow in prose": ("a --> b", False),
+            "opener in a code span": ("Read `<!--` literally.", False),
+            "comment in a fence": ("```html\n<!-- shown -->\n```", False),
+            "block comment": ("<!--\nhidden\n-->", True),
+            "inline comment": ("text <!-- hidden --> text", True),
+            "comment in a table cell": ("| A |\n|---|\n| <!-- OP-01 --> |", True),
+            "comment beside a code span": ("`-->` <!-- hidden -->", True),
+            "comment in a list item": ("- item <!-- hidden -->", True),
+        }
+        self.assertEqual(
+            {name: expected for name, (_body, expected) in cases.items()},
+            {name: refused(body) for name, (body, _expected) in cases.items()},
+        )
+
     def test_fenced_finding_and_handoff_rows_cannot_supply_structure(self) -> None:
         finding = next(
             line for line in SOURCE.splitlines() if line.startswith("| OP-01")

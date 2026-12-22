@@ -317,8 +317,6 @@ def _document(path: str, blob: bytes) -> Document:
         text = blob.decode("utf-8", errors="strict")
     except UnicodeDecodeError as error:
         _refuse(f"artifact is not UTF-8 Markdown: {path}: {error}")
-    if "<!--" in text or "-->" in text:
-        _refuse(f"HTML comments are unsupported packet structure: {path}")
 
     raw_lines: list[bytes] = []
     start = 0
@@ -346,6 +344,9 @@ def _document(path: str, blob: bytes) -> Document:
     inert: set[int] = set()
     environment: dict[str, Any] = {}
     tokens = COMMONMARK.parse(text, environment)
+    parts = [part for token in tokens for part in (token, *(token.children or ()))]
+    if any(part.type.startswith("html_") and "<!--" in part.content for part in parts):
+        _refuse(f"HTML comments are unsupported packet structure: {path}")
     for token in tokens:
         if token.type not in QUOTED_BLOCKS or token.map is None:
             continue
