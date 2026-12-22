@@ -41,7 +41,7 @@ SECTIONS = (
 STEPS = (
     "intake",
     "copy and reproduce",
-    "class census",
+    "diagnosis",
     "scoped /pragmatic-review",
     "/add-to-cycle",
     "the fix",
@@ -122,10 +122,7 @@ STEP_OBLIGATIONS = {
         ".env",
         "other secrets are never read",
     ),
-    "class census": (
-        "prior fixes of the class",
-        "tools/first_found_by.py",
-        "tests/class_history.py",
+    "diagnosis": (
         "`prior fix:` clause",
         "`prior fix: none found —`",
         "census command",
@@ -283,17 +280,15 @@ def step_obligation_defects(text: str) -> list[str]:
 
 
 def prior_fix_placement_defects(text: str) -> list[str]:
-    """IMPL-9: the `Prior fix:` clause is written in the class census, before the review."""
+    """IMPL-9: the `Prior fix:` clause is written in the diagnosis, before the review."""
     labels = [label for _, label, _ in steps(text)]
     carrying = [label for _, label, item in steps(text) if "Prior fix:" in item]
-    if carrying != ["class census"]:
-        return [
-            f"the `Prior fix:` clause is written in {carrying}, not the class census"
-        ]
+    if carrying != ["diagnosis"]:
+        return [f"the `Prior fix:` clause is written in {carrying}, not the diagnosis"]
     if "scoped /pragmatic-review" not in labels or labels.index(
-        "class census"
+        "diagnosis"
     ) > labels.index("scoped /pragmatic-review"):
-        return ["the class census does not precede the scoped review"]
+        return ["the diagnosis does not precede the scoped review"]
     return []
 
 
@@ -669,20 +664,20 @@ class MutationTests(unittest.TestCase):
         )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_the_prior_fix_clause_moved_out_of_the_census_is_named(self) -> None:
-        census = {label: body for _, label, body in steps(self.skill)}["class census"]
+    def test_the_prior_fix_clause_moved_out_of_the_diagnosis_is_named(self) -> None:
+        diagnosis = {label: body for _, label, body in steps(self.skill)}["diagnosis"]
         stand_in = self.skill.replace(
-            census, census.replace("Prior fix:", "Prior-fix"), 1
+            diagnosis, diagnosis.replace("Prior fix:", "Prior-fix"), 1
         )
         self.assertEqual(
             prior_fix_placement_defects(stand_in),
-            ["the `Prior fix:` clause is written in [], not the class census"],
+            ["the `Prior fix:` clause is written in [], not the diagnosis"],
         )
         self.assertEqual(
             step_obligation_defects(stand_in),
             [
-                "step 'class census' omits '`prior fix:` clause'",
-                "step 'class census' omits '`prior fix: none found —`'",
+                "step 'diagnosis' omits '`prior fix:` clause'",
+                "step 'diagnosis' omits '`prior fix: none found —`'",
             ],
         )
 
@@ -790,8 +785,6 @@ class SharedGuardianContractTests(unittest.TestCase):
                 "receive",
                 "receive --wait",
                 "read {binding} {id}",
-                "gh-login",
-                "gh-owner",
                 *(
                     f"send {{binding}} {kind} '{{text}}'"
                     for kind in ("hello", "question", "report")

@@ -536,9 +536,7 @@ class SharedGuardianTests(unittest.TestCase):
         self.calls.append(argv)
         self.assertNotIn("shell", kwargs)
         output = ""
-        if argv[0] == "gh":
-            pass
-        elif argv[0] == "ps":
+        if argv[0] == "ps":
             self.assertEqual(argv, ["ps", "-Ao", "ppid="])
             status, output = self.processes
             if self.interleave:
@@ -904,8 +902,6 @@ class SharedGuardianTests(unittest.TestCase):
             ["reply", "0" * 16, "notice", "x"],
             ["daemon"],
             ["queue", "--thread", GUARDIAN, "--message", "x"],
-            ["gh-login"],
-            ["gh-owner"],
             ["capture"],
             ["send", binding, "hello", "x"],
             ["send", binding, "question", "x"],
@@ -927,19 +923,20 @@ class SharedGuardianTests(unittest.TestCase):
             all(c[1] in ("list-sessions", "list-panes") for c in self.calls)
         )
 
-    def test_guardian_role_is_bound_and_only_its_identity_checks_run(self) -> None:
+    def test_guardian_role_is_bound_and_the_identity_commands_are_gone(self) -> None:
         self.sessions.append(SESSION)
         self.invoke(self.client, "bind", refuse=True)
         self.invoke(self.guardian, "bind")
         self.invoke(self.guardian, "bind")
         self.assertEqual(sum(cmd[1] == "set-option" for cmd in self.calls), 1)
-        for command, expected in (
-            ("gh-login", ["user", "--jq", ".login"]),
-            ("gh-owner", ["repos/mkoslacz/claude-skills", "--jq", ".owner.login"]),
-        ):
-            self.invoke(self.client, command, refuse=True)
-            self.invoke(self.guardian, command)
-            self.assertEqual(self.calls[-1], ["gh", "api", *expected])
+        self.calls.clear()
+        for who in (self.client, self.guardian):
+            for command in ("gh-login", "gh-owner"):
+                self.assertEqual(
+                    self.invoke(who, command, refuse=True),
+                    "GUARDIAN_HOST_REFUSED: unknown or malformed subcommand\n",
+                )
+        self.assertEqual(self.calls, [])
         self.invoke(self.client, "receive", refuse=True)
         self.invoke(self.client, "receive", "--wait", refuse=True)
         self.invoke(self.guardian, "receive", "--wait", "100", refuse=True)

@@ -1,8 +1,8 @@
 # Inline repair: a trivial finding fixed in place
 
-Read on demand when the orchestrator holds a one-line fix or a single missing test for an open
-finding. Inside the bound below the fix replaces a guide round; everything else takes the full
-route. The operator's standing authorization is
+Read on demand when the orchestrator — for a toolkit defect, the commissioned session — holds a
+one-line fix or a single missing test for an open finding. Inside the bound below the fix
+replaces a guide round; everything else takes the full route. The operator's standing authorization is
 `docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md#OP-01`, with the
 choices `G-129`..`G-132`, `G-136` and `G-137` of
 `docs/audits/operator-decisions-20261030-1405-root1-choices-and-v33-admission.md`.
@@ -38,7 +38,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   at `<commit>^` and at `<commit>`, which differ; its `Confirmed by` names the operator's standing
   authorization above. It is not a proposed decision row, so `review-cycle`'s first operator gate
   and the Goal condition's proposed-decision stop do not fire on it. The guard refuses and strips
-  the row when its trailered commit leaves the bound.
+  the row when its trailered commit leaves the bound. The `landed` row of a temporary patch closes
+  the symptom's finding and never the root finding.
 - **Independence.** The orchestrator never marks a card `verified`. A fresh independent
   verification re-measures each card whose declared scope the commit touched, and the closing
   outcome re-reads every inline `landed` row. An inline repair committed after the last closing

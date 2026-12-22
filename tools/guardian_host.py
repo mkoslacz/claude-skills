@@ -702,7 +702,7 @@ def run(arguments: list[str]) -> int:
             return subprocess.run(
                 ["tmux", "has-session", "-t", SESSION_TARGET], check=False, timeout=5
             ).returncode
-        case ["start" | "bind" | "receive" | "gh-login" | "gh-owner"]:
+        case ["start" | "bind" | "receive"]:
             pass
         case ["receive", "--wait"]:
             pass
@@ -751,13 +751,6 @@ def run(arguments: list[str]) -> int:
         _refuse("guardian only")
     if command == "bind":
         return 0
-    if command in ("gh-login", "gh-owner"):
-        query = (
-            ["user", "--jq", ".login"]
-            if command == "gh-login"
-            else ["repos/mkoslacz/claude-skills", "--jq", ".owner.login"]
-        )
-        return subprocess.run(["gh", "api", *query], check=False, timeout=10).returncode
     if command == "receive":
         _receive(root, host, caller, args == ["receive", "--wait"])
         return 0
