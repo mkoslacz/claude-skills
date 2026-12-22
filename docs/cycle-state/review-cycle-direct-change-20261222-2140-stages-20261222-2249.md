@@ -5,3 +5,4 @@
 | Lifecycle (guide) | impl | impl-verify | outcome-review | Terminator |
 |---|---|---|---|---|
 | `docs/impl-guides/source-repair-p1-impl-guide-20261222-2230.md` | **owed** | **owed** | **owed** | none |
+| `docs/impl-guides/source-repair-p1-impl-guide-20261222-2230.md` | **in flight** — wave 1 of 3 launched · dispatch `srp1-r1-w1` · run `/Users/botmateusz/workspaces/claude/claude-skills/.plumbrule/tmp.noindex/waves/srp1-r1-w1` | **owed** | **owed** | none |
