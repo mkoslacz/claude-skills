@@ -166,6 +166,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.13.6: consumer hotfix (`33a2824e`) — `references/finding_guard.py::_parse_not_read_recovery`
   reads a committed `not-read-recovery` report as history with or without the list marker and
   backticks on its Mode line (pragmatic v176 `CR-01`).
+  16.13.7: consumer hotfix (`1dad4ce7`, `6d943071`) — `tools/context_packet.py::_document` refuses only a
+  parsed HTML comment (pragmatic v177 `CR-01`), and `tools/round_close.py::_replay_outcome_group`
+  admits a re-read inline-landed `IV-`/`EFF-` ref of the cycle's own reports (pragmatic v178 `CR-01`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

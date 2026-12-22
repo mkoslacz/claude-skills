@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.7] - 2026-12-22
+
+Consumer hotfix release ([review v177](docs/audits/pragmatic-review-report-v177.md), [review v178](docs/audits/pragmatic-review-report-v178.md), [decision](docs/audits/operator-decisions-20261222-2040-v177-v178-landed.md)): two false refusals that left a consumer cycle no lawful step.
+
+### Fixed
+- **An arrow quoted as code is no longer refused as an HTML comment (v177 `CR-01`)**: `tools/context_packet.py::_document` searched the raw text for either comment delimiter, so a guide quoting ` --> ` in a code span was refused by `round_close.py ledger-init`, while `class_card_errors` requires that literal sweep in the card. The refusal now reads the comment tokens of the CommonMark parse. Real block, inline, table-cell and list-item comments are still refused.
+- **A closing outcome may re-read an inline-landed IV of its own cycle (v178 `CR-01`)**: `tools/round_close.py::_replay_outcome_group` admitted an inline-repair ref only from the outcome's own root source, so a cycle that repaired an `IV-nn` inline and re-read its `landed` row, as `references/inline-repair.md` requires, could never `resume` to completion. `IV-` and `EFF-` refs of the cycle's own reports are now admitted; every lineage ref stays required, and other roots, foreign cycles and untrailered refs still refuse.
+
 ## [16.13.6] - 2026-12-22
 
 Consumer hotfix release ([review](docs/audits/pragmatic-review-report-v176.md), [decision](docs/audits/operator-decisions-20261222-1754-v176-cr01-landed.md)): `finding_guard.py` reads a committed `not-read-recovery` report as history in every spelling of its Mode line.
