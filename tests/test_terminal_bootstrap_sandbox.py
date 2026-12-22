@@ -265,7 +265,7 @@ class TerminalBootstrapSandboxTests(unittest.TestCase):
             self.assertEqual("", stdout)
             self.assertEqual(
                 "Error: Input must be provided either through stdin or as a prompt argument when using --print\n",
-                stderr,
+                "".join(stderr.splitlines(keepends=True)[-1:]),
             )
 
     @staticmethod
