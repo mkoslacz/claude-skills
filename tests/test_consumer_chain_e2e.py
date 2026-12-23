@@ -26,7 +26,13 @@ from references import finding_guard
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
-from tools import evidence_retention, global_gate_resumption, inner_redispatch
+from tests.test_round_close import drive
+from tools import (
+    evidence_retention,
+    global_gate_resumption,
+    inner_redispatch,
+    round_close,
+)
 
 CHAIN_STEPS = (
     "package",
@@ -536,6 +542,22 @@ CHAIN_MATRIX = (
             ),
         ),
     ),
+    ChainCell(
+        "legacy",
+        "baseline-in-flight-row",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e",
+        "LegacyBaselineInFlightRowTests.test_baseline_in_flight_row",
+        (identity("docs/audits/pragmatic-review-report-v181.md#CR-01"),),
+    ),
+    ChainCell(
+        "new",
+        "baseline-in-flight-row",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e",
+        "NewBaselineInFlightRowTests.test_baseline_in_flight_row",
+        (identity("docs/audits/pragmatic-review-report-v181.md#CR-01"),),
+    ),
 )
 
 
@@ -815,6 +837,7 @@ class ChainCensusTests(unittest.TestCase):
                 "pre-verify-resumption",
                 "handback-writer",
                 "interrupted-writer",
+                "baseline-in-flight-row",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
@@ -1328,6 +1351,131 @@ Value at emission: stale
             iteration=3,
             delivery_round=2,
         )
+
+
+class BaselineInFlightRowCell(base.DeliveryFlowFixture):
+    """A committed in-flight row that names the starting round still closes its cycle.
+
+    The consumer of pragmatic v181: O(1) `implement` was written with round 0, and
+    the closing outcome keeps a controls table beside its measurements.
+    """
+
+    package_cards = THREE_CARD_PACKAGE
+
+    def in_flight_row(self, delivery_round: int) -> tuple[str, ...]:
+        source = base.alias(self.artifact_root, self.source)
+        findings = dict.fromkeys(card.finding for card in self.package_cards)
+        return (
+            *("observe", "--root", str(self.root)),
+            *("--ledger", str(self.root / self.ledger), "--guide", self.guide),
+            *("--iter", "1", "--delivery-round", str(delivery_round)),
+            *("--phase", "implement", "--round-cost", "0", "--progress-render"),
+            *("--gate", "none", "--terminator", "none"),
+            *("--previous", str(self.initial_snapshot_path)),
+            *(
+                argument
+                for finding in findings
+                for argument in ("--target-subset", f"{source}#{finding}")
+            ),
+        )
+
+    def rewrite_row(self, written: str, replacement: str) -> None:
+        ledger = self.root / self.ledger
+        text = ledger.read_text(encoding="utf-8")
+        self.assertEqual(1, text.count(written))
+        ledger.write_text(text.replace(written, replacement), encoding="utf-8")
+        base.git(self.root, "commit", "--quiet", "-am", "rewrite one ledger cell")
+
+    def _report_publish(
+        self, path: str, report: str, facts: dict[str, Any], **options: Any
+    ) -> dict[str, Any]:
+        """An outcome's `## Measurements` also holds a controls table."""
+        table = facts["sections"].get("Measurements")
+        if table is not None:
+            rows = [table["columns"], ["---"] * len(table["columns"]), *table["rows"]]
+            controls = [
+                ["Finding", "Why an empty reading could mislead", "Control run now"],
+                ["---"] * 3,
+                [table["rows"][0][0], "a missing file", "the planted marker is found"],
+            ]
+            facts["sections"]["Measurements"] = "\n\n".join(
+                "\n".join(f"| {' | '.join(row)} |" for row in block)
+                if isinstance(block, list)
+                else block
+                for block in (rows, "### Controls", controls)
+            )
+        return super()._report_publish(path, report, facts, **options)
+
+    def exercise_baseline_in_flight_row(self, path: str) -> None:
+        self.step(
+            path,
+            "observe-in-flight",
+            "round_close.py",
+            *self.in_flight_row(0),
+            refusal=(1, "round close blocked: observe: use round 1; Next: "),
+        )
+        # The row as an earlier toolkit wrote and committed it.
+        with patch.object(round_close, "_validate_observation_targets"):
+            code, out, err = drive(*self.in_flight_row(0))
+        self.assertEqual((0, ""), (code, err))
+        in_flight = json.loads(out)
+        self.commit_observation(in_flight)
+        _, verification, collections, _, _ = self.first_chain_round(path, observe=False)
+        observed = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            *("observe", "--root", str(self.root)),
+            *("--ledger", str(self.root / self.ledger), "--guide", self.guide),
+            *("--iter", "2", "--delivery-round", "1", "--phase", "verification"),
+            *("--round-cost", "1", "--progress-render", "--gate", "none"),
+            *("--terminator", "none", "--previous", in_flight["snapshot"]),
+        )
+        self.commit_observation(observed)
+        resumed = self.resume(path, verification)
+        self.assertEqual(("verify clean", []), (resumed["phase"], resumed["dirty"]))
+        launched = self.launch_outcome(
+            path,
+            verification,
+            (*collections, self.records / f"verify-{path}" / "collect-final.json"),
+            include_ledger=False,
+        )
+        self.assertEqual("ok", launched["status"])
+        outcome = self.publish_outcome(path, verification)
+        # A rewritten row stays refused, whatever the reason for the rewrite.
+        self.rewrite_row("\n| 1 | 0 | implement |", "\n| 1 | 1 | implement |")
+        self.step(
+            path,
+            "resume-rewritten-row",
+            "round_close.py",
+            *("resume", "--root", str(self.root), "--guide", self.guide),
+            *("--verification", verification, "--outcome", outcome),
+            *("--ledger", str(self.root / self.ledger)),
+            refusal=(1, "resume: O(1) changed since its committed first write; "),
+        )
+        self.rewrite_row("\n| 1 | 1 | implement |", "\n| 1 | 0 | implement |")
+        self.observe_outcomes(path, (outcome,), observed["snapshot"], iteration=3)
+        closed = self.resume_outcomes(path, verification, (outcome,))
+        self.assertIs(closed["cycle_complete"], True)
+        self.terminal_cell(
+            path,
+            verification,
+            (outcome,),
+            collections,
+            accounting=closed.get("outcome_accounting"),
+        )
+
+
+class LegacyBaselineInFlightRowTests(BaselineInFlightRowCell):
+    def test_baseline_in_flight_row(self) -> None:
+        self.exercise_baseline_in_flight_row("legacy_baseline_in_flight_row")
+
+
+class NewBaselineInFlightRowTests(BaselineInFlightRowCell):
+    artifact_root = base.LAYOUT_NEW_ROOT
+
+    def test_baseline_in_flight_row(self) -> None:
+        self.exercise_baseline_in_flight_row("new_baseline_in_flight_row")
 
 
 class PreVerifyResumptionCell(cells.AdmissionParityFixture):

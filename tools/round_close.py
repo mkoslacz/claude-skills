@@ -7509,9 +7509,9 @@ def resume_machine(
                 observation["phase"] == "implement"
                 or observation["iteration"] in inside_round
             ):
-                # Taken inside its round (an inner re-dispatch amendment needs
-                # one), so it replays before that round's verification.
-                observation_round -= 1
+                # Taken inside its round, so it replays before its verification;
+                # a committed row naming the baseline replays at the baseline.
+                observation_round = max(baseline, observation_round - 1)
             elif prospective and observation_round == completed + 1:
                 observation_round = completed
             if observation_round != number or (
