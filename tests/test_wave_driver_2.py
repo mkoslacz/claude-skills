@@ -17,6 +17,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,36 @@ from tests.test_wave_driver import (
     git,
     tailed,
 )
+
+
+#: One whole gate of a real close. It logs which other gates ran beside it; the suite
+#: also starts a waiter from another session and goes on once that waiter has queued.
+HOST_GATE = """
+import os, pathlib, signal, subprocess, sys, time
+name, state = sys.argv[1], pathlib.Path(os.environ["CLOSE_GATE_STATE"])
+active = state / "active"
+beside = sorted(path.name for path in active.iterdir())
+with (state / "gates.log").open("a") as log:
+    log.write(f"{name} beside {beside}\\n")
+(active / name).touch()
+if name == "suite":
+    foreign = {k: v for k, v in os.environ.items() if k != "PLUMBRULE_HOST_GATE_HOLDER"}
+    with (state / "waiter.err").open("w") as err:
+        subprocess.Popen(
+            [sys.executable, os.environ["CLOSE_GATE_LOCK_TOOL"], "run", "--lock-class",
+             "light", "--", sys.executable, __file__, "waiter"],
+            env=foreign, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True,
+        )
+    deadline = time.monotonic() + 60
+    while "waits up to" not in (state / "waiter.err").read_text():
+        assert time.monotonic() < deadline, "the waiter never queued"
+        time.sleep(0.05)
+    if os.environ["CLOSE_GATE_ENDING"] == "stop":
+        os.kill(int(os.environ["CLOSE_GATE_DRIVER"]), signal.SIGTERM)
+        time.sleep(4)
+(active / name).unlink()
+raise SystemExit(name == "suite" and os.environ["CLOSE_GATE_ENDING"] == "fail")
+"""
 
 
 def outcome_launch_plan() -> tuple[str, ...]:
@@ -1168,6 +1199,111 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual("full-gate", result["failed_step"])
         self.assertEqual("full-gate", self.names(result)[-1])
         self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def _close_beside_a_waiter(self, ending: str) -> tuple[Any, list[str]]:
+        """A final close with real `gate-run`s; its result and the gates in start order."""
+
+        state = self.directory / f"gate-state-{ending}"
+        (state / "active").mkdir(parents=True)
+        gate = state / "gate.py"
+        gate.write_text(HOST_GATE, encoding="utf-8")
+        runner = self.root / "tools" / "concurrent_test_run.py"
+        runner.write_text(
+            f"import runpy, sys\nsys.argv = [{str(gate)!r}, 'suite']\n"
+            f"runpy.run_path({str(gate)!r}, run_name='__main__')\n",
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "a real suite")
+        delegate = self.toolkit / "tools" / "round_evidence.py"
+        delegate.write_text(
+            STUB.replace(
+                "import json, os, pathlib, subprocess, sys\n",
+                "import json, os, pathlib, subprocess, sys\n"
+                "if sys.argv[1:2] == ['gate-run']:\n"
+                f"    real = {str(ROOT / 'tools' / 'round_evidence.py')!r}\n"
+                "    os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])\n",
+            ),
+            encoding="utf-8",
+        )
+        environment = {
+            "CLOSE_GATE_STATE": str(state),
+            "CLOSE_GATE_ENDING": ending,
+            "CLOSE_GATE_DRIVER": str(os.getpid()),
+            "CLOSE_GATE_LOCK_TOOL": str(ROOT / "tools" / "host_gate_lock.py"),
+            "PLUMBRULE_HOST_GATE_LOCK": str(state / "host-gate.lock"),
+            "PLUMBRULE_HOST_GATE_SLOTS": "2",
+        }
+        quality = f"exec {shlex.quote(sys.executable)} {shlex.quote(str(gate))} quality"
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(subject, "quality_gate_script", return_value=quality),
+        ):
+            for name in ("PLUMBRULE_HOST_GATE_HOLDER", "PLUMBRULE_HOST_GATE_CLASS"):
+                os.environ.pop(name, None)
+            result: Any
+            try:
+                result = self.close_round("--final")[1]
+            except SystemExit as stopped:
+                result = stopped.code
+        log = state / "gates.log"
+        deadline = time.monotonic() + 60
+        while "waiter" not in log.read_text() or any((state / "active").iterdir()):
+            self.assertLess(time.monotonic(), deadline, log.read_text())
+            time.sleep(0.05)
+        return result, log.read_text().splitlines()
+
+    def test_one_close_keeps_the_host_from_its_full_gate_to_its_quality_gate(
+        self,
+    ) -> None:
+        result, gates = self._close_beside_a_waiter("pass")
+        self.assertEqual("ok", result["status"], result)
+        self.assertEqual(
+            ["suite beside []", "quality beside []", "waiter beside []"], gates
+        )
+
+    def test_a_failed_full_gate_gives_the_host_to_the_waiter(self) -> None:
+        result, gates = self._close_beside_a_waiter("fail")
+        self.assertEqual("full-gate", result["failed_step"], result)
+        self.assertEqual(["suite beside []", "waiter beside []"], gates)
+
+    def test_a_stopped_close_ends_its_gate_before_the_waiter_starts(self) -> None:
+        # Unheld, the close has no handler of its own: fail here, not the process.
+        previous = signal.signal(
+            signal.SIGTERM, lambda *_: self.fail("the close held no host")
+        )
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        result, gates = self._close_beside_a_waiter("stop")
+        self.assertEqual(128 + signal.SIGTERM, result)
+        self.assertEqual(["suite beside []", "waiter beside []"], gates)
+
+    def test_a_busy_host_leaves_both_gates_of_a_close_unrun(self) -> None:
+        lock = self.directory / "busy" / "host-gate.lock"
+        with patch.dict(
+            os.environ,
+            {
+                "PLUMBRULE_HOST_GATE_LOCK": str(lock),
+                "PLUMBRULE_HOST_GATE_WAIT_SECONDS": "0.3",
+            },
+        ):
+            os.environ.pop("PLUMBRULE_HOST_GATE_HOLDER", None)
+            tool = str(ROOT / "tools" / "host_gate_lock.py")
+            holder = subprocess.Popen(
+                [sys.executable, tool, "run", "--lock-class", "light", "--"]
+                + [sys.executable, "-c", "print('held', flush=True); input()"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(holder.communicate, "\n")
+            assert holder.stdout is not None
+            self.assertEqual("held\n", holder.stdout.readline())
+            code, result, _ = self.close_round("--final")
+        last = result["steps"][-1]
+        self.assertEqual(
+            (1, "full-gate", 75, "HOST_GATE_BUSY"),
+            (code, last["step"], last["exit"], last["detail"].split(":")[0]),
+        )
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
 
     def test_target_gate_plan_and_close_use_the_target_argv_and_handoff_evidence(
         self,

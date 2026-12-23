@@ -1474,9 +1474,6 @@ class PlantedToolkitLookalikeTests(unittest.TestCase):
 
         self.assertEqual(planted[0].argv, bare[0].argv)
         self.assertEqual(
-            dispatch._argv_sha256(planted[0]), dispatch._argv_sha256(bare[0])
-        )
-        self.assertEqual(
             planted[0].argv[1], str(ROOT / "references" / "finding_guard.py")
         )
 

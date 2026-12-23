@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import ast
 import functools
-import hashlib
 import importlib.util
 import json
 import os
@@ -72,9 +71,6 @@ LIFECYCLE_ROLES = frozenset(
         StagedRole.OUTCOME_DECISION_MERGE,
     }
 )
-
-OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
-OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
 
 # The gate-scope selector a reader module reads; literals, because a toolkit
 # executable never imports a `tests` package (a test asserts them against it).
@@ -143,22 +139,6 @@ class GateCommand:
     executable_root: str = str(ROOT)
     # Code-owned like `argv`: no caller and no target supplies it.
     env: tuple[tuple[str, str], ...] = ()
-
-
-@dataclass(frozen=True)
-class ExecutedGateTranscript:
-    """Closed evidence for the fixed command prefix that actually ran.
-
-    ``gate_ids`` and ``argv_sha256`` deliberately stop with the last launched
-    command. The complete planned sequence remains on ``plan.gates`` and in
-    the separately emitted plan JSON; mixing it into execution evidence would
-    falsely claim that fail-stop commands ran.
-    """
-
-    gate_ids: tuple[Any, ...]
-    argv_sha256: tuple[str, ...]
-    launched: int
-    exit_codes: tuple[int, ...]
 
 
 _PYTHON = sys.executable
@@ -350,8 +330,7 @@ def commands_for_gate_ids(
     """Validate and bind the whole set before returning any command.
 
     Only ``target_root`` and ``staged_paths`` are substituted into the closed table,
-    the latter into the `env` of every command declaring the scope selector:
-    `_argv_sha256` digests `argv` alone.
+    the latter into the `env` of every command declaring the scope selector.
     """
 
     resolved: list[Any] = []
@@ -393,204 +372,6 @@ def commands_for_gate_ids(
             )
         )
     return tuple(bound)
-
-
-def _argv_sha256(command: GateCommand) -> str:
-    """Digest a closed argv tuple without ever turning it into a shell string."""
-
-    encoded = json.dumps(list(command.argv), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-def executed_gate_transcript(
-    plan: GatePlan, results: Sequence[Any], target_root: Path | None = None
-) -> ExecutedGateTranscript:
-    """Bind executed, fixed commands to their ordered IDs and exit statuses.
-
-    This is intentionally unavailable for ``gate-plan``.  It is evidence for a
-    prospective shadow only after ``dispatch_plan`` returned its subprocess
-    results; it does not decide admission or a default route.
-    """
-
-    if not plan.executable:
-        detail = "; ".join(plan.reasons) or plan.disposition
-        raise DispatchRefused(f"cannot transcribe refused staged gate plan: {detail}")
-    commands = commands_for_gate_ids(plan.gates, target_root)
-    if plan.gates[0] is not GateId.LOSSLESS:
-        raise DispatchRefused(
-            "executed gate transcript must start with mandatory lossless"
-        )
-    if not results or len(results) > len(commands):
-        raise DispatchRefused("executed gate results do not match the closed plan")
-    try:
-        exit_codes = tuple(int(result.returncode) for result in results)
-    except (AttributeError, TypeError, ValueError) as error:
-        raise DispatchRefused(
-            "executed gate result has no integer return code"
-        ) from error
-    if any(code != 0 for code in exit_codes[:-1]):
-        raise DispatchRefused(
-            "executed gate transcript continued after a failing command"
-        )
-    if len(results) < len(commands) and exit_codes[-1] == 0:
-        raise DispatchRefused(
-            "executed gate transcript stopped before a successful plan ended"
-        )
-    executed_gates = tuple(plan.gates[: len(results)])
-    return ExecutedGateTranscript(
-        gate_ids=executed_gates,
-        # Hash the frozen installed-toolkit command templates. The target root
-        # is runtime identity substituted into argv at launch, but is not
-        # repeated in the observer schema; the parser can therefore verify the
-        # hashes without guessing the target path from its own cwd.
-        argv_sha256=tuple(_argv_sha256(GATE_COMMANDS[gate]) for gate in executed_gates),
-        launched=len(results),
-        exit_codes=exit_codes,
-    )
-
-
-def _executed_gate_observer_line(transcript: ExecutedGateTranscript) -> str:
-    """Return the one tagged observation emitted after actual dispatch only."""
-
-    payload = {
-        "argv_sha256": list(transcript.argv_sha256),
-        "component": "lifecycle-gate-dispatch",
-        "exit_codes": list(transcript.exit_codes),
-        "gate_ids": [str(gate) for gate in transcript.gate_ids],
-        "launched": transcript.launched,
-        "schema": OPTIMIZATION_OBSERVER_SCHEMA,
-    }
-    return OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
-        payload, separators=(",", ":"), sort_keys=True
-    )
-
-
-def parse_executed_gate_observer_line(line: str) -> ExecutedGateTranscript:
-    """Validate one exact V3 observer line against the code-owned argv table."""
-
-    if not line.startswith(OPTIMIZATION_OBSERVER_PREFIX):
-        raise DispatchRefused("not an optimization-observer-v3 line")
-    payload_text = line[len(OPTIMIZATION_OBSERVER_PREFIX) :]
-    try:
-        payload = json.loads(payload_text)
-    except json.JSONDecodeError as error:
-        raise DispatchRefused("optimization observer JSON is malformed") from error
-    expected_keys = {
-        "argv_sha256",
-        "component",
-        "exit_codes",
-        "gate_ids",
-        "launched",
-        "schema",
-    }
-    if (
-        type(payload) is not dict
-        or set(payload) != expected_keys
-        or payload.get("schema") != OPTIMIZATION_OBSERVER_SCHEMA
-        or payload.get("component") != "lifecycle-gate-dispatch"
-        or payload_text != json.dumps(payload, separators=(",", ":"), sort_keys=True)
-    ):
-        raise DispatchRefused(
-            "optimization observer line is not the exact closed schema"
-        )
-    raw_ids = payload["gate_ids"]
-    if type(raw_ids) is not list:
-        raise DispatchRefused("optimization observer gate_ids are malformed")
-    try:
-        gates = tuple(GateId(value) for value in raw_ids)
-    except (TypeError, ValueError) as error:
-        raise DispatchRefused(
-            "optimization observer names a non-closed GateId"
-        ) from error
-    if len(gates) != len(set(gates)) or not gates:
-        raise DispatchRefused("optimization observer GateIds are empty or duplicate")
-    if gates[0] is not GateId.LOSSLESS:
-        raise DispatchRefused(
-            "optimization observer must start with mandatory lossless"
-        )
-    expected_hashes = tuple(_argv_sha256(GATE_COMMANDS[gate]) for gate in gates)
-    raw_hashes = payload["argv_sha256"]
-    if (
-        type(raw_hashes) is not list
-        or tuple(raw_hashes) != expected_hashes
-        or any(type(digest) is not str for digest in raw_hashes)
-    ):
-        raise DispatchRefused(
-            "optimization observer argv hashes do not bind closed commands"
-        )
-    launched = payload["launched"]
-    raw_exit_codes = payload["exit_codes"]
-    if (
-        type(launched) is not int
-        or launched != len(gates)
-        or type(raw_exit_codes) is not list
-        or len(raw_exit_codes) != launched
-        or any(type(code) is not int for code in raw_exit_codes)
-    ):
-        raise DispatchRefused(
-            "optimization observer launch or exit facts are malformed"
-        )
-    exit_codes = tuple(raw_exit_codes)
-    if any(code != 0 for code in exit_codes[:-1]):
-        raise DispatchRefused(
-            "optimization observer exit facts contradict fail-stop dispatch"
-        )
-    return ExecutedGateTranscript(gates, expected_hashes, launched, exit_codes)
-
-
-def _physical_output_lines(output: str) -> Iterable[str]:
-    """Yield CRLF, CR, or LF process-output records with terminators intact."""
-
-    start = 0
-    index = 0
-    while index < len(output):
-        if output[index] == "\r":
-            end = index + 1
-            if end < len(output) and output[end] == "\n":
-                end += 1
-            yield output[start:end]
-            start = end
-            index = end
-        elif output[index] == "\n":
-            end = index + 1
-            yield output[start:end]
-            start = end
-            index = end
-        else:
-            index += 1
-    if start < len(output):
-        yield output[start:]
-
-
-def split_executed_gate_observer_output(
-    output: str,
-) -> tuple[str, ExecutedGateTranscript]:
-    """Strip exactly one canonical dispatcher observer record from stdout.
-
-    Everything other than the one record stays byte-for-byte intact, including
-    its original line ending. A tagged lookalike is not ordinary output: it is
-    refused so a collector cannot hide a malformed or duplicate observation.
-    """
-
-    retained: list[str] = []
-    transcripts: list[ExecutedGateTranscript] = []
-    for line in _physical_output_lines(output):
-        body = line.rstrip("\r\n")
-        if not body.startswith(OPTIMIZATION_OBSERVER_PREFIX):
-            retained.append(line)
-            continue
-        try:
-            transcripts.append(parse_executed_gate_observer_line(body))
-        except DispatchRefused as error:
-            raise DispatchRefused(
-                "optimization observer output contains a malformed tagged line"
-            ) from error
-    if len(transcripts) != 1:
-        raise DispatchRefused(
-            "expected exactly one canonical optimization-observer-v3 line; "
-            f"found {len(transcripts)}"
-        )
-    return "".join(retained), transcripts[0]
 
 
 def _held_run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
@@ -2116,14 +1897,6 @@ def main() -> int:
         ),
     )
     parser.add_argument(
-        "--observer-json",
-        action="store_true",
-        help=(
-            "with --execute only: append one optimization-observer-v3 line "
-            "after fixed commands actually run"
-        ),
-    )
-    parser.add_argument(
         "--commit-index",
         action="store_true",
         help=(
@@ -2204,7 +1977,6 @@ def main() -> int:
             or args.commit_index
             or args.inline_repair is not None
             or args.targeted_gate
-            or args.observer_json
             or args.allow_project_gate
             or args.message_file is not None
             or args.internal_python_integration
@@ -2239,7 +2011,6 @@ def main() -> int:
         if (
             args.execute
             or args.then_commit
-            or args.observer_json
             or (args.allow_project_gate and not gated_form)
             or args.message_file is None
             or args.internal_python_integration
@@ -2299,17 +2070,6 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if args.observer_json and (
-        not args.execute
-        or args.internal_python_integration
-        or args.internal_shell_integration
-        or args.internal_node_integration
-    ):
-        print(
-            "dispatcher refused: --observer-json requires ordinary --execute dispatch",
-            file=sys.stderr,
-        )
-        return 1
     if args.internal_python_integration:
         return _internal_python(root)
     if args.internal_shell_integration:
@@ -2346,13 +2106,6 @@ def main() -> int:
     finally:
         _CAPTURE_EXECUTION = False
     _emit_execution(plan, results)
-    if args.observer_json:
-        try:
-            transcript = executed_gate_transcript(plan, results)
-        except DispatchRefused as error:
-            print(f"dispatcher refused: {error}", file=sys.stderr)
-            return 1
-        print(_executed_gate_observer_line(transcript))
     if args.then_commit:
         if (
             not results

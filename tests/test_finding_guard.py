@@ -5990,41 +5990,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
 
 @test_level(E2E_LEVEL)
-class OptimizationObserverTests(unittest.TestCase):
-    """The opt-in parser-call observer survived the memoized reader it measured.
-
-    That candidate is deleted, but `--observer-json` is still the one machine
-    readable count a `check` process emits, and `references/runtime-execution.md`
-    still names its collector. These tests were the memoized arm's; the arm is
-    gone and the observer is not, so they move here rather than out.
-    """
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_observer_counts_only_canonical_reads_and_retains_nothing(
-        self,
-    ) -> None:
-        observer = GUARD._MarkdownReadObserver()
-        previous = GUARD._MARKDOWN_READ_OBSERVER
-        GUARD._MARKDOWN_READ_OBSERVER = observer
-        self.addCleanup(setattr, GUARD, "_MARKDOWN_READ_OBSERVER", previous)
-
-        first = GUARD._read_markdown(SOURCE)
-        second = GUARD._read_markdown(SOURCE)
-
-        # No cache: the same content parses again, and both reads are counted.
-        self.assertEqual(first, second)
-        self.assertEqual(observer.canonical_parser_calls, 2)
-        self.assertFalse(hasattr(GUARD, "_MARKDOWN_CONTENT_CACHE"))
-
-        # A parser differential swaps `_BLOCK_ONLY`; those reads still execute
-        # but are not canonical, so they must not inflate the count.
-        control = MarkdownIt(GUARD.PRESET)
-        GUARD._disable_inline(control)
-        with patch.object(GUARD, "_BLOCK_ONLY", control):
-            differential = GUARD._read_markdown(SOURCE)
-        self.assertEqual(differential, first)
-        self.assertEqual(observer.canonical_parser_calls, 2)
-
+class NamingMentionsEdgeCellTests(unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_naming_mentions_matches_reader_visible_on_commonmark_edge_cells(
         self,
@@ -6048,112 +6014,6 @@ class OptimizationObserverTests(unittest.TestCase):
                 self.assertEqual(set(), expected)
                 self.assertEqual(expected, GUARD._naming_mentions(cell))
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_observer_normalization_removes_only_its_exact_line(self) -> None:
-        exact = GUARD._optimization_observer_line(
-            GUARD._MarkdownReadObserver(canonical_parser_calls=3)
-        )
-        normalized, count = GUARD.split_optimization_observer_output(
-            f"ordinary output\n{exact}\n"
-        )
-        self.assertEqual(normalized, "ordinary output\n")
-        self.assertEqual(count, 3)
-
-        ordinary = "ordinary \x00 bytes   stay verbatim\r\n"
-        crlf_normalized, crlf_count = GUARD.split_optimization_observer_output(
-            ordinary + exact + "\r\n"
-        )
-        self.assertEqual(crlf_normalized, ordinary)
-        self.assertEqual(crlf_count, 3)
-
-        for altered in (
-            exact.replace('"canonical_parser_calls":3', '"canonical_parser_calls":03'),
-            exact.replace("}", ',"extra":true}'),
-            exact.replace(
-                '"schema":"optimization-observer-v3"',
-                '"schema":"optimization-observer-lookalike-v3"',
-            ),
-        ):
-            with (
-                self.subTest(altered=altered),
-                self.assertRaisesRegex(ValueError, "malformed tagged line"),
-            ):
-                GUARD.split_optimization_observer_output(f"{altered}\n")
-
-        with self.assertRaisesRegex(ValueError, "expected exactly one"):
-            GUARD.split_optimization_observer_output(f"{exact}\n{exact}\n")
-        with self.assertRaisesRegex(ValueError, "malformed tagged line"):
-            GUARD.split_optimization_observer_output(
-                f"{exact}\n{exact.replace('}', ',"extra":true}')}\n"
-            )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_check_process_emits_exactly_one_observer_line(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.git(root, "init", "-q")
-            self.git(root, "config", "user.email", "test@example.com")
-            self.git(root, "config", "user.name", "Test")
-            self.write(root, "docs/audits/review.md", SOURCE)
-            self.git(root, "add", ".")
-            self.git(root, "commit", "-qm", "seed")
-
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "references" / "finding_guard.py"),
-                    "check",
-                    "--root",
-                    str(root),
-                    "--base",
-                    "HEAD",
-                    "--observer-json",
-                ],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-
-        ordinary, parser_calls = GUARD.split_optimization_observer_output(
-            completed.stdout
-        )
-        self.assertNotIn(GUARD.OPTIMIZATION_OBSERVER_PREFIX, ordinary)
-        self.assertGreater(parser_calls, 0)
-        self.assertIn("finding guard:", ordinary)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_observer_json_is_accepted_only_by_check(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "references" / "finding_guard.py"),
-                    "gate-plan",
-                    "--root",
-                    directory,
-                    "--observer-json",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-        self.assertEqual(completed.returncode, 1)
-        self.assertIn("--observer-json is accepted only by check", completed.stderr)
-
-    def write(self, root: Path, relative: str, content: str) -> None:
-        path = root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-
-    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", "-C", str(root), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
 
 #: Run in a *fresh* interpreter, because that is the only place the pool route is
 #: reachable from this suite: `load_guard` registers the guard under a name no
@@ -6162,7 +6022,7 @@ class OptimizationObserverTests(unittest.TestCase):
 #: so the program never needs its own guard. It runs the same corpus twice —
 #: once with the shipped threshold, once with the threshold raised out of reach
 #: — and reports whether the pool was actually constructed and whether the two
-#: routes agree on the artifacts, the errors and the observer's parser count.
+#: routes agree on the artifacts and the errors.
 PARSE_ROUTE_DIFFERENTIAL = """
 import json, sys
 sys.path.insert(0, {root!r})
@@ -6180,23 +6040,14 @@ def recording(*args, **kwargs):
 
 
 FG.ProcessPoolExecutor = recording
-pool_observer = FG._MarkdownReadObserver()
-FG._MARKDOWN_READ_OBSERVER = pool_observer
 pooled = FG.analyze(root)
 FG.ProcessPoolExecutor = original
 FG._PARALLEL_PARSE_MINIMUM = 10 ** 9
-serial_observer = FG._MarkdownReadObserver()
-FG._MARKDOWN_READ_OBSERVER = serial_observer
 serial = FG.analyze(root)
 print(json.dumps({{
     "pool_constructed": bool(constructed),
     "artifacts_equal": pooled.artifacts == serial.artifacts,
     "errors_equal": pooled.errors == serial.errors,
-    "parser_calls_equal": (
-        pool_observer.canonical_parser_calls
-        == serial_observer.canonical_parser_calls
-    ),
-    "parser_calls": pool_observer.canonical_parser_calls,
     "artifacts": len(pooled.artifacts),
     "findings": sorted(
         f"{{a.path}}#{{f}}" for a in pooled.artifacts for f in a.findings
@@ -6258,12 +6109,6 @@ class CorpusParseFanOutTests(unittest.TestCase):
         )
         self.assertTrue(measured["artifacts_equal"], measured)
         self.assertTrue(measured["errors_equal"], measured)
-        self.assertTrue(
-            measured["parser_calls_equal"],
-            "the observer counts reads the pool performed on this process's "
-            f"behalf, so both routes must report the same number: {measured}",
-        )
-        self.assertGreater(measured["parser_calls"], 0, measured)
         self.assertEqual(measured["artifacts"], threshold + 4)
         self.assertEqual(
             measured["findings"],

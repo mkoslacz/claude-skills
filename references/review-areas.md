@@ -2,6 +2,8 @@
 
 Shared reference for extended-code-review, redo-code-review, and latest-changes-review.
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
+- **Severity of a finding** = harm × whether it is reachable today. Harm that counts most: lost or wrong data, money, security, a false result someone acts on. ❌ critical: ordinary use today reaches that harm (an import silently drops orders). ⚠️ medium: it reaches a smaller or easily undone harm (a filter hides valid hits). 💡 low: the rest (untidy code, an input no run has met).
+- **A latent case, or one of unknown frequency, is low.** Exception: it is medium when it would destroy stored data, lose money, breach security, or report a pass or a figure that is false. Say what makes it reachable. A grade that a check below states itself stays.
 
 ## Canonical cluster split
 
@@ -181,8 +183,7 @@ C5, never an omission.
 - CI/CD handles changes, reversible migrations
 - Rollback plan, health checks, readiness/liveness probes
 - API versioning / breaking changes
-- **Versioning policy exists** — semver source defined (package.json / pyproject.toml / version.txt / etc.), version+SHA visible to the user (UI footer, --version flag, API header, /health endpoint — whatever fits the project type). Missing policy = medium for libraries/APIs/products, low for utility scripts/prototypes/internal tools. Policy exists but version not displayed anywhere = low finding
-- **Changelog maintained** (only check when versioning policy exists) — CHANGELOG.md exists, has entries for recent versions, and the latest entry matches the current version in the manifest. Missing changelog alongside existing versioning policy = low finding. Changelog exists but latest entry is behind current version (version bumped without changelog update) = medium finding. Projects without versioning policy: skip this check entirely
+- Versioning: a semver source, version and SHA visible to the user where the project type allows; then, if that source exists, a CHANGELOG.md whose latest entry matches the current version
 
 ### 12. Observability
 - Structured logging with context and correct levels (no passwords/tokens/PII)

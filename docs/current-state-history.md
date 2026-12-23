@@ -175,6 +175,13 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.13.9: consumer hotfix (`08cf8bcd`, `ad4f60a3`, `bcb36b03`, `6c43031c`) — `tools/round_close.py`
   replays a committed in-flight row naming the starting round, `observe` refuses a new one, and a controls
   table beside the measurements is another table (pragmatic v181 `CR-01`..`CR-04`; `CR-05` stays open).
+  16.13.10: gate queue (`8649de54`) — `tools/round_evidence.py gate-run` without a class asks
+  `tools/host_gate_lock.py::whole_gate_class`, where an unrecognised gate takes `medium`, and the classifier
+  reads the string a shell runs (pragmatic v184 `CR-01`, v182 `CR-02`; v182 `CR-01` and `CR-03` stay open).
+  16.13.11: observer removal (`0b1a33c4`, `22601b37`) — `--observer-json`, its line writers, parser and
+  splitters left `references/finding_guard.py` and `tools/lifecycle_gate_dispatch.py` with no caller outside tests
+  (pragmatic v183 `CR-01`). With it (`78fe772c`): `close-round --final` holds the host once for both gates
+  (v186 `CR-01`), and `references/review-areas.md` states one severity scale (v185 `CR-01`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

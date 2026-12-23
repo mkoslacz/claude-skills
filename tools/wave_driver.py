@@ -54,7 +54,7 @@ if __package__ in {None, ""}:
 
 from tools import agy_models, attempt_identity
 from tools import context_packet, inner_redispatch, tier_honouring as tier
-from tools import evidence_retention, gate_depth
+from tools import evidence_retention, gate_depth, host_gate_lock
 from tools import worker_terminal_record
 from tools import writer_checks
 from tools.launch_preconditions import (
@@ -7278,6 +7278,28 @@ def _delegated_worktree(agent: Mapping[str, Any]) -> Path:
     return Path(worktree)
 
 
+def _run_ending_child(
+    argv: Sequence[str], cwd: Path
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` for a host holder: a stop ends the gate before the hold.
+
+    `subprocess.run` would kill `gate-run` at once, and the suite it started
+    would run on after the host's slots were released.
+    """
+
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        status = host_gate_lock.spawn(
+            argv,
+            grace=host_gate_lock.LAUNCHER_GRACE_SECONDS,
+            cwd=cwd,
+            stdout=out,
+            stderr=err,
+        )
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(list(argv), status, out.read(), err.read())
+
+
 class StepLog:
     """Runs a command's steps in order and keeps each step's argv, exit status and output."""
 
@@ -7285,6 +7307,8 @@ class StepLog:
         directory.mkdir(parents=True, exist_ok=True)
         self.directory = directory
         self.steps: list[StepResult] = []
+        #: Set while this process holds the host for its gate steps.
+        self.holds_host = False
 
     def stopped(self) -> bool:
         return any(step.status in {"failed", "blocked"} for step in self.steps)
@@ -7325,8 +7349,12 @@ class StepLog:
         if artifact is not None:
             artifact.unlink(missing_ok=True)
         try:
-            done = subprocess.run(
-                list(argv), cwd=cwd, capture_output=True, text=True, check=False
+            done = (
+                _run_ending_child(argv, cwd)
+                if self.holds_host
+                else subprocess.run(
+                    list(argv), cwd=cwd, capture_output=True, text=True, check=False
+                )
             )
         except OSError as error:
             return self.keep(
@@ -8926,11 +8954,8 @@ def close_round(
         elif name in {"full-gate", "quality-gate"}:
             _archive_gate_artifacts(log.directory, name)
             full = name == "full-gate"
-            gate = ["python3", "tools/concurrent_test_run.py"]
             if not full:
-                script = log.directory / "quality-gates.sh"
-                script.write_text(quality_gate_script(), encoding="utf-8")
-                gate = ["/bin/sh", str(script)]
+                quality_script.write_text(quality_gate_script(), encoding="utf-8")
             log.command(
                 name,
                 [
@@ -8946,7 +8971,7 @@ def close_round(
                     str(log.directory / f"{name}.log"),
                     *gate_gitlink_check_arguments(gate_overlays),
                     "--",
-                    *gate,
+                    *official_gates[name],
                 ],
                 cwd=root,
                 artifact=log.directory / f"{name}.record.json",
@@ -9298,6 +9323,12 @@ def close_round(
                     "(capture never counts an ignored path)",
                 )
 
+    quality_script = log.directory / "quality-gates.sh"
+    #: The official gates in a final close's order, each with its argv.
+    official_gates = {
+        "full-gate": ["python3", "tools/concurrent_test_run.py"],
+        "quality-gate": ["/bin/sh", str(quality_script)],
+    }
     cross_module = not inputs.final and cross_module_wave(
         read_artifact(root, physical_path(root, guide), encoding="utf-8"), wave
     )
@@ -9317,12 +9348,9 @@ def close_round(
         )
 
     step_names = planned()
-    position = 0
-    while position < len(step_names):
-        name = step_names[position]
-        position += 1
-        if log.stopped():
-            break
+
+    def run_step(name: str) -> None:
+        nonlocal step_names
         try:
             perform(name)
             if (
@@ -9351,6 +9379,39 @@ def close_round(
                 "",
                 str(error),
             )
+
+    position = 0
+    while position < len(step_names) and not log.stopped():
+        if step_names[position : position + 2] != list(official_gates):
+            run_step(step_names[position])
+            position += 1
+            continue
+        # Two gates of one close take one hold: released in between, the short one
+        # would go back to the end of the host's queue.
+        from tools import round_evidence
+
+        try:
+            with round_evidence._host_gate(
+                f"wave_driver.py close-round gates of {run_id} in {root}",
+                max(
+                    map(host_gate_lock.whole_gate_class, official_gates.values()),
+                    key=host_gate_lock.LOCK_CLASSES.index,
+                ),
+            ):
+                log.holds_host = True
+                for name in official_gates:
+                    if not log.stopped():
+                        run_step(name)
+        except round_evidence.HostGateRefusal as refusal:
+            detail = f"{refusal.label}: {refusal}"
+            log.keep(
+                StepResult(step_names[position], "failed", refusal.status, detail),
+                "",
+                detail,
+            )
+        finally:
+            log.holds_host = False
+        position += len(official_gates)
 
     failed = next((step for step in log.steps if step.status == "failed"), None)
     blocked = next((step for step in log.steps if step.status == "blocked"), None)
