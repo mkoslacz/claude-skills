@@ -230,6 +230,7 @@ NOT_IN_LANE: dict[str, str] = {
     "test_implementation_authorship": _OUTSIDE_THE_LANE,
     "test_in_artifact_reader_e2e": _SEAM_BUILDS_BOTH,
     "test_inner_redispatch": _OUTSIDE_THE_LANE,
+    "test_interrupted_writer_chain_e2e": _SEAM_BUILDS_BOTH,
     "test_launch_outcome_routes": _OUTSIDE_THE_LANE,
     "test_launch_preconditions": _OUTSIDE_THE_LANE,
     "test_lifecycle_gate_dispatch": _OUTSIDE_THE_LANE,

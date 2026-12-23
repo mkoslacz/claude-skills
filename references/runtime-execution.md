@@ -1135,8 +1135,8 @@ directory-redirection flag (`-C`), so every command handed to an agent is plain 
    than the shared checkout. `tools/launch_preconditions.py` enforces the existing-workspace path.
 3. Require expected HEAD. Any mismatch — clean ancestor, divergent/ahead HEAD, unresolved value —
    stops as `blocked`. Native shared writers need generated `start-native` PASS
-   (`references/codex-native-writer.md`); all others need empty `git status --porcelain`
-   (CLEAN). Failed native admission or other workers' dirty trees stop.
+   (`references/codex-native-writer.md`); other first starts need empty `git status --porcelain`
+   (CLEAN). Failed native admission or dirty first starts stop.
    The worker runs no repository-state recovery command and discards no work.
    The orchestrator provisions expected HEAD before retrying a mismatch.
 

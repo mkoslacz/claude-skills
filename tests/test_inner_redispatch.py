@@ -1014,7 +1014,7 @@ class InnerRedispatchTests(RedispatchFixture):
         self.admit(original)
         self.commit()
         before = self.ledger.read_bytes()
-        self.assertIsNone(budget._workflow_launch((), 0))
+        self.assertEqual([], list(budget._workflow_launches((), 0)))
 
         def refuse(run: Path, reason: str) -> None:
             with self.assertRaises(budget.InnerRedispatchError) as caught:
@@ -3964,6 +3964,7 @@ class RefusalRouteTests(unittest.TestCase):
                 "LEDGER_INIT_COMMAND",
                 "OBSERVE_COMMAND",
                 "REPLAN_COMMAND",
+                "RESERVED_CLOSE_COMMAND",
                 "RESERVE_COMMAND",
             ],
         )

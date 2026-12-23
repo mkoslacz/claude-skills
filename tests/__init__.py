@@ -17,8 +17,6 @@ This is a speed change and fails soft in every direction.  A host with no
 ``xcode-select``, no active developer toolchain, no resolvable Git, or no writable
 temporary directory keeps the ambient ``git`` and the suite starts normally — it must
 never become a new way for the suite to refuse to start.
-``references/finding_guard.py``'s ``_ROLE_D2_TRUSTED_GIT_EXECUTABLE`` is an absolute pin
-and nothing here reaches it.
 
 The same entry point keeps every test off the host's agent CLIs, and that part does not
 fail soft. ``claude`` and ``codex`` resolve to stand-ins that refuse, ``CLAUDE_CONFIG_DIR``

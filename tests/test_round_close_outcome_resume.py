@@ -1831,6 +1831,59 @@ class InlineLandedReReadTests(unittest.TestCase):
                 if status == 0:
                     self.assertIs(json.loads(out)["cycle_complete"], True)
 
+    def test_a_second_finding_table_is_read_as_measurements_only_when_it_is_one(self):
+        """A controls table beside the measurements is another table, in either order."""
+        source = OutcomeResumeFixture.sources[0]
+        head = (
+            "| Finding | Class | Observable | Value at emission | Value now | "
+            "Read how |\n|---|---|---|---|---|---|\n"
+        )
+        row = (
+            f"| `{source}#OP-01` | achieved | product marker | absent | present | "
+            "independent fixture read |\n"
+        )
+        controls = (
+            "| Finding | Why an empty reading could mislead | Control run now | "
+            f"Result |\n|---|---|---|---|\n| `{source}#OP-01` | a missing file | "
+            "planted marker | found |\n"
+        )
+        renamed = head.replace("Class", "Verdict") + row
+
+        def refused(reason: str) -> tuple[int, str]:
+            return 1, f"round close blocked: resume/outcome{reason}; {next_step()}\n"
+
+        changed = refused("-measurements: repeated register header changes its schema")
+        cases = (
+            ("controls after", f"{head}{row}\n### Controls\n\n{controls}", (0, "")),
+            ("controls before", f"{controls}\n{head}{row}", (0, "")),
+            ("changed schema", f"{head}{row}\n### Again\n\n{renamed}", changed),
+            (
+                "duplicate measurement",
+                f"{head}{row}\n### Again\n\n{head}{row}",
+                refused(": duplicate measured finding"),
+            ),
+            (
+                "missing measurement",
+                f"{head}\n### Controls\n\n{controls}",
+                refused(": measurements must cover exactly the source findings"),
+            ),
+        )
+        for name, tables, expected in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+                text = fixture.closing_outcome_text(achieved=True)
+                self.assertEqual(1, text.count(head + row))
+                fixture.write(fixture.outcome, text.replace(head + row, tables))
+                fixture.commit("publish first achieved closing outcome")
+                fixture.write(
+                    fixture.second_outcome, fixture.closing_outcome_text(second=True)
+                )
+                fixture.commit("publish second achieved closing outcome")
+                status, out, err = fixture.cli(second=True, accounting=False)
+                self.assertEqual(expected, (status, err))
+                if status == 0:
+                    self.assertIs(json.loads(out)["cycle_complete"], True)
+
     def test_an_outcome_past_the_drained_queue_is_refused_by_name(self):
         fixture = self.fixture
         fixture.write(

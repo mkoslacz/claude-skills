@@ -1354,7 +1354,7 @@ def _register_rows(
     """Read matching tables plus headerless continuations, excluding other tables.
 
     The first matching header owns the schema. A blank line ends a block, not the
-    register; live cycle registers have later rows separated by narrative sections.
+    register. A table sharing only its first column with that schema is another table.
     """
 
     start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
@@ -1383,7 +1383,7 @@ def _register_rows(
             re.fullmatch(r":?-+:?", cell) is not None for cell in block[1]
         )
         if has_header:
-            if block[0][0] != columns[0]:
+            if block[0][0] != columns[0] or not set(block[0][1:]) & set(columns[1:]):
                 index = end
                 continue
             if block[0] != columns:
@@ -2030,6 +2030,9 @@ def _validate_observation_targets(
                 f"; {next_step(NEXT_IMPL_VERIFY)}"
             )
         targets |= frozenset(canonical_ref(ref) for ref in _ledger_refs(previous[0][6]))
+        n = _ledger_spent_rounds(ledger, rows[0][1]) + (cells[2] == "implement")
+        if not n <= int(cells[1]) <= _ledger_spent_rounds(ledger, previous[0]) + 1:
+            raise RoundCloseError(f"observe: use round {n}; {next_step(NEXT_OBSERVE)}")
     typed = frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6]))
     try:
         snapshot = contract.IterationSnapshot.derive(
@@ -4183,7 +4186,7 @@ def _replay_outcome_group(
             report_preflight._section(
                 report_preflight._visible(text), "## Measurements"
             ),
-            "| Finding |",
+            "| Finding | Class |",
             step="resume/outcome-measurements",
         )
         triples = []
@@ -7322,10 +7325,11 @@ def resume_machine(
         # additional distinct blocked report covers one unobserved round. Keep
         # the ledger and its observations byte-identical.
         spent = completed
-    if prospective and spent not in {completed, completed + 1}:
+    due = completed + (observations[-1]["phase"] == "implement")
+    if prospective and spent not in {due, completed + 1}:
         raise RoundCloseError(
             "observe/lineage: observation must name the completed or next delivery round"
-            f"; {next_step(NEXT_OBSERVE)}"
+            f"; {next_step(NEXT_OBSERVE.replace('<round>', str(due)))}"
         )
     if rounds != list(range(baseline + 1, (completed if prospective else spent) + 1)):
         raise RoundCloseError(
@@ -7505,9 +7509,9 @@ def resume_machine(
                 observation["phase"] == "implement"
                 or observation["iteration"] in inside_round
             ):
-                # Taken inside its round (an inner re-dispatch amendment needs
-                # one), so it replays before that round's verification.
-                observation_round -= 1
+                # Taken inside its round, so it replays before its verification;
+                # a committed row naming the baseline replays at the baseline.
+                observation_round = max(baseline, observation_round - 1)
             elif prospective and observation_round == completed + 1:
                 observation_round = completed
             if observation_round != number or (

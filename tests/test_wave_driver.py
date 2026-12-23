@@ -91,15 +91,10 @@ RESERVED_DISPATCH_ROUTE = subject._driver(
 )
 
 
-def one_transcript_route(run_id: str, owner: str) -> str:
-    """`retain`'s route when a stage holds no single completed transcript."""
+def stage_resume_route(spec: object) -> str:
+    """`retain`'s route for a delegated stage holding no completed transcript."""
 
-    return subject._driver(
-        "retain",
-        run_id,
-        f"--workflow-dir <the Workflow directory holding {owner}'s one completed "
-        "transcript>",
-    )
+    return f"{subject._tool('workflow_codex.py')} resume --spec {spec}"
 
 
 #: `validate_writer_call`'s route: the wave is prepared again, as a new run.
@@ -3059,9 +3054,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                 2,
                 "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
                 "existing execution, do not relaunch; "
-                + next_step(
-                    inner_redispatch.prepare_command("<request with a new dispatch>")
-                )
+                + next_step(inner_redispatch.RESERVED_CLOSE_COMMAND)
                 + "\n",
             ),
             prepare_repair()[::2],
@@ -3658,6 +3651,73 @@ class NativeRecordRetentionTests(GitFixture):
         subject.retain_workflow_records(self.run_dir, self.workflow)
         self.assertEqual(complete_raw, Path(self.calls[0]["record"]).read_bytes())
 
+    def test_two_completed_returns_of_one_writer_are_refused(self) -> None:
+        prompts = [call["arguments"]["prompt"] for call in self.calls]
+        records = [Path(call["record"]) for call in self.calls]
+        second = self.directory / "second"
+        second.mkdir()
+        self.transcript("writer-1", prompts[0])
+        source = self.transcript("failed", prompts[1])[0]
+        source.write_text(source.read_text().replace("IMPL-2: OK", "IMPL-2: FAILED"))
+        digest = hashlib.sha256(
+            Path(self.calls[1]["writer_dispatch"]["brief"]).read_bytes()
+        ).hexdigest()
+        refusal = tailed(
+            "WAVE_DRIVER_RETAIN: Agent 2/writer needs exactly one completed "
+            f"transcript for brief {digest}; found 2",
+            subject.NEXT_REPAIR,
+        )
+        for directory, directories in (
+            (self.workflow, self.workflow),
+            (second, [self.workflow, second]),
+        ):
+            with self.subTest(directory=directory.name):
+                path = self.transcript("again", prompts[1], workflow_dir=directory)[0]
+                for journal_directory in {self.workflow, directory}:
+                    (journal_directory / "journal.jsonl").write_text(
+                        "".join(
+                            self.result_event(identity) + "\n"
+                            for identity in ("writer-1", "failed", "again")
+                        )
+                    )
+                with self.assertRaises(subject.WaveDriverError) as refused:
+                    subject.retain_workflow_records(self.run_dir, directories)
+                self.assertEqual(refusal, str(refused.exception))
+                self.assertEqual([False, False], [r.exists() for r in records])
+                path.unlink()
+
+    def test_a_cut_transcript_is_ignored_and_a_kept_record_is_final(self) -> None:
+        prompts = [call["arguments"]["prompt"] for call in self.calls]
+        record = Path(self.calls[0]["record"])
+        self.transcript("writer-1", prompts[0])
+        cut, _raw, _meta = self.transcript("cut", prompts[1])
+        cut.write_text(cut.read_text().splitlines()[0] + "\n")
+        _source, raw, _meta = self.transcript("writer-2", prompts[1])
+        (self.workflow / "journal.jsonl").write_text(
+            "".join(
+                self.result_event(identity) + "\n"
+                for identity in ("writer-1", "writer-2", "again")
+            )
+        )
+        subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertEqual(raw, Path(self.calls[1]["record"]).read_bytes())
+        kept = record.read_bytes()
+
+        empty = self.directory / "empty"
+        empty.mkdir()
+        (empty / "journal.jsonl").write_text("")
+        reused = subject.retain_workflow_records(self.run_dir, empty)
+        self.assertEqual(2, len(reused["retained"]))
+
+        later, _raw, _meta = self.transcript("again", prompts[0], workflow_dir=empty)
+        later.write_text(later.read_text().replace("IMPL-1: OK", "IMPL-1: FAILED"))
+        (empty / "journal.jsonl").write_text(self.result_event("again") + "\n")
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "refusing to overwrite declared records"
+        ):
+            subject.retain_workflow_records(self.run_dir, empty)
+        self.assertEqual(kept, record.read_bytes())
+
     def test_retain_refuses_a_native_reply_that_is_no_workstream_report(self) -> None:
         valid = self.writer_report(self.calls[0]["arguments"]["prompt"])
         lines = valid.splitlines()
@@ -3695,12 +3755,7 @@ class NativeRecordRetentionTests(GitFixture):
                     ),
                     message,
                 )
-                self.assertTrue(
-                    message.endswith(
-                        f"close-round <wave> {self.run_dir.name} --workflow-dir <the "
-                        "Workflow directory after the writer returned its workstream report>"
-                    )
-                )
+                self.assertTrue(message.endswith(next_step(subject.NEXT_REPAIR)))
                 self.assertEqual(
                     [False, False], [Path(c["record"]).exists() for c in self.calls]
                 )
@@ -4043,7 +4098,7 @@ class NativeRecordRetentionTests(GitFixture):
             tailed(
                 "WAVE_DRIVER_RETAIN: Agent 2/writer needs exactly one completed "
                 f"transcript for brief {digest.hexdigest()}; found 0",
-                one_transcript_route(self.run_dir.resolve().name, "Agent 2/writer"),
+                subject._driver("resume", self.run_dir.resolve().name),
             ),
             str(refused.exception),
         )
@@ -4490,7 +4545,7 @@ class NativeRecordRetentionTests(GitFixture):
             tailed(
                 "WAVE_DRIVER_RETAIN: Agent 1/writer needs exactly one completed "
                 f"transcript for brief {digest.hexdigest()}; found 0",
-                one_transcript_route(self.run_dir.resolve().name, "Agent 1/writer"),
+                subject._driver("resume", self.run_dir.resolve().name),
             ),
             str(refused.exception),
         )
@@ -4921,7 +4976,7 @@ class LauncherEndRetentionTests(unittest.TestCase):
                             "WAVE_DRIVER_RETAIN: Agent 1/integrator needs exactly "
                             f"one completed transcript for brief {brief}; "
                             f"found {found}",
-                            one_transcript_route(run.run.name, "Agent 1/integrator"),
+                            None if found else stage_resume_route(run.spec),
                         )
                         + "\n",
                     ),
@@ -5007,7 +5062,7 @@ class LauncherEndRetentionTests(unittest.TestCase):
                                 "one completed transcript for brief "
                                 f"{hashlib.sha256(owner.encode()).hexdigest()}; "
                                 f"found {found}",
-                                one_transcript_route(run.run.name, f"Agent 1/{owner}"),
+                                None if found else stage_resume_route(run.spec),
                             )
                             if copied == "launcher-1"
                             else tailed(
