@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261223-1212-closing-path-impl-guide-20261223-1240.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | p2w1-r1-w1 | launch:51d8a8775bc6b3ca883472a8f67bec7dfd8ec9d32b7b6ffb0e2f773cb38bc54e |
+| docs/impl-guides/operator-findings-20261223-1212-closing-path-impl-guide-20261223-1240.md | initial | 1 | 0 | planned | 2 | Agent 3 | p2w1-r1-w2 | launch:a3e3e9e44fc094e2414bd2514401b2c1163d733d57d1591c68736fd3d93687f9 |
