@@ -278,13 +278,7 @@ during the first. A `HOST_GATE_BUSY` (exit
 75), `HOST_GATE_UNAVAILABLE` (exit 78) or `HOST_GATE_INTERRUPTED` (exit 130) line means the
 gate did not run: record `blocked — {that line}`, never a result. A stopped holder ends the
 gate it started within 10 s, and the stop then ends the holder, so it records and commits
-nothing. A declared limit ends a gate the same way, counted from the gate's start and never from
-the queue: the gate and every process it started get SIGTERM, then SIGKILL 10 s later, the slots
-are free, and a `HOST_GATE_LIMIT:` line with exit 124 means the gate neither passed nor stayed
-unrun. `gate-run` then prints no record and names the log, and the staged gate commits nothing.
-A gate with a limit has its own session, to whose first group its holder passes Ctrl-C,
-Ctrl-Z and the continue; it cannot read the terminal. A process that detached into its
-own session is outside the limit's promise. Without a limit, processes a stopped gate started
+nothing. Processes a stopped gate started
 itself can outlive the lock, as can a gate whose holder got `kill -9`.
 
 **Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
@@ -298,13 +292,14 @@ A repository names its own gate, and what that gate weighs, in one committed fil
 `.plumbrule/integration-gate.json`:
 
 ```json
-{"schema": "plumbrule-integration-gate-v1", "argv": ["./check.sh"], "reason": "why this is the gate", "lock_class": "medium", "limit_seconds": 1800}
+{"schema": "plumbrule-integration-gate-v1", "argv": ["./check.sh"], "reason": "why this is the gate", "lock_class": "medium"}
 ```
 
 `schema`, `argv` and `reason` are required. `lock_class` (`light`, `medium` or `heavy`; absent,
 the class `host_gate_lock.whole_gate_class` gives the command, where an unrecognised one is
-`medium`) is the share of the host gate pool the gate holds. `limit_seconds` (a positive
-whole number; absent means no limit) bounds its run. Any other key or value is refused by name.
+`medium`) is the share of the host gate pool the gate holds. The key `limit_seconds`
+is accepted but not supported and will be removed (`G-478`): a gate that ignores SIGTERM and keeps
+starting processes can outlive it. Any other key or value is refused by name.
 
 It is read from a commit, never from the index or the worktree, so a change to it takes effect
 once committed:

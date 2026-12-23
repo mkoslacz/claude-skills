@@ -612,21 +612,20 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   See `docs/diagnostics/20260930-1810-terminal-abort-recovery.md`; no consumer recovery or global
   activation is implied by these toolkit changes.
 - Two heavy gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
-  of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all). A repository's gate, its class and
-  its time limit are one committed declaration, `.plumbrule/integration-gate.json`, read by
+  of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all). A repository's gate and
+  its class are one committed declaration, `.plumbrule/integration-gate.json`, read by
   `round_evidence.integration_gate` (`references/full-measurements.md` `## The gate
   declaration`); `gate-run` and the staged and targeted gates take the class
-  `whole_gate_class` gives the command (an unrecognised one `medium`) and no limit unless
+  `whole_gate_class` gives the command (an unrecognised one `medium`) unless
   that file says otherwise for the argv they run. A consumer's `close-round` without
   `--gate-command` runs the argv declared at the round's oldest base (`gate-run --declared-at`),
-  behind the project opt-in. A typed `--gate-command` takes its class and limit from that same
+  behind the project opt-in. A typed `--gate-command` takes its class from that same
   base. The runner at `--depth full` and protected
   `gate`/`acceptance` measurements take `heavy`; a shell-started full gate runs under
   `run --lock-class heavy --`. A gate a holder starts passes through, or is refused at once when
   its class needs slots the pool cannot give. Exit 75/78/130 with a `HOST_GATE_*` line means it
-  did not run; exit 124 with `HOST_GATE_LIMIT:` means it ran past its declared limit and was
-  ended with its whole session (only what took its own session escapes): no pass and no record.
-  The suite outside a real gate uses its own temporary lock. Writers run targeted checks through `tools/writer_checks.py`, which measures
+  did not run. The declaration's `limit_seconds` is rejected (`G-478`) and leaves with its code
+  (`HOST_GATE_LIMIT:`, exit 124) later in the source-repair program. The suite outside a real gate uses its own temporary lock. Writers run targeted checks through `tools/writer_checks.py`, which measures
   capabilities in the writer's own sandbox and leaves unrunnable checks pending for
   `final-integration`. See the
   [repair record](docs/diagnostics/20260929-1500-writer-environment-checks-and-host-gate-lock.md).
