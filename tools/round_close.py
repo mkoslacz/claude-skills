@@ -1803,10 +1803,12 @@ def observe(
         )
         number = iteration if retry else len(rows)
         if not retry:
+            _refuse_after_stall(columns, rows, state)
             follows(number)
         cells, real_guide = computed(number)
         if retry and list(cells) != rows[number]:
             number = len(rows)
+            _refuse_after_stall(columns, rows, state)
             follows(number)
             cells, real_guide = computed(number)
         # A row listing a target outside O(n) is one no launch can place.
@@ -1896,6 +1898,22 @@ def observe(
         "ledger": written,
         **({} if stage_result is None else {"stage_row": stage_result}),
     }
+
+
+def _refuse_after_stall(
+    columns: Sequence[str], rows: Sequence[Any], state: Any
+) -> None:
+    """Until launches read the state (W2), the phase machine ends a cycle at its first
+    stall: with a later row it admits no launch and `terminal` attests nothing."""
+    left, quiet = columns.index("exact left(n)"), 0
+    for row in () if state.settled else rows[1:]:
+        quiet = 0 if "#" in row[left] else quiet + 1
+        if quiet >= state.window:
+            raise RoundCloseError(
+                f"observe: the cycle stalled at O({row[0]}) and no row may follow; the "
+                "operator decides how the work goes on, and `terminal` attests the "
+                f"stall only where its replay accepts it; {next_step(NEXT_TERMINAL)}"
+            )
 
 
 class StageSkip(NamedTuple):
@@ -4129,12 +4147,9 @@ def _replay_outcome_group(
         physical, text = _committed_text(root, path)
         added = _adding_commit(root, head, physical)
         if any(
-            earlier is not None
-            and (
-                added == earlier
-                or git(root, "resume/outcome-order", "merge-base", earlier, added)
-                != earlier
-            )
+            added == earlier
+            or git(root, "resume/outcome-order", "merge-base", earlier, added)
+            != earlier
             for earlier in (observation_commit, previous_commit)
             if earlier is not None
         ):
@@ -4294,11 +4309,7 @@ def _replay_outcome_group(
 
 
 def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]:
-    """Committed closing outcome reports measuring ``closing_head``, by path.
-
-    The one reader of "which closing outcomes already exist at this head": the
-    replay's omitted-report refusal and the draft owner check both consume it.
-    """
+    """Committed closing outcome reports measuring ``closing_head``, by path."""
     return {
         path: text
         for path, text in _head_texts(root, OUTCOME_REPORT_PATTERNS).items()
@@ -8118,7 +8129,7 @@ def resume_machine(
 
 #: What a launch check's own words may hold and `resume` must not repeat.
 COMMAND_WORDS = re.compile(
-    r"\b(?:python3|git) |\w\.py\b|/(?:start-impl|impl-guide|impl-verify|outcome-review)\b"
+    r"\b(?:python3|git) |\w\.py\b|(?<!\w)/(?:start-impl|impl-guide|impl-verify|outcome-review)\b"
     r"|(?<!\S)--[a-z]"
 )
 

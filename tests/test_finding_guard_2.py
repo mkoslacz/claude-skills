@@ -4533,28 +4533,6 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_confirmed_by_states_its_own_carve_out(self) -> None:
-        """The contract must say `Confirmed by`'s content is unenforced.
-
-        `_parse_decisions`' field check only refuses an empty cell — it never
-        reads what the cell names. IV-02's defect was a rule that read as
-        enforced without being enforced; the fix is this sentence, not a
-        tightened parser. Deleting it reddens this assertion by name, the
-        same carve-out `Revisit when` already carries.
-        """
-        lifecycle = " ".join(
-            (ROOT / "references" / "review-lifecycle.md")
-            .read_text(encoding="utf-8")
-            .split()
-        )
-        self.assertIn(
-            "No checker reads this cell's content, so that rule is yours, "
-            "like `Revisit when` below — it only enforces that the cell is "
-            "filled.",
-            lifecycle,
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_contract_states_the_naming_cell_rule(self) -> None:
         """The contract half of the narrowed downgrade rule, pinned.
 

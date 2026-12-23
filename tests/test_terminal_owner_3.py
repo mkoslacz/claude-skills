@@ -446,6 +446,42 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
 
+    def test_observe_writes_no_row_after_a_stall_and_terminal_attests_it(self) -> None:
+        # A row there would end the attestation for good: no committed row is undone.
+        self.observe(2, 3, bound=5, snapshots=True)
+        stem, ledger = self.fixture.ledger.stem, self.fixture.ledger
+        previous = (
+            self.root / round_close.EVIDENCE_ROOT / f"round-4/{stem}-open-refs-3.json"
+        )
+        before = ledger.read_bytes()
+        for terminator in ("none", "stall", "success"):
+            with self.subTest(terminator=terminator):
+                code, out, err = round_tests.drive(
+                    "observe",
+                    *("--root", str(self.root), "--ledger", str(ledger)),
+                    *("--guide", self.fixture.guide, "--iter", "4"),
+                    *("--delivery-round", "4", "--phase", "verify dirty"),
+                    *("--round-cost", "1", "--progress", "measured", "--gate", "none"),
+                    *("--terminator", terminator, "--previous", str(previous)),
+                )
+                self.assertEqual(
+                    (
+                        1,
+                        "",
+                        "round close blocked: observe: the cycle stalled at O(3) and no "
+                        "row may follow; the operator decides how the work goes on, "
+                        "and `terminal` attests the stall only where its replay accepts it; "
+                        + next_step(round_close.NEXT_TERMINAL)
+                        + "\n",
+                        before,
+                    ),
+                    (code, out, err, ledger.read_bytes()),
+                )
+        machine, _ = subject._subject(json.loads(self.context.read_text()))
+        self.assertEqual(
+            ("blocked", "stall"), (machine.phase.value, machine.terminal_reason.value)
+        )
+
     def test_a_decision_after_the_stall_keeps_the_stall_attestable(self) -> None:
         # cr-v4-cycle on 16.12.34 (pragmatic v122 CR-01): the operator rejects the
         # only held target IV after the stall. No O(4) may follow the stop, so
@@ -479,8 +515,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
         )
         previous = self.records / "open-refs-3.json"
         previous.write_text(json.dumps({"refs": sorted({op, iv})}))
-        # observe writes a row after a stop; committed, it would end the
-        # attestation, so the history at HEAD keeps the stall.
+        # An IV the operator closed does not reopen the ledger: OP-02 is still owed.
         code, out, err = round_tests.drive(
             "observe",
             "--root",
@@ -508,9 +543,15 @@ class TerminalOwnerStallTests(unittest.TestCase):
             "--previous",
             str(previous),
         )
-        self.assertEqual((0, 4), (code, json.loads(out)["iteration"]), err)
-        round_tests.git(self.root, "checkout", "--quiet", "--", ".")
-        round_tests.git(self.root, "clean", "--quiet", "-fd", "--", "docs")
+        self.assertEqual((1, ""), (code, out))
+        self.assertEqual(
+            "round close blocked: observe: the cycle stalled at O(3) and no row may "
+            "follow; the operator decides how the work goes on, "
+            "and `terminal` attests the stall only where its replay accepts it; "
+            + next_step(round_close.NEXT_TERMINAL)
+            + "\n",
+            err,
+        )
         status, lines, errors = self.public_claude_terminal()
         self.assertEqual(0, status, errors)
         self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")

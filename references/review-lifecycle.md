@@ -244,7 +244,7 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   report itself, so the cell need not restate it. A decision
   confirmed outside a report-producing session (a verbal call or ticket) is admissible under
   `## Expected effects`: reproducibility, not automation. The draft check refuses a dash, `TBD`,
-  `pending` or `n/a` here; no check proves who confirmed, so that stays yours.
+  `pending` or `n/a` here; no check can prove who confirmed this row, so that rule stays yours.
   Skills may propose, never write, decisions; an unconfirmed decision stays open and is reported open.
 - `Revisit when` is the **fact** that reopens a finding, not a date: a trigger follows reality; an
   expiry schedules re-litigation. No checker separates them, so the operator must.

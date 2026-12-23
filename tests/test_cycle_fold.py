@@ -1473,6 +1473,19 @@ class ResumeOutputTests(unittest.TestCase):
                 git(cycle.root, "clean", "-dfq")
         return found
 
+    def test_a_launch_refusal_keeps_paths_and_drops_commands(self) -> None:
+        path = f"{OUTCOME}#EFF-01"
+        for words, kept in (
+            (f"resume: needs evidence: {path}", f"resume: needs evidence: {path}"),
+            (f"it is open; launch /outcome-review {path}", "it is open"),
+            ("`/start-impl guide` is due", ""),
+        ):
+            with self.subTest(words=words):
+                self.assertEqual(
+                    kept or "the check that guards this launch refuses it",
+                    subject._without_commands(words),
+                )
+
     def test_a_typed_value_that_differs_is_reported_and_not_used(self) -> None:
         cycle = finished(self)
         cycle.verify("verified", "partial")

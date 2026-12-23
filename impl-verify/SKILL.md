@@ -438,7 +438,7 @@ On every repeat, that head is the previous attempt's exact path, never discovere
 
 Before publication, follow `references/runtime-execution.md` → `### Draft report preflight` to
 render and check the report. It refuses a missing card row, a dropped open IV, an unnamed
-downgrade or a wrong previous head. Its author repairs a refusal; no new semantic review runs.
+downgrade or a wrong previous head. Its own author repairs a refusal; no second semantic review runs.
 
 ```markdown
 # Implementation Verification Report

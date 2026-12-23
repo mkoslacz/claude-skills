@@ -3313,20 +3313,11 @@ ORACLE_DISPATCH_REFUSAL = "the phase oracle refuses this dispatch: "
 ORACLE_ATTEMPT_REFUSAL = "the phase oracle refuses this attempt: "
 
 
-#: The oracle's own refusals of a replay missing its caller's explicit inputs:
-#: committed outcome reports, entering-ref accounting. Only an attempt context
-#: carries them, so a context-free reading cannot judge such a cycle and abstains.
-_REPLAY_INPUT_REFUSALS = (
-    "resume/outcome: committed ",
-    "resume/outcome: omitted EFF or missing entering-ref accounting",
-)
-
-
 def _needs_replay_inputs(error: ValueError) -> bool:
-    message = str(error)
-    return message.startswith(_REPLAY_INPUT_REFUSALS[1]) or (
-        message.startswith(_REPLAY_INPUT_REFUSALS[0])
-        and "omitted from explicit replay" in message
+    """The oracle's refusal of a replay without its entering-ref accounting. Only an
+    attempt context carries it, so a context-free reading abstains."""
+    return str(error).startswith(
+        "resume/outcome: omitted EFF or missing entering-ref accounting"
     )
 
 

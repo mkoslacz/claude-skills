@@ -154,7 +154,17 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         third = list(second)
         third[third.index("--iter") + 1] = "4"
         third[third.index("--previous") + 1] = result["snapshot"]
-        self.assertEqual(4, fixture.succeeds(self, *third)["iteration"])
+        # O(2) and O(3) left nothing: that stop is a stall, and no row follows it.
+        code, out, err = fixture.drive(*third)
+        self.assertEqual((1, "", "3"), (code, out, self.row()[0]))
+        self.assertEqual(
+            "round close blocked: observe: the cycle stalled at O(3) and no row may "
+            "follow; the operator decides how the work goes on, "
+            "and `terminal` attests the stall only where its replay accepts it; "
+            + next_step(subject.NEXT_TERMINAL)
+            + "\n",
+            err,
+        )
 
     def test_a_repeated_observation_is_done_and_writes_nothing(self) -> None:
         argv = self.arguments(self.op, self.iv, phase="verify dirty")

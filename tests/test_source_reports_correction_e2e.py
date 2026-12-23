@@ -26,6 +26,7 @@ import sys
 
 from tests import test_delivery_flow_e2e as base
 from tests import test_source_reports_admission_e2e as admission
+from tests.test_round_close import machine_refusal
 from tools.refusal_route import next_step
 from tools import round_close
 
@@ -80,30 +81,6 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
         )
         base.git(self.root, "add", "--", report)
         base.git(self.root, "commit", "--quiet", "--message", "fixture 16.12.57 report")
-        observe = (
-            "observe",
-            "--root",
-            str(self.root),
-            "--ledger",
-            str(self.root / self.ledger),
-            "--guide",
-            state["replan"],
-            "--iter",
-            "2",
-            "--delivery-round",
-            "2",
-            "--phase",
-            "verify",
-            "--round-cost",
-            "1",
-            "--progress-render",
-            "--gate",
-            "none",
-            "--terminator",
-            "none",
-            "--previous",
-            state["snapshot"],
-        )
         resume = (
             "resume",
             "--root",
@@ -120,9 +97,16 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
                 round_close.NEXT_CORRECT_SOURCE.replace("<verification report>", report)
             )
         )
-        refused = self.tool("round_close.py", *observe)
+        # The launch check refuses it; `observe` and `resume` read it.
         self.assertEqual(
-            (1, refusal), (refused.returncode, refused.stderr.strip().splitlines()[-1])
+            refusal,
+            machine_refusal(
+                admitted=True,
+                root=self.root,
+                guide=state["replan"],
+                verification=report,
+                ledger=self.root / self.ledger,
+            ),
         )
         # `resume` reads the committed report as it stands and asks for its row.
         read = self.tool("round_close.py", *resume, report)
