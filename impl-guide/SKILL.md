@@ -449,7 +449,7 @@ there is none. A gate that names two modules makes both of them readers; read th
 **Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}. Optionally append `modules: name seconds, …` for every DoD module timed by that same runner; otherwise mark it `unmeasured`. Compare count, command and commit across rounds; any seconds figure here — whole-tree or per-module — is retained only to size the run and is never a threshold a card can be measured against.
 
 #### Context
-Why we're doing this. What exists now and why it's insufficient. Point to specific code.
+Why, in named code. For a defect: its cause, and the one owner that decides the logic.
 
 #### Reading at guide time
 Copy the source finding's self-contained `## Expected effects` `Read how` cell verbatim and its
@@ -469,7 +469,7 @@ command, manual text or a closed fence below; `check` refuses a new guide with n
 
 #### What to do
 Direction, not a diff:
-1. [What to change/add/remove and in which module]
+1. [What to change, where; deletes what, or nothing]
 2. [...]
 Reuse: [existing symbol each new value/helper uses; `search` → hit/none]
 
