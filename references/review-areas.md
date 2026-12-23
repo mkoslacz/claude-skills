@@ -230,10 +230,10 @@ C5, never an omission.
   is a finding even when the report still completes.
 
 ### 17. Quality Feedback Loop
-Objective, tool-based quality signals — not LLM opinions. Apply proportionally to project size (see `references/quality-feedback-loop.md`).
+Tool-based quality signals, no LLM opinions. Apply proportionally to size (see `references/quality-feedback-loop.md`).
 
 **Tier 1 (every project — a missing tool is graded by the severity scale at the top of this file):**
-- Tests runnable with one command
+- The project's full gate: its real exit status, or "not run" and the actual reason; a smaller command never stands for it. If none, say so
 - Lint + format configured and enforced (pre-commit or CI)
 - Type checking works (if typed language)
 - Build passes
@@ -249,7 +249,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Mutation testing available (at least an optional script)
 - Security audit (npm/pip audit, govulncheck)
 - Bundle/binary size tracking
-- Automated accessibility check (axe, eslint-plugin-jsx-a11y or equivalent) wired into CI — projects with a UI only; `/ux-review` says what is broken now, this gate says whether it comes back
+- Automated accessibility check (axe, eslint-plugin-jsx-a11y or equivalent) wired into CI — UI projects only
 - CI pipeline with full quality gates
 
 ---
