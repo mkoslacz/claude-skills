@@ -8,10 +8,13 @@
 
 | Decision | Question | Answer | Approved scope | Operator | Status |
 |---|---|---|---|---|---|
-| G-472 | Which class a gate takes when the repository declares none | the existing classifier; an unrecognised command takes 2 of 6 slots | narrows topic 6's "Undeclared stays `heavy`" and the same clause of `docs/audits/operator-findings-20261222-2140-source-repair-p1.md#OP-09`: an undeclared command, a command that differs from the declared one, and a declaration without `lock_class` take the class the whole-gate classifier gives. The rest of OP-09 stands: one declaration, one reader, and the declared class and limit for the declared command | Mateusz, in the sessions-review session | approved |
+| G-473 | Which class a gate takes when the repository declares none | the existing classifier; an unrecognised command takes 2 of 6 slots | narrows topic 6's "Undeclared stays `heavy`" and the same clause of `docs/audits/operator-findings-20261222-2140-source-repair-p1.md#OP-09`: an undeclared command, a command that differs from the declared one, and a declaration without `lock_class` take the class the whole-gate classifier gives. The rest of OP-09 stands: one declaration, one reader, and the declared class and limit for the declared command | Mateusz, in the sessions-review session | approved |
 
 The same plan asked to cut the gate time limit. It stays in this package: `#OP-10` is planned by an
 active card that is already delivered, and a decision row cannot drop planned work. Removing it is a
 separate change, not made here.
 
 This register closes no finding.
+
+This decision was first committed as `G-472` (`2551e849`), and the merge commit `18101307` names it so.
+That number belongs to the v184 and v182 landed rows on `main`, so it was renumbered before release.
