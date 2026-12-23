@@ -174,9 +174,9 @@ recorded as `unavailable`.
 
 | ID | Area | Severity | Location | Problem | Recommendation |
 |----|------|----------|----------|---------|----------------|
-| CR-01 | ... | ❌ crit. | file:line | First found by: review. Class: checkout lacks logs; sweep: `grep -rn "console.log(" src`; instances: 3 | ... |
-| CR-02 | ... | ⚠️ med. | file:line | First found by: review. Class: legacy DB has no imports; sweep: `grep -rl "legacy/db" src`; instances: 3 | ... |
-| CR-03 | ... | 💡 low | file:line | First found by: review. Class: raw day-length values absent; sweep: `grep -rn "86400" src`; instances: 3 | ... |
+| CR-01 | ... | ❌ crit. | file:line | First found by: review. Class: code lacks debug logs; sweep: `git grep -n "console.log(" -- '*.ts'`; instances: 3 | ... |
+| CR-02 | ... | ⚠️ med. | file:line | First found by: review. Class: legacy DB has no imports; sweep: `git grep -l "legacy/db" -- '*.ts'`; instances: 3 | ... |
+| CR-03 | ... | 💡 low | file:line | First found by: review. Class: raw day-length values absent; sweep: `git grep -n "86400" -- '*.ts'`; instances: 3 | ... |
 
 ## Root-cause clusters
 
@@ -188,9 +188,9 @@ recorded as `unavailable`.
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/code-review-report-v{N}.md#CR-01` | checkout paths containing `console.log(` | `grep -rn "console.log(" src` | 3 instances: `src/payments/checkout.ts:42`, `src/orders/checkout.ts:19`, `src/refunds/checkout.ts:26`; target: 0 |
-| `docs/audits/code-review-report-v{N}.md#CR-02` | files importing the retired database layer | `grep -rl "legacy/db" src` | 3 instances: `src/api/users.ts`, `src/api/orders.ts`, `src/api/refunds.ts`; target: 0 |
-| `docs/audits/code-review-report-v{N}.md#CR-03` | raw day-length literals in time utilities | `grep -rn "86400" src` | 3 instances: `src/utils/time.ts:12`, `src/utils/date.ts:28`, `src/utils/format.ts:9`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-01` | `console.log(` calls left in code | `git grep -n "console.log(" -- '*.ts'` | 3 instances: `src/payments/checkout.ts:42`, `src/orders/checkout.ts:19`, `scripts/refunds/checkout.ts:26`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-02` | files importing the retired database layer | `git grep -l "legacy/db" -- '*.ts'` | 3 instances: `src/api/users.ts`, `src/api/orders.ts`, `scripts/refunds/backfill.ts`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-03` | raw day-length literals | `git grep -n "86400" -- '*.ts'` | 3 instances: `src/utils/time.ts:12`, `src/utils/date.ts:28`, `scripts/report/format.ts:9`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.

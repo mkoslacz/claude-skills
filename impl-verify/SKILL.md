@@ -613,7 +613,7 @@ guard's canonical identities for historical explicit copies; preserve their occu
 
 | ID | Type | Severity | Source | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation. First found by: review. Class: handlers validate data; sweep: `grep -rL "validateBody" src/api`; instances: 3. Reach: reachable; trigger: malformed JSON; evidence: access log | Add schema validation. |
+| IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation. First found by: review. Class: handlers validate data; sweep: `git grep -lF "= req.body" -- '*.ts'`; instances: 3. Reach: reachable; trigger: malformed JSON; evidence: access log | Add schema validation. |
 | IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test. First found by: review. Class: singular — manual response inspection is unique. Reach: none; trigger: a 4xx regression; evidence: test-only | Add a 4xx test |
 | IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails. First found by: review. Class: singular — fresh-root test is the auth-bypass reproducer. Reach: production; trigger: each CI run; evidence: CI log | Fix auth layer |
 
@@ -633,7 +633,7 @@ before publication. Problem wording and identifier order grant no reader permiss
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-01` | request-body handler files missing validateBody | `npm test -- tests/users.validation.test.ts`; sweep: `grep -rL "validateBody" src/api` | 3 instances: `src/api/users.ts`, `src/api/orders.ts`, `src/api/refunds.ts`; target: 0 |
+| `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-01` | handler files taking the raw request body | `npm test -- tests/users.validation.test.ts`; sweep: `git grep -lF "= req.body" -- '*.ts'` | 3 instances: `src/api/users.ts`, `src/api/orders.ts`, `scripts/refunds.ts`; target: 0 |
 | `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-02` | the malformed-request response shown by the target application | Manual observation — 4xx response inspection: the independent verifier submits malformed JSON and reads the displayed status and response body; record both values. | no such observation exists |
 | `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-03` | `tests/auth.test.ts` reproducing the auth bypass in a fresh disposable root | Create a fresh disposable root from `tests/fixtures/auth-root`, then run `python3 tests/run_auth_in_fresh_root.py --fixture tests/fixtures/auth-root --test tests/auth.test.ts`. | 1 failing (auth bypass reproduced) |
 

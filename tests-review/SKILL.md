@@ -174,7 +174,7 @@ worth, and what it costs to obtain one.
 | 1 | Pyramid shape | weak | 412 unit, 9 integration, 96 e2e (79.6% / 1.7% / 18.6%) | `scripts/count-tests.sh` |
 | 2 | Flakiness | NOT MEASURED | suite not executed this run | none |
 | 3 | Per-test economics | NOT MEASURED | suite not executed this run | none |
-| 4 | Host reproducibility | broken | no pinned timezone; 3 test files read the system clock | `grep -rln "now()" tests/` |
+| 4 | Host reproducibility | broken | no pinned timezone; 3 test files read the system clock | `git grep -l "now()" -- '*_test.py'` |
 | 5 | Lane assignment | holds | 3 declared lanes, each separately runnable | `cat noxfile.py` |
 | 6 | Gate scope | weak | 2 of 4 artifact gates run their whole module (312 tests) | `cat .githooks/pre-commit` |
 
@@ -182,16 +182,16 @@ worth, and what it costs to obtain one.
 
 | ID | Subject | Severity | Location | Reading | Repair |
 |----|---------|----------|----------|---------|--------|
-| CR-01 | 4 | critical | `tests/conftest.py` | no clock pin. First found by: review. Class: tests use no live clock; sweep: `grep -rln "now()" tests/`; instances: 3 | inject a frozen clock and pin timezone in runner config |
-| CR-02 | 1 | medium | `tests/e2e/` | e2e: 18.6% assertions and 71% of wall clock. First found by: review. Class: pure-logic belongs below e2e; sweep: `grep -rn "pure_logic" tests/e2e`; instances: 3 | move the 14 pure-logic e2e cases to unit, keeping every assertion |
+| CR-01 | 4 | critical | `tests/conftest.py` | no clock pin. First found by: review. Class: tests use no live clock; sweep: `git grep -l "now()" -- '*_test.py'`; instances: 3 | inject a frozen clock and pin timezone in runner config |
+| CR-02 | 1 | medium | `tests/e2e/` | e2e: 18.6% assertions and 71% of wall clock. First found by: review. Class: pure-logic belongs below e2e; sweep: `git grep -n "pure_logic" -- '*_e2e.py'`; instances: 3 | move the 14 pure-logic e2e cases to unit, keeping every assertion |
 | CR-03 | 5 | low | `README.md` | `noxfile.py` has 3 undocumented lanes. First found by: review. Class: test lanes need README docs; sweep: `python3 -c "import ast,pathlib; n=ast.parse(pathlib.Path('noxfile.py').read_text()); d=pathlib.Path('README.md').read_text(); print('\\n'.join('noxfile.py:'+str(x.lineno) for x in ast.walk(n) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name.startswith('lane') and x.name not in d))"`; instances: 3 | document each lane's runtime. |
 
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/tests-review-report-v{N}.md#CR-01` | tests reading the live clock | `grep -rln "now()" tests/` | 3 instances: `tests/unit/clock_test.py`, `tests/api/time_test.py`, `tests/e2e/session_test.py`; target: 0 |
-| `docs/audits/tests-review-report-v{N}.md#CR-02` | pure-logic cases still at the e2e tier | `grep -rn "pure_logic" tests/e2e` | 3 instances: `tests/e2e/test_auth.py:18`, `tests/e2e/test_cart.py:42`, `tests/e2e/test_refunds.py:9`; target: 0 |
+| `docs/audits/tests-review-report-v{N}.md#CR-01` | tests reading the live clock | `git grep -l "now()" -- '*_test.py'` | 3 instances: `tests/unit/clock_test.py`, `tests/api/time_test.py`, `services/auth/session_test.py`; target: 0 |
+| `docs/audits/tests-review-report-v{N}.md#CR-02` | pure-logic cases still at the e2e tier | `git grep -n "pure_logic" -- '*_e2e.py'` | 3 instances: `tests/e2e/auth_e2e.py:18`, `tests/e2e/cart_e2e.py:42`, `services/refunds/refunds_e2e.py:9`; target: 0 |
 | `docs/audits/tests-review-report-v{N}.md#CR-03` | test lanes without a README heading | `python3 -c "import ast,pathlib; n=ast.parse(pathlib.Path('noxfile.py').read_text()); d=pathlib.Path('README.md').read_text(); print('\\n'.join('noxfile.py:'+str(x.lineno) for x in ast.walk(n) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name.startswith('lane') and x.name not in d))"` | 3 instances: `noxfile.py:12`, `noxfile.py:24`, `noxfile.py:36`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per

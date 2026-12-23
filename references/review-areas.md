@@ -198,9 +198,18 @@ C5, never an omission.
 - No heavy library for simple task, installed dependency-audit tools
 
 ### 14. Concurrency & Thread Safety
+- **Calls made under a held lock:** start from each lock the code takes, whatever the syntax, and
+  look at the calls made before it is released. Open each called function, down to the last one:
+  helpers that log, draw or notify count, and for a stored callback find what was stored and open
+  that too. A call into the standard library or a dependency ends the walk unless it calls back
+  into the project. It is a deadlock when the same thread takes that lock again (taking a reentrant
+  lock again is correct), or when two locks are taken in opposite orders. In the rating of this
+  area write where the calls end, one entry per lock, not per place that takes it; a lock with no
+  call under it needs no entry. A lock whose calls were not opened is "not followed", never called
+  careful or safe.
 - Observer, subscription, timer, resource cleanup; retain cycles
 - Shared mutable state protected (mutex, lock, atomic)
-- Race conditions, deadlocks (consistent lock ordering)
+- Race conditions
 - No fire-and-forget promises without error handling
 - Connection pools with limits
 
@@ -223,7 +232,7 @@ C5, never an omission.
 ### 17. Quality Feedback Loop
 Objective, tool-based quality signals — not LLM opinions. Apply proportionally to project size (see `references/quality-feedback-loop.md`).
 
-**Tier 1 (every project — absence = high finding):**
+**Tier 1 (every project — a missing tool is graded by the severity scale at the top of this file):**
 - Tests runnable with one command
 - Lint + format configured and enforced (pre-commit or CI)
 - Type checking works (if typed language)
@@ -315,7 +324,11 @@ Mark as N/A if the project has no LLM/AI components.
 - **Oversized context:** agent reads 600-line file to extract 50 lines? → embed the relevant section or split the file
 
 ### 23. Evaluation & Response Quality
-- Automated or manual evals exist
+- **Activation, for skills or agents the host picks by their description (without any, N/A):** a
+  repeatable test shows that a request in the user's own words, without the command name, starts the
+  right one, and that a similar request not meant for it does not. A missing test is its own finding,
+  separate from an uninstalled skill or a route with no eval: an eval that types the command shows
+  that the skill runs, not that it starts. A skill meant to start only by its command is no gap.
 - **`route-eval-coverage-matrix`:** Link each declared route to a runnable eval. List automated
   coverage separately from manual prompt packs, which cannot establish automated coverage.
   Audit grader falsifiability, drift from runbooks and duplication of deterministic validators.

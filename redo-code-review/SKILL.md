@@ -227,7 +227,7 @@ Only current actionable rows: Improved but still open, Persists, Worsened, Regre
 
 | ID | Area | Severity | Status | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| CR-01 | ... | Critical | {status from taxonomy} | file:line | First found by: review. Class: payment TODOs gone; sweep: `grep -rn "TODO" src/payments`; instances: 4 | ... |
+| CR-01 | ... | Critical | {status from taxonomy} | file:line | First found by: review. Class: code TODOs gone; sweep: `git grep -n "TODO" -- '*.ts'`; instances: 4 | ... |
 
 Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
 
@@ -241,7 +241,7 @@ Status values: Improved, Persists, Worsened, Regression, New (new code), New (ol
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/code-review-report-v{N}.md#CR-01` | TODO comments in payment paths | `grep -rn "TODO" src/payments` | 4 instances: `src/payments/refund.ts:14`, `src/payments/checkout.ts:42`, `src/payments/receipt.ts:9`, `src/payments/tax.ts:28`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-01` | TODO comments in code | `git grep -n "TODO" -- '*.ts'` | 4 instances: `src/payments/refund.ts:14`, `src/payments/checkout.ts:42`, `src/payments/receipt.ts:9`, `scripts/settle/tax.ts:28`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.
@@ -250,7 +250,7 @@ A finding with no admissible expected effect is a defect of the finding, per
 
 | ID | Area | Verification report | Evidence |
 |----|------|---------------------|----------|
-| CR-01 | ... | exact path | commit/test First found by: review. Class: payment TODO-free; sweep: `grep -rn "TODO" src/payments`; instances: 4 |
+| CR-01 | ... | exact path | commit/test First found by: review. Class: code TODO-free; sweep: `git grep -n "TODO" -- '*.ts'`; instances: 4 |
 
 ## Details per area
 [full details as in extended-code-review — all 24 areas]

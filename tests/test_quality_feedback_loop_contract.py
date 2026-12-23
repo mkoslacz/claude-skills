@@ -79,7 +79,6 @@ class QualityFeedbackLoopContractTests(unittest.TestCase):
         }
         requirements = {
             17: (
-                "Tier 1 (every project — absence = high finding)",
                 "`area-17-local-toolkit-medium`",
                 "For local/internal script toolkits, missing lint or format automation rates medium",
                 "unless it actively masks correctness or data-integrity failures",

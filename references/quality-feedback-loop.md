@@ -13,7 +13,7 @@ A 200-line CLI doesn't need mutation testing. A 50-module production system does
 
 ### Tier 1 — Fundamentals (always set up)
 
-Absence = critical/high finding in review.
+A missing tool is graded by the severity scale of `references/review-areas.md`.
 
 | Tool | What it gives you |
 |------|-------------------|
