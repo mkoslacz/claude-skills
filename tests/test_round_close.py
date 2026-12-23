@@ -8345,19 +8345,57 @@ class LedgerInitTests(GitFixture):
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), launch["base"])
 
     def observe_one(
-        self, *amendments: str, terminator: str = "none", iteration: int = 1
+        self,
+        *amendments: str,
+        terminator: str = "none",
+        iteration: int = 1,
+        delivery_round: int = 0,
+        phase: str = "package",
     ) -> tuple[int, str, str]:
         previous = self.SNAPSHOT.replace("-open-refs-0", f"-open-refs-{iteration - 1}")
         return drive(
             "observe",
             *("--root", str(self.root), "--ledger", str(self.root / self.LEDGER)),
-            *("--iter", str(iteration), "--delivery-round", "0", "--phase", "package"),
+            *("--iter", str(iteration), "--delivery-round", str(delivery_round)),
+            *("--phase", phase),
             *("--guide", self.GUIDE, "--round-cost", "0", "--progress", "p"),
             *("--gate", "none", "--terminator", terminator),
             *("--target-subset", f"{self.SOURCE_REF}#OP-01"),
             *("--previous", str(self.root / previous)),
             *(arg for path in amendments for arg in ("--budget-amendment", path)),
         )
+
+    def test_a_row_before_the_first_verification_names_a_round_resume_replays(
+        self,
+    ) -> None:
+        self.assertEqual(0, self.init()[0])
+        self.commit("the opened ledger")
+        ledger = self.root / self.LEDGER
+        before, state = ledger.read_bytes(), self.cycle_state()
+        for phase, number, lawful in (
+            ("implement", 0, 1),
+            ("implement", 2, 1),
+            ("verify", 2, 0),
+            ("package", -1, 0),
+        ):
+            with self.subTest(phase=phase, delivery_round=number):
+                self.assertEqual(
+                    (
+                        1,
+                        "",
+                        f"round close blocked: observe: use round {lawful}; "
+                        f"{next_step(subject.NEXT_OBSERVE)}\n",
+                    ),
+                    self.observe_one(phase=phase, delivery_round=number),
+                )
+                self.assertEqual(before, ledger.read_bytes())
+                self.assertEqual(state, self.cycle_state())
+        for phase, number in (("package", 0), ("verify", 1), ("implement", 1)):
+            with self.subTest(admitted=phase, delivery_round=number):
+                code, _, err = self.observe_one(phase=phase, delivery_round=number)
+                self.assertEqual((0, ""), (code, err))
+                git(self.root, "checkout", "--quiet", "--", ".")
+                git(self.root, "clean", "--quiet", "-fd", "--", str(ledger.parent))
 
     def amendment(self, name: str, bound: int) -> str:
         path = f"docs/cycle-state/{name}-decisions.md"

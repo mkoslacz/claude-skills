@@ -2030,6 +2030,9 @@ def _validate_observation_targets(
                 f"; {next_step(NEXT_IMPL_VERIFY)}"
             )
         targets |= frozenset(canonical_ref(ref) for ref in _ledger_refs(previous[0][6]))
+        n = _ledger_spent_rounds(ledger, rows[0][1]) + (cells[2] == "implement")
+        if not n <= int(cells[1]) <= _ledger_spent_rounds(ledger, previous[0]) + 1:
+            raise RoundCloseError(f"observe: use round {n}; {next_step(NEXT_OBSERVE)}")
     typed = frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6]))
     try:
         snapshot = contract.IterationSnapshot.derive(
