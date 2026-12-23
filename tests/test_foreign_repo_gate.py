@@ -2118,13 +2118,13 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
                 + ["--log", str(log), "--", *argv]
             )
 
-    def test_class_and_limit_come_from_the_declaration_or_are_heavy_and_none(
+    def test_class_and_limit_come_from_the_declaration_or_the_classifier_and_none(
         self,
     ) -> None:
         os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
         argv = self.marker_gate("gate-ran")
         three = json.loads(self.declaration(argv))
-        unbounded = ("heavy", None)
+        unbounded = ("medium", None)
         for label, data, declared, staged in (
             (
                 "five keys",

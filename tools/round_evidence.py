@@ -504,10 +504,10 @@ INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
 
 
 class IntegrationGate(NamedTuple):
-    """A gate's command, host gate class and limit; the defaults are the undeclared ones."""
+    """A gate's command, host gate class and limit."""
 
     argv: tuple[str, ...]
-    lock_class: str = "heavy"
+    lock_class: str
     limit_seconds: int | None = None
 
 
@@ -570,14 +570,15 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
         raise ValueError("argv must be a non-empty list of non-empty strings")
     if not isinstance(data["reason"], str) or not data["reason"].strip():
         raise ValueError("reason must be a non-empty string")
-    lock_class = data.get("lock_class", "heavy")
-    if lock_class not in host_gate_lock.LOCK_CLASSES:
+    lock_class = data.get("lock_class")
+    if "lock_class" in data and lock_class not in host_gate_lock.LOCK_CLASSES:
         raise ValueError(
             f"lock_class must be one of {', '.join(host_gate_lock.LOCK_CLASSES)}"
         )
     limit = data.get("limit_seconds")
     if "limit_seconds" in data and (type(limit) is not int or limit <= 0):
         raise ValueError("limit_seconds must be a positive whole number")
+    lock_class = host_gate_lock.whole_gate_class(argv, lock_class)
     return IntegrationGate(tuple(argv), lock_class, limit)
 
 
@@ -603,7 +604,8 @@ def _run_declaration(
             f"{INTEGRATION_GATE} at {commit}: {error}; {next_step(ROUTE_GATE_RUN)}"
         ) from error
     if declared is None or declared.argv != tuple(command):
-        return IntegrationGate(tuple(command))
+        lock_class = host_gate_lock.whole_gate_class(command)
+        return IntegrationGate(tuple(command), lock_class)
     return declared
 
 

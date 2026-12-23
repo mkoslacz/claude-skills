@@ -9186,7 +9186,12 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         argv = ("sh", "check.sh")
         self.assertIsNone(evidence.integration_gate(self.root))
         self.declare()
-        self.assertEqual((argv, "heavy", None), evidence.integration_gate(self.root))
+        self.assertEqual((argv, "medium", None), evidence.integration_gate(self.root))
+        suite = ["sh", "-c", "python3 tools/concurrent_test_run.py && ruff check ."]
+        self.declare(argv=suite)
+        self.assertEqual("heavy", evidence.integration_gate(self.root).lock_class)
+        self.declare(argv=suite, lock_class="light")
+        self.assertEqual("light", evidence.integration_gate(self.root).lock_class)
         self.declare(lock_class="light", limit_seconds=60)
         self.assertEqual((argv, "light", 60), evidence.integration_gate(self.root))
         lock_class = "lock_class must be one of light, medium, heavy"
