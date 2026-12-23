@@ -292,7 +292,7 @@ Mark as N/A if the project has no LLM/AI components.
 ### 20. Routing & Orchestration
 - Model/agent/skill selection logic readable
 - Fallback chains for non-response/refusal
-- Agent loops with iteration limits and stop conditions
+- Agent loops with iteration limits and stop conditions; where the target starts agents or pays for calls, one total ceiling per run (agents or spend) and what happens at it.
 - Complete context passed on handoff
 - **`routing-collision-check`:** Use a decision table for every pair of declared routes. Check
   where their predicates overlap and verify that the explicit tie-breaker selects the intended
@@ -337,8 +337,8 @@ Mark as N/A if the project has no LLM/AI components.
 - Golden dataset of input/output pairs
 
 ### 24. Output Language & Content Quality
-- **Language rules explicit and enforceable:** if output is in a non-English language, are there concrete rules for when English terms are allowed vs forbidden? (not just "write in Polish" — need decision criteria, examples, whitelists)
+- **Language rules explicit and enforceable:** if output is in a non-English language, do concrete rules say when English terms are allowed? (criteria, examples, whitelists)
 - **Ponglish/Denglish/Franglais detection:** are validators checking for hybrid language patterns? (e.g., English roots with target-language endings, unnecessary English where native equivalent exists, calques)
-- **Loanword policy:** is there a whitelist of accepted loanwords that don't need translation? Without one, agents either over-translate ("nowo założone przedsiębiorstwo" for "startup") or under-translate ("disruptive innovation" in Polish text)
+- **Loanword policy:** is there a whitelist of accepted loanwords that don't need translation? Without one, agents either over-translate "startup" or leave "disruptive innovation" in Polish text
 - **Validator coverage of language:** do fixer/validator agents have explicit language quality checks, or only format/structure checks?
 - Mark as N/A if the project outputs only in the LLM's native language (English) or has no language constraints
