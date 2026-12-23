@@ -3933,9 +3933,8 @@ OPTIMIZATION_SHADOW_FRAGMENTS = (
     "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
     "the value is re-extracted from the closed producer output",
     "a self-authored evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction is refused.",
-    "Each refuses a missing, duplicate, lookalike, or malformed observer line and retains every other byte",
     "a lower count is allowed while raw output provenance remains intact",
-    "a digest of the normalized observer-stripped stdout plus normalized stderr.",
+    "a digest of the normalized stdout plus normalized stderr.",
     "`semantic_parity_b64` and `semantic_parity_sha256` are not an admission input.",
     "`semantic_projection = {schema, adapter, binding_sha256, projection_sha256, admission_ready = false}`",
     "`binding_sha256` is rederived from adapter, scenario, route, exact raw stdout hash, and the observed head/tree/index/seed facts",
@@ -6690,13 +6689,9 @@ class OptimizationShadowContractTests(unittest.TestCase):
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_producer_observer_lines_cannot_be_hidden_or_malformed(self) -> None:
+    def test_producer_evidence_cannot_be_hidden_or_self_authored(self) -> None:
         reference = self.reference()
         mutations = (
-            (
-                "Each refuses a missing, duplicate, lookalike, or malformed observer line and retains every other byte",
-                "A duplicate or lookalike observer line is stripped too",
-            ),
             (
                 "a lower count is allowed while raw output provenance remains intact",
                 "a lower count is reported as a parity failure",

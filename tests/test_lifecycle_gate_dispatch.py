@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import importlib
 import io
 import json
@@ -1151,31 +1150,6 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             root,
             root / "docs/impl-guides/guide-impl-report-20990101-0000.md",
         )
-
-    def role_fixture_binding(
-        self, root: Path, seed_raw: bytes, route: dispatch.StagedGateRoute
-    ) -> dispatch.RoleD2FixtureBinding:
-        manifest = json.loads(seed_raw)
-        return dispatch.role_d2_fixture_binding(
-            root=root,
-            route=route.value,
-            head=self.git(root, "rev-parse", "HEAD").stdout.strip(),
-            head_tree=self.git(root, "rev-parse", "HEAD^{tree}").stdout.strip(),
-            index_tree=self.git(root, "write-tree").stdout.strip(),
-            seed_sha256=hashlib.sha256(seed_raw).hexdigest(),
-            seed_entries=manifest["entries"],
-        )
-
-    def role_fixture_stderr(self) -> bytes:
-        return (
-            f"{dispatch.ROLE_D2_FIXTURE_FAILURES[0]}\r\n"
-            f"{dispatch.ROLE_D2_FIXTURE_FAILURES[1]} "
-            f"({dispatch.ROLE_D2_FIXTURE_TEST})\r\n"
-            f"{dispatch.ROLE_D2_FIXTURE_FAILURES[2]}\r\n"
-            f"{dispatch.ROLE_D2_FIXTURE_REPORT}: "
-            f"missing {dispatch.ROLE_D2_FIXTURE_MISSING_LABEL}\r\n"
-            f"FAILED (failures={len(dispatch.ROLE_D2_FIXTURE_FAILURES)})\r\n"
-        ).encode()
 
     def test_every_gate_id_has_one_frozen_code_owned_argv_tuple(self) -> None:
         self.assertEqual(set(dispatch.GATE_COMMANDS), set(finding_guard.GateId))

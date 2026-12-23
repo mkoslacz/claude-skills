@@ -72,11 +72,9 @@ output/evidence, or a repeated observation is refused; zero values are never fab
 stdout: the value is re-extracted from the closed producer output, and a self-authored evidence
 payload, a raw-SHA mismatch, or a caller value that differs from the extraction is refused.
 
-A producer-owned raw stream, never a generic counter, carries the primary. Each refuses a missing,
-duplicate, lookalike, or malformed observer line and retains every other byte, so a lower count is
+A producer-owned raw stream, never a generic counter, carries the primary, so a lower count is
 allowed while raw output provenance remains intact; it is not hidden or falsely treated as a parity
-failure. Semantic comparison then runs on a digest of the normalized observer-stripped stdout plus
-normalized stderr.
+failure. Semantic comparison then runs on a digest of the normalized stdout plus normalized stderr.
 
 ## Semantic projection is never an admission bit
 
