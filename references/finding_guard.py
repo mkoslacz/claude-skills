@@ -14,7 +14,6 @@ import math
 import multiprocessing
 import os
 import re
-import stat
 import subprocess
 import sys
 from collections import defaultdict
@@ -3393,23 +3392,6 @@ def analyze(root: Path) -> Analysis:
 # scripts, and the refusals above are independent of this line.
 _HOST_GIT_CONFIG = ("-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}")
 _HOST_GIT_ENVIRONMENT = {"GIT_NO_LAZY_FETCH": "1"}
-_ROLE_D2_TRUSTED_GIT_EXECUTABLE = Path("/usr/bin/git")
-
-
-def _role_d2_trusted_git_executable() -> str | None:
-    """Return the only Git binary accepted in the protected role context."""
-
-    try:
-        metadata = _ROLE_D2_TRUSTED_GIT_EXECUTABLE.lstat()
-    except OSError:
-        return None
-    if (
-        not stat.S_ISREG(metadata.st_mode)
-        or _ROLE_D2_TRUSTED_GIT_EXECUTABLE.is_symlink()
-        or not os.access(_ROLE_D2_TRUSTED_GIT_EXECUTABLE, os.X_OK)
-    ):
-        return None
-    return str(_ROLE_D2_TRUSTED_GIT_EXECUTABLE)
 
 
 def _git(

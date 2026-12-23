@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 import tests
-from references import finding_guard, scratch_workspace
+from references import scratch_workspace
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -387,23 +387,6 @@ class SuiteAgentCLIGuardTests(unittest.TestCase):
             rf"^CLAUDE_MODEL_REFRESH_FAILED: claude exited 1: "
             rf"{tests.AGENT_CLI_REFUSAL}: claude -p --model \S+ --max-turns 1 Reply with OK\.$",
         )
-
-
-class ProtectedRoleGitPinTests(unittest.TestCase):
-    """The one Git resolution `PATH` must never reach."""
-
-    def test_the_role_d2_pin_stays_absolute_and_path_independent(self) -> None:
-        """`_ROLE_D2_TRUSTED_GIT_EXECUTABLE` is a path, not a name PATH can redirect."""
-
-        pin = finding_guard._ROLE_D2_TRUSTED_GIT_EXECUTABLE
-        self.assertEqual(pin, Path("/usr/bin/git"))
-        self.assertTrue(pin.is_absolute())
-        with mock.patch.dict(
-            os.environ, {"PATH": str(tests.GIT_SHIM_DIRECTORY or "/usr/bin")}
-        ):
-            trusted = finding_guard._role_d2_trusted_git_executable()
-        if trusted is not None:
-            self.assertEqual(trusted, "/usr/bin/git")
 
 
 if __name__ == "__main__":
