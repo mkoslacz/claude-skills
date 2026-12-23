@@ -182,6 +182,10 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   splitters left `references/finding_guard.py` and `tools/lifecycle_gate_dispatch.py` with no caller outside tests
   (pragmatic v183 `CR-01`). With it (`78fe772c`): `close-round --final` holds the host once for both gates
   (v186 `CR-01`), and `references/review-areas.md` states one severity scale (v185 `CR-01`).
+  16.13.12: host queue and gate reuse (`f04d8564`) — `tools/concurrent_test_run.py::run_modules` holds the host's
+  slots by how many modules run at once, and a pool no wider than one slot takes none (pragmatic v189 `CR-01`);
+  `close-round --final` commits no stage-table row after its gates, so `gate-reuse` admits its run (v187 `CR-01`);
+  a verifier that runs both gates itself starts them under one hold (v188 `CR-01`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

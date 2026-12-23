@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.12] - 2026-12-23
+
+Verifiers stop repeating a green suite, and every wide test run now queues for the host ([reviews v187](docs/audits/pragmatic-review-report-v187.md), [v188](docs/audits/pragmatic-review-report-v188.md) and [v189](docs/audits/pragmatic-review-report-v189.md), [decision](docs/audits/operator-decisions-20261223-1413-v187-v188-v189-landed.md)).
+
+### Changed
+- **A wide pool of test modules takes its own share of the host (v189 `CR-01`)**: a wave close's reach steps, the targeted gate, `concurrent_test_run.py --module` and shallower depths ran up to 18 modules at once without a place in the queue, beside a whole gate that held every slot. The pool now takes slots by how many modules run at once. A set too small to fill the host runs on a third of it. Under a holder the same modules run on what that holder has, fewer at a time.
+- **A final close no longer writes the last wave's "collected" row (v187 `CR-01`)**: that commit came after the green gates, so `gate-reuse` refused the run and the verifier ran the whole suite again, in nine measured rounds out of nine. A verifier can now reuse the close's run. Rows of earlier waves stay. This narrows `OP-02` of the run-wave readability request accepted on 2026-12-19, which asked for the row after every close that ends `ok`.
+- **Two gates run by hand share one hold (v188 `CR-01`)**: `impl-verify` and `references/full-measurements.md` tell whoever runs the whole suite and the quality gates themselves to start both from one script under one heavy hold of `host_gate_lock.py`.
+
+### What to do
+- Nothing in most repositories.
+- A verifier in a repository without `.plumbrule/full-gate-boundary.json` still repeats the gate, because the report commit alone already changes the compared tree. To allow reuse, commit a boundary file that is true for that repository (`references/protected-delivery-evidence.md`, "Full-gate evidence").
+
+### What you will notice
+- A wave close or a targeted gate that runs four or more modules at once can now wait for the host. The two reach halves of one close wait once, together. On a host with 6 slots, up to 3 modules at once take no slot and never wait. The share follows the host's cores.
+- While a whole gate runs, no other wide pool of the toolkit's runner runs beside it.
+- Between a final close and the implementation report, the stage table still says "launched" for the last wave. The close's handover shows that it is collected.
+- A `HOST_GATE_UNHELD` line means a pool ran without a slot because its sandbox cannot open the lock files. A whole gate still refuses there.
+
+### Size
+- 31 statements and 2,837 B more in `tools/*.py` and `references/*.py` than 16.13.11. 17,819 B are free under the cap.
+
+### Known limits
+- Several runs of up to one slot at the same time are not counted.
+- A module started without the runner, for example with `python3 -m unittest`, takes no slot.
+- A close or gate already running keeps the code it started with.
+- The hold for two gates run by hand is an instruction. Nothing enforces it.
+- v182 `CR-01` and `CR-03` stay open.
+
 ## [16.13.11] - 2026-12-23
 
 An unused mechanism goes, a final close waits for the host once, and code reviews share one severity scale ([review v183](docs/audits/pragmatic-review-report-v183.md), [verification](docs/impl-guides/observer-json-removal-impl-guide-20261223-1000-verify-report-20261223-1255.md), [outcome](docs/audits/outcome-review-pragmatic-review-report-v183-20261223-1336.md); [reviews v185](docs/audits/pragmatic-review-report-v185.md) and [v186](docs/audits/pragmatic-review-report-v186.md), [decision](docs/audits/operator-decisions-20261223-1241-v185-cr01-v186-cr01-landed.md)).

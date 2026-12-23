@@ -32,8 +32,10 @@ from types import SimpleNamespace
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import (
     claude_models,
+    concurrent_test_run,
     context_packet,
     evidence_retention,
+    host_gate_lock,
     round_close,
     round_evidence,
     tier_honouring,
@@ -248,7 +250,10 @@ class CloseRoundTests(base.StubToolkitFixture):
     #: Tests whose target mirrors this toolkit: it carries `tools/gate_depth.py`,
     #: and `tests.test_beta` reaches `tools/alpha.py` through its import.
     MIRROR_TESTS = frozenset(
-        {"test_a_non_final_close_refuses_a_red_reached_module_and_admits_its_repair"}
+        {
+            "test_a_non_final_close_refuses_a_red_reached_module_and_admits_its_repair",
+            "test_the_two_reach_halves_of_a_close_run_under_one_hold",
+        }
     )
     CROSS_MODULE_TEST = (
         "test_a_cross_module_wave_runs_the_full_gate_at_a_non_final_close"
@@ -1086,6 +1091,41 @@ class CloseRoundTests(base.StubToolkitFixture):
             ],
             [(step["step"], step["status"]) for step in result["steps"]][-5:],
         )
+
+    def test_the_two_reach_halves_of_a_close_run_under_one_hold(self) -> None:
+        """A half that released the host would queue again for the other one."""
+        os.environ["WAVE_DRIVER_STUB_INTEGRATED_PATH"] = "tools/alpha.py"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_INTEGRATED_PATH", None)
+        seen: list[tuple[str, int, str]] = []
+
+        def reach(_clone: Path, half: str, _modules: Any) -> tuple[Any, str]:
+            held = len(host_gate_lock.inherited_slots())
+            token = os.environ.get(host_gate_lock.HOLDER_ENVIRONMENT, "")
+            seen.append((half, held, token))
+            return subject.StepResult(f"reach-{half}", "ok", 0), ""
+
+        wide = {
+            half: [f"tests.test_{n}" for n in range(9)] for half in ("default", "new")
+        }
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "PLUMBRULE_HOST_GATE_LOCK": str(self.directory / "reach.lock"),
+                    "PLUMBRULE_HOST_GATE_SLOTS": "6",
+                },
+            ),
+            patch.object(concurrent_test_run, "default_jobs", return_value=18),
+            patch.object(subject.gate_depth, "test_reach", return_value=wide),
+            patch.object(subject, "_run_wave_reach", side_effect=reach),
+        ):
+            os.environ.pop("PLUMBRULE_HOST_GATE_HOLDER", None)
+            self.close_round()
+            self.assertEqual([], host_gate_lock.inherited_slots())
+        self.assertEqual(
+            [("default", 2), ("new", 2)], [(half, held) for half, held, _ in seen]
+        )
+        self.assertEqual(1, len({token for _, _, token in seen}))
 
     def test_a_cross_module_wave_runs_the_full_gate_at_a_non_final_close(
         self,

@@ -805,6 +805,11 @@ class CycleStateHookTests(unittest.TestCase):
         ):
             result = self.gated_route(root, "--targeted-gate", changed=range(1, 9))
             self.assertEqual(0, result.returncode, result.stderr)
+            # A suite wide enough to load the host waits; one short module did not.
+            for number in range(20):
+                (root / "tests" / f"test_wide_{number}.py").write_text(
+                    INLINE_TEST_MODULE, encoding="utf-8"
+                )
             plan = SimpleNamespace(evidence=(SimpleNamespace(path="install.sh"),))
             with (
                 patch.object(dispatch, "_reader_gates", return_value=()),
@@ -4476,6 +4481,7 @@ class ConsumerTargetedGateTests(unittest.TestCase):
         output: list[str] = []
 
         def capture(argv: list[str], **options: object) -> SimpleNamespace:
+            options.pop("grace", None)
             result = subprocess.run(
                 argv,
                 stdout=subprocess.PIPE,

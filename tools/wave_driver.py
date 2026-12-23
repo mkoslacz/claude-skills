@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 from io import BytesIO, TextIOWrapper
+from itertools import takewhile
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -7607,7 +7608,6 @@ def _run_wave_reach(
     results = concurrent_test_run.run_modules(
         clone,
         [],
-        jobs=concurrent_test_run.default_jobs(),
         timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
         layout_jobs=[
             (module, "new" if half == "new" else "legacy", None) for module in modules
@@ -9380,13 +9380,25 @@ def close_round(
                 str(error),
             )
 
+    def host_class(name: str) -> str | None:
+        """The host-gate class of a step that loads the host, else none."""
+        from tools import concurrent_test_run
+
+        if name in official_gates:
+            return host_gate_lock.whole_gate_class(official_gates[name])
+        if name.startswith("reach-") and wave_reach is not None:
+            reached = wave_reach[name.removeprefix("reach-")]
+            return concurrent_test_run.pool_share(None, len(reached))[1]
+        return None
+
     position = 0
     while position < len(step_names) and not log.stopped():
-        if step_names[position : position + 2] != list(official_gates):
+        together = list(takewhile(host_class, step_names[position:]))
+        if not together:
             run_step(step_names[position])
             position += 1
             continue
-        # Two gates of one close take one hold: released in between, the short one
+        # A close's neighbouring gates take one hold: released in between, a short one
         # would go back to the end of the host's queue.
         from tools import round_evidence
 
@@ -9394,12 +9406,12 @@ def close_round(
             with round_evidence._host_gate(
                 f"wave_driver.py close-round gates of {run_id} in {root}",
                 max(
-                    map(host_gate_lock.whole_gate_class, official_gates.values()),
+                    (host_class(name) or "" for name in together),
                     key=host_gate_lock.LOCK_CLASSES.index,
                 ),
             ):
                 log.holds_host = True
-                for name in official_gates:
+                for name in together:
                     if not log.stopped():
                         run_step(name)
         except round_evidence.HostGateRefusal as refusal:
@@ -9411,7 +9423,7 @@ def close_round(
             )
         finally:
             log.holds_host = False
-        position += len(official_gates)
+        position += len(together)
 
     failed = next((step for step in log.steps if step.status == "failed"), None)
     blocked = next((step for step in log.steps if step.status == "blocked"), None)
@@ -9457,7 +9469,9 @@ def close_round(
     )
     if environment_refusals:
         status = "blocked"
-    # The close's last act, once its status is final: the wave's collected stage row.
+    # A non-final close's last act: the wave's collected stage row. After a final close
+    # that commit would stand between the gates and the report, and `gate-reuse` would
+    # refuse the run the verifier is about to reuse.
     stage_row, end_commit = (
         _wave_end_stage_row(
             root=root,
@@ -9467,9 +9481,14 @@ def close_round(
             guide_text=close_guide_text,
             wave=wave,
         )
-        if status == "ok"
+        if status == "ok" and not inputs.final
         else (
-            {"state": "skipped", "reason": f"the close is {status}; no row is written"},
+            {
+                "state": "skipped",
+                "reason": "a final close commits nothing after its gates"
+                if status == "ok"
+                else f"the close is {status}; no row is written",
+            },
             None,
         )
     )

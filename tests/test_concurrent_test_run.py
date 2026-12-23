@@ -832,7 +832,8 @@ class LayoutDifferentialTests(ConcurrentRunnerHarness):
             [call[-1] for call in fake.child_calls[-2:]],
             [self.TEST_ID, self.TEST_ID],
         )
-        self.assertEqual(fake.commands, [])
+        # Only the core count is read; no coverage command runs.
+        self.assertEqual([c for c in fake.commands if c[0] != "sysctl"], [])
         selected = [
             env
             for env in fake.child_environments

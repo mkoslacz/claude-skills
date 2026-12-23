@@ -1579,14 +1579,14 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
 
     A gate declared at HEAD runs once for a staged set holding code, behind the
     project opt-in. Otherwise `unittest` modules run whole: every one where
-    `runs_every_test_module` says so, under the host gate lock, else the import
-    reach. The staged paths' readers follow. The inline form refuses a staged
+    `runs_every_test_module` says so, else the import reach; the runner takes the
+    host's slots itself. The staged paths' readers follow. The inline form refuses a staged
     Python path no module reaches: a gate that ran nothing over it is no gate.
     """
 
     staged = tuple(item.path for item in plan.evidence)
     gate = _head_gate(root)
-    full_suite, modules = False, []
+    modules: list[str] = []
     if gate is None:
         tests = sorted(
             gate_depth.module_identifier(path)
@@ -1605,9 +1605,10 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
                 f"test module; commit {round_evidence.INTEGRATION_GATE}, or take the "
                 "full route"
             )
-        full_suite = runs_every_test_module(staged)
         modules = (
-            tests if full_suite else gate_depth.test_reach(root, staged)["default"]
+            tests
+            if runs_every_test_module(staged)
+            else gate_depth.test_reach(root, staged)["default"]
         )
     readers = _reader_gates(plan)
     selected = (
@@ -1626,8 +1627,6 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
             return status
     if not modules and not readers:
         return 0
-    if full_suite and modules:
-        return _full_targeted_gate(root, staged, modules, readers)
     return _targeted_gate_status(root, staged, modules, readers)
 
 
@@ -1647,15 +1646,6 @@ def _targeted_declared_gate(
         )
     return _locked_declared_gate(
         root, gate, "targeted gate", cwd=root, env=_test_environment(), stdout=2
-    )
-
-
-def _full_targeted_gate(
-    root: Path, staged: Sequence[str], modules: Sequence[str], readers: Sequence[Any]
-) -> int:
-    return host_gate_lock.call(
-        f"the full test suite in {root}",
-        lambda: _targeted_gate_status(root, staged, modules, readers),
     )
 
 
@@ -1739,8 +1729,14 @@ def _targeted_gate_status(
                 argv += ["--root", str(root)]
                 for module in runner_modules:
                     argv += ["--module", module]
+                # The runner may hold the host: let it end its modules first.
                 status = int(
-                    _to_stderr(argv, cwd=root, env=runner_environment).returncode
+                    _to_stderr(
+                        argv,
+                        cwd=root,
+                        env=runner_environment,
+                        grace=host_gate_lock.LAUNCHER_GRACE_SECONDS,
+                    ).returncode
                 )
             if status:
                 # A pytest-style file runs no test there: name the way out.

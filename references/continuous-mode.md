@@ -204,8 +204,8 @@ verification while the run reported progress.
 `round_close.py stage-row` appends a guide's `impl`, `impl-verify` and `outcome-review` states:
 `**owed**`, `**in flight**` or `done —` and an exact backticked report path. `impl` may also read
 ``**in flight** — wave <k> of <n> <launched|collected> · dispatch `<dispatch>` · run `<run>` ``: `prepare`'s
-reservation commit appends the `launched` row, and `close-round`'s last act appends the `collected`
-row in one docs-only commit of the table. One in-flight cell moves to a different one; once `impl`
+reservation commit appends the `launched` row, and a non-final `close-round`'s last act the `collected`
+row in one commit of the table alone. One in-flight cell moves to a different one; once `impl`
 is `done` both skip. In a round a state moves only forward; repeating the latest row is idempotent. Verified or not, a `done` implementation
 report no earlier row of the guide named opens its next delivery round; reuse is refused.
 `observe` appends the guide's closing row with its terminator in `Terminator` when it records one other
