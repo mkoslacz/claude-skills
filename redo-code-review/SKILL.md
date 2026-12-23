@@ -73,7 +73,7 @@ Audit all 24 areas in full: do not skip or shorten, and never review only a diff
 
 Apply `references/review-areas.md` **Code-lens source routing** to every selected source. Retain
 the complete ephemeral source-to-cluster rows; empty, unknown, or ambiguously sensitive routes take
-`FULL`. These rows are the route. An optional economy pass may collect inventory and exact metrics only. It
+`FULL`. An optional economy pass may collect inventory and exact metrics only. It
 receives no prior audit content and emits no findings, clean/security verdict, deduplication, or
 root-cause claim.
 
@@ -180,8 +180,8 @@ the derived graph already knows whether exact verification closed it.
   distinct from WORSENED, which means an open finding got worse.
 
 **New findings not in v{N-1}:**
-- **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed). This measures whether new development introduces problems.
-- **NEW (in old code)** — finding in code that existed unchanged at v{N-1} but the previous audit did not detect it. This measures audit depth improvement, not codebase degradation.
+- **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed).
+- **NEW (in old code)** — finding in code that existed unchanged at v{N-1} but the previous audit did not detect it.
 
 **Recurring family:** when a prior audit already reported or closed a sibling of the same defect family, whether still open or verified, emit no further point-patch or `Class: singular` finding; escalate to one root-cause or preventive-mechanism finding whose `Class:` sweep lists every instance. Admit `New (in old code)` at `medium` or above only when it names a concrete correctness, security, data-integrity or architectural invariant failure, never a stylistic preference; a `low` one owes none.
 
