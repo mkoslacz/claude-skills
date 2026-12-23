@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from tests import test_review_cycle_phase_contract as phase
 from tests.artifact_layout import identity
-from tests.test_round_close import LEDGER, git
+from tests.test_round_close import LEDGER, git, machine_refusal
 from tools import global_gate_resumption, round_close, round_evidence
 from tools.refusal_route import next_step
 
@@ -610,10 +610,26 @@ class PlainResumeRouteTests(TestCase):
         self.resume += ["--ledger", str(self.chain.ledger)]
 
     def plain(self) -> str:
-        """Plain `resume`, with no act: refused, its last line returned."""
-        code, out, err = cli(round_close, *self.resume[2:])
-        self.assertEqual((1, ""), (code, out))
-        return err.splitlines()[-1]
+        """Plain `resume`, with no act, prints the gate; a launch is refused: its
+        last line returned."""
+        code, out, _ = cli(round_close, *self.resume[2:])
+        state = json.loads(out)
+        self.assertEqual(
+            (0, None, None, True),
+            (
+                code,
+                state["next_attempt"],
+                state["repair_invocation"],
+                state["next_action"].startswith("GLOBAL GATE: "),
+            ),
+        )
+        refusal = machine_refusal(
+            root=self.chain.root,
+            guide=GUIDE,
+            verification=VERIFY1,
+            ledger=self.chain.ledger,
+        )
+        return refusal.splitlines()[-1]
 
     def test_one_approved_act_names_the_exact_resume_and_that_command_runs(
         self,

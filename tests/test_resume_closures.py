@@ -28,6 +28,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
+from tests.test_round_close import machine_refusal
 from tools import round_close as subject
 from tools.refusal_route import next_step
 
@@ -1102,32 +1103,49 @@ class EffectDecisionResumeTests(CycleTestCase):
         )
         return refused, observed, resume
 
-    def test_resume_before_the_omitting_observation_names_observe(self) -> None:
+    def said(self, *resume: str) -> tuple[Any, ...]:
+        """The phase, the stop and the completeness a shipped `resume` prints."""
+
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(0, subject.main(list(resume)))
+        state = json.loads(out.getvalue())
+        return state["phase"], state["stop_reason"], state["cycle_complete"]
+
+    def test_a_decided_effect_completes_before_and_after_its_observation(self) -> None:
         # cr-v4-cycle on 16.12.29: a decision closed the closing outcome's queued
         # EFF-01, and `resume --outcome` refused without naming the next step.
         cycle, outcome, accounting, effect, _ = self.emitted_effect()
         cycle.add_effect_decision(effect)
-        refused, observed, resume = self.resume_then_observe(
+        launch = machine_refusal(
+            admitted=True,
+            root=cycle.root,
+            guide=GUIDE,
+            verification=cycle.head,
+            ledger=cycle.ledger,
+            outcomes=[outcome],
+            outcome_accounting=accounting,
+        )
+        resumed, observed, resume = self.resume_then_observe(
             cycle, outcome, accounting, 3
         )
+        before = self.said(*resume)
         cycle.commit("O(3) omits decided EFF-01")
         self.assertEqual(
             [
-                (
-                    1,
-                    "round close blocked: resume/outcome: replay does not reconcile "
-                    "the current canonical open set; the open set changed since O(2); "
-                    "write O(3) with round_close.py observe first; "
-                    + next_step(subject.NEXT_OBSERVE.replace("<n>", "3"))
-                    + "\n",
-                ),
+                "round close blocked: resume/outcome: replay does not reconcile "
+                "the current canonical open set; the open set changed since O(2); "
+                "write O(3) with round_close.py observe first; "
+                + next_step(subject.NEXT_OBSERVE.replace("<n>", "3")),
                 (0, ""),
                 (0, ""),
+                ("outcome", None, True),
+                ("outcome", None, True),
             ],
-            [refused, observed, self.shipped(*resume)],
+            [launch, resumed, observed, before, self.said(*resume)],
         )
 
-    def test_a_stalled_history_is_not_sent_to_observe(self) -> None:
+    def test_quiet_rows_without_a_target_are_no_stall(self) -> None:
         cycle, outcome, accounting, effect, _ = self.emitted_effect()
         cycle.observe(3, 1, {effect})
         cycle.commit("O(3) holds EFF-01: a second empty left(n), so a stall")
@@ -1135,8 +1153,8 @@ class EffectDecisionResumeTests(CycleTestCase):
         resumed, observed, resume = self.resume_then_observe(
             cycle, outcome, accounting, 4
         )
-        # pragmatic v122 CR-01: no O(4) may follow the stop, so resume reads the
-        # decision against the stopping O(3) and keeps the stall.
+        # Two quiet rows whose target cell is empty are no stall (R14), and the
+        # decision closes the effect (R5); only the machine keeps its stop.
         self.assertEqual(
             [
                 (0, ""),
@@ -1150,13 +1168,10 @@ class EffectDecisionResumeTests(CycleTestCase):
             ],
             [resumed, observed],
         )
-        out = io.StringIO()
-        with redirect_stdout(out), redirect_stderr(io.StringIO()):
-            self.assertEqual(0, subject.main(list(resume)))
-        result = json.loads(out.getvalue())
+        _, stopped = cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
         self.assertEqual(
-            ("blocked", "stall", {effect: DECISION}),
-            (result["phase"], result["stop_reason"], result["closed_after_stop"]),
+            (("outcome", None, True), "stall"),
+            (self.said(*resume), stopped["stop_reason"]),
         )
 
 
@@ -1265,18 +1280,27 @@ class SeveralMeasurementRowsResumeTests(CycleTestCase):
             (True, []), (closed["cycle_complete"], closed["effect_pending"])
         )
 
-    def test_a_repeated_row_or_two_unmet_rows_for_one_finding_refuse(self) -> None:
-        for rows in (
-            (("achieved", self.OWN), ("achieved", self.OWN)),
-            (("achieved", self.OWN), ("A", self.OWN)),
-            (("A", self.OWN), ("C", self.ACCEPTANCE)),
+    def test_a_repeated_row_or_two_unmet_rows_for_one_finding_stop_only_a_launch(
+        self,
+    ) -> None:
+        for rows, effects in (
+            ((("achieved", self.OWN), ("achieved", self.OWN)), 0),
+            ((("achieved", self.OWN), ("A", self.OWN)), 1),
+            ((("A", self.OWN), ("C", self.ACCEPTANCE)), 1),
         ):
             with self.subTest(rows=rows):
                 cycle, outcome, accounting = self.outcome(*rows)
+                # R1 and R15: an achieved row measures, an effect stays open.
+                state = cycle.cli(outcomes=(outcome,), outcome_accounting=accounting)
+                self.assertEqual(
+                    (not effects, effects),
+                    (state["cycle_complete"], len(state["effect_pending"])),
+                )
                 with self.assertRaisesRegex(
-                    AssertionError, "resume/outcome: duplicate measured finding"
+                    subject.RoundCloseError,
+                    "resume/outcome: duplicate measured finding",
                 ):
-                    cycle.cli(outcomes=(outcome,), outcome_accounting=accounting)
+                    cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
 
 
 class DischargedCardResumeTests(CycleTestCase):
@@ -1447,7 +1471,7 @@ class DischargedCardResumeTests(CycleTestCase):
             ("verify clean", [], [CARD_A, CARD_C]),
         )
 
-    def test_a_discharge_committed_after_the_observation_closes_nothing_yet(
+    def test_a_discharge_committed_after_the_observation_closes_its_card(
         self,
     ) -> None:
         cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
@@ -1455,7 +1479,8 @@ class DischargedCardResumeTests(CycleTestCase):
         cycle.commit("O(2) omits OP-02 before any decision exists")
         cycle.discharge(OP_2, CARD_B)
         cycle.commit("the decision comes later")
-        self.assertEqual(cycle.cli()["dirty"], [CARD_B])
+        # R5 asks for the decision, not for a row after it.
+        self.assertEqual(cycle.cli()["dirty"], [])
         cycle.observe(3, 1, set())
         cycle.commit("O(3) after the decision")
         self.assertEqual(
@@ -1627,7 +1652,7 @@ class DecisionCardResumeTests(CycleTestCase):
                     ("verify dirty", [CARD_A], [CARD_A]),
                 )
 
-    def test_a_decision_committed_after_the_observation_closes_nothing_yet(
+    def test_a_decision_committed_after_the_observation_closes_its_card(
         self,
     ) -> None:
         for layout in LAYOUTS:
@@ -1637,7 +1662,8 @@ class DecisionCardResumeTests(CycleTestCase):
                 cycle.commit("O(2) omits OP-01 before any decision exists")
                 cycle.decide(OP_1, "rejected")
                 cycle.commit("the decision comes later")
-                self.assertEqual(cycle.cli()["dirty"], [CARD_A])
+                # R5 asks for the decision, not for a row after it.
+                self.assertEqual(cycle.cli()["dirty"], [])
                 cycle.observe(3, 1, set())
                 cycle.commit("O(3) after the decision")
                 self.assertEqual(

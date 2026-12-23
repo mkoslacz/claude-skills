@@ -276,7 +276,16 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             self.refused_without_mutation(),
         )
 
-    def test_resume_refuses_a_legacy_observation_correction_block_by_name(
+    def launch_refusal(self) -> str:
+        """What the machine a launch asks says to this helper's history."""
+        return fixture.machine_refusal(
+            root=self.root,
+            guide=self.helper.guide,
+            verification=self.helper.verification,
+            ledger=self.helper.ledger,
+        )
+
+    def test_a_legacy_observation_correction_block_holds_the_next_launch(
         self,
     ) -> None:
         ledger = self.helper.ledger
@@ -297,12 +306,13 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             "--ledger",
             str(ledger),
         )
-        self.assertEqual((1, ""), (code, out))
+        self.assertEqual((0, ""), (code, error))
+        self.assertIsNone(json.loads(out)["repair_invocation"])
         self.assertEqual(
             f"round close blocked: resume: {ledger} carries a "
             "`## Observation metadata correction` block, which this toolkit no "
-            f"longer replays; {next_step()}\n",
-            error,
+            f"longer replays; {next_step()}",
+            self.launch_refusal(),
         )
         self.assertEqual(before, ledger.read_bytes())
 
@@ -384,8 +394,8 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         )
         self.assertEqual((2, 5), (result["iteration"], result["delivery_round"]))
         self.helper.commit()
-        # A pre-verification observation is legal; public resume still requires
-        # the missing independent verdict before the next round becomes complete.
+        # A pre-verification observation is legal. `resume` counts the round and
+        # holds the next launch until the missing independent verdict is committed.
         code, out, error = fixture.drive(
             "resume",
             "--root",
@@ -397,11 +407,21 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             "--ledger",
             str(self.helper.ledger),
         )
-        self.assertEqual((1, ""), (code, out))
+        state = json.loads(out)
+        self.assertEqual(
+            (0, "", 5, None, None),
+            (
+                code,
+                error,
+                state["spent_rounds"],
+                state["next_attempt"],
+                state["repair_invocation"],
+            ),
+        )
         self.assertEqual(
             "round close blocked: resume: linked completed attempts do not cover "
-            f"ledger baseline + 1 through current cost; {next_step()}\n",
-            error,
+            f"ledger baseline + 1 through current cost; {next_step()}",
+            self.launch_refusal(),
         )
 
     def test_uncommitted_decision_cannot_release_a_held_iv(self) -> None:

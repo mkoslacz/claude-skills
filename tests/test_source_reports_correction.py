@@ -17,7 +17,7 @@ from typing import Any
 from unittest.mock import patch
 
 from tests import test_round_close as base
-from tests.test_round_close import build_replan_history, drive
+from tests.test_round_close import build_replan_history, drive, machine_refusal
 from tools import report_preflight
 from tools import round_close as subject
 from tools.refusal_route import next_step
@@ -70,14 +70,26 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                 str(helper.ledger),
             )
 
-    def test_resume_reads_the_corrected_value_and_keeps_the_original_attempt(
+    def launch(self, helper: Any, paths: dict[str, str], verification: str) -> str:
+        """What the machine a launch asks refuses at *verification*."""
+        refusal = machine_refusal(
+            root=helper.root,
+            guide=paths["g1"],
+            verification=verification,
+            ledger=helper.ledger,
+        )
+        return f"{refusal}\n"
+
+    def test_a_launch_reads_the_corrected_value_and_keeps_the_original_attempt(
         self,
     ) -> None:
         helper, paths = self.fixture()
         v4, v5, v6 = paths["v4"], paths["v5"], paths["v6"]
         correction = v6.replace("20260101-1600", "20260101-1601")
         self.declare(helper, v6, (v5, f"{v4}#IV-01", f"{v5}#IV-02"))
-        refused = self.public(helper, paths, v6)
+        # `resume` judges no committed `Source reports`; only a launch refuses it.
+        uncorrected = self.public(helper, paths, v6)
+        refused = self.launch(helper, paths, v6)
         written = subject.correct_source(
             root=helper.root, report=v6, output=helper.root / correction
         )
@@ -93,6 +105,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         helper.commit()
         resumed = self.public(helper, paths, v6)
         from_correction = self.public(helper, paths, correction)
+        launch_from_correction = self.launch(helper, paths, correction)
         guard = report_preflight._guard()
         g1_text = (helper.root / paths["g1"]).read_text()
         # The control: the same history whose round-6 report named the value itself.
@@ -101,7 +114,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         expected = self.public(control, control_paths, control_paths["v6"])
         self.assertEqual(
             (
-                (1, "", refusal(v6)),
+                refusal(v6),
                 {
                     "schema": "round-close-source-correction-v1",
                     "supersedes": v6,
@@ -113,15 +126,12 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                 + next_step(subject.NEXT_RESUME),
                 (0, ""),
                 json.loads(expected[1]),
-                (
-                    1,
-                    f"round close blocked: resume: {correction} corrects the Source "
-                    f"reports of {v6}; resume from {v6}; "
-                    + next_step(
-                        subject.NEXT_RESUME.replace("<verification report>", v6)
-                    )
-                    + "\n",
-                ),
+                (0, resumed[1]),
+                f"round close blocked: resume: {correction} corrects the Source "
+                f"reports of {v6}; resume from {v6}; "
+                + next_step(subject.NEXT_RESUME.replace("<verification report>", v6))
+                + "\n",
+                (0, resumed[1]),
                 [],
                 v6,
             ),
@@ -131,7 +141,9 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                 again,
                 (resumed[0], resumed[2]),
                 json.loads(resumed[1]),
-                (from_correction[0], from_correction[2]),
+                from_correction[:2],
+                launch_from_correction,
+                uncorrected[:2],
                 guard.analyze(helper.root).errors,
                 subject._observation_verification_head(
                     helper.root, paths["g1"], g1_text
@@ -195,13 +207,16 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         )
         helper.commit()
         guard = report_preflight._guard()
+        # It restates nothing, so it stands as a second chain end (R10).
+        status, out, _ = self.public(helper, paths, v6)
         self.assertEqual(
             (
                 [
                     f"{correction}: supersedes `{v6}` but is not its restatement "
                     "with only `Source reports` corrected"
                 ],
-                (1, "", refusal(v6)),
+                refusal(v6),
+                (1, 1),
             ),
             (
                 [
@@ -209,7 +224,8 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                     for error in guard.analyze(helper.root).errors
                     if "restatement" in error
                 ],
-                self.public(helper, paths, v6),
+                self.launch(helper, paths, v6),
+                (status, len(json.loads(out)["contradictions"])),
             ),
         )
 

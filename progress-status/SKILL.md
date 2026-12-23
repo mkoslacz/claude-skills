@@ -58,13 +58,14 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    reads one head and one set of rounds. The goal doc is the `**Goal doc:**` field. Order the
    verification reports by `**Previous verification-chain head:**` — `none` is the first pass, and
    the chain head is the one no other report names as its previous; a replan with none yet heads at
-   its source report. Two heads, a verification starting a guide outside the chain, or a report
-   naming the guide under another Goal package make the head `unavailable` — never the newest file
-   — and the rounds with it.
+   its source report. Two heads or a report that no link places make the head and the rounds
+   `unavailable` — never the newest file. A report of this guide under another Goal package is a
+   contradiction on the State line.
 4. **Count the cards.** The total is the guide's own `### IMPL-nn:` headings. Per card, union every
    `## Card results` row across the chain's implementation reports with every `## Card verification`
-   row across its verification reports. The union is optimistic and unordered: one `verified` closes
-   the card even where another report disagrees. A card no row anywhere names is `not attempted`.
+   row across its verification reports. A card is closed when its newest measured outcome is
+   `verified`, or when a decision closes its sources; outside a Goal package one `verified` closes
+   it. A card no row anywhere names is `not attempted`.
 5. **Locate the wave.** Read each card's `**Wave:**` field. The current wave is the lowest wave
    number holding an unclosed card; the denominator is the highest wave number in the guide.
 6. **Locate the outcome round.** The goal doc is the guide's `**Goal doc:**` field; its roots are
@@ -88,9 +89,9 @@ writes `### IMPL-nn — …`), print the candidates, and ask. Similar wording is
    planned is every entry the decision register or cycle-state ledger names as queued but not
    yet started. One line per round, each carrying its own one-line subject — the
    guide's scope line for done/running, the register entry's own question for planned.
-   `round_close.py progress` counts the chain's implementation reports against the Goal doc's own
-   `**Round bound:**`; outside a Goal package it retains the phase machine's bound of 5. A newest
-   report's explicit `**Delivery round:**` value remains its displayed position.
+   `round_close.py progress` prints the spent rounds of the state `resume` prints: the ledger's first
+   figure plus one per guide and feedback, however many reports an attempt has, against the Goal
+   doc's own `**Round bound:**`. Outside a Goal package it counts attempts against a bound of 5.
 10. **Read the delegated implementer and agent stats.** The delegated implementer is the newest
     implementation report's `**Runtime and workspace mode:**` field. Implementation-agent stats tally
     every chain implementation report's `**Reasoning tier applied:**` entries by (tier, model).
@@ -115,6 +116,7 @@ restatement, not a replacement.
 **Guide:** `{exact guide path}`
 **Chain root:** `{exact chain root path}`
 **Chain head:** `{exact newest verification report path | none}`
+**State:** {`complete` | `settled after a stop: {stop}` | what is open, then `{n} owed, first {missing fact}`}{; `contradictions: ` each by name}
 **Card source:** {`finding_guard.py {command}` | `## Card results` ∪ `## Card verification`}
 **Delegated implementer:** {the newest implementation report's `Runtime and workspace mode` field, or `unavailable — no implementation report yet`}
 **Implementation-agent stats:** {tier × model counts tallied across the chain's implementation reports' `Reasoning tier applied` entries, e.g. `standard/sonnet-5: 4, promoted/opus-5-5: 1`, or `none recorded`}
@@ -162,9 +164,8 @@ Rules the table keeps in every run, so two runs are comparable:
   either side is unavailable.
 - **An unavailable row never estimates.** `Done`, `Of` and `%` read `—`, and the last column carries
   the reason plus what would fill it. Anything else is a guess wearing a number.
-- **The union is optimistic by contract.** A card shown closed here can still carry a later
-  downgrade, which the lifecycle records as an `IV-nn` finding row; `finding_guard.py open` lists
-  those and this table does not re-derive them.
+- **One state.** `progress` and `round_close.py resume` read the same fold: the same cards, rounds,
+  bound, head and exit status, 1 when committed documents contradict each other.
 
 ## Unavailable — the rows that have no file to read yet
 
@@ -173,10 +174,8 @@ Rules the table keeps in every run, so two runs are comparable:
   `unavailable — no card in this guide records a wave`. Where some cards carry it and others do not,
   count the cards that do and say how many were left out. Never infer a wave from an execution-plan
   table, whose shape varies between guides.
-- **`repair round`.** A `Delivery round: {N} of {bound}` line in an implementation or verification
-  report is the direct read. Without it, count the chain's implementation reports — one per admitted
-  attempt — against the Goal doc's `**Round bound:**` (the phase machine's bound of 5 only for a guide
-  outside a Goal package), and label the row as counted rather than read.
+- **`repair round`.** Unavailable only when the chain has no single head; the reason names the
+  reports that disagree. A report's own `Delivery round:` line is not read for it.
 - **`outcome round`.** A guide carrying no `**Goal doc:**`, or `none`, has no outcome queue and no
   denominator: `unavailable — this guide is outside a Goal package`.
 - **`open — this cycle`.** A guide carrying no `**Parent cycle:**` field has no cycle scope to subset
@@ -191,11 +190,11 @@ Rules the table keeps in every run, so two runs are comparable:
 
 - **A guide with no implementation report.** Every card is `not attempted`: the `plan` and `cards`
   rows read `0` of the card total at `0%`, the tally line carries the whole count under
-  `not attempted`, and the `repair round` row reads `0 of {bound} (counted)`. `taken this round`,
+  `not attempted`, and the `repair round` row reads `0 of {bound}`. `taken this round`,
   `closed this cycle`, `added this cycle`, and `rounds` follow the same derived-zero rule. This is a
   derived zero, not an unavailable row.
-- **Several verification reports for one guide.** Union them optimistically; never take the newest
-  as authoritative and never average them.
+- **Several verification reports for one guide.** Order them by their previous heads (step 3), never
+  by file name, and never average them.
 - **A card the guide added after a report was written.** It is `not attempted`, which is correct —
   an older report cannot have covered it, and a committed report is never rewritten to say it did.
 - **A chain continued by a replan guide.** Its reports carry whatever names their writers chose

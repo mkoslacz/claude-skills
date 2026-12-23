@@ -63,7 +63,9 @@ from tools.pre_admission_report import (
     pre_admission_blocked_report_errors,
     selects_pre_admission_blocked_form,
 )
-from tools.protected_runtime_record import validate_record_bytes
+from tools.protected_runtime_record import (
+    validate_record_bytes as validate_record_bytes,
+)
 from tools.reader_dependencies import checked_dependencies
 from tools.refusal_route import handover_step, next_step, untail
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
@@ -1522,7 +1524,7 @@ def open_refs(root: Path) -> tuple[str, ...]:
     malformed output cannot masquerade as the successful closure of a known set.
     """
 
-    cached = _SCOPED_GUARD_OUTPUTS.get((root.resolve(), "open"))
+    cached = _SCOPED_GUARD_OUTPUTS.get(root.resolve())
     stdout = (
         cached
         if cached is not None
@@ -6667,9 +6669,15 @@ def _repair_invocation(contract: Any, root: Path, machine: Any) -> str | None:
     head = machine.pointers.verification_chain_head
     if not selection or head is None:
         return None
-    physical_guide = (
-        artifact_file(root, machine.pointers.current_guide).relative_to(root).as_posix()
+    return _repair_command(
+        contract, root, machine.pointers.current_guide, head, selection
     )
+
+
+def _repair_command(
+    contract: Any, root: Path, guide: str, head: str, selection: Iterable[str]
+) -> str:
+    physical_guide = artifact_file(root, guide).relative_to(root).as_posix()
     return str(
         contract.plan_implementation_invocation(
             route="repair",
@@ -6796,8 +6804,26 @@ def _check_ledger_plan(ledger_text: str, parent: str) -> None:
         )
 
 
+def _budget_text(
+    root: Path, path: str, committed: Callable[[str], str | None] | None
+) -> tuple[str, str]:
+    """One committed document's path and text; ``committed`` already read HEAD's."""
+    if committed is None:
+        return _committed_text(root, path)
+    text = committed(path)
+    if text is None:
+        raise RoundCloseError(f"resume: HEAD does not hold {path}; {next_step()}")
+    return path, text
+
+
 def _budget_amendment(
-    root: Path, path: str, package: Mapping[str, str], bound: int, window: int
+    root: Path,
+    path: str,
+    package: Mapping[str, str],
+    bound: int,
+    window: int,
+    *,
+    committed: Callable[[str], str | None] | None = None,
 ) -> tuple[int, int]:
     """Apply one committed, visible operator approval to the preceding limits."""
 
@@ -6812,7 +6838,7 @@ def _budget_amendment(
     ):
         refuse("expected an operator decision or cycle decisions path")
     try:
-        physical, text = _committed_text(root, path)
+        physical, text = _budget_text(root, path, committed)
         visible = "\n".join(
             re.sub(r"^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+", "", line.lstrip(" \t"))
             for line in report_preflight._visible(text)
@@ -6866,10 +6892,14 @@ def _budget_amendment(
 
 
 def _resume_budget(
-    root: Path, package: Mapping[str, str], amendments: Sequence[str]
+    root: Path,
+    package: Mapping[str, str],
+    amendments: Sequence[str],
+    *,
+    committed: Callable[[str], str | None] | None = None,
 ) -> tuple[str, str, int, int]:
     """Bind the unamended package before replaying any operator decisions."""
-    goal_path, goal_text = _committed_text(root, package["Goal doc"])
+    goal_path, goal_text = _budget_text(root, package["Goal doc"], committed)
     if _resume_package_tuple(goal_text) != package:
         raise RoundCloseError(
             f"resume: guide and Goal package identity differ; {next_step()}"
@@ -6885,7 +6915,7 @@ def _resume_budget(
     window = str(minimum) if stall is None else stall
     parent = package["Parent cycle"]
     if parent != "none — standalone goal":
-        _, parent_text = _committed_text(root, parent)
+        _, parent_text = _budget_text(root, parent, committed)
         if _resume_package_tuple(parent_text) != package:
             raise RoundCloseError(
                 f"resume: parent cycle package identity differs; {next_step()}"
@@ -8186,15 +8216,6 @@ def resume_machine(
         and str(machine.phase) == str(contract.Phase.VERIFY_DIRTY)
         and machine._target_iv_replan_due()
     )
-    # A cycle ends at a clean chain plus achieved closing outcomes: every root
-    # accounted for, no EFF queued, no target ref open. No terminal is owed.
-    cycle_complete = bool(
-        outcomes
-        and machine.outcomes.empty
-        and not machine.pointers.target_open_refs
-        and not dirty
-        and not stopped
-    )
     effect_refs = effect_pending_refs(machine)
     found = [] if outcomes else sorted(_committed_closing_outcomes(root, head or ""))
     unadmitted_writer = _unadmitted_writer_deviation_records(
@@ -8270,7 +8291,6 @@ def resume_machine(
             for prefix in ("OP", "IV", "EFF")
         },
         "open_outside_cycle": sorted(outside),
-        "cycle_complete": cycle_complete,
         "next_action": (
             f"{str(stopped[0].stop_reason).upper()}: {stopped[0].next_action}; "
             "no further attempt is admitted"
@@ -8296,10 +8316,7 @@ def resume_machine(
             if outcomes and machine.outcomes.root_pending
             else "plan the remaining emitted effects; success is not established"
             if machine.phase is contract.Phase.EFFECT_PLAN
-            else "cycle complete: clean verification chain and achieved closing outcomes; "
-            "no terminal is owed (an attestation runs only on operator request)"
-            if cycle_complete
-            else "closing outcomes consumed; open target refs or dirty cards remain, so the cycle is not complete"
+            else "closing outcomes consumed; `resume` says whether the cycle is complete"
             if outcomes and machine.outcomes.empty
             else "BOUND: no further attempt without an operator-approved budget"
             if spent >= bound
@@ -8312,6 +8329,123 @@ def resume_machine(
     }
 
 
+#: What a launch check's own words may hold and `resume` must not repeat.
+COMMAND_WORDS = re.compile(
+    r"\b(?:python3|git) |\w\.py\b|/(?:start-impl|impl-guide|impl-verify|outcome-review)\b"
+    r"|(?<!\S)--[a-z]"
+)
+
+
+def _without_commands(detail: str) -> str:
+    """A refusal's words without the clauses that name a command."""
+    clauses = re.split(r"; |\n", untail(detail)[0])
+    kept = [part for part in clauses if part and not COMMAND_WORDS.search(part)]
+    return "; ".join(kept) or "the check that guards this launch refuses it"
+
+
+def _launch_refusal(
+    step: str,
+    state: Any,
+    ledger: Path,
+    given: Mapping[str, Any],
+    accounting: Mapping[str, Any] | None,
+) -> str | None:
+    """Why the check that guards the due launch refuses it, or None.
+
+    Launches ask the phase machine until W2, and this function goes with it. A
+    refusal of any kind, a crash of the check included, means: no command.
+    """
+    from tools import round_evidence, wave_driver
+
+    root, guide = state.cycle.facts.root, state.guide.path
+    source = state.head or state.chain.segments[-1].source
+    head = source.path if source is not None else "none"
+    amendments = given["budget_amendments"]
+    try:
+        if step == "outcome":
+            wave_driver._validate_outcome_observation(
+                root,
+                state.cycle.facts.head,
+                ledger,
+                source=state.outcome_pending[0],
+                guide=guide,
+                verification=head,
+                outcome_accounting=accounting,
+                outcome_accounting_supplied=accounting is not None,
+                budget_amendments=amendments,
+            )
+            return None
+        if step == "replan":
+            _, summary = replay_chain(
+                root,
+                guide=guide,
+                verification=head,
+                ledger=ledger,
+                budget_amendments=amendments,
+            )
+            stop = summary["stop_reason"]
+            return stop and f"the replay of this cycle stops: {stop}"
+        cards = sorted(state.repair_selection or state.guide.record.cards)
+        admitted = round_evidence.repair_preflight(
+            root,
+            guide,
+            head,
+            ledger,
+            None,
+            cards,
+            recheck_readers=False,
+            outcome_accounting=accounting,
+            outcomes=given["outcomes"],
+            global_gate_resumption=given["global_gate_resumption"],
+            budget_amendments=amendments,
+        )
+        return None if admitted["launch_admitted"] else str(admitted["reason"])
+    except Exception as error:
+        return str(error) or type(error).__name__
+
+
+def _committed_input(facts: Any, value: str, label: str) -> str:
+    """The physical path HEAD holds for a path the caller typed."""
+    document = facts.documents.get(canonical_ref(value))
+    if document is None:
+        raise RoundCloseError(
+            f"resume: HEAD does not hold {label} {value}"
+            f"; {next_step(NEXT_COMMIT.replace('<path>', value))}"
+        )
+    return str(document.path)
+
+
+def cycle_state(
+    root: Path,
+    guide: str,
+    *,
+    ledger: Path | None = None,
+    amendments: Sequence[str] = (),
+    act: str | None = None,
+) -> Any:
+    """The one state of ``guide``'s cycle at HEAD (`tools/cycle_fold.py`)."""
+    from tools import cycle_fold
+
+    facts = cycle_fold.read(root, ledger=ledger)
+    _committed_input(facts, guide, "the guide")
+    goal = facts.documents[canonical_ref(guide)].record.package.get("Goal doc")
+    if goal is None:
+        raise RoundCloseError(f"resume: {guide} names no Goal doc; {next_step()}")
+    if ledger is not None:
+        parent = facts.documents[canonical_ref(guide)].record.package.get(
+            "Parent cycle"
+        )
+        text = facts.text(str(facts.ledger)) or ""
+        _check_ledger_plan(text, parent or "none — standalone goal")
+        if not cycle_fold._rows(text, LEDGER_HEADER):
+            raise RoundCloseError(
+                f"resume: the ledger {facts.ledger} holds no observation row"
+                f"; {next_step()}"
+            )
+    return cycle_fold.fold(facts, goal, amendments=amendments, act=act)
+
+
+@read_scope()
 def resume(
     *,
     root: Path,
@@ -8323,16 +8457,83 @@ def resume(
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
-    return resume_machine(
-        root=root,
-        guide=guide,
-        verification=verification,
+    """The state of one cycle as its committed documents give it.
+
+    A typed value that differs from the state is reported on stderr and not used. A
+    budget approval and a resumption act that no report names act only when named.
+    """
+    root = root.resolve()
+    if global_gate_resumption is not None:
+        from tools import global_gate_resumption as gate
+
+        gate.read(root, global_gate_resumption)
+    state = cycle_state(
+        root,
+        guide,
         ledger=ledger,
-        outcomes=outcomes,
-        outcome_accounting=outcome_accounting,
-        global_gate_resumption=global_gate_resumption,
-        budget_amendments=budget_amendments,
-    )[1]
+        amendments=budget_amendments,
+        act=global_gate_resumption,
+    )
+    facts = state.cycle.facts
+    for label, typed, real in (
+        ("guide", guide, state.guide.path),
+        ("verification", verification, state.head.path if state.head else "none"),
+    ):
+        named = typed if typed == "none" else _committed_input(facts, typed, label)
+        source = state.chain.segments[-1].source
+        if canonical_ref(named) != canonical_ref(real) and not (
+            state.head is None
+            and source is not None
+            and canonical_ref(named) == source.ref
+        ):
+            print(
+                f"round close: --{label} names {typed}; the chain ends at {real}",
+                file=sys.stderr,
+            )
+    counted = {outcome.ref for outcome in state.closing}
+    for outcome in outcomes:
+        if (
+            canonical_ref(_committed_input(facts, outcome, "the outcome"))
+            not in counted
+        ):
+            print(
+                f"round close: --outcome {outcome} measures nothing of this cycle",
+                file=sys.stderr,
+            )
+    for note in state.notes:
+        print(f"round close: {note}", file=sys.stderr)
+    summary: dict[str, Any] = state.summary()
+    summary["budget_amendments"] = list(budget_amendments)
+    if outcome_accounting is not None:
+        summary["outcome_accounting"] = outcome_accounting
+        summary["outcome_evidence_paths"] = sorted(
+            set(re.findall(r'"path":"([^"]+)"', canonical_json(outcome_accounting)))
+        )
+    step, action = state.next_step()
+    if step is not None:
+        refusal = _launch_refusal(
+            step,
+            state,
+            ledger,
+            {
+                "outcomes": outcomes,
+                "global_gate_resumption": global_gate_resumption,
+                "budget_amendments": budget_amendments,
+            },
+            outcome_accounting,
+        )
+        if refusal is not None:
+            action = f"the next launch is refused: {_without_commands(refusal)}"
+            summary["next_attempt"] = None
+        elif step == "repair" and state.repair_selection:
+            summary["repair_invocation"] = _repair_command(
+                _phase_contract(),
+                root,
+                state.guide.path,
+                state.head.path,
+                state.repair_selection,
+            )
+    return {**summary, "next_action": action}
 
 
 # --- progress display (OP-02, round 29) ----------------------------------------------
@@ -8364,9 +8565,6 @@ FIELD_VALUE = re.compile(
 WAVE_FIELD = re.compile(r"\*\*Wave:\*\*\s*(\d+)")
 DELIVERY_ROUND_FIELD = re.compile(r"\*\*Delivery round:\*\*\s*(\d+)\s+of\s+(\d+)")
 REPORT_STAMP = re.compile(r"-(\d{8}-\d{4})\.md$")
-GUARD_CARD_ROW = re.compile(
-    r"^\| `([^`]+)` \| ([^|]*?) \| ([^|]*?) \| ([^|]*?) \|$", re.MULTILINE
-)
 CARD_REF_ROW = re.compile(r"^\| `([^`]+#IMPL-\d+)` \|", re.MULTILINE)
 REF_TOKEN = re.compile(r"docs/[^`\s|]+\.md#[A-Z]+-\d+")
 BACKTICKED = re.compile(r"`([^`]+)`")
@@ -8480,62 +8678,34 @@ def _tracked(root: Path, *patterns: str) -> list[str]:
     )
 
 
-_SCOPED_GUARD_OUTPUTS: dict[tuple[Path, str], str] = {}
+_SCOPED_GUARD_OUTPUTS: dict[Path, str] = {}
 
 
 @contextmanager
 def _scoped_guard_outputs(root: Path) -> Iterator[None]:
-    """Run ``finding_guard.analyze`` once for ``open``, ``cards``, and ``closed``.
+    """Run ``finding_guard.analyze`` once for every ``open`` reading of one command.
 
     Any error falls back to the ordinary subprocess path so every refusal site
     and error rendering stays byte-identical. Nothing persists past exit.
     """
     resolved = root.resolve()
-    if any(cached_root == resolved for cached_root, _ in _SCOPED_GUARD_OUTPUTS):
+    if resolved in _SCOPED_GUARD_OUTPUTS:
         yield
         return
-    added: list[tuple[Path, str]] = []
     try:
-        try:
-            _fg = importlib.import_module("references.finding_guard")
-        except ImportError:
-            _fg = report_preflight._guard()
-        analysis = _fg.analyze(resolved)
+        guard = importlib.import_module("references.finding_guard")
+        analysis = guard.analyze(resolved)
         if not analysis.errors:
-            for name, printer in (
-                ("open", _fg._print_open),
-                ("cards", _fg._print_cards),
-                ("closed", _fg._print_closed),
-            ):
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    printer(analysis)
-                key = (resolved, name)
-                _SCOPED_GUARD_OUTPUTS[key] = buf.getvalue()
-                added.append(key)
+            shown = io.StringIO()
+            with redirect_stdout(shown):
+                guard._print_open(analysis)
+            _SCOPED_GUARD_OUTPUTS[resolved] = shown.getvalue()
     except Exception:
         pass
     try:
         yield
     finally:
-        for key in added:
-            _SCOPED_GUARD_OUTPUTS.pop(key, None)
-
-
-def _guard_output(root: Path, command: str) -> str:
-    cached = _SCOPED_GUARD_OUTPUTS.get((root.resolve(), command))
-    if cached is not None:
-        return cached
-    return run_step(
-        f"progress/{command}",
-        [
-            _python(),
-            str(TOOLKIT_ROOT / "references" / "finding_guard.py"),
-            command,
-            "--root",
-            str(root),
-        ],
-    )
+        _SCOPED_GUARD_OUTPUTS.pop(resolved, None)
 
 
 def _stamp(path: str) -> str:
@@ -8543,28 +8713,8 @@ def _stamp(path: str) -> str:
     return match.group(1) if match is not None else ""
 
 
-def guard_card_states(root: Path, guide: str) -> dict[str, tuple[str, str, str]]:
-    """Each card's `(outcome, attempted, verified)` from `finding_guard.py cards`."""
-
-    states: dict[str, tuple[str, str, str]] = {}
-    for ref, outcome, attempted, verified in GUARD_CARD_ROW.findall(
-        _guard_output(root, "cards")
-    ):
-        if canonical_ref(ref).startswith(f"{canonical_ref(guide)}#"):
-            states[ref.rpartition("#")[2]] = (
-                outcome.strip(),
-                attempted.strip(),
-                verified.strip(),
-            )
-    return states
-
-
 def _open_refs_or_empty(root: Path) -> tuple[str, ...]:
     return open_refs(root)
-
-
-def _closed_refs(root: Path) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(REF_TOKEN.findall(_guard_output(root, "closed"))))
 
 
 def cited_source_reports(path: str, text: str) -> frozenset[str]:
@@ -8601,15 +8751,6 @@ def cycle_membership(
         return canonical_ref(recorded or "") == canonical_ref(goal_doc)
 
     return in_cycle
-
-
-def _report_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
-    return {
-        path: lifecycle_paths.read_artifact(
-            root, lifecycle_paths.physical_path(root, path), encoding="utf-8"
-        )
-        for path in paths
-    }
 
 
 def _continued_initial_attempt(
@@ -8990,23 +9131,6 @@ def _attempt_successors(
     return successors
 
 
-@dataclass(frozen=True)
-class _ProgressChain:
-    """The replan chain a guide belongs to: its reports, their order, its head.
-
-    `rank` orders the reports, newest greatest: their place in the chain's links
-    when those place every report in an order no two stamps contradict, else the
-    file-name stamp they carry.
-    """
-
-    impl_reports: list[str]
-    verify_reports: list[str]
-    texts: dict[str, str]
-    head: str | None
-    head_unavailable: str | None
-    rank: Mapping[str, tuple[int, str]]
-
-
 def _unadmitted_writer_deviation_records(
     reports: Sequence[tuple[str, str]],
 ) -> list[dict[str, str]]:
@@ -9179,31 +9303,6 @@ def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
     ) | _source_corrections(reports)
 
 
-def _attempt_feed(text: str) -> str | None:
-    """The head an implementation report was fed by: a path, `none`, or None if unsaid.
-
-    Read like the post-stop scan reads it, with the reader-visible model: the
-    standalone Source 2-tuple, else the Summary's previous-head field.
-    """
-    value: str | None = None
-    for source in report_preflight.standalone_sources(text):
-        # A guide-and-head Source: its feedback is the one previous head.
-        feedback = attempt_identity.report_identity(_entries(source), None, ()).feedback
-        if isinstance(feedback, tuple) and len(feedback) == 1:
-            value = feedback[0]
-            break
-    if value is None:
-        value = next(
-            iter(_visible_fields(text, "Previous verification-chain head")), None
-        )
-    if value is None:
-        return None
-    if NONE_VALUE.match(value.strip()):
-        return "none"
-    match = MARKDOWN_PATH.search(value)
-    return canonical_ref(match[0]) if match else None
-
-
 def _package_identity(text: str) -> dict[str, str]:
     fields = _first_fields(text)
     values = {label: _unquoted(fields.get(label)) for label in PACKAGE_IDENTITY}
@@ -9215,388 +9314,110 @@ def _other_package(first: Mapping[str, str], second: Mapping[str, str]) -> bool:
     return any(second.get(label, value) != value for label, value in first.items())
 
 
-def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
-    """Select a chain's reports by their explicit links, never by file name.
-    Follow each report's explicit Source links; reject forks, conflicts and reports from another Goal package."""
-    tracked = _tracked(root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md")
-    texts = _report_texts(root, tracked)
-    by_identity = {canonical_ref(path): path for path in tracked}
-    guides = {
-        identity: path
-        for identity, path in by_identity.items()
-        if CARD_HEADING.search(_unfenced(texts[path]))
-    }
-    guides.setdefault(canonical_ref(guide), guide)
+def _progress_state(root: Path, guide: str) -> tuple[Any, Any, Any]:
+    """HEAD's facts, the guide's chain and its package state; None outside a package."""
+    from tools import cycle_fold
 
-    def kind(path: str) -> str | None:
-        if canonical_ref(path) in guides:
-            return "guide"
-        visible = _unfenced(texts[path])
-        if CARD_VERIFICATION.search(visible):
-            return "verify-report"
-        if CARD_RESULTS.search(visible):
-            return "impl-report"
-        role = _role(path)
-        return role if role in {"impl-report", "verify-report"} else None
-
-    kinds = {canonical_ref(path): kind(path) for path in tracked}
-    reports = [path for path in tracked if kinds[canonical_ref(path)] is not None]
-    reports = [path for path in reports if kinds[canonical_ref(path)] != "guide"]
-
-    def linked(path: str) -> LifecycleRef | None:
-        for link in _report_guide_links(texts[path]):
-            if canonical_ref(link.partition("#")[0]) in guides:
-                return canonical_ref(link.partition("#")[0])
-        return None
-
-    identity = _package_identity(text)
-    by_guide: dict[str, list[str]] = {}
-    foreign: dict[str, list[str]] = {}
-    for path in reports:
-        owner = linked(path)
-        if owner is None:
-            continue
-        conflict = _other_package(identity, _package_identity(texts[path]))
-        (foreign if conflict else by_guide).setdefault(owner, []).append(path)
-
-    def verifications(segment: str) -> list[str]:
-        return [
-            path
-            for path in by_guide.get(segment, [])
-            if kinds[canonical_ref(path)] == "verify-report"
-        ]
-
-    def heads(segment: str) -> list[str]:
-        own = verifications(segment)
-        retried = _retried_blocks({path: texts[path] for path in own})
-        own = [path for path in own if canonical_ref(path) not in retried]
-        named = {_previous_head(texts[path]) for path in own}
-        return sorted(
-            (path for path in own if canonical_ref(path) not in named), key=_stamp
-        )
-
-    def replan_source(guide_text: str) -> str | None:
-        sources = source_field(_unfenced(guide_text))
-        source = sources[0].partition("#")[0] if len(sources) == 1 else ""
-        if kinds.get(canonical_ref(source)) == "verify-report":
-            return by_identity[canonical_ref(source)]
-        return None
-
-    def guide_text(identity_ref: LifecycleRef) -> str:
-        return (
-            text
-            if identity_ref == canonical_ref(guide)
-            else texts[guides[identity_ref]]
-        )
-
-    def walk(segment: str, tip: str | None) -> list[str]:
-        """A guide's verification chain walked back from `tip`, newest first."""
-        own = {canonical_ref(path): path for path in verifications(segment)}
-        kept: list[str] = []
-        current = canonical_ref(tip) if tip else None
-        while current in own and own[current] not in kept:
-            kept.append(own[current])
-            current = _previous_head(texts[own[current]])
-        return kept
-
-    def placed(
-        index: int, tip: str | None, source: str | None
-    ) -> dict[str, tuple[int, int, int] | None]:
-        """Place verifications on their chain and attempts before their verification or after their feeding head."""
-        segment = segments[index]
-        chain = walk(segment, tip)[::-1]
-        step = {canonical_ref(check): number for number, check in enumerate(chain)}
-        own = {canonical_ref(path) for path in verifications(segment)}
-        first = {"none", canonical_ref(source or "none")}
-        keys: dict[str, tuple[int, int, int] | None] = {
-            check: (index, number, 1) for number, check in enumerate(chain)
-        }
-        for path in by_guide.get(segment, []):
-            if kinds[canonical_ref(path)] != "impl-report":
-                continue
-            named = [
-                number
-                for number, check in enumerate(chain)
-                if canonical_ref(path) in _named_attempts(texts[check])
-            ]
-            feed = _attempt_feed(texts[path])
-            if named:
-                number = named[0]
-            elif feed in first:
-                number = 0
-            elif feed in step:
-                number = step[canonical_ref(feed)] + 1
-            elif feed in own:
-                number = len(chain)
-            else:
-                keys[path] = None
-                continue
-            keys[path] = (index, number, 0)
-        return keys
-
-    def up_to(
-        segment: str,
-        source: str | None,
-        keys: Mapping[str, tuple[int, int, int] | None],
-    ) -> list[str]:
-        """An earlier guide's reports up to the replan source, as resume walks it.
-
-        Two stamped names compare by their stamps; a name without one is kept
-        when its links place it before the source. A report no link places keeps
-        the stamp comparison, which keeps every name without a stamp.
-        """
-        kept = walk(segment, source)
-        end = _stamp(source) if kept and source else ""
-
-        def precedes(path: str) -> bool:
-            key = keys.get(path)
-            if key is None or (end and _stamp(path)):
-                return _stamp(path) <= end
-            return key[1] < len(kept)
-
-        return kept + [
-            path
-            for path in by_guide.get(segment, [])
-            if kinds[canonical_ref(path)] == "impl-report" and precedes(path)
-        ]
-
-    def dangling_source(guide_text: str) -> str | None:
-        """A single Source that names a verification report nothing tracks."""
-        sources = source_field(_unfenced(guide_text))
-        source = sources[0].partition("#")[0] if len(sources) == 1 else ""
-        if (
-            _role(source) == "verify-report"
-            and canonical_ref(source).startswith("docs/impl-guides/")
-            and canonical_ref(source) not in kinds
-        ):
-            return source
-        return None
-
-    unavailable: list[str] = []
-    segments = [canonical_ref(guide)]
-    if (missing := dangling_source(text)) is not None:
-        unavailable.append(
-            f"replan source `{missing}` of `{segments[0]}` is not a tracked "
-            "verification report"
-        )
-    # Back: a replan guide names its predecessor's head as its only Source.
-    while (source := replan_source(guide_text(segments[0]))) is not None:
-        predecessor = linked(source)
-        if predecessor is None or predecessor in segments:
-            unavailable.append(
-                f"replan source `{source}` of `{segments[0]}` does not link to "
-                "another tracked guide"
-            )
-            break
-        if _other_package(identity, _package_identity(guide_text(predecessor))):
-            unavailable.append(
-                f"replan source `{source}` belongs to another Goal package"
-            )
-            break
-        segments.insert(0, predecessor)
-    # Forward: a committed replan guide whose only Source is this chain's head.
-    successors: dict[str, list[LifecycleRef]] = {}
-    for identity_ref in guides:
-        if (source := replan_source(guide_text(identity_ref))) is not None:
-            successors.setdefault(canonical_ref(source), []).append(identity_ref)
-    while len(tips := heads(segments[-1])) == 1:
-        following = [
-            path
-            for path in successors.get(canonical_ref(tips[0]), [])
-            if path not in segments
-        ]
-        if len(following) != 1 or _other_package(
-            identity, _package_identity(guide_text(following[0]))
-        ):
-            break
-        segments.append(following[0])
-    branches = [
-        path
-        for segment in segments
-        for report in verifications(segment)
-        for path in successors.get(canonical_ref(report), [])
-        if path not in segments
-    ]
-    if branches:
-        unavailable.append(
-            "the chain forks into replan guides outside it: "
-            + ", ".join(f"`{guides[path]}`" for path in branches)
-        )
-    for earlier, later in zip(segments, segments[1:], strict=False):
-        source = replan_source(guide_text(later))
-        if [canonical_ref(path) for path in heads(earlier)] != [
-            canonical_ref(source or "")
-        ]:
-            unavailable.append(
-                f"the verification chain of `{earlier}` does not end at the replan "
-                f"source `{source}`"
-            )
-    claimed = [path for segment in segments for path in foreign.get(segment, [])]
-    if claimed:
-        unavailable.append(
-            ", ".join(f"`{path}`" for path in claimed)
-            + " names a guide of this chain under another Goal package"
-        )
-    own = verifications(segments[-1])
-    tips = heads(segments[-1])
-    if len(tips) > 1:
-        unavailable.append(
-            "the verification chain forks: " + ", ".join(f"`{path}`" for path in tips)
-        )
-    elif own and not tips:
-        unavailable.append("no verification report of this guide ends its chain")
-    # The summary reads the newest report, so the order comes from the links the
-    # reports carry, never their names: an admitted report need not carry a
-    # stamp. A chain whose links do not place every report, or place two stamped
-    # names against their stamps, keeps its names' stamp order as it had before
-    # those links were read; its verifications still follow their own walk.
-    sources = [None, *(replan_source(guide_text(later)) for later in segments[1:])]
-    ends = [*sources[1:], tips[0] if len(tips) == 1 else None]
-    keys = {
-        path: key
-        for index, (end, source) in enumerate(zip(ends, sources, strict=True))
-        for path, key in placed(index, end, source).items()
-    }
-    members = [
-        path
-        for index, segment in enumerate(segments)
-        for path in (
-            up_to(segment, ends[index], keys)
-            if index + 1 < len(segments)
-            else by_guide.get(segment, [])
-        )
-    ]
-    places = {path: key for path in members if (key := keys.get(path)) is not None}
-    ordered = sorted(places, key=lambda path: (*places[path], _stamp(path)))
-
-    def agrees(order: list[str]) -> bool:
-        stamps = [_stamp(path) for path in order if _stamp(path)]
-        return stamps == sorted(stamps)
-
-    rank: dict[str, tuple[int, str]] = (
-        {path: (number, "") for number, path in enumerate(ordered)}
-        if len(ordered) == len(members) and agrees(ordered)
-        else {path: (0, _stamp(path)) for path in members}
-    )
-    checks = [path for path in members if kinds[canonical_ref(path)] == "verify-report"]
-    walked = [path for path in ordered if kinds[canonical_ref(path)] == "verify-report"]
-    # A name is never a link, but a report named after a chain guide that links
-    # nowhere is data missing from the chain, not a report to leave out quietly.
-    stems = tuple(
-        segment.rpartition("/")[2].removesuffix(".md") + "-" for segment in segments
-    )
-    unlinked = [
-        path
-        for path in reports
-        if path.rpartition("/")[2].startswith(stems)
-        and not any(
-            link.partition("#")[0].endswith(".md")
-            for link in _report_guide_links(texts[path])
-        )
-    ]
-    if unlinked:
-        unavailable.append(
-            ", ".join(f"`{path}`" for path in unlinked)
-            + " is named after a guide of this chain but links to no guide"
-        )
-    source = replan_source(guide_text(segments[-1]))
-    head = tips[0] if len(tips) == 1 else None if own else source
-    return _ProgressChain(
-        impl_reports=sorted(
-            (path for path in members if kinds[canonical_ref(path)] == "impl-report"),
-            key=rank.__getitem__,
-        ),
-        verify_reports=walked
-        if len(walked) == len(checks) and agrees(walked)
-        else sorted(checks, key=rank.__getitem__),
-        texts={path: texts[path] for path in members},
-        head=None if unavailable else head,
-        head_unavailable="unavailable — " + "; ".join(unavailable)
-        if unavailable
-        else None,
-        rank=MappingProxyType(rank),
-    )
+    facts = cycle_fold.read(root)
+    _committed_input(facts, guide, "the guide")
+    goal = facts.documents[canonical_ref(guide)].record.package.get("Goal doc")
+    if goal is None:
+        return facts, cycle_fold.guide_chain(facts, guide), None
+    state = cycle_fold.fold(facts, goal)
+    return facts, state.chain, state
 
 
-def _pre_verify_stopped(
-    root: Path, impl_reports: Sequence[str], texts: Mapping[str, str]
-) -> set[str]:
-    """Chain reports a later report's canonical pre-verify act names; display only."""
-    from tools import global_gate_resumption as resumption
-
-    stopped: set[str] = set()
-    for index, later in enumerate(impl_reports):
-        try:
-            ref = resumption.reference(texts[later])
-        except RoundCloseError:
-            continue
-        named = ref and resumption.pre_verify_stopped_implementation(root, ref)
-        stopped.update(r for r in impl_reports[:index] if named == canonical_ref(r))
-    return stopped
-
-
+@read_scope()
 def render_progress(root: Path, guide: str) -> dict[str, Any]:
     """Render the three-part progress display from committed artifacts alone."""
 
-    with _scoped_guard_outputs(root):
-        return _render_progress_body(root, guide)
-
-
-def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
-
     root = root.resolve()
     guide = artifact_file(root, guide).relative_to(root).as_posix()
-    text = lifecycle_paths.read_artifact(
-        root, lifecycle_paths.physical_path(root, guide), encoding="utf-8"
-    )
-    first_guide = _unquoted(_field(text, "First guide"))
-    chain_root = first_guide or guide
+    facts, chain, state = _progress_state(root, guide)
+    document = facts.documents[canonical_ref(guide)]
+    text, package = document.text, document.record.package
+    chain_root = _unquoted(_field(text, "First guide")) or guide
     chain_root_stem = Path(chain_root).stem
-    goal_doc = _unquoted(_field(text, "Goal doc"))
-    parent_cycle = _unquoted(_field(text, "Parent cycle"))
+    parent_cycle = package.get("Parent cycle")
     try:
         version = (TOOLKIT_ROOT / "version.txt").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         version = "unavailable"
-    head = git(root, "progress/head", "rev-parse", "HEAD")
     branch = git(root, "progress/branch", "rev-parse", "--abbrev-ref", "HEAD")
-    dirty = (
+    worktree = (
         "dirty" if git(root, "progress/status", "status", "--porcelain") else "clean"
     )
+    guard = report_preflight._guard()
 
-    chain = _progress_chain(root, guide, text)
-    impl_reports, verify_reports = chain.impl_reports, chain.verify_reports
-    texts = chain.texts
-    successors = _attempt_successors(impl_reports, texts, root=root)
-    impl_reports = [path for path in impl_reports if path not in successors]
-    chain_head = chain.head
+    # One attempt is one round. The report its verification names stands for it, or
+    # the newest one while none does.
+    rounds = [
+        (
+            next(
+                (
+                    report
+                    for report in item.reports
+                    if item.check and report.ref in item.check.record.reports
+                ),
+                max(
+                    item.reports,
+                    key=lambda report: (facts.order(report.ref), report.path),
+                ),
+            ),
+            item,
+        )
+        for item in chain.rounds
+        if item.reports
+    ]
+    reports = [report for report, _ in rounds]
+    done = sum(item.check is not None for _, item in rounds)
+    stopped = sum(item.stopped for _, item in rounds)
+    running = len(rounds) - done - stopped
+    newest = reports[-1] if reports else None
+    # What the chain ends with: its running attempt, else its newest verification.
+    last = newest if running or not chain.checks else chain.checks[-1]
+    head = chain.head or chain.segments[-1].source
 
     cards = CARD_HEADING.findall(text)
-    waves: dict[str, int | None] = {}
-    for match in CARD_BLOCK.finditer(text):
-        wave = WAVE_FIELD.search(match.group(0))
-        waves[match.group(1)] = int(wave.group(1)) if wave is not None else None
-    states = guard_card_states(root, guide)
-    verified = [card for card in cards if states.get(card, ("",) * 3)[0] == "verified"]
+    waves = {
+        match.group(1): int(wave.group(1)) if wave is not None else None
+        for match in CARD_BLOCK.finditer(text)
+        for wave in (WAVE_FIELD.search(match.group(0)),)
+    }
+    states = {
+        ref.rpartition("#")[2]: (outcome, attempted, verified)
+        for ref, outcome, attempted, verified in guard.card_states(facts.analysis)
+        if ref.startswith(f"{document.ref}#")
+    }
+    verified = [
+        card
+        for card in cards
+        if (
+            states.get(card, ("",))[0] == "verified"
+            if state is None
+            else f"{document.ref}#{card}" in state.cards.verified
+        )
+    ]
     # The guard's own `Attempted` column: a card an implementation report named,
     # never a verification row that merely abstained on it.
     attempted = {
-        card
-        for card in cards
-        if states.get(card, ("", "", ""))[1] not in {"", "—", "none", "not attempted"}
+        card for card in cards if states.get(card, ("", guard.UNKNOWN_CELL))[1] != "—"
     }
-    newest_impl = impl_reports[-1] if impl_reports else None
-    newest_report = max(
-        [*impl_reports, *verify_reports], key=chain.rank.__getitem__, default=None
-    )
+    opened = [ref for _, ref, _ in guard.open_findings(facts.analysis)]
+    bound = state.bound if state is not None else 5
+    baseline = state.ledger.spent(0) if state is not None and state.ledger else 0
+    spent = state.spent if state is not None else len(rounds)
+    # A chain that does not fit together has no round count and no head.
+    wrong = chain.head_unavailable or ("" if bound else "; ".join(state.contradictions))
+    gap = f"unavailable — {wrong}" if wrong else None
 
-    rows: list[ProgressRow] = []
-    rows.append(
+    rows: list[ProgressRow] = [
         ProgressRow(
             "plan", chain_root_stem, len(verified), len(cards), "finding_guard.py cards"
         )
-    )
+    ]
     numbered = {card: wave for card, wave in waves.items() if wave is not None}
+    wave_words = ""
     if not numbered:
         rows.append(
             ProgressRow(
@@ -9608,96 +9429,44 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
                 "unavailable — no card in this guide records a wave",
             )
         )
-        current_wave: int | None = None
-        last_wave: int | None = None
     else:
         last_wave = max(numbered.values())
-        unclosed = [wave for card, wave in numbered.items() if card not in verified]
-        current_wave = min(unclosed) if unclosed else last_wave
+        current_wave = min(
+            (wave for card, wave in numbered.items() if card not in verified),
+            default=last_wave,
+        )
+        wave_words = f"wave {current_wave} of {last_wave}, "
         in_wave = [card for card, wave in numbered.items() if wave == current_wave]
-        closed_in_wave = [card for card in in_wave if card in verified]
         left_out = len(waves) - len(numbered)
         rows.append(
             ProgressRow(
                 "wave / stage",
                 f"{current_wave} of {last_wave}",
-                len(closed_in_wave),
+                sum(card in verified for card in in_wave),
                 len(in_wave),
                 "card `**Wave:**` field",
                 "—" if not left_out else f"{left_out} card(s) record no wave",
             )
         )
-    report_rounds: dict[str, int] = {}
-    completed: set[str] = set()
-    replacement = {canonical_ref(old): new for old, new in successors.items()}
-    for check in verify_reports:
-        linked = set(_named_attempts(texts[check]))
-        # A verification names the attempt; a replacement stands for it.
-        while linked & set(replacement):
-            linked = {canonical_ref(replacement.get(ref, ref)) for ref in linked}
-        number = DELIVERY_ROUND_FIELD.search(texts[check])
-        for report in impl_reports:
-            if canonical_ref(report) in linked:
-                completed.add(report)
-                if number:
-                    report_rounds[report] = int(number[1])
-    for index, report in enumerate(impl_reports, 1):
-        number = DELIVERY_ROUND_FIELD.search(texts[report])
-        report_rounds.setdefault(report, int(number[1]) if number else index)
-    verified_rounds = len(completed)
-    # A round a later pre-verify resumption act names is stopped, never running:
-    # no verification of it is owed. A verification still wins.
-    stopped = _pre_verify_stopped(root, impl_reports, texts) - completed
-    round_field = (
-        DELIVERY_ROUND_FIELD.search(texts[newest_report]) if newest_report else None
+    read_from = (
+        "attempts by guide and feedback, after the ledger's first row, against the "
+        f"Goal's `**Round bound:**` of {bound}"
+        if state is not None
+        else "chain attempts counted against the bound of 5"
     )
-    # OP-32: inside a Goal package the count is against the Goal's own bound, read
-    # as `resume` reads it; the phase machine's 5 stays for a guide outside one.
-    goal_bound: int | None = None
-    if goal_doc is not None:
-        try:
-            goal_file: Path | None = artifact_file(root, goal_doc)
-        except RoundCloseError:
-            goal_file = None
-        goal_text = (
-            lifecycle_paths.read_artifact(
-                root, lifecycle_paths.physical_path(root, goal_doc), encoding="utf-8"
-            )
-            if goal_file is not None
-            else None
-        )
-        bound_value = (
-            _package_field(goal_text, "Round bound") if goal_text is not None else None
-        )
-        if bound_value is not None and bound_value.isdecimal() and int(bound_value):
-            goal_bound = int(bound_value)
-    bound = goal_bound or 5
-    if round_field is not None:
-        position = f"{round_field.group(1)} of {round_field.group(2)}"
-        read_from = "`**Delivery round:**` field of the newest report"
-    else:
-        position = f"{len(impl_reports)} of {bound} (counted)"
-        read_from = (
-            "chain implementation reports counted against the Goal's "
-            f"`**Round bound:**` of {bound}"
-            if goal_bound
-            else "chain implementation reports counted against the bound of 5"
-        )
-    # A chain that cannot be resolved has no round count: its survivors are a
-    # partial set, never the budget position.
-    gap = chain.head_unavailable
     rows.append(
         ProgressRow("repair round", "—", None, None, read_from, gap)
         if gap
         else ProgressRow(
             "repair round",
-            position,
-            verified_rounds,
-            len(impl_reports) - len(stopped),
+            f"{spent} of {bound}",
+            done,
+            len(rounds) - stopped,
             read_from,
         )
     )
-    if goal_doc is None:
+    outcome_from = "goal doc `**Source reports:**` ∪ outcome `**Closing report:**`"
+    if state is None:
         rows.append(
             ProgressRow(
                 "outcome round",
@@ -9708,63 +9477,38 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
                 "unavailable — this guide is outside a Goal package",
             )
         )
-    elif chain.head_unavailable is not None:
+    elif gap:
         rows.append(
             ProgressRow(
-                "outcome round",
-                "—",
-                None,
-                None,
-                "goal doc `**Source reports:**` ∪ outcome `**Closing report:**`",
-                f"chain head {chain.head_unavailable}",
+                "outcome round", "—", None, None, outcome_from, f"chain head {gap}"
             )
         )
     else:
-        goal_text = lifecycle_paths.read_artifact(
-            root, lifecycle_paths.physical_path(root, goal_doc), encoding="utf-8"
-        )
-        roots = source_field(goal_text, "Source reports")
-        outcomes = _tracked(
-            root,
-            "docs/audits/outcome-review-*.md",
-            "docs/plumbrule/audits/outcome-review-*.md",
-        )
-        measured = 0
-        for source in roots:
-            for outcome in outcomes:
-                outcome_text = lifecycle_paths.read_artifact(
-                    root, lifecycle_paths.physical_path(root, outcome), encoding="utf-8"
-                )
-                if canonical_ref(
-                    _unquoted(_field(outcome_text, "Source report")) or ""
-                ) == canonical_ref(source) and (
-                    chain_head is not None
-                    and canonical_ref(
-                        _unquoted(_field(outcome_text, "Closing report")) or ""
-                    )
-                    == canonical_ref(chain_head)
-                ):
-                    measured += 1
-                    break
+        roots = state.cycle.roots
         rows.append(
             ProgressRow(
                 "outcome round",
-                Path(chain_head).stem if chain_head else "none",
-                measured,
+                Path(head.path).stem if head else "none",
+                sum(
+                    any(
+                        state.cycle.measuring(root_report, stage)
+                        for stage in state.cycle.heads
+                    )
+                    for root_report in roots
+                ),
                 len(roots),
-                "goal doc `**Source reports:**` ∪ outcome `**Closing report:**`",
+                outcome_from,
             )
         )
     rows.append(
         ProgressRow(
             "cards",
-            Path(newest_report).stem if newest_report else "—",
+            Path(last.path).stem if last else "—",
             len(attempted),
             len(cards),
             "`## Card results` ∪ `## Card verification`",
         )
     )
-    opened = _open_refs_or_empty(root)
     rows.append(
         ProgressRow(
             "open — repository", str(root), len(opened), None, "finding_guard.py open"
@@ -9782,51 +9526,31 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
             )
         )
     else:
-        goal_roots = (
-            source_field(
-                lifecycle_paths.read_artifact(
-                    root,
-                    lifecycle_paths.physical_path(root, goal_doc),
-                    encoding="utf-8",
-                ),
-                "Source reports",
+        ever = [
+            ref
+            for ref in facts.analysis.findings
+            if (
+                state.cycle.owns(ref)
+                if state is not None
+                else ref.rpartition("#")[0] in chain.reports
             )
-            if goal_doc
-            else ()
-        )
-        in_cycle = cycle_membership(
-            root,
-            cited_source_reports(guide, text)
-            | {canonical_ref(path) for path in goal_roots},
-            parent_cycle,
-        )
-        cycle_open = [ref for ref in opened if in_cycle(ref)]
-        ever = {ref for ref in [*opened, *_closed_refs(root)] if in_cycle(ref)}
+        ]
         rows.append(
             ProgressRow(
                 "open — this cycle",
                 Path(parent_cycle).stem,
-                len(cycle_open),
+                len(set(ever) & set(opened)),
                 len(ever),
-                "source rows plus IV/EFF with the exact Parent cycle ∩ `finding_guard.py open`",
+                "source rows plus the chain's IV/EFF ∩ `finding_guard.py open`",
             )
         )
-    taken = (
-        len(
-            {
-                ref
-                for ref in CARD_REF_ROW.findall(texts[newest_impl])
-                if canonical_ref(ref).startswith(f"{canonical_ref(guide)}#")
-            }
-        )
-        if newest_impl
-        else 0
-    )
     rows.append(
         ProgressRow(
             "taken this round",
-            Path(newest_impl).stem if newest_impl else "—",
-            taken,
+            Path(newest.path).stem if newest else "—",
+            sum(ref.startswith(f"{document.ref}#") for ref in newest.record.results)
+            if newest
+            else 0,
             len(cards),
             "newest report's own `## Card results`",
         )
@@ -9834,7 +9558,7 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
     rows.append(
         ProgressRow(
             "closed this cycle",
-            Path(chain_head).stem if chain_head else "—",
+            Path(head.path).stem if head and not gap else "—",
             len(verified),
             len(cards),
             "cumulative `verified` union",
@@ -9851,12 +9575,6 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
             "retained snapshots, not in the committed reports this renderer reads",
         )
     )
-    running = (
-        1
-        if newest_impl is not None
-        and verified_rounds + len(stopped) < len(impl_reports)
-        else 0
-    )
     rows.append(
         ProgressRow(
             "rounds",
@@ -9869,8 +9587,8 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
         if gap
         else ProgressRow(
             "rounds",
-            f"{verified_rounds} done / {running} running / unavailable planned",
-            verified_rounds,
+            f"{done} done / {min(running, 1)} running / unavailable planned",
+            done,
             None,
             "delivery-round identity ∪ decision register",
             "planned is unavailable — the decision register encodes no machine-derived "
@@ -9878,49 +9596,33 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
         )
     )
 
+    def tiers(documents: Iterable[Any]) -> str:
+        stats = [
+            f"{Path(item.path).stem}: {tier}"
+            for item in documents
+            if (tier := _field(item.text, "Reasoning tier applied"))
+        ]
+        return "; ".join(stats) or "none recorded"
+
     implementer = (
-        _field(texts[newest_impl], "Runtime and workspace mode")
-        if newest_impl
-        else None
+        _field(newest.text, "Runtime and workspace mode") if newest else None
     ) or "unavailable — no implementation report yet"
-    implementation_stats = [
-        f"{Path(report).stem}: {_field(texts[report], 'Reasoning tier applied')}"
-        for report in impl_reports
-        if _field(texts[report], "Reasoning tier applied")
-    ]
-    other_stats = [
-        f"{Path(report).stem}: {_field(texts[report], 'Reasoning tier applied')}"
-        for report in verify_reports
-        if _field(texts[report], "Reasoning tier applied")
-    ]
     unadmitted_writer = _unadmitted_writer_deviation_records(
-        [(report, texts[report]) for report in impl_reports]
+        [(report.path, report.text) for report in reports]
     )
-    measured_outcomes: dict[str, str] = {}
-    for report in verify_reports:
-        artifact, _ = report_preflight._guard()._artifact_from_text(
-            report, texts[report]
-        )
-        for ref, outcome in artifact.verifications.items():
-            if (
-                canonical_ref(ref).startswith(f"{canonical_ref(guide)}#")
-                and outcome != "not checked"
-            ):
-                measured_outcomes[ref.rpartition("#")[2]] = outcome
+    measured = {
+        ref.rpartition("#")[2]: outcome
+        for check in chain.checks
+        for ref, outcome in check.record.outcomes.items()
+        if ref.startswith(f"{document.ref}#") and outcome != "not checked"
+    }
     tallies: dict[str, int] = {}
     for card in cards:
-        outcome = measured_outcomes.get(
+        outcome = measured.get(
             card, "awaiting verification" if card in attempted else "not attempted"
         )
         tallies[outcome] = tallies.get(outcome, 0) + 1
     tally = ", ".join(f"{name} {count}" for name, count in sorted(tallies.items()))
-    open_iv = sum(1 for ref in opened if "#IV-" in ref)
-    open_eff = sum(1 for ref in opened if "#EFF-" in ref)
-    wave_words = (
-        f"wave {current_wave} of {last_wave}, "
-        if current_wave is not None and last_wave is not None
-        else ""
-    )
     eli5 = (
         f"**ELI5:** {wave_words}{len(verified)} of {len(cards)} cards independently "
         f"verified; {len(attempted)} attempted; "
@@ -9932,24 +9634,31 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
             else "no round is running"
         )
     )
+    detail = "; ".join(
+        f"round {number}: "
+        + ("done" if item.check else "stopped" if item.stopped else "running")
+        + f" — {Path(report.path).stem}"
+        for number, (report, item) in enumerate(rounds, baseline + 1)
+    )
     lines = [
         f"# Progress — {chain_root_stem}",
         "",
         eli5,
         f"**Toolkit version:** {version}",
-        f"**Read at:** {head} — branch {branch}, worktree {dirty}",
+        f"**Read at:** {facts.head} — branch {branch}, worktree {worktree}",
         f"**Guide:** `{guide}`",
         f"**Chain root:** `{chain_root}`",
-        "**Chain head:** "
-        + (chain.head_unavailable or (f"`{chain_head}`" if chain_head else "none")),
+        "**Chain head:** " + (gap or (f"`{head.path}`" if head else "none")),
+        "**State:** "
+        + (
+            state.line.replace("|", "\\|")
+            if state is not None
+            else "this guide is outside a Goal package, which has no state"
+        ),
         "**Card source:** finding_guard.py cards",
         f"**Delegated implementer:** {implementer}",
-        "**Implementation-agent stats:** "
-        + (
-            "; ".join(implementation_stats) if implementation_stats else "none recorded"
-        ),
-        "**Other-agent stats:** "
-        + ("; ".join(other_stats) if other_stats else "none recorded"),
+        f"**Implementation-agent stats:** {tiers(reports)}",
+        f"**Other-agent stats:** {tiers(chain.checks)}",
         *(
             [
                 "",
@@ -9963,26 +9672,10 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
         PROGRESS_TABLE_HEADER,
         *(_row(row.cells(), step="progress/row") for row in rows),
         "",
-        "Rounds detail: "
-        + (
-            gap
-            or "; ".join(
-                f"round {report_rounds[report]}: "
-                + (
-                    "done"
-                    if report in completed
-                    else "stopped"
-                    if report in stopped
-                    else "running"
-                )
-                + f" — {Path(report).stem}"
-                for index, report in enumerate(impl_reports, 1)
-            )
-            or "none"
-        ),
-        f"Card outcomes: {tally}. Open IV: {open_iv}. Open EFF: {open_eff}.",
+        f"Rounds detail: {gap or detail or 'none'}",
+        f"Card outcomes: {tally}. Open IV: {sum('#IV-' in ref for ref in opened)}. "
+        f"Open EFF: {sum('#EFF-' in ref for ref in opened)}.",
     ]
-    display = "\n".join(lines) + "\n"
     if [row.level for row in rows] != list(PROGRESS_LEVELS):
         raise RoundCloseError(
             f"progress/rows: the eleven rows are not in order; {next_step()}"
@@ -9990,32 +9683,23 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
     return {
         "schema": "round-close-progress-v1",
         "guide": guide,
-        "read_at": head,
+        "read_at": facts.head,
         "unadmitted_writer": unadmitted_writer,
         "eli5": eli5,
         "outcomes": tallies,
         "attempted": len(attempted),
         "verified": len(verified),
-        "completed_current_rounds": None if gap else verified_rounds,
-        "spent_rounds": None
-        if gap
-        else int(round_field[1])
-        if round_field
-        else len(impl_reports),
-        "round_bound": None if gap else int(round_field[2]) if round_field else bound,
-        "next_attempt": None
-        if gap
-        else (
-            int(round_field[1]) + 1
-            if int(round_field[1]) < int(round_field[2])
-            else None
-        )
-        if round_field
-        else len(impl_reports) + 1,
+        "completed_current_rounds": None if gap else done,
+        "spent_rounds": spent,
+        "round_bound": bound,
+        "next_attempt": spent + 1
+        if not gap and spent < bound and (state is None or state.stop is None)
+        else None,
         "open_counts": {
             prefix: sum(f"#{prefix}-" in ref for ref in opened)
             for prefix in ("OP", "IV", "EFF")
         },
+        "contradictions": list(state.contradictions if state else chain.faults),
         "rows": [
             dict(
                 zip(
@@ -10026,7 +9710,7 @@ def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
             )
             for row in rows
         ],
-        "display": display,
+        "display": "\n".join(lines) + "\n",
     }
 
 
@@ -10655,9 +10339,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 result["progress_display"] = rendered["display"]
         elif args.command == "progress":
             result = render_progress(args.root, args.guide)
-            if not args.json:
-                print(result["display"], end="")
-                return 0
+            print(canonical_json(result) if args.json else result["display"], end="")
+            return int(bool(result["contradictions"]))
         elif args.command == "resume":
             result = resume(
                 root=args.root,
@@ -10671,6 +10354,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 global_gate_resumption=args.global_gate_resumption,
                 budget_amendments=args.budget_amendment,
             )
+            print(canonical_json(result), end="")
+            return int(bool(result["contradictions"]))
         elif args.command == "repair-preflight":
             from tools.round_evidence import run_repair_preflight
 

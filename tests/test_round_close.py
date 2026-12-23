@@ -14,6 +14,7 @@ import importlib.util
 import hashlib
 import io
 import json
+import re
 import os
 import shlex
 import shutil
@@ -22,7 +23,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -125,6 +126,24 @@ def succeeds(case: unittest.TestCase, *argv: str) -> dict[str, Any]:
     return dict(json.loads(out))
 
 
+def machine_refusal(*, admitted: bool = False, **arguments: Any) -> str:
+    """What the phase machine, which every launch still asks, refuses here.
+
+    `resume` prints the state of such a history and names no launch. A fixture whose
+    reports carry a real admission passes ``admitted``.
+    """
+    with (
+        nullcontext()
+        if admitted
+        else patch.object(subject, "validate_record_bytes", return_value=[])
+    ):
+        try:
+            subject.resume_machine(**arguments)
+        except ValueError as error:
+            return f"round close blocked: {error}"
+    raise AssertionError("the phase machine reads this history")
+
+
 def refuses(case: unittest.TestCase, *argv: str) -> str:
     code, _, err = drive(*argv)
     case.assertEqual(1, code, err)
@@ -189,7 +208,10 @@ class GitFixture(unittest.TestCase):
         git(self.root, "config", "user.email", "close@example.com")
         git(self.root, "config", "user.name", "Close")
 
-    def commit(self, message: str) -> str:
+    def commit(self, message: str, *, first: bool = False) -> str:
+        """Commit the tree; ``first`` drops the history a builder has rewritten."""
+        if first:
+            git(self.root, "update-ref", "-d", "HEAD")
         # A cost reservation commits itself, so a fixture commit may follow it empty.
         git(self.root, "add", "--all", "--")
         git(self.root, "commit", "--quiet", "--allow-empty", "--message", message)
@@ -3847,9 +3869,16 @@ Independent walk found the remaining product gap recorded below.
             "\n" + first + "\n" + last + "\n\n## A prose section",
         )
         self.ledger.write_text(text)
-        self.commit()
+        self.commit(first=True)
 
-    def commit(self) -> None:
+    def commit(self, *, first: bool = False) -> None:
+        """Commit the tree; ``first`` makes it the history's first commit.
+
+        A builder that rewrites what an earlier builder committed starts over: no
+        cycle may rewrite its committed rows, findings or bound (R11, R12).
+        """
+        if first:
+            git(self.root, "update-ref", "-d", "HEAD")
         git(self.root, "add", "--all")
         git(self.root, "commit", "-qm", "fixture update")
 
@@ -4884,7 +4913,7 @@ def build_replan_history(
 - Next: `none`
 """
     )
-    helper.commit()
+    helper.commit(first=True)
     closure_sha = hashlib.sha256((root / closure).read_bytes()).hexdigest()
     adjudication = "docs/audits/historical-reader-adjudication-fixture-20260101-1130.md"
     adjudication_ref = identity(adjudication)
@@ -5985,7 +6014,7 @@ class RoundCloseProgressTests(GitFixture):
             ("0", "2", "0%"), tuple(rows["plan"][k] for k in ("done", "of", "%"))
         )
         self.assertEqual("1 of 2", rows["wave / stage"]["position"])
-        self.assertEqual("0 of 5 (counted)", rows["repair round"]["position"])
+        self.assertEqual("0 of 5", rows["repair round"]["position"])
         self.assertIn("outside a Goal package", rows["outcome round"]["reason"])
         self.assertIn("outside a Review Cycle", rows["open — this cycle"]["reason"])
         self.assertEqual("1", rows["open — repository"]["done"])
@@ -6013,38 +6042,39 @@ class RoundCloseProgressTests(GitFixture):
 
     def join_goal_package(self, bound: int) -> None:
         """OP-32: the guide joins a Goal package recording its own Round bound."""
+        package = (
+            f"**Goal doc:** `{identity(self.GOAL)}`\n"
+            f"**First guide:** `{identity(self.GUIDE)}`\n"
+            "**Parent cycle:** `none — standalone goal`\n"
+            "**Severity floor:** medium\n**Start profile:** default\n"
+        )
         (self.root / self.GOAL).write_text(
-            f"# Goal\n\n**Source reports:** `{PROGRESS_SOURCE_REF}`\n"
+            f"# Goal\n\n{package}**Source reports:** `{PROGRESS_SOURCE_REF}`\n"
             f"**Round bound:** {bound}\n",
             encoding="utf-8",
         )
         guide = self.root / self.GUIDE
         guide.write_text(
             guide.read_text(encoding="utf-8").replace(
-                "**Goal doc:** none", f"**Goal doc:** `{identity(self.GOAL)}`"
+                "**Goal doc:** none\n**Parent cycle:** none\n", package
             ),
             encoding="utf-8",
         )
-        self.commit("the guide's Goal package")
+        self.commit("the guide's Goal package", first=True)
 
     def test_a_goal_package_without_reports_counts_against_its_own_round_bound(
         self,
     ) -> None:
         outside = subject.render_progress(self.root, self.GUIDE)
         self.assertEqual(
-            ("0 of 5 (counted)", 5),
+            ("0 of 5", 5),
             (self.rows(outside)["repair round"]["position"], outside["round_bound"]),
             "outside a Goal package the phase machine's default still applies",
         )
         self.join_goal_package(10)
         rendered = subject.render_progress(self.root, self.GUIDE)
         row = self.rows(rendered)["repair round"]
-        self.assertEqual("0 of 10 (counted)", row["position"])
-        self.assertEqual(
-            "chain implementation reports counted against the Goal's "
-            "`**Round bound:**` of 10",
-            row["read_from"],
-        )
+        self.assertEqual("0 of 10", row["position"])
         self.assertEqual(10, rendered["round_bound"])
 
     def test_a_report_without_a_delivery_round_field_counts_against_the_goal_bound(
@@ -6058,9 +6088,7 @@ class RoundCloseProgressTests(GitFixture):
         )
         self.commit("a report written without a Delivery round field")
         rendered = subject.render_progress(self.root, self.GUIDE)
-        self.assertEqual(
-            "1 of 10 (counted)", self.rows(rendered)["repair round"]["position"]
-        )
+        self.assertEqual("1 of 10", self.rows(rendered)["repair round"]["position"])
         self.assertEqual(
             (1, 10, 2),
             tuple(rendered[key] for key in self.ROUND_KEYS),
@@ -6139,7 +6167,7 @@ class RoundCloseProgressTests(GitFixture):
                 .replace("docs/impl-guides/", "docs/plumbrule/impl-guides/")
                 .replace("docs/audits/", "docs/plumbrule/audits/")
             )
-        self.commit("physical lifecycle root and report correction")
+        self.commit("physical lifecycle root and report correction", first=True)
         physical_guide = (
             "docs/plumbrule/impl-guides/fixture-impl-guide-20260101-0900.md"
         )
@@ -6183,7 +6211,7 @@ class RoundCloseProgressTests(GitFixture):
                     ),
                     encoding="utf-8",
                 )
-                self.commit(f"legacy report: {name}")
+                self.commit(f"legacy report: {name}", first=True)
                 code, out, err = drive(
                     "progress", "--root", str(self.root), "--guide", self.GUIDE
                 )
@@ -6203,7 +6231,7 @@ class RoundCloseProgressTests(GitFixture):
             .replace("| verified |", "| partial |")
             .replace("| not checked |", "| failed |")
         )
-        self.commit("independent dirty outcomes")
+        self.commit("independent dirty outcomes", first=True)
         rendered = subject.render_progress(self.root, self.GUIDE)
         self.assertEqual({"partial": 1, "failed": 1}, rendered["outcomes"])
         self.assertEqual(
@@ -6303,7 +6331,9 @@ class RoundCloseProgressTests(GitFixture):
         self.commit("replan chain with mixed report names")
         return paths
 
-    def foreign_verification(self, path: str, *, guide: str, extra: str = "") -> None:
+    def foreign_verification(
+        self, path: str, *, guide: str, extra: str = "", card: str = "IMPL-03"
+    ) -> None:
         (self.root / path).write_text(
             f"""# Verification — another chain
 
@@ -6311,9 +6341,14 @@ class RoundCloseProgressTests(GitFixture):
 **Source:** `{guide}`, `docs/impl-guides/other-impl-guide-20260101-0800-impl-report-20260102-0800.md`, `none`
 **Previous verification-chain head:** `none`
 {extra}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#{card}` | verified | another chain |
+
 ## Handoff
 - Source: `{guide}`
-- Scope: none
+- Scope: `{guide}#{card}`
 - State: `verified`
 - Evidence: `another chain`
 - Next: `none`
@@ -6399,10 +6434,12 @@ class RoundCloseProgressTests(GitFixture):
         self.commit("a report claiming the replan under another Goal package")
         rendered = subject.render_progress(self.root, self.REPLAN)
         rows = self.rows(rendered)
-        self.assertEqual(
-            f"**Chain head:** unavailable — `{claimed}` names a guide of this chain "
-            "under another Goal package",
-            self.line(rendered, "**Chain head:**"),
+        self.assertTrue(
+            any(
+                entry.startswith(f"{claimed}: ") and "another Goal package" in entry
+                for entry in rendered["contradictions"]
+            ),
+            rendered["contradictions"],
         )
         self.assertEqual(
             ("—", "—", "—"),
@@ -6446,7 +6483,7 @@ class RoundCloseProgressTests(GitFixture):
                 "whose `IMPL-03` stayed partial",
             )
         )
-        self.commit("legacy prose around the previous head")
+        self.commit("legacy prose around the previous head", first=True)
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
             f"**Chain head:** `{paths['verify3']}`",
@@ -6464,12 +6501,14 @@ class RoundCloseProgressTests(GitFixture):
         )
         for report in (self.root / "docs/impl-guides").glob("fixture-iv-*report-*.md"):
             report.unlink()
-        self.commit("a replan whose source verification is not tracked")
+        self.commit("a replan whose source verification is not tracked", first=True)
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
-            f"**Chain head:** unavailable — replan source `{missing}` of "
-            f"`{identity(self.REPLAN)}` is not a tracked verification report",
-            self.line(rendered, "**Chain head:**"),
+            [identity(self.REPLAN)],
+            [
+                identity(entry.partition(": ")[0])
+                for entry in rendered["contradictions"]
+            ],
         )
         self.assertEqual(
             ("—", "—"),
@@ -6566,7 +6605,7 @@ class RoundCloseProgressTests(GitFixture):
             ).replace(f"- Source: `{self.REPLAN}`", f"- Source: {links}")
             + "\n"
         )
-        self.commit("the head's links only in its Handoff")
+        self.commit("the head's links only in its Handoff", first=True)
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
             f"**Chain head:** `{paths['verify3']}`",
@@ -6625,13 +6664,13 @@ class RoundCloseProgressTests(GitFixture):
                 f"**Previous verification-chain head:** `{paths['verify3']}`",
             )
         )
-        self.commit("a corrupted chain whose reports name each other")
+        self.commit("a corrupted chain whose reports name each other", first=True)
+        code, out, _ = drive(
+            "progress", "--root", str(self.root), "--guide", self.REPLAN, "--json"
+        )
+        self.assertEqual((1, True), (code, bool(json.loads(out)["contradictions"])))
         self.assertEqual(
-            "**Chain head:** unavailable — no verification report of this guide ends "
-            "its chain",
-            self.line(
-                subject.render_progress(self.root, self.REPLAN), "**Chain head:**"
-            ),
+            "unavailable", self.line(json.loads(out), "**Chain head:**").split()[2]
         )
 
     def test_a_report_after_the_replan_source_is_not_the_replans(self) -> None:
@@ -6647,16 +6686,11 @@ class RoundCloseProgressTests(GitFixture):
             encoding="utf-8",
         )
         self.commit("a re-measurement of the original guide after its replan")
-        rendered = subject.render_progress(self.root, self.REPLAN)
-        self.assertIn(
-            f"does not end at the replan source `{self.OWN_HEAD}`", rendered["display"]
-        )
-        rows = self.rows(rendered)
+        # Two chain ends (R10): the later one of the old guide, and the replan's.
+        (entry,) = subject.render_progress(self.root, self.REPLAN)["contradictions"]
         self.assertEqual(
-            Path(paths["impl3"]).stem, rows["taken this round"]["position"]
+            {later, paths["verify3"]}, set(re.findall(r"docs/[^ ,]+\.md", entry))
         )
-        self.assertEqual(Path(paths["verify3"]).stem, rows["cards"]["position"])
-        self.assertNotIn(Path(later).stem, rendered["display"])
 
     def test_a_report_named_after_the_chain_but_unlinked_is_unavailable(self) -> None:
         self.replan_chain()
@@ -6666,10 +6700,9 @@ class RoundCloseProgressTests(GitFixture):
             encoding="utf-8",
         )
         self.commit("an unlinked report named after the replan")
-        self.assertIn(
-            f"`{orphan}` is named after a guide of this chain but links to no guide",
-            subject.render_progress(self.root, self.REPLAN)["display"],
-        )
+        # Nobody can read it, and its path names a guide of the chain (R9).
+        (entry,) = subject.render_progress(self.root, self.REPLAN)["contradictions"]
+        self.assertTrue(entry.startswith(f"{orphan}: "), entry)
 
     def test_a_forked_verification_chain_is_unavailable_not_the_newest(self) -> None:
         paths = self.replan_chain()
@@ -6679,10 +6712,9 @@ class RoundCloseProgressTests(GitFixture):
         )
         self.commit("a second verification succeeding the same head")
         rendered = subject.render_progress(self.root, self.REPLAN)
+        (entry,) = rendered["contradictions"]
         self.assertEqual(
-            f"**Chain head:** unavailable — the verification chain forks: "
-            f"`{paths['verify3']}`, `{fork}`",
-            self.line(rendered, "**Chain head:**"),
+            {paths["verify3"], fork}, set(re.findall(r"docs/[^ ,]+\.md", entry))
         )
         # No round figure is derived from the survivors of an unresolved chain.
         rows = self.rows(rendered)
@@ -6705,8 +6737,9 @@ class RoundCloseProgressTests(GitFixture):
             "round state unavailable",
             rendered["eli5"],
         )
+        # The figures `resume` prints beside a contradiction stand here too.
         self.assertEqual(
-            (None, None, None, None),
+            (None, 3, 5, None),
             tuple(
                 rendered[key]
                 for key in (
@@ -6726,10 +6759,8 @@ class RoundCloseProgressTests(GitFixture):
                 f"`{paths['verify3']}`",
             )
         self.commit("two guides replanning one head")
-        self.assertIn(
-            "unavailable — the chain forks into replan guides outside it",
-            subject.render_progress(self.root, self.REPLAN)["display"],
-        )
+        (entry,) = subject.render_progress(self.root, self.REPLAN)["contradictions"]
+        self.assertEqual(2, len(re.findall(r"fixture-iv17[01]0-impl-guide", entry)))
 
     def test_a_guide_is_known_by_its_cards_not_its_name(self) -> None:
         # Names from before the stem rule: the replan's last role token reads
@@ -6789,7 +6820,9 @@ class RoundCloseProgressTests(GitFixture):
                 f"- Source: {self.REPLAN}, {paths['impl2']}, none",
             )
         )
-        self.commit("a quoted sample header and an unbackticked Handoff Source")
+        self.commit(
+            "a quoted sample header and an unbackticked Handoff Source", first=True
+        )
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
             f"**Chain head:** `{paths['verify3']}`",
@@ -6819,6 +6852,13 @@ class RoundCloseProgressTests(GitFixture):
 | Card | Outcome | Evidence |
 |---|---|---|
 | `{self.REPLAN}#IMPL-03` | implemented | round {round_number} |
+
+## Handoff
+- Source: `{self.REPLAN}`
+- Scope: `{self.REPLAN}#IMPL-03`
+- State: `implemented`
+- Evidence: `round {round_number}`
+- Next: `none`
 """,
             encoding="utf-8",
         )
@@ -6832,7 +6872,7 @@ class RoundCloseProgressTests(GitFixture):
         verification = "docs/impl-guides/latest-verification.md"
         self.rename(paths["impl3"], implementation)
         self.rename(paths["verify3"], verification)
-        self.commit("the last round under historical names, its links intact")
+        self.commit("the last round under historical names", first=True)
         rendered = subject.render_progress(self.root, self.REPLAN)
         rows = self.rows(rendered)
         self.assertEqual(
@@ -6888,7 +6928,7 @@ class RoundCloseProgressTests(GitFixture):
         # dropped every dated attempt of that guide from the rounds.
         paths = self.replan_chain()
         self.rename(self.OWN_HEAD, "docs/impl-guides/original-verification.md")
-        self.commit("the replan source under a historical name")
+        self.commit("the replan source under a historical name", first=True)
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
             f"**Chain head:** `{paths['verify3']}`",
@@ -6927,69 +6967,37 @@ class RoundCloseProgressTests(GitFixture):
             (rows["repair round"]["position"], rows["taken this round"]["position"]),
         )
 
-    def test_verifications_follow_their_walk_when_an_attempt_has_no_feed(
+    def test_an_attempt_no_link_places_is_named_and_never_ordered_by_its_name(
         self,
     ) -> None:
-        # One legacy attempt no link places keeps the stamp order for the
-        # attempts, but the verifications still follow their previous-head walk:
-        # the undated head's outcome is the newest, not the stamped one before it.
-        paths = self.replan_chain()
-        self.rename(paths["impl3"], "docs/impl-guides/latest-implementation.md")
-        self.rename(paths["verify3"], "docs/impl-guides/latest-verification.md")
-        stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
-        self.pending(stamped, f"`{self.REPLAN}`", 4)
-        self.commit("historical names beside a legacy running attempt")
-        rendered = subject.render_progress(self.root, self.REPLAN)
-        rows = self.rows(rendered)
-        self.assertEqual({"verified": 1}, rendered["outcomes"])
-        self.assertEqual(
-            ("4 of 5", Path(stamped).stem),
-            (rows["repair round"]["position"], rows["taken this round"]["position"]),
-        )
-
-    def test_links_that_contradict_two_stamps_keep_the_stamp_order(self) -> None:
-        # A running attempt that says it was fed by nothing after three verified
-        # rounds: its link would place it first, its stamp places it last, and
-        # the order is left to the stamps as before those links were read.
+        # R8, R10: a legacy attempt names no feedback head and no verification names
+        # it, so its file-name stamp places it nowhere.
         self.replan_chain()
-        stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
-        self.pending(stamped, f"`{self.REPLAN}`, `none`", 4)
-        self.commit("a running attempt whose feed contradicts its stamp")
-        rendered = subject.render_progress(self.root, self.REPLAN)
-        rows = self.rows(rendered)
-        self.assertEqual(
-            ("4 of 5", Path(stamped).stem, "3 done / 1 running / unavailable planned"),
-            (
-                rows["repair round"]["position"],
-                rows["taken this round"]["position"],
-                rows["rounds"]["position"],
-            ),
-        )
-        self.assertTrue(
-            self.line(rendered, "Rounds detail:").endswith(
-                f"round 4: running — {Path(stamped).stem}"
-            )
-        )
-
-    def test_a_report_no_link_places_keeps_the_stamp_order(self) -> None:
-        # A legacy attempt names no feedback head and no verification names it:
-        # links cannot place it, so the chain keeps its names' stamp order.
-        paths = self.replan_chain()
         stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
         self.pending(stamped, f"`{self.REPLAN}`", 4)
         self.commit("a legacy running attempt with a stamped name")
-        rendered = subject.render_progress(self.root, self.REPLAN)
-        rows = self.rows(rendered)
-        self.assertEqual(
-            f"**Chain head:** `{paths['verify3']}`",
-            self.line(rendered, "**Chain head:**"),
+        code, out, _ = drive(
+            "progress", "--root", str(self.root), "--guide", self.REPLAN, "--json"
         )
+        rendered = json.loads(out)
+        (entry,) = rendered["contradictions"]
+        self.assertEqual((1, True), (code, entry.startswith(f"{stamped}: ")))
+        self.assertEqual("—", self.rows(rendered)["rounds"]["position"])
+        # The verifications still follow their own walk.
+        self.assertEqual({"verified": 1}, rendered["outcomes"])
+
+    def test_a_second_report_fed_by_the_same_head_is_the_same_attempt(self) -> None:
+        # R13: rounds are the different (guide, feedback) pairs, never the reports.
+        self.replan_chain()
+        stamped = f"{self.REPLAN.removesuffix('.md')}-impl-report-20260101-1700.md"
+        self.pending(stamped, f"`{self.REPLAN}`, `none`", 4)
+        self.commit("a later report of the replan's first attempt")
+        rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
-            ("4 of 5", Path(stamped).stem, "3 done / 1 running / unavailable planned"),
+            ("3 of 5", "3 done / 0 running / unavailable planned"),
             (
-                rows["repair round"]["position"],
-                rows["taken this round"]["position"],
-                rows["rounds"]["position"],
+                self.rows(rendered)["repair round"]["position"],
+                self.rows(rendered)["rounds"]["position"],
             ),
         )
 
@@ -7319,7 +7327,7 @@ class PreVerifyStoppedProgressTests(GitFixture):
         for path, text in files.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text, encoding="utf-8")
-        self.commit("seed")
+        self.commit("seed", first=True)
         return subject.render_progress(self.root, self.GUIDE)
 
     @staticmethod
@@ -7342,13 +7350,15 @@ class PreVerifyStoppedProgressTests(GitFixture):
             for number, (state, name) in enumerate(zip(states, names, strict=False), 1)
         )
 
-    def assert_running(self, rendered: dict[str, Any]) -> None:
-        """Today's rendering of the completed fixture: round 1 still running."""
+    def assert_one_attempt(self, rendered: dict[str, Any]) -> None:
+        """No act counts, so both reports fed by `none` are one attempt (R13)."""
         self.assertEqual(
-            "1 done / 1 running / unavailable planned",
+            "1 done / 0 running / unavailable planned",
             self.rows(rendered)["rounds"]["position"],
         )
-        self.assertEqual(self.rounds("running", "done"), self.detail(rendered))
+        self.assertEqual(
+            self.rounds("done", reports=(self.SECOND,)), self.detail(rendered)
+        )
 
     def test_the_completed_resumed_cycle_runs_no_round(self) -> None:
         rendered = self.seed()
@@ -7381,27 +7391,14 @@ class PreVerifyStoppedProgressTests(GitFixture):
         )
 
     def test_the_bulleted_act_renders_as_without_the_act(self) -> None:
-        eli5 = (
-            "**ELI5:** wave 1 of 1, 1 of 1 cards independently verified; 1 attempted; "
-        )
-        for name, act, ending, states in (
-            ("canonical", self.canonical(self.FIRST), "no round is running", "stopped"),
-            (
-                "bulleted",
-                self.bulleted(self.FIRST),
-                "a verification is owed",
-                "running",
-            ),
-        ):
-            with self.subTest(act=name):
-                rendered = self.seed(act=act)
-                self.assertEqual(eli5 + ending, rendered["eli5"])
-                self.assertEqual(self.rounds(states, "done"), self.detail(rendered))
+        rendered = self.seed(act=self.canonical(self.FIRST))
+        self.assertEqual(self.rounds("stopped", "done"), self.detail(rendered))
+        self.assert_one_attempt(self.seed(act=self.bulleted(self.FIRST)))
 
-    def test_without_the_resumption_line_round_one_runs_again(self) -> None:
+    def test_without_the_resumption_line_both_reports_are_one_attempt(self) -> None:
         rendered = self.seed(second_cite="", verify_cite="")
-        self.assert_running(rendered)
-        self.assertEqual((2, 3), (rendered["spent_rounds"], rendered["next_attempt"]))
+        self.assert_one_attempt(rendered)
+        self.assertEqual((1, 2), (rendered["spent_rounds"], rendered["next_attempt"]))
 
     def test_before_round_two_is_verified_a_verification_is_owed(self) -> None:
         rendered = self.seed(verified=None)
@@ -7420,7 +7417,9 @@ class PreVerifyStoppedProgressTests(GitFixture):
             self.rows(rendered)["rounds"]["position"],
         )
         self.assertTrue(rendered["eli5"].endswith("; a verification is owed"))
-        self.assertEqual(self.rounds("running", "running"), self.detail(rendered))
+        self.assertEqual(
+            self.rounds("running", reports=(self.SECOND,)), self.detail(rendered)
+        )
 
     def test_supported_act_shapes_stop_the_named_round(self) -> None:
         first = self.FIRST
@@ -7436,7 +7435,7 @@ class PreVerifyStoppedProgressTests(GitFixture):
                 rendered = self.seed(act=act)
                 self.assertEqual(self.rounds("stopped", "done"), self.detail(rendered))
 
-    def test_unsupported_act_shapes_leave_today_s_rendering(self) -> None:
+    def test_unsupported_act_shapes_stop_no_round(self) -> None:
         first, verify = self.FIRST, self.VERIFY
         good = self.canonical(first)
         bullet = self.bulleted(first)
@@ -7480,7 +7479,7 @@ class PreVerifyStoppedProgressTests(GitFixture):
         }
         for name, act in cases.items():
             with self.subTest(shape=name):
-                self.assert_running(self.seed(act=act))
+                self.assert_one_attempt(self.seed(act=act))
 
     def test_only_a_later_implementation_report_citation_stops_a_round(self) -> None:
         for name, kwargs in {
@@ -7492,9 +7491,9 @@ class PreVerifyStoppedProgressTests(GitFixture):
             },
         }.items():
             with self.subTest(citation=name):
-                self.assert_running(self.seed(**kwargs))
+                self.assert_one_attempt(self.seed(**kwargs))
 
-    def test_a_malformed_resumption_line_leaves_today_s_rendering(self) -> None:
+    def test_a_malformed_resumption_line_stops_no_round(self) -> None:
         for line in (
             "**Global-gate resumption:** not a reference",
             f"**Global-gate resumption:** `{self.ACT}#RESUME-01`, `{self.ACT}`",
@@ -7502,7 +7501,7 @@ class PreVerifyStoppedProgressTests(GitFixture):
             "**Global-gate resumption:** `../outside.md#RESUME-01`",
         ):
             with self.subTest(line=line):
-                self.assert_running(self.seed(second_cite=line, verify_cite=""))
+                self.assert_one_attempt(self.seed(second_cite=line, verify_cite=""))
 
     def test_a_verified_stopped_report_is_done(self) -> None:
         rendered = self.seed(verified=self.FIRST, verify_cite="")
@@ -7524,11 +7523,13 @@ class PreVerifyStoppedProgressTests(GitFixture):
         )
         self.assertEqual(self.rounds("stopped", "stopped", "running"), self.detail(two))
         self.assertEqual("1", self.rows(two)["repair round"]["of"])
+        # Two reports that resume by one act are one attempt.
         once = self.seed(verified=None, third_cite=self.CITE)
         self.assertEqual(
-            self.rounds("stopped", "running", "running"), self.detail(once)
+            self.rounds("stopped", "running", reports=(self.FIRST, self.THIRD)),
+            self.detail(once),
         )
-        self.assertEqual("2", self.rows(once)["repair round"]["of"])
+        self.assertEqual("1", self.rows(once)["repair round"]["of"])
 
 
 class MechanicalReportDraftTests(GitFixture):

@@ -2606,7 +2606,10 @@ class RoundEvidenceTests(unittest.TestCase):
                 f"**Source:** `{fixture['guide_path']}`, `none`\n\n"
                 "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
                 f"| `{fixture['guide_path']}#IMPL-1` | implemented | fixture |\n\n"
-                "## Deviations from plan\n\n- " + line + "\n"
+                "## Deviations from plan\n\n- " + line + "\n\n"
+                f"## Handoff\n- Source: `{fixture['guide_path']}`\n"
+                f"- Scope: `{fixture['guide_path']}#IMPL-1`\n"
+                "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
             )
 
         repeated = self._unadmitted_fixture(name="repeat")

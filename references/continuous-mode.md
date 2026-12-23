@@ -71,19 +71,19 @@ python3 <resolved-toolkit>/tools/round_close.py resume --root <repo> --guide <gu
   --verification <exact-current-verification-report> --ledger <absolute-ledger-path>
 ```
 
-The first committed ledger observation supplies historical cost; linked implementation and
-independently admitted verification reports replay ordinary phase transitions through the exact
-head. Each pair must name the same Goal package, guide, attempted set, prior head and delivery
-round; the chain must cover baseline + 1 through the ledger's current cost. The output preserves
-cumulative verified cards, dirty selection, open IVs and the next round, but does not launch or
-admit an attempt. Without later outcome evidence it reconstructs prior open sets by reversing the committed exact left/entered
-deltas from the current guard reading, checks every recorded cardinality/digest (retaining legacy
-physical spelling for historical digest checks), and replays each observation through
-`record_iteration`. The next observation therefore keeps its ordinal and stall history. A report correction explicitly superseding an earlier report with the same
-attempted set and result commit is one attempt. Physical `docs/plumbrule/{audits,impl-guides}`
-paths and bare aliases share the guard's identity for comparisons, sets and digests; filesystem
-and Git reads still use the unique physical path. Uncommitted evidence, ambiguous roots, missing
-independent admission, changed package identity or a cost gap refuses. Across a replan the
+`resume` folds the committed documents (`tools/cycle_fold.py`) into one state and always prints it:
+verified and dirty cards, open IVs, spent rounds, `owed` and `contradictions`. Exit 0 means that work
+may be owed; exit 1 means that committed documents disagree, or that a fact, a row or a document an
+earlier commit held is changed or gone at HEAD. A typed value that differs from the state is
+reported on stderr and not used. It launches nothing, and names the next launch only when the check
+below admits it.
+
+That check still replays the phases. The first committed ledger observation supplies historical
+cost; each linked pair must name the same Goal package, guide, attempted set, prior head and delivery
+round, and cover baseline + 1 through the ledger's current cost. A report correction explicitly
+superseding an earlier report with the same attempted set and result commit is one attempt. Physical
+`docs/plumbrule/{audits,impl-guides}` paths and bare aliases share the guard's identity. Across a
+replan the
 predecessor head must end its guide (no later attempt or verification there, no second guide
 from it) and the ledger's Current guide runs must follow the chain; the replan is admitted from the
 committed guide and its source head, never from caller facts. Naming the replan guide with its
@@ -98,8 +98,8 @@ Holistic audit must support them. Missing/malformed/contradictory evidence is a 
 refusal, distinct from a measured negative gate. Acceptance at-target counts do not replace test
 totals or require all product findings to be closed.
 
-After closing outcomes have been committed, repeat `--outcome <exact-report-path>` in original-root
-order. If they emit EFF, also pass `--outcome-accounting <external-json-path>` with schema
+`resume` reads committed closing outcomes itself; a launch after them still needs each one as
+`--outcome <exact-report-path>`, in original-root order. If they emit EFF, also pass `--outcome-accounting <external-json-path>` with schema
 `outcome-entering-ref-accounting-v1`: one row per exact emitted ref, its `subject`,
 `prior_cycle_count`, `current_cycle_cost`, and `provenance` entries naming a committed `path`,
 its `sha256`, supported fields in `supports`, and a nonempty `reason`. Counts are evidence inputs,
@@ -272,9 +272,9 @@ end, including after `floor met`, where the register may still hold entries the 
 reports sits at or above the floor, **and** every finding that was at or above it is closed through
 all three stages — `impl`, then `impl-verify`, then `outcome-review`.
 
-A floor met with findings that have only been implemented **is not the end state**. Implementation
-does not close a finding; independent verification does, and `outcome-review` is what says the
-closed finding's expected effect actually landed.
+A floor met with findings that have only been implemented **is not the end state**: verification
+closes a finding, and `outcome-review` says whether its expected effect landed.
+`round_close.py resume` decides this rule: `cycle_complete` is true, or `owed` names what is missing.
 
 **The end state is explicitly not "until nothing is open."** That condition is unreachable by
 construction: fresh `IV-nn` and `EFF-nn` identities are emitted while old ones close, and one

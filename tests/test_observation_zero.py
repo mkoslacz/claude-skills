@@ -225,6 +225,8 @@ class PublicObservationClosureTests(unittest.TestCase):
         self.assertEqual(
             (16, sorted(self.refs)), (initial["cardinality"], initial["refs"])
         )
+        # The cycle opens with this row; the fixture's placeholder was never one.
+        fixtures.git(self.root, "update-ref", "-d", "HEAD")
         self.commit("retain initial measured observation")
         (self.root / "src").mkdir()
         (self.root / "src/path.py").write_text("REQUIREMENTS = tuple(range(1, 17))\n")

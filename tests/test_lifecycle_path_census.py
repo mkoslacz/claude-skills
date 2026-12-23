@@ -22,6 +22,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/context_budget_rerecord.py:measure_commit": "Lists committed skill files for context-budget measurement.",
     "tools/critical_paths.py:check": "Reads the repository's critical-path record, a repository description outside every lifecycle role that the dispatcher classifies documentation.",
     "tools/gate_depth.py:test_reach": "Reads discovered Python test sources to derive import reach; never a lifecycle artifact.",
+    "tools/cycle_fold.py:read": "Lists the tracked names under both roots and the cycle-state folders in one call; every name then becomes a folded identity.",
     "tools/global_gate_resumption.py:_check_kept_verdicts": "Checks the declared quality-gate source file at its named commit.",
     "tools/guardian_host.py:_host": "Combines the guardian's tmux session stamp and runtime address for a live pane binding.",
     "tools/implementation_authorship.py:_identity_contract": "Reads the toolkit runtime contract by its pinned source path.",

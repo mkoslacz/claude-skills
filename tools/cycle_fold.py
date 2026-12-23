@@ -1,0 +1,2192 @@
+"""One state of a review cycle, folded from the documents HEAD holds.
+
+`read` returns typed facts for every lifecycle document at HEAD, with the versions
+its history holds. `fold` returns the state of one Goal package from them. Both read
+Git and files, store nothing, and never refuse because of what a document says: what
+is missing is named under `owed`, what documents disagree on under `contradictions`.
+Only an input raises: a shallow clone, or a path the caller names and HEAD lacks.
+
+The rules are R1 to R15 of
+`docs/audits/operator-findings-20261223-1212-closing-path.md` `## Binding rules`.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, fields, replace
+from functools import cached_property, partial
+from pathlib import Path, PurePosixPath
+from typing import Any, NamedTuple
+
+from tools import attempt_identity, lifecycle_paths, report_preflight, round_close
+from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
+from tools.lifecycle_paths import PhysicalPath, canonical_ref
+from tools.pre_admission_report import selects_pre_admission_blocked_form
+from tools.refusal_route import next_step, untail
+from tools.worker_terminal_record import CommittedReport
+
+GUIDE, IMPLEMENTATION, VERIFICATION, OUTCOME, ADJUDICATION = (
+    "guide",
+    "implementation",
+    "verification",
+    "outcome",
+    "reader adjudication",
+)
+CYCLE_STATE = ("docs/cycle-state", "docs/plumbrule/cycle-state")
+GLOBAL_CHECKS = ("full regression", "quality gates", "holistic audit")
+SEVERITIES = {"critical": 0, "medium": 1, "low": 2}
+
+
+# --- what one document says ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Record:
+    """The facts a rule reads from one document; two versions compare field by field."""
+
+    role: str | None
+    package: Mapping[str, str]
+    floor: str | None
+    links: tuple[str, ...]
+    sources: tuple[str, ...]
+    reports: frozenset[str]
+    previous: str | None
+    feedback: str | None
+    supersedes: str | None
+    commit: str | None
+    mode: str | None
+    source_report: str | None
+    closing_report: str | None
+    cards: Mapping[str, tuple[str, ...]]
+    findings: Mapping[str, tuple[str, frozenset[str]]]
+    outcomes: Mapping[str, str]
+    results: Mapping[str, str]
+    carried: Mapping[str, frozenset[str]]
+    resolved: Mapping[str, frozenset[str]]
+    decisions: Mapping[str, str]
+    checks: tuple[bool, ...] | str | None
+    measured: Mapping[str, frozenset[str]]
+    effects: Mapping[str, frozenset[str]]
+    admission: str | None
+    act: str | None
+
+
+def _table(visible: list[str], heading: str, header: str) -> list[list[str]]:
+    try:
+        rows = round_close._register_rows(
+            report_preflight._section(visible, heading), header, step="state"
+        )[2]
+    except round_close.RoundCloseError:
+        return []
+    return [row for _, row in rows]
+
+
+def _refs(cell: str) -> frozenset[str]:
+    return frozenset(
+        canonical_ref(ref) for ref in report_preflight._guard()._extract_refs(cell)
+    )
+
+
+def _role(artifact: Any, visible: str, mode: str | None) -> str | None:
+    """A document's role from its content, never from its name."""
+    if artifact.verifications or round_close.CARD_VERIFICATION.search(visible):
+        return VERIFICATION
+    if artifact.results or round_close.CARD_RESULTS.search(visible):
+        return IMPLEMENTATION
+    if artifact.cards:
+        return GUIDE
+    names = artifact.findings
+    if mode in {"closing", "scoped"} or any(name.startswith("EFF-") for name in names):
+        return OUTCOME
+    if any(name.startswith("IV-") for name in names):
+        return ADJUDICATION
+    return None
+
+
+def _record(path: str, text: str) -> Record:
+    guard = report_preflight._guard()
+    artifact, _ = guard._artifact_from_text(path, text)
+    visible = report_preflight._visible(text)
+    shown = "\n".join(visible)
+    values = round_close._first_fields(text)
+
+    def named(label: str) -> str | None:
+        value = round_close._unquoted(values.get(label))
+        return canonical_ref(value) if value else None
+
+    mode = round_close._unquoted(values.get("Mode"))
+    role = _role(artifact, shown, mode)
+    header = round_close.CARD_HEADING.split(shown, maxsplit=1)[0]
+    source: Sequence[str] = round_close.source_field(shown) or next(
+        round_close._source_tuples(text), ()
+    )
+    links = tuple(
+        canonical_ref(entry.partition("#")[0])
+        for entry in (
+            *source[:1],
+            *round_close.source_entries(values.get("Source guide")),
+            *round_close.source_entries(values.get("Impl guide")),
+        )
+        if entry.partition("#")[0].endswith(".md")
+    )
+    feed = (
+        source[1]
+        if len(source) == 2
+        else values.get("Previous verification-chain head")
+    )
+    fed = round_close.MARKDOWN_PATH.search(feed or "")
+    cards_named = {
+        cells[0]: frozenset(
+            canonical_ref(ref if "#" in ref else f"{links[0] if links else ''}#{ref}")
+            for cell in cells[1:]
+            for ref in guard._naming_mentions(cell)
+            if "IMPL-" in ref
+        )
+        for line in guard._finding_sections(visible)
+        if (cells := guard._cells(line)) and guard.FINDING_ID.fullmatch(cells[0])
+    }
+    measured: dict[str, frozenset[str]] = {}
+    for row in _table(visible, "## Measurements", "| Finding | Class |"):
+        for ref in _refs(row[0]):
+            measured[ref] = measured.get(ref, frozenset()) | {row[1].strip("* `")}
+    checks: tuple[bool, ...] | str | None = None
+    if role == VERIFICATION:
+        try:
+            checks = report_preflight.verification_global_checks(text)
+        except report_preflight.DraftError as error:
+            checks = untail(error)[0]
+    try:
+        from tools import global_gate_resumption
+
+        act = global_gate_resumption.reference(text)
+    except round_close.RoundCloseError:
+        act = None
+    superseded = round_close.superseded_report(
+        text
+    ) or round_close._legacy_superseded_report(text)
+    return Record(
+        role=role,
+        package=round_close._package_identity(text),
+        floor=round_close._unquoted(
+            values.get("Severity floor") or values.get("Severity filter")
+        ),
+        links=links,
+        sources=tuple(
+            canonical_ref(entry.partition("#")[0])
+            for entry in round_close.source_field(header)
+        ),
+        reports=frozenset(round_close._named_attempts(text)),
+        previous=round_close._previous_head(text),
+        feedback=canonical_ref(fed[0])
+        if fed
+        else "none"
+        if feed and round_close.NONE_VALUE.match(feed.strip())
+        else None,
+        supersedes=canonical_ref(superseded) if superseded else None,
+        commit=round_close._unquoted(values.get("Commit")),
+        mode=mode,
+        source_report=named("Source report"),
+        closing_report=named("Closing report") or named("Verification report"),
+        cards={
+            canonical_ref(card.key): tuple(map(canonical_ref, card.sources))
+            for card in artifact.cards
+        },
+        findings={
+            finding: (
+                artifact.severities.get(finding, ""),
+                cards_named.get(finding, frozenset()),
+            )
+            for finding in artifact.findings
+        },
+        outcomes=artifact.verifications,
+        results=artifact.results,
+        carried=artifact.carried_ivs,
+        resolved=artifact.resolved_ivs,
+        decisions={
+            canonical_ref(ref): "landed"
+            if ref in artifact.landed
+            else "discharged"
+            if ref in artifact.discharges
+            else "rejected"
+            for ref in artifact.decisions
+        },
+        checks=checks,
+        measured=measured,
+        effects={
+            row[0]: _refs(row[3])
+            for row in _table(visible, "## Findings", "| ID |")
+            if row[0].startswith("EFF-") and len(row) > 3
+        },
+        admission=report_preflight.admission_payload(text)[0]
+        if role in {VERIFICATION, OUTCOME}
+        else None,
+        act=canonical_ref(act) if act else None,
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class Document:
+    """One version of one lifecycle document; its record is read when it is asked for."""
+
+    path: str
+    artifact: Any
+    data: Callable[[], bytes] = field(repr=False)
+    collision: str | None = None
+
+    @property
+    def ref(self) -> str:
+        return canonical_ref(self.path)
+
+    @property
+    def text(self) -> str:
+        return self.data().decode("utf-8", "replace")
+
+    @cached_property
+    def record(self) -> Record:
+        return _record(self.path, self.text)
+
+    @cached_property
+    def fault(self) -> str | None:
+        """Why the guard reads nothing, or not all, of this document."""
+        if self.collision is not None:
+            return f"{self.collision} holds the same identity"
+        if self.artifact.errors:
+            return "; ".join(self.artifact.errors)
+        return None if self.artifact.active else "its Handoff is incomplete"
+
+    @cached_property
+    def guides(self) -> frozenset[str]:
+        """The guides whose cards this document's own rows name."""
+        rows = [*self.artifact.verifications, *self.artifact.results]
+        if not rows and self.fault:
+            rows = round_close.CARD_REF_ROW.findall(self.text)
+        return frozenset(canonical_ref(row.rpartition("#")[0]) for row in rows)
+
+
+# --- the reading ---------------------------------------------------------------------
+
+
+class Change(NamedTuple):
+    """One commit's change of one path: the versions before it and the one after."""
+
+    commit: str
+    order: int
+    before: tuple[str, ...]
+    after: str
+
+
+@dataclass(frozen=True, eq=False)
+class Facts:
+    root: Path
+    head: str
+    analysis: Any
+    documents: Mapping[str, Document]
+    drafts: Mapping[str, Document]
+    history: Mapping[str, tuple[Change, ...]]
+    tree: Mapping[str, str]
+    blobs: Mapping[str, bytes]
+    ledger: str | None
+
+    def text(self, path: str) -> str | None:
+        """What HEAD holds at one path, or None."""
+        ref = canonical_ref(path)
+        if ref in self.documents:
+            return self.documents[ref].text
+        data = self.blobs.get(self.tree.get(path, ""))
+        return None if data is None else data.decode("utf-8", "replace")
+
+    def order(self, ref: str) -> int:
+        changes = self.history.get(ref)
+        return changes[0].order if changes else len(self.history)
+
+    @cached_property
+    def _versions(self) -> dict[tuple[str, str], Document]:
+        return {}
+
+    def version(self, ref: str, blob: str) -> Document | None:
+        held = self.documents.get(ref)
+        if held is not None and self.tree.get(held.path) == blob:
+            return held
+        if blob not in self.blobs:
+            return None
+        if (ref, blob) not in self._versions:
+            path, data = held.path if held else ref, self.blobs[blob]
+            self._versions[ref, blob] = Document(
+                path,
+                report_preflight._guard()._artifact_from_text(
+                    path, data.decode("utf-8", "replace")
+                )[0],
+                lambda: data,
+            )
+        return self._versions[ref, blob]
+
+    def first_versions(self, ref: str) -> Iterator[tuple[str, Document]]:
+        """Each version that made the document active where no version before it was."""
+        for change in self.history.get(ref, ()):
+            after = self.version(ref, change.after)
+            if after is None or not after.artifact.active:
+                continue
+            before = [self.version(ref, blob) for blob in change.before]
+            if not any(old is not None and old.artifact.active for old in before):
+                yield change.commit, after
+
+    def ancestor(self, earlier: str, later: str) -> bool:
+        argv = ["git", "-C", str(self.root), "merge-base", "--is-ancestor"]
+        return (
+            subprocess.run(
+                [*argv, earlier, later], capture_output=True, check=False
+            ).returncode
+            == 0
+        )
+
+
+def _git(root: Path, *arguments: str, stdin: bytes | None = None) -> bytes:
+    argv = ["git", "-C", str(root), *arguments]
+    result = subprocess.run(argv, input=stdin, capture_output=True, check=False)
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise round_close.RoundCloseError(f"state: {detail}; {next_step()}")
+    return result.stdout
+
+
+def _name(raw: bytes) -> str:
+    return raw.decode("utf-8", "backslashreplace")
+
+
+def _history(
+    root: Path, head: str, folders: Sequence[str]
+) -> dict[str, tuple[Change, ...]]:
+    """Every version of every path under ``folders``, oldest first, in one `git log`.
+
+    `--full-history` keeps a branch whose change a merge dropped, and `-c` shows the
+    content only a merge wrote. A move is no version of its own: an exact one is
+    followed to the path it came from, and both artifact roots are one identity.
+    """
+    listed = _git(
+        root,
+        *("-c", "log.showRoot=true", "log", "--full-history", "--topo-order"),
+        *("--reverse", "--raw", "-c", "--no-abbrev", "--no-renames", "-z"),
+        *("--format=%x01%H", head, "--", *folders),
+    )
+    commits: list[tuple[str, dict[str, tuple[set[str], set[str]]]]] = []
+    tokens = iter(listed.split(b"\0"))
+    for token in tokens:
+        token = token.lstrip(b"\n")
+        if token.startswith(b"\x01"):
+            commits.append((token[1:].decode(), {}))
+        elif token.startswith(b":"):
+            parents = len(token) - len(token.lstrip(b":"))
+            blobs = token.decode().split()[parents + 1 : 2 * parents + 2]
+            before, after = commits[-1][1].setdefault(
+                canonical_ref(_name(next(tokens))), (set(), set())
+            )
+            before.update(blob for blob in blobs[:-1] if blob.strip("0"))
+            after.update(blob for blob in blobs[-1:] if blob.strip("0"))
+    found: dict[str, list[Change]] = {}
+    for order, (commit, changed) in enumerate(commits):
+        gone = {
+            blob: ref
+            for ref, (before, after) in changed.items()
+            if not after
+            for blob in before
+        }
+        moves = {
+            ref: gone[blob]
+            for ref, (before, after) in changed.items()
+            if not before
+            for blob in after & gone.keys()
+        }
+        for ref, origin in moves.items():
+            found[ref] = [*found.get(ref, ()), *found.pop(origin, ())]
+        for ref in changed.keys() - moves.keys() - set(moves.values()):
+            before, after = changed[ref]
+            found.setdefault(ref, []).append(
+                Change(commit, order, tuple(sorted(before)), next(iter(after), ""))
+            )
+    return {ref: tuple(changes) for ref, changes in found.items()}
+
+
+def _blobs(root: Path, wanted: Iterable[str]) -> dict[str, bytes]:
+    """The content of every wanted object, in one `cat-file --batch`."""
+    names = sorted(set(wanted) - {""})
+    if not names:
+        return {}
+    out = _git(root, "cat-file", "--batch", stdin="\n".join(names).encode() + b"\n")
+    found, at = {}, 0
+    for name in names:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            found[name] = out[at : at + size]
+            at += size + 1
+    return found
+
+
+def _planned(root: Path, head: str) -> list[str]:
+    """Every register HEAD holds, wherever it lies: it names its Cycle plan."""
+    argv = ["git", "-C", str(root), "grep", "-l", "-z", "-F", "**Cycle plan:**"]
+    listed = subprocess.run(
+        [*argv, head, "--", "*.md"], capture_output=True, check=False
+    ).stdout
+    return [_name(entry).partition(":")[2] for entry in listed.split(b"\0") if entry]
+
+
+def _stage_table(ledger: str) -> str | None:
+    head, found, tail = ledger.rpartition("-ledger-")
+    return f"{head}-stages-{tail}" if found else None
+
+
+def read(
+    root: Path, draft: Mapping[str, str] | None = None, ledger: Path | None = None
+) -> Facts:
+    """The lifecycle documents at HEAD, their versions, and the ledger the caller names.
+
+    HEAD, never the working tree: an artifact the guard parsed from other bytes is
+    exchanged for HEAD's, and one HEAD does not hold is dropped. ``draft`` maps the
+    path of a document not committed yet to its text; no state counts it.
+    """
+    root = root.resolve()
+    guard = report_preflight._guard()
+    head, shallow = round_close.git(
+        root, "state/head", "rev-parse", "HEAD", "--is-shallow-repository"
+    ).split()
+    if shallow == "true":
+        raise round_close.RoundCloseError(
+            "state: a cycle is read from the whole history; this clone is shallow"
+            f"; {next_step(round_close.NEXT_UNSHALLOW)}"
+        )
+    named = ledger and ledger.resolve().relative_to(root).as_posix()
+    own = [path for path in (named, _stage_table(named or "")) if path]
+    if ledger is None:
+        own = _planned(root, head)
+    folders = [*guard.ARTIFACT_PATHSPECS, *CYCLE_STATE, *own]
+    # A ledger moved within its own folder left its rows' first writes there.
+    moved = [f":(glob){PurePosixPath(named).with_name('*ledger*.md')}"] if named else []
+    history = _history(root, head, [*folders, *moved])
+    beside = [ref for ref in history if not ref.startswith((*folders,))]
+    tree: dict[str, str] = {}
+    for entry in _git(root, "ls-tree", "-r", "-z", head, "--", *folders, *beside).split(
+        b"\0"
+    ):
+        meta, _, name = entry.partition(b"\t")
+        if name.endswith((b".md", b".json")):
+            tree[_name(name)] = meta.split()[2].decode()
+    if named and named not in tree:
+        raise round_close.RoundCloseError(
+            f"state: HEAD does not hold the ledger {named}"
+            f"; {next_step(round_close.NEXT_COMMIT.replace('<path>', named))}"
+        )
+    paths = [path for path in tree if path.startswith(guard.ARTIFACT_ROOTS)]
+    paths = [path for path in paths if path.endswith(".md")]
+    analysis = guard.analyze(root)
+    parsed = {artifact.path: artifact for artifact in analysis.artifacts}
+
+    def same(path: str) -> bool:
+        try:
+            data = lifecycle_paths.read_artifact_bytes(root, PhysicalPath(path))
+        except OSError:
+            return False
+        return path in parsed and guard._blob_id(data, tree[path]) == tree[path]
+
+    changed = {path for path in paths if not same(path)}
+    held = {canonical_ref(path) for path in tree}
+    wanted = {tree[path] for path in changed}
+    wanted |= {
+        blob
+        for path, blob in tree.items()
+        if path.endswith(".md") and not path.startswith(guard.ARTIFACT_ROOTS)
+    }
+    for ref, changes in history.items():
+        versions = {change.after for change in changes}
+        register = ref in own or re.search(r"ledger[^/]*$|-stages-", ref)
+        if ref.endswith(".md") and (
+            register
+            or len(versions - {""}) > 1
+            or ref not in held
+            and not ref.startswith(CYCLE_STATE)
+        ):
+            wanted |= versions
+    blobs = _blobs(root, wanted)
+
+    def content(path: str) -> bytes:
+        if path in changed:
+            return blobs[tree[path]]
+        return lifecycle_paths.read_artifact_bytes(root, PhysicalPath(path))
+
+    documents: dict[str, Document] = {}
+    for path in sorted(paths):
+        artifact = (
+            guard._artifact_from_text(
+                path, blobs[tree[path]].decode("utf-8", "replace")
+            )[0]
+            if path in changed
+            else parsed[path]
+        )
+        first = documents.get(canonical_ref(path))
+        documents[canonical_ref(path)] = (
+            Document(path, artifact, partial(content, path))
+            if first is None
+            else replace(first, collision=path)
+        )
+    if changed or parsed.keys() - set(paths):
+        artifacts = [document.artifact for document in documents.values()]
+        active = [artifact for artifact in artifacts if artifact.active]
+        aliases, _ = guard.finding_identity_aliases(active)
+        analysis = replace(
+            analysis,
+            artifacts=artifacts,
+            finding_aliases=aliases,
+            resolved_findings=guard.resolved_iv_closures(active, aliases)[0],
+        )
+    return Facts(
+        root=root,
+        head=head,
+        analysis=analysis,
+        documents=documents,
+        drafts={
+            canonical_ref(path): Document(
+                path,
+                guard._artifact_from_text(path, text)[0],
+                text.encode,
+            )
+            for path, text in (draft or {}).items()
+        },
+        history=history,
+        tree=tree,
+        blobs=blobs,
+        ledger=named or None,
+    )
+
+
+# --- the chain -----------------------------------------------------------------------
+
+
+class Act(NamedTuple):
+    """What an operator's Global-gate resumption act continues."""
+
+    decision: str
+    kind: str
+    ledger: str | None
+    report: str | None
+    stopped: str
+    kept: bool
+
+
+def _act(facts: Facts, ref: str | None) -> Act | None:
+    from tools import global_gate_resumption as gate
+
+    path, _, identifier = (ref or "").rpartition("#")
+    sections = gate._act_sections(facts.text(path) or "", identifier)
+    if len(sections) != 1:
+        return None
+
+    def value(label: str) -> str | None:
+        values = gate._field_values(sections[0], label)
+        return values[0] if len(values) == 1 else None
+
+    latest, blocked = value("Latest implementation"), value(gate.BLOCKED_LABEL)
+    if latest is None or re.fullmatch(r"`[^`\n]+`", latest) is None:
+        return None
+    blocked = blocked and blocked.strip("`")
+    return Act(
+        str(ref),
+        value("Kind") or gate.KIND,
+        canonical_ref((value(gate.LEDGER_LABEL) or "").strip("`")) or None,
+        None if blocked in (None, gate.PRE_VERIFY) else canonical_ref(str(blocked)),
+        canonical_ref(latest[1:-1]),
+        value("Scope") == gate.SCOPE_KEPT,
+    )
+
+
+class Round(NamedTuple):
+    """One attempt: its guide, what fed it, its reports and its first verification."""
+
+    guide: str
+    feedback: str
+    act: str | None
+    reports: tuple[Document, ...]
+    check: Document | None
+    stopped: bool
+
+
+@dataclass(frozen=True, eq=False)
+class Segment:
+    """One guide of a chain, with its verifications and its attempts in order."""
+
+    guide: Document
+    source: Document | None
+    effect: Document | None
+    checks: tuple[Document, ...]
+    rounds: tuple[Round, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class Chain:
+    """The guides of one package in replan order, and every report that does not fit."""
+
+    segments: tuple[Segment, ...]
+    guides: Mapping[str, Document]
+    standing: Mapping[str, str]
+    adjudications: tuple[Document, ...]
+    spent: int
+    faults: tuple[str, ...]
+
+    @property
+    def checks(self) -> tuple[Document, ...]:
+        return tuple(check for part in self.segments for check in part.checks)
+
+    @property
+    def head_unavailable(self) -> str | None:
+        """Why this chain has no one head and no round count, or None."""
+        return "; ".join(self.faults) or None
+
+    @property
+    def rounds(self) -> tuple[Round, ...]:
+        return tuple(item for part in self.segments for item in part.rounds)
+
+    @cached_property
+    def reports(self) -> frozenset[str]:
+        """The reports whose findings are this chain's: what its cards cite, its
+        verifications and the adjudications linked to it."""
+        return frozenset(
+            {
+                source.rpartition("#")[0]
+                for guide in self.guides.values()
+                for sources in guide.record.cards.values()
+                for source in sources
+            }
+            | {*self.standing}
+            | {report.ref for report in self.adjudications}
+        )
+
+    @property
+    def head(self) -> Document | None:
+        return self.segments[-1].checks[-1] if self.segments[-1].checks else None
+
+
+def package_guides(facts: Facts, goal: str) -> dict[str, Document]:
+    """Every guide that names ``goal`` as its Goal doc (R8)."""
+    name = PurePosixPath(goal).name
+    return {
+        ref: document
+        for ref, document in facts.documents.items()
+        if document.artifact.cards
+        and name in document.text
+        and document.record.role == GUIDE
+        and document.record.package.get("Goal doc") == goal
+    }
+
+
+def guide_chain(facts: Facts, guide: str) -> Chain:
+    """The chain of one guide: its Goal package's, or outside one, every guide its
+    replans' only Source links to it."""
+    own = facts.documents[canonical_ref(guide)]
+    goal = own.record.package.get("Goal doc")
+    if goal is not None:
+        return chain(facts, package_guides(facts, goal) or {own.ref: own})
+    guides, size = {own.ref: own}, 0
+    while size != len(guides):
+        size = len(guides)
+        for ref, document in facts.documents.items():
+            if not document.artifact.cards or len(document.record.sources) != 1:
+                continue
+            source = facts.documents.get(document.record.sources[0])
+            if source is None or source.record.role != VERIFICATION:
+                continue
+            before = [
+                facts.documents[link]
+                for link in source.record.links
+                if link in facts.documents and facts.documents[link].artifact.cards
+            ]
+            if ref in guides or before and before[0].ref in guides:
+                guides |= {item.ref: item for item in (document, *before[:1])}
+    return chain(facts, guides)
+
+
+def _as_written(facts: Facts, document: Document, faults: list[str]) -> Document:
+    """The document with the facts it was first committed with (R11).
+
+    A fact changed since is named and counts for nothing until it is restored.
+    """
+    standing = document if document.artifact.active else None
+    for commit, first in facts.first_versions(document.ref):
+        if first is document:
+            continue
+        moved = [
+            item.name
+            for item in fields(Record)
+            if getattr(first.record, item.name) != getattr(document.record, item.name)
+        ]
+        if moved:
+            faults.append(
+                f"{document.path}: {', '.join(moved)} changed since its first "
+                f"version in {commit[:12]}"
+            )
+            standing = first
+            break
+    return standing or document
+
+
+def _members(
+    facts: Facts, guides: Mapping[str, Document], faults: list[str]
+) -> tuple[dict[str, list[Document]], list[Document]]:
+    """The reports of these guides by the cards their rows name (R8, R9), and the
+    reports without card rows that link to one of them or name their Goal: a reader
+    adjudication has no place in the chain, only its findings count."""
+    goal = next(iter(guides.values())).record.package.get("Goal doc")
+    stems = tuple(PurePosixPath(ref).stem for ref in guides)
+    needles = (*stems, PurePosixPath(goal).stem) if goal else stems
+    reports: dict[str, list[Document]] = {ref: [] for ref in guides}
+    adjudications = []
+    for ref, document in facts.documents.items():
+        if ref in guides:
+            continue
+        rows = document.guides.union(
+            *(first.guides for _, first in facts.first_versions(ref))
+        )
+        rows &= guides.keys()
+        name = PurePosixPath(ref).stem
+        if document.fault and (
+            rows
+            or round_close._role(ref) in {"impl-report", "verify-report"}
+            and name.startswith(tuple(f"{stem}-" for stem in stems))
+        ):
+            faults.append(
+                f"{document.path}: names a guide of this cycle and cannot be read: "
+                f"{document.fault}"
+            )
+        if not rows and (
+            document.guides
+            or document.artifact.cards
+            or not document.artifact.active
+            or not any(needle in document.text for needle in needles)
+        ):
+            continue
+        document = _as_written(facts, document, faults)
+        if not document.artifact.active:
+            continue
+        record = document.record
+        linked = [link for link in record.links if link in guides]
+        if record.role == ADJUDICATION and (
+            linked or goal is not None and record.package.get("Goal doc") == goal
+        ):
+            adjudications.append(document)
+        if record.role not in {VERIFICATION, IMPLEMENTATION} or not (rows or linked):
+            continue
+        owner = next((link for link in linked if link in rows or not rows), None)
+        if owner is None:
+            owner = min(rows)
+            if record.links:
+                faults.append(
+                    f"{document.path}: its rows name cards of {owner}, its links "
+                    f"name {record.links[0]}"
+                )
+        if round_close._other_package(guides[owner].record.package, record.package):
+            faults.append(
+                f"{document.path}: its rows name cards of {owner}, its fields "
+                "another Goal package"
+            )
+        reports[owner].append(document)
+    return reports, adjudications
+
+
+def _rounds(
+    facts: Facts,
+    guide: str,
+    checks: Sequence[Document],
+    reports: Sequence[Document],
+    fed: Callable[[str | None], str | None],
+    faults: list[str],
+) -> tuple[Round, ...]:
+    """The attempts on one guide, one for each feedback and pre-verify act (R13).
+
+    What fed an attempt is the previous head of the verification that names it; the
+    report's own cell counts only while no verification does.
+    """
+    by_ref = {report.ref: report for report in reports}
+    place = {"none": 0, **{check.ref: n for n, check in enumerate(checks, 1)}}
+
+    def original(ref: str) -> str:
+        seen = set()
+        while (
+            ref in by_ref
+            and ref not in seen
+            and by_ref[ref].record.supersedes in by_ref
+        ):
+            seen.add(ref)
+            ref = str(by_ref[ref].record.supersedes)
+        return ref
+
+    def identity(
+        feedback: str, report: Document | None
+    ) -> attempt_identity.AttemptIdentity:
+        act = report.record.act if report is not None else None
+        resumed = _act(facts, act)
+        if resumed is None or resumed.report or resumed.stopped == report.ref:  # type: ignore[union-attr]
+            act = None
+        return replace(
+            attempt_identity.report_identity((guide, feedback), None, ()),
+            context=act,
+        )
+
+    keys: dict[str, attempt_identity.AttemptIdentity] = {}
+    found: dict[attempt_identity.AttemptIdentity, Document | None] = {}
+    for check in checks:
+        for named in sorted(check.record.reports) or [check.ref]:
+            start = original(named)
+            if start not in keys:
+                keys[start] = identity(
+                    fed(check.record.previous) or "none", by_ref.get(named)
+                )
+                found.setdefault(keys[start], check)
+    for report in sorted(reports, key=lambda item: facts.order(item.ref)):
+        start = original(report.ref)
+        if start not in keys:
+            feedback = fed(report.record.feedback)
+            if report.record.feedback is None or feedback not in place:
+                faults.append(
+                    f"{report.path}: no verification names it, and the previous head "
+                    f"it names is no verification of its guide"
+                )
+            keys[start] = identity(feedback or "none", report)
+            found.setdefault(keys[start], None)
+    stopped = {
+        original(resumed.stopped)
+        for key in found
+        if (resumed := _act(facts, str(key.context))) is not None
+    }
+    rounds = []
+    for key, verified in found.items():
+        own = tuple(
+            report for report in reports if keys.get(original(report.ref)) == key
+        )
+        feedback = str(key.feedback[0])  # type: ignore[index]
+        rounds.append(
+            Round(
+                guide,
+                feedback,
+                str(key.context) if key.context else None,
+                own,
+                verified,
+                verified is None
+                and any(original(report.ref) in stopped for report in own),
+            )
+        )
+    return tuple(
+        sorted(
+            rounds,
+            key=lambda item: (
+                place.get(item.feedback, len(place)),
+                item.act is not None,
+            ),
+        )
+    )
+
+
+def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
+    """The one reader of a chain: guides in replan order, verifications by their
+    previous heads, attempts by what fed them, and everything that fits nowhere."""
+    faults: list[str] = []
+    guides = {ref: _as_written(facts, guide, faults) for ref, guide in guides.items()}
+    members, adjudications = _members(facts, guides, faults)
+    own: dict[str, dict[str, Document]] = {}
+    standing: dict[str, str] = {}
+    for guide, reports in members.items():
+        checks = {
+            item.ref: item for item in reports if item.record.role == VERIFICATION
+        }
+        retired = round_close._retried_blocks(
+            {item.path: item.text for item in checks.values()}
+        )
+        for ref in retired:
+            record = checks.pop(ref).record
+            standing[ref] = str(record.supersedes or record.previous or "none")
+        own[guide] = checks
+
+    def stands(ref: str | None) -> str | None:
+        seen = set()
+        while ref in standing and ref not in seen:
+            seen.add(ref)
+            ref = standing[str(ref)]
+        return None if ref == "none" else ref
+
+    owner = {ref: guide for guide, checks in own.items() for ref in checks}
+    source: dict[str, tuple[str, Document | None]] = {}
+    for guide, document in guides.items():
+        for entry in document.record.sources:
+            effect = facts.documents.get(entry)
+            if effect is not None and effect.record.role != OUTCOME:
+                effect = None
+            head = stands(effect.record.closing_report if effect else entry)
+            if head in owner and owner[str(head)] != guide:
+                source[guide] = (str(head), effect)
+        root = document.record.package.get("First guide")
+        if guide not in {root, *source} and (
+            root in guides
+            or any(
+                round_close._role(entry) == "verify-report"
+                and entry.startswith("docs/impl-guides/")
+                and entry not in facts.documents
+                for entry in document.record.sources
+            )
+        ):
+            faults.append(
+                f"{document.path}: its Source is no verification or closing outcome "
+                "of this chain"
+            )
+    orders: dict[str, tuple[Document, ...]] = {}
+    followed = {head for head, _ in source.values()}
+    for guide, checks in own.items():
+        first = {None, *guides[guide].record.sources}
+        first |= {source[guide][0]} if guide in source else set()
+        before = {ref: stands(check.record.previous) for ref, check in checks.items()}
+        for ref, previous in before.items():
+            if previous not in checks and previous not in first:
+                faults.append(
+                    f"{checks[ref].path}: its previous head {previous} is no "
+                    f"verification of {guide}"
+                )
+            if previous not in checks:
+                before[ref] = None
+        followed |= {ref for ref in before.values() if ref}
+        placed: list[str] = []
+        level: list[str] = []
+        while level or not placed:
+            wanted: list[str | None] = [*level] or [None]
+            reached = {ref for ref in checks if before[ref] in wanted}
+            level = sorted(reached.difference(placed), key=facts.order)
+            placed += level
+            if not level:
+                break
+        if len(placed) < len(checks):
+            faults.append(f"the verifications of {guide} follow each other in a circle")
+        orders[guide] = tuple(checks[ref] for ref in placed)
+    ends = [ref for ref in owner if ref not in followed]
+    ends += [guide for guide in source if not own[guide]]
+    if len(ends) > 1:
+        faults.append(
+            "the chain has more than one end: "
+            + ", ".join(
+                sorted((guides.get(ref) or own[owner[ref]][ref]).path for ref in ends)
+            )
+        )
+    started = {
+        guide
+        for guide, reports in members.items()
+        if any(item.record.role == IMPLEMENTATION for item in reports)
+    }
+    end = max(ends, key=facts.order, default=None) or max(
+        guides,
+        key=lambda ref: (
+            ref in started,
+            ref == guides[ref].record.package.get("First guide"),
+            facts.order(ref),
+        ),
+    )
+    route = [owner.get(end, end)]
+    while route[0] in source and owner[source[route[0]][0]] not in route:
+        route.insert(0, owner[source[route[0]][0]])
+    rounds = {}
+    for guide in guides:
+        first = {"none", *guides[guide].record.sources, *source.get(guide, ())[:1]}
+
+        def fed(ref: str | None, first: set[Any] = first) -> str | None:
+            head = "none" if ref is None or ref == "none" else stands(ref) or "none"
+            return "none" if head in first else head
+
+        rounds[guide] = _rounds(
+            facts,
+            guide,
+            orders[guide],
+            [item for item in members[guide] if item.record.role == IMPLEMENTATION],
+            fed,
+            faults,
+        )
+    return Chain(
+        segments=tuple(
+            Segment(
+                guides[guide],
+                own[owner[source[guide][0]]][source[guide][0]]
+                if guide in source
+                else None,
+                source[guide][1] if guide in source else None,
+                orders[guide],
+                rounds[guide],
+            )
+            for guide in route
+        ),
+        guides=guides,
+        standing={ref: str(stands(ref)) for ref in standing}
+        | {ref: ref for ref in owner},
+        adjudications=tuple(adjudications),
+        spent=sum(map(len, rounds.values())),
+        faults=tuple(dict.fromkeys(faults)),
+    )
+
+
+# --- the state -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class Cycle:
+    """What every rule asks about: the chain, the roots and what the guard says is open."""
+
+    facts: Facts
+    chain: Chain
+    roots: tuple[str, ...]
+    floor: int
+    opened: frozenset[str]
+    decided: Mapping[str, list[tuple[str, str]]]
+    outcomes: tuple[Document, ...]
+    refused: frozenset[str]
+    acts: Mapping[str, Act]
+    promoted: frozenset[str]
+
+    def finding(self, ref: str) -> str:
+        return str(self.facts.analysis.canonical_finding(ref))
+
+    def owns(self, ref: str) -> bool:
+        """Whether a finding belongs to this cycle: its roots, chain or outcomes."""
+        report = ref.rpartition("#")[0]
+        return (
+            report in self.chain.reports
+            or report in self.roots
+            or any(outcome.ref == report for outcome in self.outcomes)
+        )
+
+    @cached_property
+    def carded(self) -> frozenset[str]:
+        """Every finding a card of this cycle's guides cites."""
+        return frozenset(
+            self.finding(source)
+            for guide in self.chain.guides.values()
+            for sources in guide.record.cards.values()
+            for source in sources
+        )
+
+    def rank(self, ref: str) -> int:
+        """A finding's severity; a word nobody can read counts as critical."""
+        word = SEVERITY_CELL_RE.fullmatch(
+            report_preflight._guard().finding_severity(self.facts.analysis, ref)
+        )
+        name = word["word"].lower() if word else ""
+        return SEVERITIES.get(SEVERITY_ABBREVIATIONS.get(name, name), 0)
+
+    def closed_by_decision(self, sources: Iterable[str]) -> bool:
+        refs = [self.finding(source) for source in sources]
+        return bool(refs) and all(ref in self.decided for ref in refs)
+
+    @cached_property
+    def heads(self) -> tuple[Document | None, ...]:
+        """The head each stage ended at; an EFF replan starts the next stage (R3)."""
+        stages: list[Document | None] = []
+        for part in self.chain.segments:
+            if part.effect is not None or not stages:
+                stages.append(None)
+            if part.checks:
+                stages[-1] = part.checks[-1]
+        return tuple(stages)
+
+    def measuring(self, source: str, head: Document | None) -> list[Document]:
+        """The closing outcomes that count for one source at one head (R3, R7)."""
+        return [
+            outcome
+            for outcome in self.outcomes
+            if head is not None
+            and outcome.ref not in self.refused
+            and outcome.record.mode == "closing"
+            and outcome.record.source_report == source
+            and self.chain.standing.get(str(outcome.record.closing_report)) == head.ref
+        ]
+
+
+def measured_findings(record: Record) -> frozenset[str]:
+    """R1: measured is what a row calls `achieved`, or what an EFF of the report names."""
+    named = frozenset(ref for refs in record.effects.values() for ref in refs)
+    return named | {
+        ref for ref, classes in record.measured.items() if classes == {"achieved"}
+    }
+
+
+def rejected_in_time(cycle: Cycle, ref: str, outcomes: Sequence[Document]) -> bool:
+    """R2: a rejection is too late only when the outcome was already committed."""
+    reports = [path for path, word in cycle.decided.get(ref, ()) if word == "rejected"]
+    first = [
+        next(cycle.facts.first_versions(outcome.ref), (None,))[0]
+        for outcome in outcomes
+    ]
+    for path in reports:
+        written = next(cycle.facts.first_versions(canonical_ref(path)), (None,))[0]
+        if not any(
+            before
+            and written
+            and before != written
+            and cycle.facts.ancestor(before, written)
+            for before in first
+        ):
+            return True
+    return False
+
+
+def unmeasured_findings(cycle: Cycle) -> list[tuple[str, str]]:
+    """R2, R3: carded findings of a root source that no closing outcome measures."""
+    owed = []
+    for root in cycle.roots:
+        outcomes = cycle.measuring(root, cycle.heads[0])
+        measured = {
+            cycle.finding(ref)
+            for outcome in outcomes
+            for ref in measured_findings(outcome.record)
+        }
+        owed += [
+            (root, ref)
+            for ref in sorted(cycle.carded - measured)
+            if ref.rpartition("#")[0] == root
+            and not rejected_in_time(cycle, ref, outcomes)
+        ]
+    return owed
+
+
+def unmeasured_effects(cycle: Cycle) -> list[str]:
+    """R3: carded effects no outcome read at the head their own replan ended at."""
+    owed = []
+    stage = 0
+    for part in cycle.chain.segments:
+        stage += part.effect is not None
+        for ref in sorted(
+            {
+                cycle.finding(ref)
+                for refs in part.guide.record.cards.values()
+                for ref in refs
+            }
+        ):
+            source = ref.rpartition("#")[0]
+            if (
+                "#EFF-" in ref
+                and ref not in cycle.decided
+                and source in {outcome.ref for outcome in cycle.outcomes}
+            ):
+                outcomes = cycle.measuring(source, cycle.heads[stage])
+                if not any(
+                    ref in measured_findings(outcome.record) for outcome in outcomes
+                ):
+                    owed.append(ref)
+    return owed
+
+
+def uncarded_findings(cycle: Cycle) -> list[str]:
+    """R2: open findings of the root sources that have neither a card nor a decision."""
+    return [
+        ref
+        for ref in sorted(cycle.opened - cycle.carded)
+        if ref.rpartition("#")[0] in cycle.roots
+    ]
+
+
+def unpassed_checks(head: Document | None) -> list[str]:
+    """R4: the global checks of the head verification that are not `PASS`."""
+    checks = head.record.checks if head is not None else ()
+    if isinstance(checks, str):
+        return [checks]
+    return [
+        f"{name} is not PASS"
+        for name, passed in zip(GLOBAL_CHECKS, checks or (), strict=False)
+        if not passed
+    ]
+
+
+class Cards(NamedTuple):
+    verified: frozenset[str]
+    dirty: frozenset[str]
+    unmeasured: frozenset[str]
+    failing: frozenset[str]
+    downgrades: frozenset[str]
+
+
+def card_states(cycle: Cycle) -> Cards:
+    """R5, R6: which cards are verified, dirty or measured by nobody.
+
+    A card that failed again after a `verified` is open until every IV of that
+    downgrade that names it is closed, and dirty when no IV does.
+    """
+    newest: dict[str, tuple[str, Document]] = {}
+    verified: set[str] = set()
+    downgrades: set[str] = set()
+    dirty: set[str] = set()
+    for check in cycle.chain.checks:
+        act = cycle.acts.get(check.ref)
+        for card, outcome in check.record.outcomes.items():
+            if outcome == "not checked" or act is not None and not act.kept:
+                continue
+            newest[card] = (outcome, check)
+            if outcome == "verified":
+                verified.add(card)
+            elif card in verified:
+                downgrades |= naming_ivs(cycle, check, card)
+    parts = cycle.chain.segments
+    unmeasured: set[str] = set()
+    for part in parts:
+        waiting = [check.ref for check in part.checks[-1:]] + [
+            report.ref
+            for item in part.rounds
+            if item.check is None
+            for report in item.reports
+        ]
+        recovering = part is parts[-1] and any(
+            ref in cycle.acts and not cycle.acts[ref].kept for ref in waiting
+        )
+        for card, sources in part.guide.record.cards.items():
+            measured = newest.get(card)
+            if cycle.closed_by_decision(sources):
+                continue
+            if card in verified:
+                if measured is not None and measured[0] != "verified":
+                    dirty |= set() if naming_ivs(cycle, measured[1], card) else {card}
+            elif measured is not None or recovering:
+                dirty.add(card)
+            else:
+                unmeasured.add(card)
+    return Cards(
+        frozenset(verified),
+        frozenset(dirty),
+        frozenset(unmeasured),
+        frozenset(
+            card for card, (outcome, _) in newest.items() if outcome != "verified"
+        ),
+        frozenset(downgrades),
+    )
+
+
+def naming_ivs(cycle: Cycle, check: Document, card: str) -> set[str]:
+    """The IVs one verification emits or carries for one card."""
+    return {
+        cycle.finding(f"{check.ref}#{name}")
+        for name, (_, cards) in check.record.findings.items()
+        if name.startswith("IV-") and card in cards
+    } | {
+        cycle.finding(ref)
+        for ref, cards in check.record.carried.items()
+        if card in cards
+    }
+
+
+def open_ivs(cycle: Cycle, cards: Cards) -> tuple[frozenset[str], frozenset[str]]:
+    """The chain's open, uncarded IVs: target work, and those held below the floor."""
+    emitted = {
+        cycle.finding(f"{check.ref}#{name}")
+        for check in cycle.chain.checks
+        for name in check.record.findings
+        if name.startswith("IV-")
+    }
+    left = frozenset(emitted & cycle.opened) - cycle.carded
+    below = frozenset(
+        ref
+        for ref in left - cards.downgrades - cycle.promoted
+        if cycle.rank(ref) > cycle.floor
+    )
+    return left - below, below
+
+
+def open_effects(cycle: Cycle) -> list[tuple[Document, tuple[str, ...]]]:
+    """R15: what each outcome of the chain reported that nobody carded or decided."""
+    return [
+        (outcome, refs)
+        for outcome in cycle.outcomes
+        if (
+            refs := tuple(
+                ref
+                for name in outcome.record.findings
+                if name.startswith("EFF-")
+                and (ref := cycle.finding(f"{outcome.ref}#{name}"))
+                in cycle.opened - cycle.carded
+            )
+        )
+    ]
+
+
+def unadmitted(facts: Facts, documents: Sequence[Document]) -> dict[str, str]:
+    """R7: why each verification or outcome does not count, by its admission."""
+    refused: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    for document in documents:
+        text = document.text
+        if selects_pre_admission_blocked_form(text):
+            continue
+        payload, defects = report_preflight.admission_payload(text)
+        if document.record.role == OUTCOME and document.fault:
+            defects = [document.fault, *defects]
+        if payload is None:
+            defects = defects or ["it has no independent admission"]
+        else:
+            commit = re.match(r"[0-9a-f]{40}\Z", document.record.commit or "")
+            defects = [
+                *defects,
+                *round_close.validate_record_bytes(
+                    payload,
+                    admitted_head=commit[0]
+                    if commit and document.record.role == VERIFICATION
+                    else None,
+                    root=facts.root,
+                    committed=CommittedReport(document.path, document.data()),
+                ),
+            ]
+            run = report_preflight.launch_identities(payload).get("no_history_run_id")
+            if run and owners.setdefault(run, document.path) != document.path:
+                defects.append(f"its run id is also that of {owners[run]}")
+        if defects:
+            refused[document.ref] = f"{document.path}: " + untail(defects)[0]
+    return refused
+
+
+class Ledger(NamedTuple):
+    """The live ledger's rows by column name, oldest iteration first."""
+
+    path: str
+    rows: tuple[dict[str, str], ...]
+
+    def spent(self, index: int) -> int:
+        number = (
+            re.match(r"\d+", self.rows[index]["Delivery round"]) if self.rows else None
+        )
+        return int(number[0]) if number else 0
+
+    def targets(self, index: int = -1) -> frozenset[str]:
+        cell = self.rows[index].get("exact target subset", "") if self.rows else ""
+        return frozenset(map(canonical_ref, round_close._ledger_refs(cell)))
+
+
+def _rows(text: str, header: str) -> list[list[str]]:
+    try:
+        return [
+            row
+            for _, row in round_close._register_rows(
+                text.splitlines(), header, step="state"
+            )[2]
+        ]
+    except round_close.RoundCloseError:
+        return []
+
+
+def _numbered(text: str, header: str) -> list[tuple[str, tuple[str, ...]]]:
+    """A register's rows as (number, other cells); a stage row's number is its place."""
+    rows = _rows(text, header)
+    if header == round_close.LEDGER_HEADER:
+        return [(row[0], tuple(row[1:])) for row in rows]
+    return [(str(place), tuple(row)) for place, row in enumerate(rows)]
+
+
+Table = Sequence[tuple[str, tuple[str, ...]]]
+
+
+def first_written(
+    versions: Iterable[tuple[Sequence[Table], Table]],
+) -> list[tuple[str, ...]]:
+    """R12: every row as the version wrote it that first held its number.
+
+    ``versions`` pairs the tables before a commit, one for each parent, with the
+    table after it, oldest first.
+    """
+    found = []
+    for before, after in versions:
+        known = {number for table in before for number, _ in table}
+        found += [cells for number, cells in after if number not in known]
+    return found
+
+
+def changed_rows(facts: Facts, path: str) -> list[str]:
+    """R12: the first-written rows of a ledger and its stage table HEAD lost or rewrote."""
+    wrong = []
+    for register, header in (
+        (path, round_close.LEDGER_HEADER),
+        (_stage_table(path), round_close.STAGE_HEADER),
+    ):
+        if register is None or register not in facts.tree:
+            continue
+
+        def table(blob: str, header: str = header) -> Table:
+            return _numbered(
+                facts.blobs.get(blob, b"").decode("utf-8", "replace"), header
+            )
+
+        standing = {cells for _, cells in table(facts.tree[register])}
+        wrong += [
+            f"{register}: the row first written as | {' | '.join(cells)} | is not at HEAD"
+            for cells in dict.fromkeys(
+                first_written(
+                    ([table(blob) for blob in change.before], table(change.after))
+                    for change in facts.history.get(register, ())
+                )
+            )
+            if cells not in standing
+        ]
+    stem = f"/{PurePosixPath(path).stem}-open-refs-"
+    return wrong + [
+        f"{ref}: this retained snapshot changed since its first version"
+        for ref, changes in facts.history.items()
+        if stem in ref and facts.tree.get(ref, changes[0].after) != changes[0].after
+    ]
+
+
+def _spellings(guides: Mapping[str, Document]) -> set[str]:
+    """The names a register's text may give these guides: identity and path."""
+    return {*guides, *(guide.path for guide in guides.values())}
+
+
+def lost_content(cycle: Cycle, ledger: Ledger | None) -> list[str]:
+    """R11: active documents of this cycle an earlier commit held and HEAD does not."""
+    facts, names = cycle.facts, _spellings(cycle.chain.guides)
+    held = set(facts.tree.values())
+    lost = []
+    for ref, changes in facts.history.items():
+        last = next((change.after for change in reversed(changes) if change.after), "")
+        if ref in facts.documents or ref in facts.tree or last in held:
+            continue
+        documents = [
+            document
+            for change in changes
+            if (document := facts.version(ref, change.after)) is not None
+        ]
+        if ref == _stage_table(ledger.path if ledger else "") or any(
+            _rows(document.text, round_close.LEDGER_HEADER) for document in documents
+        ):
+            ours = any(
+                name in document.text for document in documents for name in names
+            )
+        else:
+            ours = any(
+                document.artifact.active and concerns(cycle, document)
+                for document in documents
+            )
+        if ours:
+            lost.append(
+                f"{ref}: an earlier commit holds this document and HEAD does not"
+            )
+    return lost
+
+
+def concerns(cycle: Cycle, document: Document) -> bool:
+    """Whether a document states a fact of this cycle."""
+    record, own = document.record, {*cycle.chain.standing, *cycle.roots}
+    own |= {outcome.ref for outcome in cycle.outcomes}
+    own |= {report.ref for report in cycle.chain.adjudications}
+    return bool(
+        document.ref in own
+        or document.guides & cycle.chain.guides.keys()
+        or record.role in {VERIFICATION, IMPLEMENTATION, ADJUDICATION}
+        and cycle.chain.guides.keys() & set(record.links)
+        or record.role == GUIDE
+        and record.package.get("Goal doc")
+        in {
+            guide.record.package.get("Goal doc")
+            for guide in cycle.chain.guides.values()
+        }
+        or record.role == OUTCOME
+        and record.closing_report in own
+        or any(
+            ref in cycle.carded or ref.rpartition("#")[0] in own
+            for ref in record.decisions
+        )
+    )
+
+
+def changed_facts(cycle: Cycle) -> list[str]:
+    """R11: root sources and decisions about this cycle whose facts HEAD rewrote.
+
+    The reports of the chain were compared when they were placed.
+    """
+    wrong: list[str] = []
+    for ref, document in cycle.facts.documents.items():
+        firsts = [first for _, first in cycle.facts.first_versions(ref)]
+        if any(first is not document for first in firsts) and (
+            ref in cycle.roots
+            or any(
+                first.record.decisions != document.record.decisions
+                and concerns(cycle, first) | concerns(cycle, document)
+                for first in firsts
+            )
+        ):
+            _as_written(cycle.facts, document, wrong)
+    return wrong
+
+
+def approvals(
+    facts: Facts, package: Mapping[str, str]
+) -> Iterator[tuple[str, int, int]]:
+    """The committed budget approvals of one package: their path, bound and window."""
+    for path in sorted(facts.tree):
+        text = (
+            facts.text(path) if "decisions" in path and path.endswith(".md") else None
+        )
+        if text is None or "New round bound" not in text:
+            continue
+        try:
+            yield (
+                path,
+                *round_close._budget_amendment(
+                    facts.root, path, package, 0, 0, committed=facts.text
+                ),
+            )
+        except round_close.RoundCloseError:
+            continue
+
+
+def changed_budget(facts: Facts, package: Mapping[str, str]) -> list[str]:
+    """R11: a budget line that changed with neither an approval nor its twin.
+
+    The line is not compared with its first version: it is lawful when Goal and plan
+    changed it in one commit, or when a committed approval names the new value.
+    """
+    labels = ("Round bound", "Stall window")
+    moves: dict[str, tuple[str, str]] = {}
+    for path in (package["Goal doc"], package["Parent cycle"]):
+        for label in labels:
+            lines = [
+                (change.commit, round_close._package_field(document.text, label) or "")
+                for change in facts.history.get(path, ())
+                if (document := facts.version(path, change.after)) is not None
+            ]
+            if lines and lines[0][1] != lines[-1][1]:
+                at = next(
+                    commit
+                    for number, (commit, value) in reversed(list(enumerate(lines)))
+                    if value == lines[-1][1] and lines[number - 1][1] != value
+                )
+                moves[f"{path}: {label}"] = (at, lines[-1][1])
+    approved = {
+        str(value) for _, *values in approvals(facts, package) for value in values
+    }
+    return [
+        f"{line} became {value} in {at[:12]} with neither a committed approval nor the "
+        "same change in Goal and plan"
+        for line, (at, value) in moves.items()
+        if value not in approved and list(moves.values()).count((at, value)) < 2
+    ]
+
+
+def _ledger(facts: Facts, parent: str, guides: Mapping[str, Document]) -> Ledger | None:
+    """The live ledger: the one the caller names, else the newest of this plan whose
+    rows name a guide of this package."""
+    from tools import inner_redispatch
+
+    names = _spellings(guides)
+    paths = [facts.ledger] if facts.ledger else sorted(facts.tree)
+    for path in sorted(paths, key=lambda path: -facts.order(canonical_ref(path))):
+        text = facts.text(path) or ""
+        if facts.ledger is None and not (
+            "**Cycle plan:**" in text
+            and any(name in text for name in names)
+            and canonical_ref(inner_redispatch.ledger_parent(text) or "")
+            == canonical_ref(parent)
+        ):
+            continue
+        header = re.search(r"^\| Iter \|.*$", text, re.MULTILINE)
+        columns = report_preflight._guard()._cells(header[0]) if header else []
+        rows = [
+            dict(zip(columns, row, strict=True))
+            for row in _rows(text, round_close.LEDGER_HEADER)
+            if len(row) == len(columns)
+        ]
+        return Ledger(path, tuple(sorted(rows, key=lambda row: int(row["Iter"]))))
+    return None
+
+
+def stop_in_force(ledger: Ledger | None, window: int) -> str | None:
+    """R14: the stop the newest live row names, or the stall its quiet rows amount to."""
+    rows = ledger.rows if ledger is not None else ()
+    if not rows:
+        return None
+    named = rows[-1].get("Terminator", "").strip("* `").lower()
+    named = "round bound" if named == "bound" else named
+    for reason in round_close._phase_contract().StopReason:
+        if named.startswith(reason.value):
+            return str(reason.value)
+    quiet = 0
+    for row in reversed(rows[1:]):
+        if "#" in row.get("exact left(n)", "") or "#" not in row.get(
+            "exact target subset", ""
+        ):
+            break
+        quiet += 1
+    return "stall" if quiet >= window else None
+
+
+@dataclass(frozen=True, eq=False)
+class State:
+    """Everything the closing path says about one Goal package."""
+
+    cycle: Cycle
+    package: Mapping[str, str]
+    cards: Cards
+    ledger: Ledger | None
+    stop: str | None
+    target_ivs: frozenset[str]
+    below_floor: frozenset[str]
+    historical: frozenset[str]
+    effects: tuple[tuple[Document, tuple[str, ...]], ...]
+    open_targets: frozenset[str]
+    unmeasured: tuple[tuple[str, str], ...]
+    unread_effects: tuple[str, ...]
+    spent: int
+    completed: int
+    bound: int
+    window: int
+    owed: tuple[str, ...]
+    contradictions: tuple[str, ...]
+    gaps: tuple[str, ...]
+    notes: tuple[str, ...]
+
+    @property
+    def chain(self) -> Chain:
+        return self.cycle.chain
+
+    @property
+    def guide(self) -> Document:
+        return self.chain.segments[-1].guide
+
+    @property
+    def head(self) -> Document | None:
+        return self.chain.head
+
+    @property
+    def settled(self) -> bool:
+        """Nothing is missing; whether a stop is in force is another question."""
+        return not (
+            self.owed or self.contradictions or self.cards.dirty or self.open_targets
+        )
+
+    @property
+    def complete(self) -> bool:
+        return self.settled and self.stop is None
+
+    @property
+    def line(self) -> str:
+        """The state in one line: complete, settled, or what is missing first."""
+        if self.complete:
+            return "complete"
+        if self.settled:
+            return f"settled after a stop: {self.stop}"
+        said = [f"stopped: {self.stop}"] if self.stop else []
+        if self.cards.dirty:
+            said.append(f"{len(self.cards.dirty)} dirty")
+        if self.target_ivs or self.historical:
+            said.append(f"{len(self.target_ivs | self.historical)} open IV")
+        if self.owed:
+            said.append(f"{len(self.owed)} owed, first {self.owed[0]}")
+        if self.contradictions:
+            said.append("contradictions: " + "; ".join(self.contradictions))
+        return "; ".join(said)
+
+    @property
+    def running(self) -> bool:
+        """The newest attempt has no verification yet."""
+        rounds = self.chain.segments[-1].rounds
+        return bool(rounds) and rounds[-1].check is None and not rounds[-1].stopped
+
+    @cached_property
+    def closing(self) -> tuple[Document, ...]:
+        """The closing outcomes that count, in the order of the roots they measure."""
+        roots = self.cycle.roots
+        sources = {*roots, *(outcome.ref for outcome in self.cycle.outcomes)}
+        return tuple(
+            sorted(
+                (
+                    outcome
+                    for outcome in self.cycle.outcomes
+                    if outcome.ref not in self.cycle.refused
+                    and outcome.record.mode == "closing"
+                    and outcome.record.source_report in sources
+                ),
+                key=lambda outcome: [*roots, outcome.record.source_report].index(
+                    outcome.record.source_report
+                ),
+            )
+        )
+
+    @cached_property
+    def outcome_pending(self) -> tuple[str, ...]:
+        owed = {root for root, _ in self.unmeasured}
+        return tuple(root for root in self.cycle.roots if root in owed)
+
+    @cached_property
+    def effect_pending(self) -> list[dict[str, Any]]:
+        """Every reported effect nobody carded, or carded and not measured again."""
+        origins: dict[str, str] = {}
+        pending = []
+        for outcome in self.cycle.outcomes:
+            source = outcome.record.source_report or outcome.ref
+            origins[outcome.ref] = origins.get(source, source)
+            refs = [
+                ref
+                for name in outcome.record.findings
+                if (ref := self.cycle.finding(f"{outcome.ref}#{name}"))
+                in {*self.unread_effects, *(self.cycle.opened - self.cycle.carded)}
+            ]
+            if refs:
+                pending.append(
+                    {
+                        "branch_origin": origins[outcome.ref],
+                        "source_report": outcome.ref,
+                        "refs": refs,
+                    }
+                )
+        return pending
+
+    @cached_property
+    def dirty_work(self) -> bool:
+        return bool(
+            self.cards.dirty
+            or self.cards.unmeasured
+            or self.target_ivs
+            or self.historical
+            or unpassed_checks(self.head)
+        )
+
+    @property
+    def gated(self) -> bool:
+        """A failed global check at the head that no resumption act continues."""
+        head = self.head
+        return bool(unpassed_checks(head)) and head.ref not in self.cycle.acts  # type: ignore[union-attr]
+
+    @property
+    def replan_due(self) -> bool:
+        """Only a target-IV replan may follow: IVs are open and no card is dirty."""
+        return bool(self.target_ivs or self.historical) and not (
+            self.cards.dirty or self.cards.unmeasured
+        )
+
+    @cached_property
+    def repair_selection(self) -> tuple[str, ...]:
+        """The exact card set of the next attempt on this guide after a dirty head."""
+        if self.head is None or self.replan_due or not self.cards.dirty:
+            return ()
+        cards = self.guide.record.cards
+        failing = self.cards.failing & cards.keys() | self.cards.dirty & cards.keys()
+        return tuple(
+            sorted(
+                card
+                for card in failing
+                if not self.cycle.closed_by_decision(cards[card])
+            )
+        )
+
+    @property
+    def phase(self) -> str:
+        """Today's word for where the cycle stands."""
+        phase = round_close._phase_contract().Phase
+        if self.stop is not None:
+            return str(phase.BLOCKED)
+        if self.head is None:
+            return str(phase.IMPLEMENT)
+        if self.dirty_work:
+            return str(phase.VERIFY_DIRTY)
+        measured = any(
+            self.cycle.measuring(str(outcome.record.source_report), self.head)
+            for outcome in self.closing
+        )
+        if self.effects and not self.outcome_pending:
+            return str(phase.EFFECT_PLAN)
+        return str(phase.OUTCOME if measured else phase.VERIFY_CLEAN)
+
+    @property
+    def described(self) -> bool:
+        """The newest ledger row already states this state's round and targets."""
+        if self.ledger is None or not self.ledger.rows:
+            return False
+        targets = self.ledger.targets()
+        return (
+            self.open_targets <= targets <= self.cycle.opened
+            and self.ledger.spent(-1) >= self.ledger.spent(0) + self.completed
+        )
+
+    def next_step(self) -> tuple[str | None, str]:
+        """The launch that is due, if one is, and the next action in today's words."""
+        bound = "BOUND: no further attempt without an operator-approved budget"
+        if self.contradictions:
+            return None, (
+                "resolve every entry of `contradictions`; the cycle cannot go on "
+                "while its documents disagree"
+            )
+        if self.stop is not None:
+            if self.settled:
+                return None, f"settled after a stop: {self.stop}; nothing is owed"
+            return None, (
+                f"{self.stop.upper()}: the operator decides how the work goes on; "
+                "no further attempt is admitted"
+            )
+        if self.complete:
+            return None, (
+                "cycle complete: clean verification chain and achieved closing "
+                "outcomes; no terminal is owed (an attestation runs only on operator "
+                "request)"
+            )
+        if self.running:
+            return None, "the newest attempt waits for its independent verification"
+        if not self.described:
+            number = int(self.ledger.rows[-1]["Iter"]) + 1 if self.ledger else 0
+            return None, (
+                f"write O({number}): the newest ledger row does not describe this "
+                "state yet; observe records it"
+            )
+        if self.gated:
+            return None, (
+                "GLOBAL GATE: the head verification has a global check that did not "
+                "pass; only an operator resumption act continues the cycle"
+            )
+        clean = self.head is not None and not self.dirty_work
+        if self.spent >= self.bound and not (
+            clean and (self.outcome_pending or self.unread_effects)
+        ):
+            return None, bound
+        if self.head is None:
+            part = self.chain.segments[-1]
+            kind = (
+                "admitted EFF replan"
+                if part.effect is not None
+                else "admitted target-IV replan"
+                if part.source is not None
+                else "admitted guide"
+            )
+            return "repair", f"{kind}: first attempt of the new guide"
+        if self.replan_due:
+            return "replan", (
+                "target-IV replan required: commit a new guide sourcing this "
+                "verification head, then prepare its first wave (resume with --guide "
+                "<it> and this --verification reads its admission); package-preflight "
+                "is new-package intake only"
+            )
+        if self.repair_selection:
+            return "repair", (
+                "same-guide selective repair; validate any measurement-correction "
+                "supplement before admitting the attempt"
+            )
+        if self.dirty_work:
+            return None, "the entries of `owed` are not work a launch can take up yet"
+        if self.outcome_pending:
+            return "outcome", (
+                "after the committed post-verification O(n) observation, launch "
+                f"/outcome-review {self.outcome_pending[0]} "
+                f"{self.head.path} with wave_driver.py launch-outcome --collection "
+                "<each close-round collect.json of --guide's own waves> --collection "
+                "<launch-verify collect-final.json>"
+            )
+        if self.unread_effects:
+            return "effect", (
+                "fresh independent closing outcome required for the verified effect "
+                "branch"
+            )
+        if self.effect_pending:
+            return "replan", (
+                "plan the remaining emitted effects; success is not established"
+            )
+        return None, "the entries of `owed` need a card or an operator decision"
+
+    def summary(self) -> dict[str, Any]:
+        """The state under the keys `resume` prints."""
+        facts, rows = self.cycle.facts, self.ledger.rows if self.ledger else ()
+        baseline = self.ledger.spent(0) if self.ledger else 0
+        newest = int(rows[-1]["Iter"]) if rows else 0
+        number = baseline
+        guides = []
+        for part in self.chain.segments:
+            rounds = []
+            for check in part.checks:
+                opens = any(item.check is check for item in part.rounds)
+                number += opens
+                rounds.append(number)
+            number += sum(item.stopped for item in part.rounds)
+            guides.append(
+                {
+                    "guide": part.guide.path,
+                    "source_verification": part.source and part.source.path,
+                    **({"source_outcome": part.effect.path} if part.effect else {}),
+                    "head": part.checks[-1].path if part.checks else None,
+                    "rounds": rounds,
+                }
+            )
+        reports = [
+            (report.path, report.text)
+            for item in self.chain.rounds
+            for report in item.reports
+        ]
+        cards = self.guide.record.cards
+        spendable = self.spent < self.bound and not (self.stop or self.gated)
+        return {
+            "schema": "round-close-resume-v1",
+            "guide": self.guide.path,
+            "phase": self.phase,
+            "stop_reason": self.stop,
+            "verification_head": self.head and self.head.path,
+            "guide_chain": guides,
+            "verified": sorted(self.cards.verified & cards.keys()),
+            "dirty": sorted(self.cards.dirty),
+            "repair_selection": list(self.repair_selection),
+            "repair_invocation": None,
+            "open_target_ivs": sorted(self.target_ivs),
+            "open_below_floor_ivs": sorted(self.below_floor),
+            "open_historical_ivs": sorted(self.historical),
+            "historical_iv_copies": dict(
+                sorted(facts.analysis.finding_aliases.items())
+            ),
+            "closed_after_stop": {
+                ref: canonical_ref(self.cycle.decided[ref][0][0])
+                for ref in sorted(self.ledger.targets() if self.ledger else ())
+                if self.stop is not None and ref in self.cycle.decided
+            },
+            "outcome_pending": list(self.outcome_pending),
+            "effect_pending": self.effect_pending,
+            "replayed_outcomes": [outcome.path for outcome in self.closing],
+            "outcome_evidence_paths": [],
+            "outcome_accounting": {
+                "schema": round_close.ACCOUNTING_SCHEMA,
+                "rows": [],
+            },
+            "unadmitted_writer": round_close._unadmitted_writer_deviation_records(
+                reports
+            ),
+            "global_gate_resumptions": [
+                {
+                    "kind": act.kind,
+                    "decision": act.decision,
+                    "blocked_report": act.report,
+                    **(
+                        {}
+                        if act.report
+                        else {
+                            "blocked_implementation": act.stopped,
+                            "terminal_ledger": act.ledger,
+                        }
+                    ),
+                }
+                for act in self.cycle.acts.values()
+            ],
+            "recovery_feedback_is_semantic_verification": False,
+            "ledger_iteration": newest,
+            "raw_ledger_iteration": newest,
+            "next_observation_iteration": newest + 1,
+            "open_set_digest": round_close.open_set_digest(self.cycle.opened),
+            "open_set_cardinality": len(self.cycle.opened),
+            "historical_rounds": baseline,
+            "completed_current_rounds": self.completed,
+            "ledger_observed_spent_rounds": self.ledger.spent(-1) if self.ledger else 0,
+            "spent_rounds": self.spent,
+            "round_bound": self.bound,
+            "stall_window": self.window,
+            "budget_amendments": [],
+            "budget_state": "available" if self.spent < self.bound else "exhausted",
+            "next_attempt": self.spent + 1 if spendable else None,
+            "open_counts": {
+                prefix: sum(f"#{prefix}-" in ref for ref in self.cycle.opened)
+                for prefix in ("OP", "IV", "EFF")
+            },
+            "open_outside_cycle": sorted(
+                ref for ref in self.cycle.opened if not self.cycle.owns(ref)
+            ),
+            "cycle_complete": self.complete,
+            "owed": list(self.owed),
+            "contradictions": list(self.contradictions),
+            "gaps": list(self.gaps),
+            "launch_admitted": False,
+        }
+
+
+def fold(
+    facts: Facts,
+    goal: str,
+    *,
+    amendments: Sequence[str] = (),
+    act: str | None = None,
+) -> State:
+    """The state of the package whose guides name ``goal`` as their Goal doc.
+
+    A budget approval and a resumption act that no report names act only when the
+    caller names them.
+    """
+    from tools import global_gate_resumption
+
+    goal = canonical_ref(goal)
+    name = PurePosixPath(goal).name
+    guides = package_guides(facts, goal)
+    faulty = [guide for guide in guides.values() if guide.fault]
+    if not guides:
+        raise round_close.RoundCloseError(
+            f"state: HEAD holds no guide that names {goal} as its Goal doc"
+            f"; {next_step()}"
+        )
+    links = chain(facts, guides)
+    wrong = [f"{guide.path}: cannot be read: {guide.fault}" for guide in faulty]
+    wrong += links.faults
+    first = links.segments[0].guide
+    package = {
+        "Goal doc": goal,
+        "First guide": first.ref,
+        "Parent cycle": "none — standalone goal",
+        **first.record.package,
+    }
+    goal_text = facts.text(goal) or ""
+    roots = tuple(
+        canonical_ref(root)
+        for root in round_close.source_field(goal_text, "Source reports")
+    )
+    bound, window = 0, 0
+    try:
+        package = round_close._resume_package_tuple(first.text)
+        _, _, bound, window = round_close._resume_budget(
+            facts.root, package, (), committed=facts.text
+        )
+    except round_close.RoundCloseError as error:
+        wrong.append(untail(error)[0])
+    for path in amendments:
+        bound, window = round_close._budget_amendment(
+            facts.root, path, package, bound, window
+        )
+    ledger = _ledger(facts, package["Parent cycle"], guides)
+    checked = links.checks
+    names = (name, *(PurePosixPath(ref).name for ref in links.standing))
+    outcomes = tuple(
+        _as_written(facts, document, wrong)
+        for document in sorted(
+            facts.documents.values(), key=lambda item: facts.order(item.ref)
+        )
+        if document.artifact.active
+        and not document.artifact.cards
+        and not document.guides
+        and any(name in document.text for name in names)
+        and document.record.role == OUTCOME
+        and (
+            document.record.closing_report in links.standing
+            or document.record.package.get("Goal doc") == goal
+        )
+    )
+    refused = unadmitted(facts, [*checked, *outcomes])
+    wrong += refused.values()
+    named = {item.act for item in links.rounds} | {
+        report.record.act
+        for report in (*checked, *(r for item in links.rounds for r in item.reports))
+    }
+    acts = {
+        found.report or found.stopped: found
+        for ref in sorted({*named, act} - {None})  # type: ignore[type-var]
+        if (found := _act(facts, ref)) is not None
+    }
+    cycle = Cycle(
+        facts=facts,
+        chain=links,
+        roots=roots,
+        floor=SEVERITIES.get((first.record.floor or "").lower(), 2),
+        opened=frozenset(
+            finding
+            for _, finding, _ in report_preflight._guard().open_findings(facts.analysis)
+        ),
+        decided=round_close._decisions_by_identity(facts.analysis),
+        outcomes=outcomes,
+        refused=frozenset(refused),
+        acts=acts,
+        promoted=frozenset().union(
+            *(ledger.targets(index) for index in range(len(ledger.rows)))
+        )
+        if ledger is not None
+        else frozenset(),
+    )
+    wrong += [
+        *changed_facts(cycle),
+        *lost_content(cycle, ledger),
+        *changed_budget(facts, package),
+    ]
+    wrong += changed_rows(facts, ledger.path) if ledger is not None else []
+    wrong += [
+        f"{root}: this source report of the Goal cannot be read at HEAD"
+        for root in roots
+        if root not in facts.documents or facts.documents[root].fault
+    ] or ([] if roots else [f"{goal}: it names no Source reports"])
+    cards = card_states(cycle)
+    target_ivs, below_floor = open_ivs(cycle, cards)
+    historical = (
+        frozenset(
+            cycle.finding(f"{report.ref}#{name}")
+            for report in links.adjudications
+            for name in report.record.findings
+        )
+        & cycle.opened
+    ) - cycle.carded
+    effects = open_effects(cycle)
+    open_targets = (
+        cycle.opened & cycle.carded
+        | target_ivs
+        | historical
+        | {ref for _, refs in effects for ref in refs}
+    )
+    unmeasured = unmeasured_findings(cycle)
+    unread_effects = unmeasured_effects(cycle)
+    uncarded = uncarded_findings(cycle)
+    low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]
+    head = links.head
+    owed = [
+        *(
+            f"{card}: no verification has measured it"
+            for card in sorted(cards.unmeasured)
+        ),
+        *(
+            f"{ref}: it is open"
+            for ref in sorted(open_targets - target_ivs - historical)
+        ),
+        *(f"{head.path}: {check}" for check in unpassed_checks(head) if head),
+        *(
+            f"{ref}: no closing outcome of {root} measures it"
+            for root, ref in unmeasured
+        ),
+        *(
+            f"{ref}: no outcome measures it at the head its replan ended at"
+            for ref in unread_effects
+        ),
+        *(
+            f"{ref}: it is open at or above the severity floor, with no card and no decision"
+            for ref in uncarded
+            if ref not in low
+        ),
+    ]
+    notes = [f"{ref}: open below the severity floor; it blocks nothing" for ref in low]
+    notes += [
+        f"{path}: a committed approval of bound {value} acts only when it is named"
+        for path, value, _ in approvals(facts, package)
+        if value > bound
+    ]
+    if head is not None and unpassed_checks(head) and head.ref not in acts:
+        notes += [
+            f"{ref}: a committed resumption act that acts only when "
+            "--global-gate-resumption names it"
+            for ref in global_gate_resumption.binding_acts(facts.root, head.path)
+        ]
+    if head is None:
+        owed.insert(
+            0, f"{links.segments[-1].guide.path}: no verification of it is committed"
+        )
+    completed = sum(item.check is not None or item.stopped for item in links.rounds)
+    baseline = ledger.spent(0) if ledger is not None else 0
+    return State(
+        cycle=cycle,
+        package=package,
+        cards=cards,
+        ledger=ledger,
+        stop=stop_in_force(ledger, window or 2),
+        target_ivs=target_ivs,
+        below_floor=below_floor,
+        historical=historical,
+        effects=tuple(effects),
+        open_targets=open_targets,
+        unmeasured=tuple(unmeasured),
+        unread_effects=tuple(unread_effects),
+        spent=max(
+            ledger.spent(-1) if ledger is not None else 0, baseline + links.spent
+        ),
+        completed=completed,
+        bound=bound,
+        window=window,
+        owed=tuple(owed),
+        contradictions=tuple(dict.fromkeys(wrong)),
+        gaps=(),
+        notes=tuple(notes),
+    )

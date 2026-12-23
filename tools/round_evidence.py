@@ -5038,7 +5038,7 @@ def _capture_unadmitted(
     lost: str | None,
     decision: str,
 ) -> dict[str, Any]:
-    from tools import round_close
+    from tools import cycle_fold, round_close
 
     if integration_owner or lost is not None:
         raise RoundEvidenceError(
@@ -5090,12 +5090,10 @@ def _capture_unadmitted(
         )
 
     try:
-        chain = round_close._progress_chain(root, act["guide_path"], act["guide_text"])
+        chain = cycle_fold.guide_chain(cycle_fold.read(root), act["guide_path"])
         if chain.head_unavailable:
             raise ValueError(chain.head_unavailable)
-        round_base_source = (
-            chain.verify_reports[-1] if chain.verify_reports else act["guide_path"]
-        )
+        round_base_source = chain.checks[-1].path if chain.checks else act["guide_path"]
         round_base = round_close._adding_commit(root, "HEAD", round_base_source)
     except (OSError, ValueError, KeyError) as error:
         detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
@@ -5152,10 +5150,9 @@ def _capture_unadmitted(
         ) from error
 
     try:
-        report_chain = chain
         guide_identity = round_close.canonical_ref(act["guide_path"])
-        for report in report_chain.impl_reports:
-            report_text = report_chain.texts[report]
+        for report in (item for part in chain.rounds for item in part.reports):
+            report_text = report.text
             report_guides = {
                 round_close.canonical_ref(value.partition("#")[0])
                 for value in round_close._report_guide_links(report_text)

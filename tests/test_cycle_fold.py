@@ -1,0 +1,1545 @@
+"""One state of a cycle: every rule once, and the state against what still reads beside it.
+
+Each rule test states one smallest history that is complete and the same history with
+one fact turned. `SameStateTests` holds the fold to the phase machine, which every
+launch asks until W2, and `progress` to `resume`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import unittest
+from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from tests import test_global_gate_resumption as gates
+from tests import test_resume_closures as closures
+from tests import test_round_close as base
+from tests import test_round_close_effect_branch as effects
+from tests.artifact_layout import identity
+from tools import cycle_fold, round_evidence, wave_driver
+from tools import round_close as subject
+
+A, B, C = closures.CARD_A, closures.CARD_B, f"{closures.GUIDE}#IMPL-3"
+OP_1, OP_2, OP_3 = closures.OP_1, closures.OP_2, f"{closures.SOURCE}#OP-03"
+GUIDE, GOAL, SOURCE = closures.GUIDE, closures.GOAL, closures.SOURCE
+OUTCOME, DECISION = closures.SCOPED, closures.DECISION
+EFFECT_GUIDE = closures.EFFECT_GUIDE
+IV_HEADER = (
+    "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+    "|---|---|---|---|---|---|---|\n"
+)
+git = closures.git
+
+
+class Package(closures.Cycle):
+    """`Cycle` with documents a test words differently, read as one state."""
+
+    def __init__(
+        self,
+        case: unittest.TestCase,
+        sources: dict[str, tuple[str, ...]] | None = None,
+        edit: Callable[[str, str], str] | None = None,
+    ) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        case.addCleanup(scratch.cleanup)
+        self.edit = edit or (lambda path, text: text)
+        super().__init__(
+            Path(scratch.name).resolve(), sources or {A: (OP_1,), B: (OP_2,)}
+        )
+
+    def write(self, path: str, text: str) -> None:
+        super().write(path, self.edit(path, text))
+
+    def put(self, path: str, text: str, message: str = "a document") -> str:
+        """Commit one document as written; return the commit."""
+        super().write(path, text)
+        return self.commit(message)
+
+    def text(self, path: str) -> str:
+        return (self.root / path).read_text()
+
+    def rework(self, path: str, old: str, new: str) -> str:
+        text = self.text(path)
+        if old not in text:
+            raise AssertionError(f"{path} does not hold {old}")
+        return self.put(path, text.replace(old, new, 1), "rework")
+
+    def verify(self, *outcomes_: str, ivs: str = "", guide: str = GUIDE) -> str:
+        """One round over every card, with ``ivs`` as rows of its findings table."""
+        number = len([row for row in self.rows if "verify-complete" in row]) + 1
+        cards = dict(zip(self.sources, outcomes_, strict=True))
+        kept, names = self.edit, [row.split("|")[1].strip() for row in ivs.splitlines()]
+
+        def edit(path: str, text: str) -> str:
+            if "-verify-report-" in path and ivs:
+                text = text.replace(
+                    "\n## Card verification\n",
+                    f"\n## Findings\n\n{IV_HEADER}{ivs}\n## Card verification\n",
+                ).replace("- Scope: ", f"- Scope: {', '.join(names)}, ")
+            return kept(path, text)
+
+        self.edit = edit
+        report = self.delivery(number, cards, touch=("src/1.py",), guide=guide)
+        self.edit = kept
+        return report
+
+    def row(self, *opened: str, guide: str = GUIDE, terminator: str = "none") -> None:
+        """Commit the next O(n) of the newest round."""
+        rounds = [row for row in self.rows if "verify-complete" in row]
+        spent = len(list((self.root / "docs/impl-guides").glob("*-impl-report-*")))
+        self.observe(len(self.rows), max(spent, len(rounds) and 1), set(opened), guide)
+        if terminator != "none":
+            self.rows[-1] = self.rows[-1].replace(
+                "| none | none |", f"| none | {terminator} |"
+            )
+            self.ledger.write_text(
+                self.ledger.read_text().replace(
+                    self.rows[-1].replace(
+                        f"| none | {terminator} |", "| none | none |"
+                    ),
+                    self.rows[-1],
+                )
+            )
+        self.commit(f"O({len(self.rows) - 1})")
+
+    def measure(
+        self,
+        *achieved: str,
+        source: str = SOURCE,
+        path: str = OUTCOME,
+        owner: str = "closing-outcome",
+        mode: str = "closing",
+        effect: str = "",
+        classification: str = "achieved",
+        closing: str | None = None,
+    ) -> str:
+        """Commit an outcome over ``achieved``; ``effect`` adds an EFF-01 that names it."""
+        rows = "".join(
+            f"| `{ref}` | {classification} | product marker | absent | present | read |\n"
+            for ref in achieved
+        )
+        findings = (
+            ""
+            if not effect
+            else "\n## Findings\n\n| ID | Class | Severity | Closed finding | Card | "
+            "Problem | Recommendation |\n|---|---|---|---|---|---|---|\n"
+            f"| EFF-01 | not read | medium | `{effect}` | `{A}` | unread | read it |\n"
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        scope = "`EFF-01`" if effect else "none"
+        self.write(
+            path,
+            f"# Outcome review\n\n**Source report:** `{source}`\n**Closing report:** "
+            f"`{closing or self.head}`\n**Mode:** {mode}\n\n## Measurements\n\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            f"|---|---|---|---|---|---|\n{rows}{findings}"
+            + self.admission(owner, head)
+            + closures.handoff(source, "open" if effect else "achieved", scope),
+        )
+        self.commit("publish an outcome")
+        return path
+
+    def replan(self, source: str, *refs: str, guide: str = EFFECT_GUIDE) -> str:
+        """Commit a guide whose one card takes ``refs`` of the report ``source``."""
+        cited = ", ".join(f"`{ref}`" for ref in refs)
+        self.write(
+            guide,
+            f"# Implementation guide\n\n{self.package}**Source:** `{source}`\n\n## Cards\n\n"
+            f"### IMPL-1: Card 1\n\n**Source:** {cited}\n\n#### Scope\n- Files: "
+            "`src/1.py`\n\n" + closures.handoff(source, "planned", cited),
+        )
+        self.commit("a replan guide")
+        return guide
+
+    def rejects(self, ref: str) -> None:
+        self.decide(ref, "rejected")
+        self.commit(f"reject {ref}")
+
+    def closed_elsewhere(self, outcome: str) -> None:
+        """Another cycle's package verifies the card this one left at ``outcome``."""
+        for path in (GOAL, GUIDE, closures.IMPL_1, closures.VERIFY_1):
+            text = self.text(path).replace("guide", "other")
+            text = text.replace(f"| {outcome} |", "| verified |")
+            self.write(
+                path.replace("guide", "other").replace("impl-others", "impl-guides"),
+                text.replace("impl-others", "impl-guides").replace("verifier-1", "o"),
+            )
+        self.commit("another cycle closes OP-02")
+
+    def finish(self, *, row: bool = True) -> Package:
+        """Verify both cards, observe the empty set and measure every finding."""
+        self.verify(*("verified" for _ in self.sources))
+        if row:
+            self.row()
+        self.measure(*sorted({ref for refs in self.sources.values() for ref in refs}))
+        return self
+
+    def state(self, **options: Any) -> cycle_fold.State:
+        return cycle_fold.fold(
+            cycle_fold.read(self.root, ledger=self.ledger), GOAL, **options
+        )
+
+    def argv(self, command: str = "resume", *extra: str) -> list[str]:
+        """The command line a running cycle uses, with the state's own names."""
+        state = self.state()
+        source = state.head or state.chain.segments[-1].source
+        return [
+            command,
+            *("--root", str(self.root), "--guide", state.guide.path),
+            *("--verification", source.path if source else "none"),
+            *("--ledger", str(self.ledger), *extra),
+        ]
+
+    def resume_(self, *extra: str) -> tuple[int, dict[str, Any], str]:
+        status, out, err = base.drive(*self.argv("resume", *extra))
+        return status, json.loads(out), err
+
+
+def named(entries: Any) -> list[str]:
+    """The document, ref or check each printed entry starts with."""
+    return sorted({folded(entry.partition(": ")[0]) for entry in entries})
+
+
+def owing(*refs: str) -> tuple[bool, list[str], int]:
+    """The verdict of a history without a contradiction that still owes ``refs``."""
+    return False, sorted(map(identity, refs)), 0
+
+
+def folded(text: str) -> str:
+    """A text whose paths name the shared root, whichever root holds them."""
+    return text.replace("docs/plumbrule/", "docs/")
+
+
+def verdict(state: cycle_fold.State) -> tuple[bool, list[str], int]:
+    """What a rule test asks: complete, what is owed, how many contradictions."""
+    return state.complete, named(state.owed), len(state.contradictions)
+
+
+COMPLETE: tuple[bool, list[str], int] = (True, [], 0)
+
+
+class CompletionRuleTests(unittest.TestCase):
+    """R1 to R6, R14 and R15: what "complete" asks for, one fact at a time."""
+
+    def test_only_an_achieved_row_or_its_effect_measures_a_finding(self) -> None:
+        # R1, R1a
+        cycle = Package(self, {A: (OP_1,)}).finish()
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        unread = Package(self, {A: (OP_1,)})
+        unread.verify("verified")
+        unread.row()
+        unread.measure(OP_1, classification="not read")
+        self.assertEqual(owing(OP_1), verdict(unread.state()))
+
+    def test_a_card_may_cite_a_finding_no_outcome_of_this_cycle_measures(self) -> None:
+        # R2 owes the findings of the root sources; the foreign one is closed or not
+        # by whoever owns it.
+        foreign = "docs/audits/foreign.md"
+
+        def cite(path: str, text: str) -> str:
+            if path != GUIDE:
+                return text
+            return text.replace(
+                f"**Source:** `{OP_1}`", f"**Source:** `{OP_1}`, `{foreign}#OP-01`"
+            )
+
+        cycle = Package(self, {A: (OP_1,)}, cite)
+        cycle.put(foreign, base.REPORT.format(name="foreign.md"))
+        self.assertEqual(COMPLETE, verdict(cycle.finish().state()))
+
+    def test_an_uncarded_root_finding_is_owed_at_or_above_the_floor(self) -> None:
+        # R2, second half
+        for severity, expected in (
+            ("low", COMPLETE),
+            ("medium", owing(OP_3)),
+            ("unheard of", owing(OP_3)),
+        ):
+            with self.subTest(severity=severity):
+                state = uncarded(self, severity).state()
+                self.assertEqual(expected, verdict(state))
+                self.assertEqual(
+                    severity == "low", any(identity(OP_3) in n for n in state.notes)
+                )
+
+    def test_a_rejection_is_too_late_only_after_the_outcome(self) -> None:
+        # R2: the order is one ancestry question about the two first commits.
+        early, late = Package(self), Package(self)
+        for cycle in (early, late):
+            cycle.verify("verified", "blocked")
+            cycle.row(OP_2)
+        early.rejects(OP_2)
+        early.measure(OP_1)
+        late.measure(OP_1)
+        late.rejects(OP_2)
+        self.assertEqual(COMPLETE, verdict(early.state()))
+        self.assertEqual(owing(OP_2), verdict(late.state()))
+
+    def test_an_effect_replan_moves_the_head_its_effect_is_measured_at(self) -> None:
+        # R3: the root outcome keeps its head, the carded effect asks for the new one.
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        effect = cycle.measure(effect=OP_1) + "#EFF-01"
+        self.assertEqual(owing(OP_2, effect), verdict(cycle.state()))
+        first = cycle.head
+        cycle.row(effect)
+        cycle.replan(OUTCOME, effect)
+        cycle.sources = {f"{EFFECT_GUIDE}#IMPL-1": (effect,)}
+        cycle.verify("verified", guide=EFFECT_GUIDE)
+        cycle.row(guide=EFFECT_GUIDE)
+        second = "docs/audits/outcome-review-second-20260101-1700.md"
+        # Read at the moved head, OP-02 stays owed; so does the effect nobody read again.
+        cycle.measure(OP_2, path=second, owner="second")
+        self.assertEqual(owing(OP_2, effect), verdict(cycle.state()))
+        third = "docs/audits/outcome-review-third-20260101-1800.md"
+        cycle.measure(OP_2, path=third, owner="third", closing=first)
+        self.assertEqual(owing(effect), verdict(cycle.state()))
+        last = "docs/audits/outcome-review-effect-20260101-1900.md"
+        cycle.measure(effect, source=OUTCOME, path=last, owner="effect")
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_every_global_check_of_the_head_must_pass(self) -> None:
+        # R4: a check that did not run is owed like one that failed.
+        for word, evidence in (
+            ("PASS", "exit 0; tests 2/2"),
+            ("FAIL", "exit 1; tests 1/2"),
+            ("NOT RUN", "exit 1; tests 1/2"),
+        ):
+
+            def answer(
+                path: str, text: str, word: str = word, evidence: str = evidence
+            ) -> str:
+                return text.replace(
+                    "| full regression | PASS | `python3 -m unittest` exit 0; tests 2/2 |",
+                    f"| full regression | {word} | `python3 -m unittest` {evidence} |",
+                )
+
+            with self.subTest(word=word):
+                cycle = Package(self, {A: (OP_1,)}, answer).finish()
+                owed = [] if word == "PASS" else owing(str(cycle.head))[1]
+                self.assertEqual((word == "PASS", owed, 0), verdict(cycle.state()))
+
+    def test_a_decision_cleans_a_card_and_another_cycles_work_does_not(self) -> None:
+        # R5
+        cycle = Package(self)
+        cycle.verify("verified", "blocked")
+        cycle.row(OP_2)
+        cycle.measure(OP_1)
+        self.assertEqual({identity(B)}, cycle.state().cards.dirty)
+        cycle.closed_elsewhere("blocked")
+        state = cycle.state()
+        self.assertNotIn(OP_2, state.cycle.opened)
+        self.assertEqual({identity(B)}, state.cards.dirty)
+
+    def test_a_card_that_fails_again_waits_for_every_iv_that_names_it(self) -> None:
+        # R6: the severity floor does not hide a downgrade.
+        row = f"| IV-01 | Gap | low | `{A}` | src/1.py | broken again | repair |\n"
+        for ivs in ("", row):
+            with self.subTest(ivs=ivs):
+                cycle = Package(self, {A: (OP_1,)}).finish()
+                cycle.verify("failed", ivs=ivs)
+                cycle.row(*([f"{cycle.head}#IV-01"] if ivs else []))
+                state = cycle.state()
+                self.assertFalse(state.complete)
+                self.assertEqual({identity(A)}, state.cards.dirty | state.cards.failing)
+                if ivs:
+                    cycle.rejects(f"{cycle.head}#IV-01")
+                    cycle.row()
+                    self.assertEqual(frozenset(), cycle.state().cards.dirty)
+
+    def test_an_effect_of_any_outcome_kind_stays_open(self) -> None:
+        # R15: the retired kind measures nothing, and its effect still counts.
+        cycle = Package(self, {A: (OP_1,)}).finish()
+        path = "docs/audits/outcome-review-retired-20260101-1700.md"
+        cycle.measure(OP_1, path=path, owner="retired", mode="scoped", effect=OP_1)
+        self.assertEqual(owing(f"{path}#EFF-01"), verdict(cycle.state()))
+        cycle.rejects(f"{path}#EFF-01")
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_a_stop_ends_with_the_next_live_row(self) -> None:
+        # R14: an answered gate, a raised bound and a lifted stall, each followed by
+        # a row that reads complete.
+        for stop in ("operator gate", "round bound", "stall"):
+            with self.subTest(stop=stop):
+                cycle = Package(self, {A: (OP_1,)})
+                cycle.verify("verified")
+                cycle.row(terminator=stop)
+                cycle.measure(OP_1)
+                state = cycle.state()
+                self.assertEqual((False, stop), (state.complete, state.stop))
+                self.assertEqual(
+                    (None, f"settled after a stop: {stop}; nothing is owed"),
+                    state.next_step(),
+                )
+                cycle.row()
+                self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_only_quiet_rows_with_targets_amount_to_a_stall(self) -> None:
+        stalled, finished = Package(self), Package(self, {A: (OP_1,)}).finish()
+        stalled.verify("verified", "partial")
+        for _ in range(3):
+            stalled.row(OP_2)
+            finished.row()
+        state = stalled.state()
+        self.assertEqual(("stall", "blocked"), (state.stop, state.phase))
+        self.assertIsNone(state.next_step()[0])
+        self.assertEqual(COMPLETE, verdict(finished.state()))
+
+    def test_a_cycle_without_a_later_row_has_no_stop(self) -> None:
+        state = Package(self).state()
+        self.assertEqual((None, "implement"), (state.stop, state.phase))
+        self.assertEqual(owing(GUIDE, A, B, OP_1, OP_2), verdict(state))
+
+
+class ChainRuleTests(unittest.TestCase):
+    """R7 to R10 and R13: what counts, what belongs here, how many rounds it cost."""
+
+    def test_two_contradictions_are_listed_in_one_run_with_the_state(self) -> None:
+        cycle = Package(self).finish()
+        cycle.put(
+            closures.VERIFY_2,
+            cycle.text(closures.VERIFY_1).replace(GOAL, "docs/impl-guides/x-goal.md"),
+        )
+        status, state, _ = cycle.resume_()
+        self.assertEqual(
+            (1, False, [identity(A), identity(B)]),
+            (status, state["cycle_complete"], state["verified"]),
+        )
+        said = "\n".join(state["contradictions"])
+        # The copy names another package (R8) and reuses the run id (R7).
+        self.assertLessEqual(2, len(state["contradictions"]))
+        self.assertEqual(
+            (True, True), (closures.VERIFY_2 in said, "run id" in said or "end" in said)
+        )
+
+    def test_an_unread_report_matters_when_its_rows_or_path_name_this_guide(
+        self,
+    ) -> None:
+        # R9: "no rows" is not "unread".
+        cycle = Package(self).finish()
+        broken = base.REPORT.format(name="old.md").replace(
+            "- Scope: `OP-01`", "- Scope: `OP-02`"
+        )
+        cycle.put("docs/audits/old.md", broken)
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        row = f"\n## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n| `{A}` | failed | read |\n"
+        cycle.put("docs/audits/old.md", broken + row)
+        self.assertEqual(
+            (False, 1), (cycle.state().complete, len(cycle.state().contradictions))
+        )
+
+    def test_reports_of_one_guide_and_feedback_are_one_round(self) -> None:
+        # R13, with the figure the first ledger row carries from a predecessor.
+        cycle = Package(self).finish()
+        self.assertEqual(1, cycle.state().spent)
+        cycle.put(closures.IMPL_1.replace("1100", "1105"), cycle.text(closures.IMPL_1))
+        cycle.put(
+            closures.VERIFY_1.replace("1130", "1140"),
+            cycle.text(closures.VERIFY_1)
+            .replace("verifier-1", "again")
+            .replace(
+                "**Previous verification-chain head:** `none`",
+                f"**Previous verification-chain head:** `{closures.VERIFY_1}`",
+            )
+            .replace(
+                f"`{closures.IMPL_1}`, `none`",
+                f"`{closures.IMPL_1}`, `{closures.VERIFY_1}`",
+            ),
+        )
+        state = cycle.state()
+        self.assertEqual((1, 2), (state.spent, len(state.chain.checks)))
+
+    def test_a_reader_adjudication_has_a_finding_and_no_place_in_the_chain(
+        self,
+    ) -> None:
+        # R8 judges card rows, and it has none; its open finding holds the cycle.
+        own = "docs/audits/reader-adjudication-20260101-1700.md"
+        cycle = Package(self).finish()
+        cycle.put(own, adjudication(GUIDE, own))
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        paths = base.build_replan_history(helper, decision=False)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            for root, ledger, goal, report, end in (
+                (cycle.root, cycle.ledger, GOAL, own, cycle.head),
+                (
+                    helper.root,
+                    helper.ledger,
+                    "docs/impl-guides/first-guide-goal.md",
+                    paths["adjudication"],
+                    paths["v6"],
+                ),
+            ):
+                with self.subTest(report=report):
+                    facts = cycle_fold.read(root, ledger=ledger)
+                    state = cycle_fold.fold(facts, goal)
+                    found = base.identity(f"{report}#IV-01")
+                    self.assertEqual((), state.contradictions)
+                    self.assertEqual(base.identity(str(end)), state.head.ref)  # type: ignore[union-attr]
+                    self.assertIn(found, state.cycle.opened)
+                    self.assertEqual({found}, state.historical)
+
+
+def adjudication(guide: str, path: str) -> str:
+    """A reader adjudication: a verification moment and a finding, no card rows."""
+    return (
+        f"# Reader adjudication\n\n**Source:** `{guide}`, `{closures.VERIFY_1}`\n\n"
+        f"## Verification moment\n- **Impl guide:** `{guide}`\n\n## Findings\n\n"
+        f"{IV_HEADER}| IV-01 | Probe defect | medium | `{A}` | src/1.py | reader polls "
+        "too briefly | poll longer |\n" + closures.handoff(guide, "reviewed", "IV-01")
+    )
+
+
+class History:
+    """One committed history and the names a caller would give for it."""
+
+    def __init__(
+        self,
+        root: Path,
+        ledger: Path,
+        goal: str,
+        *,
+        isolated: bool = False,
+        accounting: dict[str, Any] | None = None,
+    ) -> None:
+        self.root, self.ledger, self.goal = root, ledger, goal
+        self.isolated, self.accounting = isolated, accounting
+
+    def patched(self) -> Any:
+        """Fixtures without a real admission isolate its reader, as their modules do."""
+        if self.isolated:
+            return patch.object(subject, "validate_record_bytes", return_value=[])
+        return nullcontext()
+
+    def state(self) -> cycle_fold.State:
+        return cycle_fold.fold(
+            cycle_fold.read(self.root, ledger=self.ledger), self.goal
+        )
+
+
+WRITER_COMMITS = (
+    "all present",
+    "head does not exist",
+    "base does not exist",
+    "head does not match",
+)
+
+
+def finished(owner: Any, edit: Callable[[str, str], str] | None = None) -> Package:
+    return Package(owner, edit=edit).finish()
+
+
+def uncarded(owner: Any, severity: str) -> Package:
+    """A finished cycle whose source report holds OP-03, which no card cites."""
+
+    def add(path: str, text: str) -> str:
+        if path != SOURCE:
+            return text
+        return text.replace(
+            "\n## Handoff", f"| OP-03 | {severity} | uncarded |\n\n## Handoff"
+        ).replace("- Scope: OP-01", "- Scope: OP-01, OP-03")
+
+    return Package(owner, {A: (OP_1,)}, add).finish()
+
+
+def written(owner: Any, case: str) -> Package:
+    """A finished cycle whose verification names its writer's commits as ``case`` says."""
+
+    def record(path: str, text: str) -> str:
+        if path != closures.VERIFY_1:
+            return text
+
+        def commit(tree: str, parent: str) -> str:
+            argv = ("commit-tree", f"{tree}^{{tree}}", "-p", parent, "-m", "writer")
+            return str(git(cycle.root, *argv))
+
+        top = git(cycle.root, "rev-parse", "HEAD")
+        start = git(cycle.root, "rev-parse", "HEAD~1")
+        if case == "base does not exist":
+            start = lost = commit(start, start)
+        head = commit(start if case == "head does not match" else top, start)
+        if case == "head does not exist":
+            lost = head
+        paths = git(cycle.root, "diff", "--name-only", start, top).splitlines()
+        if case.endswith("does not exist"):
+            (cycle.root / ".git/objects" / lost[:2] / lost[2:]).unlink()
+        old = subject.report_preflight.admission_payload(text)[0]
+        payload = json.loads(old)
+        payload["direct_launch_receipt"]["expected_base"] = top
+        payload["admitted_writer_rows"][0] |= {
+            "final_head": head,
+            "terminal_receipt": {
+                "actual_changed_paths": paths,
+                "cards": [],
+                "collector_status": "normal",
+                "expected_base": start,
+                "final_head": head,
+                "owner": "fixture-writer",
+                "schema": "worker-terminal-receipt-v1",
+                "terminal_state": "complete",
+                "workspace_closeout": "clean",
+            },
+        }
+        return text.replace(old, subject.canonical_json(payload))
+
+    cycle = Package(owner, {A: (OP_1,)})
+    cycle.edit = record
+    return cycle.finish()
+
+
+def turned(cycle: Package, *, second: str = "", ivs: str = "", **words: str) -> Package:
+    """A second verification of the finished cycle, its text changed by ``words``."""
+    kept = cycle.edit
+
+    def edit(path: str, text: str) -> str:
+        if path == closures.VERIFY_2:
+            for old, new in words.values():  # type: ignore[misc]
+                text = text.replace(old, new)
+        return kept(path, text)
+
+    cycle.edit = edit
+    cycle.verify("failed", second or "verified", ivs=ivs)
+    cycle.edit = kept
+    return cycle
+
+
+def shapes(owner: Any) -> dict[str, History]:
+    """Every history the two readers are compared on, and every damaged one."""
+    found: dict[str, History] = {}
+
+    def add(name: str, cycle: Any, **options: Any) -> None:
+        goal = getattr(cycle, "goal", GOAL)
+        found[name] = History(cycle.root, cycle.ledger, goal, **options)
+
+    low = f"| IV-01 | Gap | low | `{A}` | src/1.py | broken again | repair |\n"
+    add("nothing missing", finished(owner))
+    cycle = finished(owner)
+    git(cycle.root, "update-ref", "-d", "HEAD")
+    cycle.commit("one squash commit")
+    add("one squash commit", cycle)
+    add(
+        "attempt names a wrong feedback report",
+        finished(
+            owner,
+            lambda path, text: (
+                text.replace(f"`{GUIDE}`, `none`", f"`{GUIDE}`, `{SOURCE}`")
+                if path == closures.IMPL_1
+                else text
+            ),
+        ),
+    )
+    cycle = finished(owner)
+    cycle.put(
+        "docs/audits/old.md",
+        base.REPORT.format(name="old.md").replace(
+            "- Scope: `OP-01`", "- Scope: `OP-02`"
+        ),
+    )
+    cycle.put("docs/audits/idle.md", "# No Handoff\n\nProse only.\n")
+    blob = git(cycle.root, "rev-parse", f"HEAD:{SOURCE}")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(cycle.root),
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"100644,{blob},".encode() + b"docs/audits/\xff.md",
+        ],
+        check=True,
+    )
+    git(cycle.root, "commit", "--quiet", "--message", "an unreadable name")
+    add("malformed, inactive and unreadable documents", cycle)
+    cycle = finished(owner)
+    cycle.row()
+    cycle.row()
+    add("two more rows after everything closed", cycle)
+    for name, rows in (
+        ("stop in the newest row", 0),
+        ("stop answered by a later row", 1),
+    ):
+        cycle = Package(owner)
+        cycle.verify("verified", "verified")
+        cycle.row(terminator="operator gate")
+        cycle.measure(OP_1, OP_2)
+        for _ in range(rows):
+            cycle.row()
+        add(name, cycle)
+    cycle = Package(owner)
+    cycle.verify("verified", "verified")
+    cycle.row()
+    cycle.measure(OP_1, OP_2, classification="not read")
+    add("outcome read nothing", cycle)
+    cycle = Package(owner)
+    cycle.verify("verified", "partial")
+    cycle.row(OP_2)
+    add("dirty card", cycle)
+    cycle = Package(owner)
+    cycle.verify("verified", "partial")
+    cycle.row(OP_2)
+    cycle.closed_elsewhere("partial")
+    add("dirty card, another cycle closed its finding", cycle)
+    add("finding below the floor, no card", uncarded(owner, "low"))
+    add("finding at the floor, no card", uncarded(owner, "medium"))
+    for case in WRITER_COMMITS:
+        add(f"writer commits: {case}", written(owner, case))
+    cycle = Package(owner)
+    cycle.verify("verified", "partial")
+    cycle.row(OP_2)
+    cycle.verify("not checked", "verified")
+    cycle.row()
+    cycle.measure(OP_1, OP_2)
+    add("repair", cycle)
+    cycle = Package(owner)
+    cycle.verify("verified", "partial")
+    cycle.row(OP_2)
+    text = cycle.text(closures.VERIFY_1).replace("| partial |", "| verified |")
+    text = text.replace("verifier-1", "again")
+    text = text.replace("head:** `none`", f"head:** `{closures.VERIFY_1}`")
+    cycle.head = closures.VERIFY_2
+    cycle.put(
+        closures.VERIFY_2,
+        text.replace(
+            f"`{closures.IMPL_1}`, `none`",
+            f"`{closures.IMPL_1}`, `{closures.VERIFY_1}`",
+        ),
+    )
+    cycle.row()
+    cycle.measure(OP_1, OP_2)
+    add("re-measurement", cycle)
+    add("raised budget", raised(owner, approval=True))
+    add("waiting card", waiting(owner, row=True))
+    add("verified card fails again, low IV", turned(finished(owner), ivs=low))
+    add("verified card fails again, no IV", turned(finished(owner)))
+    add(
+        "failing report without link fields",
+        turned(
+            finished(owner),
+            source=("**Source:**", "Source"),
+            goal=("**Goal doc:**", "Goal"),
+            head=("**Previous", "Previous"),
+        ),
+    )  # type: ignore[arg-type]
+    add(
+        "failing report nobody can read",
+        turned(finished(owner), state=("- State: `verified`\n", "")),
+    )  # type: ignore[arg-type]
+    add(
+        "report with foreign links",
+        turned(finished(owner), goal=(GOAL, "docs/impl-guides/x-goal.md")),
+    )  # type: ignore[arg-type]
+    add(
+        "two chain ends",
+        turned(
+            finished(owner), head=(f"head:** `{closures.VERIFY_1}`", "head:** `none`")
+        ),
+    )  # type: ignore[arg-type]
+    cycle = finished(
+        owner,
+        lambda path, text: text.replace(
+            "full regression | PASS", "full regression | FAIL"
+        ).replace("exit 0; tests 2/2", "exit 1; tests 1/2"),
+    )
+    add("head has a failed global check", cycle)
+    own = "docs/audits/reader-adjudication-20260101-1700.md"
+    cycle = finished(owner)
+    cycle.put(own, adjudication(GUIDE, own))
+    # The machine learns of it from the row that observes it.
+    cycle.row(f"{own}#IV-01")
+    add("reader adjudication of this package", cycle)
+
+    for name, options in (
+        ("target-IV replan", {}),
+        (
+            "reader adjudication of another package",
+            {"decision": False, "with_replan_guide": False},
+        ),
+    ):
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        owner.addCleanup(helper.doCleanups)
+        base.build_replan_history(helper, **options)  # type: ignore[arg-type]
+        found[name] = History(
+            helper.root,
+            helper.ledger,
+            "docs/impl-guides/first-guide-goal.md",
+            isolated=True,
+        )
+    scratch = tempfile.TemporaryDirectory()
+    owner.addCleanup(scratch.cleanup)
+    branch = effects.EffectBranchFixture(Path(scratch.name).resolve())
+    branch.complete_effect_branch()
+    add("EFF replan", branch, accounting=branch.accounting)
+    gate = gates.Chain(owner)
+    gate.dix(ivs={})
+    act = gate.act("1200", 1)
+    gate.observe(act, targets=gate.ops[:-1])
+    gate.commit()
+    gate.round(2, failed=(), outcomes=dict.fromkeys(gate.cards, "verified"), act=act)
+    opened = set(subject.open_refs(gate.root))
+    row = base._ledger_row(
+        2, 2, "verify", opened, {*gate.ops[:-1]} - opened, set(), gates.GUIDE
+    )
+    gate.ledger.write_text(
+        gate.ledger.read_text().replace("\n\n## A prose", f"\n{row}\n\n## A prose")
+    )
+    gate.commit()
+    found["resumption act"] = History(gate.root, gate.ledger, gates.GOAL, isolated=True)
+    return found
+
+
+def approve(cycle: Package, bound: int) -> str:
+    """Commit the operator's approval of one round bound; return its path."""
+    path = f"docs/audits/operator-decisions-20260101-180{bound}-bound.md"
+    text = base.budget_decision(bound)
+    text = text.replace("docs/impl-guides/first-guide-goal.md", GOAL)
+    cycle.put(path, text.replace("docs/impl-guides/first-guide.md", GUIDE))
+    return path
+
+
+def raised(owner: Any, *, approval: bool = False, plan: bool = False) -> Package:
+    """A finished cycle whose Goal raises its round bound, lawfully or alone."""
+    parent = "docs/cycle-state/plan.md"
+
+    def name_plan(path: str, text: str) -> str:
+        return text.replace("`none — standalone goal`", f"`{parent}`")
+
+    cycle = Package(owner, edit=name_plan if plan else None)
+    if plan:
+        package = name_plan(parent, cycle.package)
+        cycle.put(parent, f"# Cycle plan\n\n{package}**Round bound:** 3\n")
+    cycle.finish()
+    if approval:
+        approve(cycle, 5)
+    if plan:
+        closures.Cycle.write(
+            cycle, parent, cycle.text(parent).replace("bound:** 3", "bound:** 5")
+        )
+    cycle.rework(GOAL, "**Round bound:** 3", "**Round bound:** 5")
+    return cycle
+
+
+def waiting(owner: Any, *, row: bool, card: bool = True) -> Package:
+    """One card verified, one partial and, with ``card``, one that waits for the operator."""
+    sources = {A: (OP_1,), B: (OP_2,), C: (OP_3,)}
+    if not card:
+        del sources[C]
+    cycle = Package(
+        owner,
+        sources,
+        lambda path, text: text.replace(
+            "### IMPL-3: Card 3\n",
+            "### IMPL-3: Card 3\n\n**Decision needed:** which one?\n",
+        ),
+    )
+    cycle.verify("verified", "partial", *(["not checked"] if card else []))
+    if row:
+        cycle.row(OP_2, *([OP_3] if card else []))
+    return cycle
+
+
+SAME = (
+    "verified",
+    "dirty",
+    "open_target_ivs",
+    "open_historical_ivs",
+    "open_below_floor_ivs",
+    "spent_rounds",
+    "round_bound",
+    "verification_head",
+)
+
+
+class SameStateTests(unittest.TestCase):
+    """The fold, the phase machine and `progress` over the same histories."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        owner = type("Owner", (), {"addCleanup": staticmethod(cls.addClassCleanup)})
+        cls.histories = shapes(owner)
+
+    def test_the_fold_says_what_the_machine_says_where_both_read(self) -> None:
+        accepted = set()
+        for name, history in self.histories.items():
+            with self.subTest(history=name), history.patched():
+                state = history.state()
+                source = state.head or state.chain.segments[-1].source
+                try:
+                    _, machine = subject.resume_machine(
+                        root=history.root,
+                        guide=state.guide.path,
+                        verification=source.path if source else "none",
+                        ledger=history.ledger,
+                        outcomes=[outcome.path for outcome in state.closing],
+                        outcome_accounting=history.accounting,
+                    )
+                except (subject.RoundCloseError, ValueError):
+                    continue
+                accepted.add(name)
+                mine = state.summary()
+                self.assertEqual(
+                    {key: machine[key] for key in SAME},
+                    {key: mine[key] for key in SAME},
+                )
+        self.assertLessEqual(
+            {
+                "nothing missing",
+                "dirty card",
+                "repair",
+                "re-measurement",
+                "raised budget",
+                "target-IV replan",
+                "reader adjudication of this package",
+                "reader adjudication of another package",
+                "EFF replan",
+                "resumption act",
+            },
+            accepted,
+        )
+
+    def test_progress_and_resume_agree(self) -> None:
+        for name, history in self.histories.items():
+            with self.subTest(history=name), history.patched():
+                state = history.state()
+                source = state.head or state.chain.segments[-1].source
+                shared = ("--root", str(history.root), "--guide", state.guide.path)
+                ledger = ("--ledger", str(history.ledger))
+                status, out, _ = base.drive(
+                    "resume",
+                    *shared,
+                    "--verification",
+                    source.path if source else "none",
+                    *ledger,
+                )
+                resumed = json.loads(out)
+                shown, printed, _ = base.drive("progress", *shared, "--json")
+                progress = json.loads(printed)
+                self.assertEqual(
+                    (
+                        status,
+                        len(resumed["verified"]),
+                        resumed["spent_rounds"],
+                        resumed["round_bound"],
+                        resumed["contradictions"],
+                    ),
+                    (
+                        shown,
+                        progress["verified"],
+                        progress["spent_rounds"],
+                        progress["round_bound"],
+                        progress["contradictions"],
+                    ),
+                )
+                if not state.chain.head_unavailable:
+                    self.assertIn(
+                        f"**Chain head:** `{resumed['verification_head']}`",
+                        progress["display"].splitlines(),
+                    )
+
+    def test_no_committed_document_makes_the_reading_raise(self) -> None:
+        verdicts = {}
+        for name, history in self.histories.items():
+            with self.subTest(history=name), history.patched():
+                state = history.state()
+                verdicts[name] = state.complete
+                # A state that is not complete always names something.
+                self.assertTrue(
+                    state.complete
+                    or state.stop
+                    or state.owed
+                    or state.contradictions
+                    or state.cards.dirty
+                    or state.open_targets
+                )
+        self.assertEqual(
+            {
+                "nothing missing",
+                "one squash commit",
+                "attempt names a wrong feedback report",
+                "malformed, inactive and unreadable documents",
+                "two more rows after everything closed",
+                "stop answered by a later row",
+                "finding below the floor, no card",
+                "writer commits: all present",
+                "writer commits: head does not exist",
+                "repair",
+                "re-measurement",
+                "raised budget",
+                "EFF replan",
+            },
+            {name for name, complete in verdicts.items() if complete},
+        )
+
+
+class LostContentTests(unittest.TestCase):
+    """R11 and R12: a changed fact, row or budget line, and every lawful edit."""
+
+    def lawful(self, cycle: Package) -> None:
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def contradicted(self, cycle: Package, *words: str) -> None:
+        status, state, _ = cycle.resume_()
+        said = folded("\n".join(state["contradictions"]))
+        self.assertEqual(
+            (1, []), (status, [word for word in words if folded(word) not in said])
+        )
+
+    def test_an_edit_of_what_no_rule_reads_is_lawful(self) -> None:
+        cycle = finished(self)
+        cycle.rework(
+            closures.VERIFY_1,
+            "| verified | independently read |",
+            "| verified | read once more |",
+        )
+        cycle.rework(SOURCE, "requirement 01", "requirement one")
+        self.lawful(cycle)
+
+    def test_a_changed_fact_is_named_with_its_first_version(self) -> None:
+        cycle = finished(self)
+        first = git(cycle.root, "log", "--format=%h", "--", closures.VERIFY_1)
+        cycle.rework(closures.VERIFY_1, f"| `{B}` | verified |", f"| `{B}` | partial |")
+        self.contradicted(cycle, closures.VERIFY_1, first)
+        cycle.rework(closures.VERIFY_1, f"| `{B}` | partial |", f"| `{B}` | verified |")
+        self.lawful(cycle)
+
+    def test_a_row_changed_and_restored_or_renumbered_by_a_merge_is_lawful(
+        self,
+    ) -> None:
+        cycle = finished(self)
+        row = cycle.rows[1]
+        cycle.rework("ledger.md", row, row.replace("| measured |", "| reworded |"))
+        self.contradicted(cycle, "ledger.md: the row first written as")
+        cycle.rework("ledger.md", row.replace("| measured |", "| reworded |"), row)
+        self.lawful(cycle)
+        git(cycle.root, "checkout", "--quiet", "-b", "side")
+        cycle.row()
+        side = cycle.rows.pop().replace("| measured |", "| from the side |")
+        cycle.rework(
+            "ledger.md",
+            "| measured | none | none |\n"
+            if False
+            else cycle.text("ledger.md").splitlines()[-1],
+            side,
+        )
+        side_commit = git(cycle.root, "rev-parse", "HEAD")
+        git(cycle.root, "checkout", "--quiet", "-")
+        git(cycle.root, "checkout", "--quiet", side_commit + "~2")
+        cycle.row()
+        text = cycle.text("ledger.md") + side.replace("| 2 |", "| 3 |", 1) + "\n"
+        git(
+            cycle.root,
+            "merge",
+            "--quiet",
+            "--no-commit",
+            "--strategy=ours",
+            side_commit,
+        )
+        cycle.put("ledger.md", text, "a merge renumbers the row")
+        self.lawful(cycle)
+
+    def test_a_register_row_answered_in_place_is_lawful(self) -> None:
+        cycle = finished(self)
+        register = "docs/cycle-state/fixture-decisions-20260101-1100.md"
+        cycle.put(
+            register,
+            "# Register\n\n| ID | Question | Answer |\n|---|---|---|\n| D-1 | which? | open |\n",
+        )
+        cycle.rework(register, "| open |", "| the first |")
+        self.lawful(cycle)
+
+    def test_a_move_between_the_two_roots_is_lawful(self) -> None:
+        cycle = finished(self)
+        here, there = "docs", "docs/plumbrule"
+        if (cycle.root / there).exists():
+            here, there = there, here
+        (cycle.root / there).mkdir(exist_ok=True)
+        for role in ("audits", "impl-guides"):
+            git(cycle.root, "mv", f"{here}/{role}", f"{there}/{role}")
+        cycle.commit("move the lifecycle roots")
+        self.lawful(cycle)
+
+    def test_a_stub_completed_later_is_lawful(self) -> None:
+        cycle = Package(self)
+        cycle.put(closures.VERIFY_1, f"# Verification\n\nTo be written for {GUIDE}.\n")
+        self.lawful(cycle.finish())
+
+    def test_a_deleted_report_added_again_with_its_facts_is_not_lost(self) -> None:
+        cycle = finished(self)
+        text = cycle.text(closures.VERIFY_1)
+        (cycle.root / closures.VERIFY_1).unlink()
+        cycle.commit("delete the verification")
+        self.contradicted(cycle, closures.VERIFY_1)
+        cycle.put(closures.VERIFY_1, text)
+        self.lawful(cycle)
+
+    def test_a_bound_is_raised_by_an_approval_or_with_its_plan(self) -> None:
+        for options in ({"approval": True}, {"plan": True}):
+            with self.subTest(**options):
+                cycle = raised(self, **options)
+                self.lawful(cycle)
+                self.assertEqual(5, cycle.state().bound)
+        self.contradicted(raised(self), f"{GOAL}: Round bound became 5")
+
+    def test_a_merge_that_drops_a_failing_report_is_named(self) -> None:
+        # Without the full history Git leaves the dropped branch out.
+        cycle = finished(self)
+        main = git(cycle.root, "rev-parse", "HEAD")
+        turned(cycle)
+        side = git(cycle.root, "rev-parse", "HEAD")
+        git(cycle.root, "checkout", "--quiet", main)
+        git(
+            cycle.root, "merge", "--quiet", "--strategy=ours", "--message", "ours", side
+        )
+        cycle.head = closures.VERIFY_1
+        self.contradicted(cycle, closures.VERIFY_2, closures.IMPL_2)
+
+    def test_two_branches_that_add_one_path_with_other_facts_disagree(self) -> None:
+        cycle = finished(self)
+        main = git(cycle.root, "rev-parse", "HEAD")
+        turned(cycle)
+        side = git(cycle.root, "rev-parse", "HEAD")
+        git(cycle.root, "checkout", "--quiet", main)
+        cycle.head = closures.VERIFY_1
+        cycle.rows = cycle.rows[:2]
+        cycle.verify("verified", "verified")
+        git(
+            cycle.root, "merge", "--quiet", "--strategy=ours", "--message", "ours", side
+        )
+        self.contradicted(cycle, f"{closures.VERIFY_2}: ")
+
+    def test_a_renamed_ledger_keeps_its_rows_and_an_edited_one_does_not(self) -> None:
+        for under_toolkit_root in (False, True):
+            with self.subTest(under_toolkit_root=under_toolkit_root):
+                cycle = finished(self)
+                if under_toolkit_root:
+                    self.move_under_toolkit_root(cycle)
+                text = cycle.ledger.read_text()
+                for name, words in (("first", "measured"), ("second", "edited")):
+                    cycle.ledger.unlink()
+                    cycle.ledger = cycle.root / f"docs/cycle-state/{name}-ledger.md"
+                    cycle.ledger.parent.mkdir(exist_ok=True)
+                    cycle.ledger.write_text(
+                        text.replace("| measured |", f"| {words} |")
+                    )
+                    cycle.commit(f"the {name} name of the ledger")
+                    if name == "first":
+                        self.lawful(cycle)
+                self.contradicted(cycle, "docs/cycle-state/first-ledger.md")
+
+    @staticmethod
+    def move_under_toolkit_root(cycle: Package) -> None:
+        """The same history as one commit whose documents live and are named there."""
+        for path in cycle.root.rglob("*.md"):
+            text = path.read_text()
+            path.unlink()
+            name = path.relative_to(cycle.root).as_posix()
+            for root in ("docs/audits/", "docs/impl-guides/"):
+                moved = f"docs/plumbrule/{root.split('/')[-2]}/"
+                name, text = name.replace(root, moved), text.replace(root, moved)
+            closures.Cycle.write(cycle, name, text)
+        git(cycle.root, "update-ref", "-d", "HEAD")
+        cycle.commit("one squash commit under the toolkit root")
+
+    def test_the_row_rule_reads_first_writes_only(self) -> None:
+        one, two = ("1", ("a",)), ("2", ("b",))
+        for name, versions, expected in (
+            ("append", [([[]], [one]), ([[one]], [one, two])], [("a",), ("b",)]),
+            ("rewrite", [([[]], [one]), ([[one]], [("1", ("x",))])], [("a",)]),
+            (
+                "restore",
+                [([[]], [one]), ([[one]], [("1", ("x",))]), ([[("1", ("x",))]], [one])],
+                [("a",)],
+            ),
+            (
+                "renumbering merge",
+                [
+                    ([[]], [one]),
+                    ([[one]], [one, two]),
+                    ([[one, two], [one]], [one, ("2", ("c",)), ("3", ("b",))]),
+                ],
+                [("a",), ("b",), ("b",)],
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(expected, cycle_fold.first_written(versions))
+
+    def test_one_read_starts_one_log_and_one_history_batch(self) -> None:
+        counts = []
+        for extra in (0, 4):
+            cycle = finished(self)
+            for number in range(extra):
+                cycle.rework(SOURCE, "# Source", f"# Source {number}")
+            with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                cycle_fold.read(cycle.root, ledger=cycle.ledger)
+            calls = [
+                [str(part) for part in call.args[0]] for call in run.call_args_list
+            ]
+            counts.append(
+                (
+                    sum("log" in argv for argv in calls),
+                    sum("cat-file" in argv for argv in calls),
+                )
+            )
+        self.assertEqual([(1, 1), (1, 1)], counts)
+
+    def test_a_shallow_clone_is_refused_and_the_guard_still_reads_it(self) -> None:
+        cycle = finished(self)
+        shallow = cycle.root.parent / f"{cycle.root.name}-shallow"
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(shallow)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                f"file://{cycle.root}",
+                str(shallow),
+            ],
+            check=True,
+        )
+        with self.assertRaisesRegex(subject.RoundCloseError, "shallow"):
+            cycle_fold.read(shallow, ledger=shallow / "ledger.md")
+        self.assertEqual(frozenset(), frozenset(subject.open_refs(shallow)))
+
+
+class ResumeOutputTests(unittest.TestCase):
+    """What `resume` prints and accepts, and which launch check it asks."""
+
+    KEYS = {
+        *(
+            "schema",
+            "guide",
+            "phase",
+            "stop_reason",
+            "verification_head",
+            "guide_chain",
+        ),
+        *("verified", "dirty", "repair_selection", "repair_invocation"),
+        *("open_target_ivs", "open_below_floor_ivs", "open_historical_ivs"),
+        *("historical_iv_copies", "closed_after_stop", "outcome_pending"),
+        *("effect_pending", "replayed_outcomes", "outcome_evidence_paths"),
+        *("outcome_accounting", "unadmitted_writer", "global_gate_resumptions"),
+        *("recovery_feedback_is_semantic_verification", "ledger_iteration"),
+        *("raw_ledger_iteration", "next_observation_iteration", "open_set_digest"),
+        *("open_set_cardinality", "historical_rounds", "completed_current_rounds"),
+        *("ledger_observed_spent_rounds", "spent_rounds", "round_bound"),
+        *("stall_window", "budget_amendments", "budget_state", "next_attempt"),
+        *("open_counts", "open_outside_cycle", "cycle_complete", "next_action"),
+        *("launch_admitted", "owed", "contradictions", "gaps"),
+    }
+
+    def test_every_key_is_printed_with_the_type_the_machine_gives(self) -> None:
+        cycle = finished(self)
+        _, state, _ = cycle.resume_()
+        self.assertEqual(self.KEYS, state.keys())
+        _, machine = cycle.resume(outcomes=[OUTCOME])
+        self.assertEqual(
+            {key: type(value) for key, value in machine.items()},
+            {key: type(state[key]) for key in machine},
+        )
+        # The exact text the Goal evaluator matches.
+        _, out, _ = base.drive(*cycle.argv())
+        self.assertEqual(1, out.count('"cycle_complete":true'))
+
+    def test_every_command_form_of_a_running_cycle_is_accepted(self) -> None:
+        cycle = Package(self)
+        approvals = [approve(cycle, bound) for bound in (4, 5)]
+        amendment = ("--budget-amendment", approvals[0])
+        self.assertEqual(0, cycle.resume_()[0])
+        cycle.verify("verified", "verified")
+        cycle.row()
+        outcome, accounting = cycle.add_effect_outcome()
+        path = cycle.root / ".git/accounting.json"
+        path.write_text(json.dumps(accounting))
+        named_ = ("--outcome", outcome)
+        for extra in (
+            (),
+            named_,
+            (*named_, "--outcome-accounting", str(path)),
+            amendment,
+            (*amendment, amendment[0], approvals[1]),
+        ):
+            with self.subTest(extra=extra):
+                status, state, _ = cycle.resume_(*extra)
+                self.assertEqual(
+                    (0, 3 + extra.count(amendment[0])), (status, state["round_bound"])
+                )
+        for extra in ((), ("--json",)):
+            self.assertEqual(
+                0,
+                base.drive(
+                    "progress", "--root", str(cycle.root), "--guide", GUIDE, *extra
+                )[0],
+            )
+
+    def test_a_resumption_act_is_accepted_after_a_verification_and_after_none(
+        self,
+    ) -> None:
+        verified = gates.Chain(self)
+        verified.dix(ivs={})
+        act = verified.act("1200", 1)
+        verified.observe(act, targets=verified.ops[:-1])
+        verified.commit()
+        stopped = gates.Chain(self)
+        stopped.write(
+            {
+                gates.IMPL1: stopped.impl_text(1),
+                gates.TERMINAL: gates.TERMINAL_TEXT.format(
+                    stop="global gate",
+                    phase="verify",
+                    failed=gates.PRE_VERIFY_CHECKS,
+                    impl=gates.IMPL1,
+                    head="none",
+                ),
+            }
+        )
+        stopped.commit()
+        before = stopped.act(
+            "1340", 1, failed=gates.PRE_VERIFY_CHECKS, ledger=gates.TERMINAL
+        )
+        for chain, head, named_ in (
+            (verified, gates.VERIFY1, act),
+            (stopped, "none", before),
+        ):
+            with self.subTest(verification=head):
+                status, out, err = gates.cli(
+                    subject,
+                    f"resume --guide {gates.GUIDE} --verification {head}",
+                    *("--root", chain.root, "--ledger", chain.ledger),
+                    *("--global-gate-resumption", named_),
+                )
+                self.assertEqual((0, ""), (status, err))
+                acts = json.loads(out)["global_gate_resumptions"]
+                self.assertEqual([named_], [row["decision"] for row in acts])
+
+    def test_every_observe_form_of_a_running_cycle_is_accepted(self) -> None:
+        cycle = Package(self)
+        approval = approve(cycle, 4)
+        cycle.verify("verified", "partial")
+        first = self.observed(
+            cycle,
+            1,
+            ("--target-subset", OP_2),
+            ("--target-subset", OP_2, "--budget-amendment", approval),
+        )
+        self.assertEqual({(0, 1)}, first)
+        clean = Package(self, {A: (OP_1,)})
+        clean.verify("verified")
+        self.assertEqual({(0, 1)}, self.observed(clean, 1, ()))
+        clean.row()
+        outcome, accounting = clean.add_effect_outcome()
+        path = clean.root / ".git/accounting.json"
+        path.write_text(json.dumps(accounting))
+        second = self.observed(
+            clean,
+            2,
+            (
+                *("--outcome", outcome, "--outcome-accounting", str(path)),
+                *("--target-subset", f"{outcome}#EFF-01"),
+            ),
+        )
+        self.assertEqual({(0, 2)}, second)
+        chain = gates.Chain(self)
+        chain.dix(ivs={})
+        act = chain.act("1200", 1)
+        status, _, err = gates.cli(
+            subject,
+            f"observe --iter 1 --delivery-round 1 --phase verify --guide {gates.GUIDE} "
+            "--round-cost 1 --progress stopped --gate none --terminator none",
+            *("--root", chain.root, "--ledger", chain.ledger),
+            *("--previous", chain.snapshot0, "--global-gate-resumption", act),
+            *[x for ref in chain.ops[:-1] for x in ("--target-subset", ref)],
+        )
+        self.assertEqual((0, ""), (status, err))
+
+    def observed(
+        self, cycle: Package, number: int, *forms: tuple[str, ...]
+    ) -> set[tuple[int, int]]:
+        """Each form's status and row number, with a typed and with a rendered line."""
+        ledger, found = cycle.ledger.read_text(), set()
+        name = f"ledger-open-refs-{number - 1}.json"
+        (previous,) = (cycle.root / subject.EVIDENCE_ROOT).glob(f"*/{name}")
+        for form in forms:
+            for shown in (
+                ("--progress", "measured"),
+                ("--progress-render",),
+                ("--progress-render", "--guide-path", GUIDE),
+            ):
+                with self.subTest(form=form, shown=shown):
+                    status, out, err = base.drive(
+                        *("observe", "--root", str(cycle.root), "--guide", GUIDE),
+                        *("--ledger", str(cycle.ledger), "--iter", str(number)),
+                        *("--delivery-round", "1", "--phase", "verify-complete"),
+                        *("--round-cost", "1", "--gate", "none"),
+                        *("--terminator", "none", "--previous", str(previous)),
+                        *shown,
+                        *form,
+                    )
+                    self.assertEqual(0, status, err)
+                    found.add((status, json.loads(out)["iteration"]))
+                cycle.ledger.write_text(ledger)
+                git(cycle.root, "clean", "-dfq")
+        return found
+
+    def test_a_typed_value_that_differs_is_reported_and_not_used(self) -> None:
+        cycle = finished(self)
+        cycle.verify("verified", "partial")
+        argv = cycle.argv()
+        argv[argv.index("--verification") + 1] = closures.VERIFY_1
+        status, out, err = base.drive(*argv)
+        self.assertEqual(
+            (
+                0,
+                cycle.head,
+                f"round close: --verification names {closures.VERIFY_1}; the chain ends at {cycle.head}\n",
+            ),
+            (status, json.loads(out)["verification_head"], err),
+        )
+        argv[argv.index("--verification") + 1] = "docs/impl-guides/none-such.md"
+        status, out, _ = base.drive(*argv)
+        self.assertEqual((1, ""), (status, out))
+
+    def test_an_uncommitted_verification_changes_no_state(self) -> None:
+        cycle = finished(self)
+        before = cycle.state().summary()
+        text = cycle.text(closures.VERIFY_1).replace("| verified |", "| failed |")
+        closures.Cycle.write(cycle, closures.VERIFY_2, text)
+        closures.Cycle.write(cycle, closures.VERIFY_1, text)
+        self.assertEqual(before, cycle.state().summary())
+
+    def asked(self, cycle: Package) -> tuple[int, dict[str, Any]]:
+        """How many launch checks one `resume` asks, and what it prints."""
+        with (
+            patch.object(
+                round_evidence,
+                "repair_preflight",
+                wraps=round_evidence.repair_preflight,
+            ) as repair,
+            patch.object(subject, "replay_chain", wraps=subject.replay_chain) as replan,
+            patch.object(
+                wave_driver,
+                "_validate_outcome_observation",
+                wraps=wave_driver._validate_outcome_observation,
+            ) as outcome,
+        ):
+            status, state, _ = cycle.resume_()
+        self.assertEqual(int(bool(state["contradictions"])), status)
+        return repair.call_count + replan.call_count + outcome.call_count, state
+
+    def test_only_a_due_launch_asks_its_check(self) -> None:
+        unobserved = waiting(self, row=False, card=False)
+        settled = Package(self, {A: (OP_1,)})
+        settled.verify("verified")
+        settled.row(terminator="round bound")
+        settled.measure(OP_1)
+        stopped = Package(self)
+        stopped.verify("verified", "partial")
+        stopped.row(OP_2, terminator="operator gate")
+        for name, cycle, count in (
+            ("complete", finished(self), 0),
+            ("settled", settled, 0),
+            ("stopped", stopped, 0),
+            ("contradictory", raised(self), 0),
+            ("not observed", unobserved, 0),
+            ("a due repair", waiting(self, row=True, card=False), 1),
+        ):
+            with self.subTest(name):
+                self.assertEqual(count, self.asked(cycle)[0])
+
+    def test_a_due_repair_prints_the_command_its_check_admits(self) -> None:
+        cycle = waiting(self, row=True, card=False)
+        _, state = self.asked(cycle)
+        self.assertEqual(
+            ([identity(B)], 2), (state["repair_selection"], state["next_attempt"])
+        )
+        self.assertIn(str(cycle.head), json.dumps(state["repair_invocation"]))
+        admitted = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, ["IMPL-2"]
+        )
+        self.assertIs(admitted["launch_admitted"], True)
+
+    def test_a_waiting_card_makes_the_state_readable_and_names_no_command(self) -> None:
+        count, state = self.asked(waiting(self, row=False))
+        self.assertEqual(
+            (0, True), (count, state["next_action"].startswith("write O(1): "))
+        )
+        count, state = self.asked(waiting(self, row=True))
+        self.assertEqual(
+            (1, [identity(B)], None, None, owing(C, OP_1, OP_2, OP_3)[1]),
+            (
+                count,
+                state["dirty"],
+                state["repair_invocation"],
+                state["next_attempt"],
+                named(state["owed"]),
+            ),
+        )
+        printed = json.dumps(state)
+        self.assertTrue(state["next_action"].startswith("the next launch is refused: "))
+        self.assertEqual(
+            [],
+            [
+                word
+                for word in ("python3", "/start-impl", "round_evidence.py", "Next:")
+                if word in printed
+            ],
+        )
+
+
+class ProgressStateTests(unittest.TestCase):
+    """The State line, and a guide outside a Goal package."""
+
+    def line(self, root: Path, guide: str = GUIDE) -> str:
+        display = subject.render_progress(root, guide)["display"]
+        (line,) = [x for x in display.splitlines() if x.startswith("**State:** ")]
+        return str(line.removeprefix("**State:** "))
+
+    def test_the_state_line_of_four_states(self) -> None:
+        self.assertEqual("complete", self.line(finished(self).root))
+        owed = Package(self)
+        owed.verify("verified", "verified")
+        self.assertEqual(
+            f"2 owed, first {identity(OP_1)}: no closing outcome of "
+            f"{identity(SOURCE)} measures it",
+            self.line(owed.root),
+        )
+        settled = Package(self, {A: (OP_1,)})
+        settled.verify("verified")
+        settled.row(terminator="stall")
+        settled.measure(OP_1)
+        self.assertEqual("settled after a stop: stall", self.line(settled.root))
+        contradictory = raised(self)
+        self.assertEqual(
+            "contradictions: " + "; ".join(contradictory.state().contradictions),
+            self.line(contradictory.root),
+        )
+
+    def test_a_guide_without_a_goal_doc_renders_every_row(self) -> None:
+        cycle = finished(self)
+        other = "docs/impl-guides/plain-guide.md"
+        cycle.put(other, "# Implementation guide\n\n### IMPL-1: Alone\n")
+        status, out, _ = base.drive(
+            "progress", "--root", str(cycle.root), "--guide", other, "--json"
+        )
+        rows = [row["level"] for row in json.loads(out)["rows"]]
+        self.assertEqual((0, list(subject.PROGRESS_LEVELS)), (status, rows))
+
+    def test_the_rendered_line_is_a_progress_cell(self) -> None:
+        cycle = finished(self)
+        line = subject.render_progress(cycle.root, GUIDE)["eli5"]
+        row = cycle.rows[-1]
+        cycle.rework("ledger.md", row, row.replace("| measured |", f"| {line} |"))
+        self.assertEqual(line, subject.read_progress_cell(cycle.ledger))
+
+
+if __name__ == "__main__":
+    unittest.main()
