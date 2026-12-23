@@ -9,8 +9,8 @@
   "families": {
     "review": {
       "ceiling_bytes": 214000,
-      "headroom_acknowledgement": "19,458 B of review headroom. The next mandatory-path review check should fit the existing ceiling. Keep detailed examples on demand and remeasure before adding them.",
-      "measured_max_bytes": 194542,
+      "headroom_acknowledgement": "19,608 B of review headroom. The next mandatory-path review check should fit the existing ceiling. Keep detailed examples on demand and remeasure before adding them.",
+      "measured_max_bytes": 194392,
       "measured_max_skill": "redo-code-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 79000,
@@ -134,11 +134,11 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 124000,
         "previous_measured_max_bytes": 115828,
-        "current_measured_max_bytes": 194542,
-        "delta_bytes": 78714,
+        "current_measured_max_bytes": 194392,
+        "delta_bytes": 78564,
         "trim_action": "none",
         "component_deltas": {
-          "redo-code-review/SKILL.md": 2165,
+          "redo-code-review/SKILL.md": 2015,
           "references/memory-schema.md": 3404,
           "references/review-areas.md": 6479,
           "references/review-lifecycle.md": 15537,
@@ -147,7 +147,7 @@
           "references/untrusted-content.md": 98
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 194,542 B (+78,714 B); components: redo-code-review/SKILL.md +2,165 B; references/memory-schema.md +3,404 B; references/review-areas.md +6,479 B; references/review-lifecycle.md +15,537 B; references/runtime-execution.md +49,020 B; references/artifact-roots.md +2,011 B; references/untrusted-content.md +98 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 194,392 B (+78,564 B); components: redo-code-review/SKILL.md +2,015 B; references/memory-schema.md +3,404 B; references/review-areas.md +6,479 B; references/review-lifecycle.md +15,537 B; references/runtime-execution.md +49,020 B; references/artifact-roots.md +2,011 B; references/untrusted-content.md +98 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "delivery": {
       "ceiling_bytes": 266000,
