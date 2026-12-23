@@ -521,6 +521,11 @@ class PoolTests(HostGateCase):
                     "pytest -n auto",
                     "python3 -m pytest -q -n logical",
                     "py.test -n 8",
+                    "sh -c 'python3 -m pytest -n auto'",
+                    "sh -c 'python3 tools/concurrent_test_run.py && ruff check .'",
+                    "bash -lc 'cd app; (python3 /x/tools/concurrent_test_run.py)>log'",
+                    "env CI=1 sh -c 'sh -c \"pytest -n auto\"'",
+                    "bash -e -o pipefail -c 'x=$(pytest -n auto) # all'",
                 ],
             ),
             (
@@ -550,7 +555,12 @@ class PoolTests(HostGateCase):
                     "node --test",
                     "python3 -m unittest tests.test_x",
                     "sh quality-gates.sh",
-                    "sh -c 'python3 -m pytest -n auto'",
+                    "sh -c 'ruff check . && node --test'",
+                    "rg 'pytest -n auto' docs",
+                    "sh -c 'rg \"pytest -n auto\" docs'",
+                    "python3 -c 'print(1) # pytest -n auto'",
+                    "'/x/go test/check' test",
+                    'sh -c "it\'s pytest -n auto"',
                     "",
                 ],
             ),
@@ -575,6 +585,72 @@ class PoolTests(HostGateCase):
             subject.hold("unknown", lock_class="other"),
         ):
             self.fail("unknown class accepted")
+
+    def test_a_whole_gate_nobody_recognises_takes_medium_never_light(self) -> None:
+        for command, explicit, expected in (
+            ("./check.sh", None, "medium"),
+            ("make test", None, "medium"),
+            ("pytest", None, "medium"),
+            ("sh -c 'pytest -n auto'", None, "heavy"),
+            ("sh -c 'python3 tools/concurrent_test_run.py'", None, "heavy"),
+            ("python3 tools/concurrent_test_run.py", "light", "light"),
+            ("./check.sh", "heavy", "heavy"),
+        ):
+            with self.subTest(command=command, explicit=explicit):
+                self.assertEqual(
+                    subject.whole_gate_class(shlex.split(command), explicit), expected
+                )
+        with mock.patch.dict(os.environ, {subject.CLASS_ENVIRONMENT: "light"}):
+            self.assertEqual(subject.whole_gate_class(["./check.sh"]), "light")
+
+    def test_gate_run_without_a_class_shares_the_pool_unless_it_starts_the_runner(
+        self,
+    ) -> None:
+        self.pool(4)
+        repository = self.scratch / "sharing-consumer"
+        repository.mkdir()
+        for arguments in (
+            ["init", "-q"],
+            ["config", "user.email", "gate@example.invalid"],
+            ["config", "user.name", "Gate"],
+            ["commit", "-q", "--allow-empty", "-m", "a consumer"],
+        ):
+            subprocess.run(["git", *arguments], cwd=repository, check=True)
+        medium = self.spawn(self.run_argv("medium", "medium", -1))
+        self.started("medium", medium)
+        for number, (options, shell, expected) in enumerate(
+            (
+                ([], "true", 0),
+                ([], "true tools/concurrent_test_run.py", subject.BUSY_EXIT),
+                (["--lock-class", "heavy"], "true", subject.BUSY_EXIT),
+            )
+        ):
+            with self.subTest(options=options, shell=shell):
+                recorded = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "tools" / "round_evidence.py"),
+                        "gate-run",
+                        "--root",
+                        str(repository),
+                        "--gate",
+                        "full regression",
+                        "--log",
+                        str(self.scratch / f"sharing-{number}.log"),
+                        *options,
+                        "--",
+                        "sh",
+                        "-c",
+                        shell,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, subject.WAIT_ENVIRONMENT: "0.3"},
+                    check=False,
+                )
+                self.assertEqual(recorded.returncode, expected, recorded.stderr)
+        (self.scratch / "release").touch()
+        self.assertEqual(medium.wait(timeout=30), 0)
 
     def test_the_pool_size_follows_the_cores_and_a_clamped_override(self) -> None:
         for cores, expected in ((18, 6), (4, 2), (None, 2), (30, 6), (9, 3)):

@@ -401,8 +401,8 @@ like a measurement.
   cells are re-read here exactly like an `## Expected effects` row, and that makes them structural.
   At closing, re-read only the row of a target-lineage finding or of this root's own inline repair
   (`references/inline-repair.md`); exclude any other `landed` row as outside this cycle's lineage.
-- **A card marked `partial`, `failed`, or `blocked`.** The work is still open at the lifecycle level
-  and already travels forward there.
+- **A card marked `partial`, `failed`, or `blocked`.** Its open work travels forward; measure
+  any finding closed by a `discharged` row.
 - **Anything the finding was not about.** A new defect noticed while reading belongs in a review by
   the skill that owns that lens, not in an `EFF-nn` row.
 

@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.10] - 2026-12-23
+
+Whole gates stop queueing behind each other ([review v184](docs/audits/pragmatic-review-report-v184.md), [decision](docs/audits/operator-decisions-20261223-1055-v184-cr01-v182-cr02-landed.md)): `gate-run` took the whole host for every gate, including gates of seconds.
+
+### Changed
+- **`gate-run` without a class classifies the gate from its command (v184 `CR-01`)**: `round_evidence.py gate-run` took every slot of the host queue unless `--lock-class` was given. It now reads the command. A command it does not recognise takes 2 slots, so on a host with 6 slots up to three such gates run side by side. The toolkit's own suite (`concurrent_test_run.py`) and `pytest` with `-n auto`, `-n logical` or at least 8 workers still take the whole host.
+- **A command inside a shell string is read too (v184 `CR-01`)**: `sh -c 'pytest -n auto'` now takes the whole host, in `gate-run` and in `host_gate_lock.py run`, where it took one slot before.
+- **The outcome skill says that a finding closed by a `discharged` row is measured (v182 `CR-02`)**: the closing check already required it.
+
+### What to do
+- Nothing for most repositories. If a gate needs the whole machine, for example because a script starts parallel tests or the gate measures time, pass `--lock-class heavy` to `gate-run` or set `PLUMBRULE_HOST_GATE_CLASS=heavy`. That restores the old behaviour for this gate.
+
+### Unchanged
+- An explicit class wins. Protected `gate` and `acceptance` measurements still take the whole host by default, and `host_gate_lock.py run` without a class still gives one slot to a command it does not recognise.
+
+### Known limits
+- A script that starts a parallel test runner by itself is not read; it takes 2 slots.
+- Gates that now run side by side share the processor, so a single gate can take longer than it did alone.
+- `references/runtime-execution.md` still says that two full gates never run at the same time. That is now true only for gates that take the whole host.
+- A finished cycle with a finding the operator rejected still cannot record its closing outcome (v182 `CR-01`, open). This release does not repair it.
+
 ## [16.13.9] - 2026-12-23
 
 Consumer hotfix release ([review v181](docs/audits/pragmatic-review-report-v181.md), [decision](docs/audits/operator-decisions-20261223-0814-v181-landed.md)): a finished cycle could not record its closing outcome.

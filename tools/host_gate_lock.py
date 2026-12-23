@@ -100,6 +100,7 @@ _CLASS_WEIGHTS = {"light": 1, "medium": 2}
 #: Runners that saturate the host, or use about a third of it, by token alone.
 _HEAVY_RUNNER = "concurrent_test_run.py"
 _PYTEST = ("pytest", "py.test")
+_SHELLS = ("sh", "bash", "zsh", "dash")
 _HEAVY_WORKERS = 8
 _MEDIUM_TEST_RUNNERS = ("swift", "cargo", "go")
 _MEDIUM_RUNNERS = ("xcodebuild", "mypy")
@@ -122,15 +123,35 @@ def slot_paths() -> list[Path]:
     ]
 
 
-def classify_gate_command(command: Sequence[str], explicit: str | None = None) -> str:
-    """An explicit class, then `CLASS_ENVIRONMENT`, then a closed token list; else light.
+def _words(command: Sequence[str]) -> list[str]:
+    """argv, with a string that a shell runs through `-c` read as its own words."""
+    words: list[str] = []
+    for at, token in enumerate(command):
+        if (
+            at > 1
+            and re.fullmatch(r"-[a-z]*c", command[at - 1])
+            and any(Path(word).name in _SHELLS for word in command[: at - 1])
+        ):
+            lexer = shlex.shlex(token, posix=True, punctuation_chars=True)
+            lexer.whitespace_split, lexer.commenters = True, ""
+            with contextlib.suppress(ValueError):  # unbalanced: no shell runs it
+                words += _words(list(lexer))
+                continue
+        words.append(token)
+    return words
 
-    Reads argv tokens only: never shell text, a script or a flag table.
+
+def classify_gate_command(
+    command: Sequence[str], explicit: str | None = None, unrecognised: str = "light"
+) -> str:
+    """An explicit class, then `CLASS_ENVIRONMENT`, then a closed word list.
+
+    Reads argv and the string a shell runs: never a script or a flag table.
     """
     for chosen in (explicit, os.environ.get(CLASS_ENVIRONMENT)):
         if chosen in LOCK_CLASSES:
             return chosen
-    tokens = list(command)
+    tokens = _words(command)
     names = [Path(token).name for token in tokens]
     if _HEAVY_RUNNER in names:
         return "heavy"
@@ -151,7 +172,12 @@ def classify_gate_command(command: Sequence[str], explicit: str | None = None) -
         or (names[0] in _MEDIUM_TEST_RUNNERS and tokens[1:2] == ["test"])
     ):
         return "medium"
-    return "light"
+    return unrecognised
+
+
+def whole_gate_class(command: Sequence[str], explicit: str | None = None) -> str:
+    """The class of a repository's whole gate: one nobody recognises takes medium."""
+    return classify_gate_command(command, explicit, unrecognised="medium")
 
 
 def wait_bound(explicit: float | None = None) -> float:
