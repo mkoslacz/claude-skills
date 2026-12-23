@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.13] - 2026-12-23
+
+The guardian takes in, commissions and answers; the session that delivers a fix releases it; a repository can declare its own gate; and repairs start from the cause ([source](docs/audits/operator-findings-20261222-2140-source-repair-p1.md), verifications [1](docs/impl-guides/source-repair-p1-impl-guide-20261222-2230-verify-report-20261223-1444.md), [2](docs/impl-guides/source-repair-p1-impl-guide-20261222-2230-verify-report-20261223-1726.md) and [3](docs/impl-guides/source-repair-p1-impl-guide-20261222-2230-verify-report-20261223-1916.md), [outcome](docs/audits/outcome-review-operator-findings-20261222-2140-source-repair-p1-20261223-2000.md), decisions [G-473](docs/audits/operator-decisions-20261223-1055-undeclared-gate-class.md), [G-478](docs/audits/operator-decisions-20261223-1733-gate-limit-rejected.md) and [G-479](docs/audits/operator-decisions-20261223-1936-codex-close-gate.md) with its [source correction](docs/audits/operator-decisions-20261223-1941-g479-source-correction.md)). First package of the source-repair program.
+
+### Added
+- **A repository can declare its gate** in one committed file, `.plumbrule/integration-gate.json`: the command (`argv`), why it is the gate (`reason`) and how much of the host it needs (`lock_class`: `light`, `medium` or `heavy`). `gate-run`, the staged gate, the inline and targeted gates and `close-round` read it. `close-round` reads it as it stood before the round began, so a round cannot change the class of its own gate, also when `--gate-command` is typed. Without a file nothing changes.
+- **`guardian_host.py reply {id} interim '{text}'`** answers a request and leaves it open for the final reply.
+
+### Changed
+- **The guardian only takes in, commissions and answers.** Every admitted fix, inline-sized ones included, runs in its own tmux session. The session that delivered a fix releases it, one release at a time under one held heavy block (`references/guardian-mode.md` sections 8 and 9).
+- **A request belongs to the toolkit root, not to one guardian process.** A new guardian inherits open requests, a client can read its answer after the guardian is gone, and a claimed request does not expire.
+- **`start` replaces a dead leftover**: a `plumbrule-guardian` pane without a marker, a binding or a child process, running only a shell. A guardian is recognised by marker, pane and stamp, whatever its directory or process name, also when its directory was deleted.
+- **The inline route runs the declared gate**, so it also works where tests are plain scripts or pytest files. `--commit-index` with a gated form accepts `--allow-project-gate`. The refusal of a file no test reaches names the declaration as a way out.
+- **`toolkit-repair` starts from the cause**: a fresh agent diagnoses from the symptom and the evidence, never from a proposed patch; four questions replace the text census; the second failure of a class stops features in that area until the cause is gone.
+- **A `Read how` cell that begins with an assignment** (`PATH=… python3 …`) is read as its command, so an undeclared proxy behind it is refused in a new report.
+- **A new finding with a `Prior fix:` relation `a`, `b` or `c` cannot be `singular`.**
+
+### Removed
+- `gate-run --lock-class`, and `gh-login` and `gh-owner` of `guardian_host.py`: a releasing session checks the owner itself.
+
+### What to do
+- **If you pass `gate-run --lock-class`** (the 16.13.10 notes suggested it): declare `lock_class` in `.plumbrule/integration-gate.json`, or set `PLUMBRULE_HOST_GATE_CLASS`. The declaration wins over the variable, and the variable over the automatic choice.
+- **To declare a gate**, commit for example `{"schema": "plumbrule-integration-gate-v1", "argv": ["./check.sh"], "reason": "why this is the gate", "lock_class": "medium"}`. Running it needs the opt-in `PLUMBRULE_ALLOW_PROJECT_GATE=1`.
+- **A guardian started before this release** keeps its binding and its inbox, but its prompt holds the old role. Tell it, or restart it.
+
+### Known limits
+- **Final close by Codex**: it reads the declaration at its own wave's base. When an earlier wave of the same round changed the declaration, that gate holds the changed class; the gate's result stays true (`G-479`). The program's second package takes this.
+- **`limit_seconds`** in the declaration is accepted but not supported and will be removed (`G-478`): a gate that ignores SIGTERM and keeps starting processes can outlive it. Do not rely on it.
+- `gate-run`, the staged gate and the inline gate read the declaration at HEAD.
+
+### Verification
+- 11 of 13 cards independently verified. `OP-10` is rejected and `OP-09` discharged by the operator, each with one card left `partial`. A fresh owner measured all twelve source effects at their targets, and found no new finding.
+- The committed histories of 20 consumer repositories were read with 16.13.12 and with this code: 2,608 of 2,617 readings are equal. The other nine are committed reports in which the new reader sees an undeclared proxy; no verdict changed, because committed reports are not judged again.
+
+### Size
+- 265 statements and 8,285 B more in `tools/*.py` and `references/*.py` than 16.13.12. 9,534 B are free under the cap. The program asks its second and third packages, not this one, to end smaller than they started.
+
 ## [16.13.12] - 2026-12-23
 
 Verifiers stop repeating a green suite, and every wide test run now queues for the host ([reviews v187](docs/audits/pragmatic-review-report-v187.md), [v188](docs/audits/pragmatic-review-report-v188.md) and [v189](docs/audits/pragmatic-review-report-v189.md), [decision](docs/audits/operator-decisions-20261223-1413-v187-v188-v189-landed.md)).

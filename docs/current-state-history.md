@@ -186,6 +186,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   slots by how many modules run at once, and a pool no wider than one slot takes none (pragmatic v189 `CR-01`);
   `close-round --final` commits no stage-table row after its gates, so `gate-reuse` admits its run (v187 `CR-01`);
   a verifier that runs both gates itself starts them under one hold (v188 `CR-01`).
+  16.13.13: source-repair P1 (`3910fe1d`..`b6e09ca1`) — `tools/guardian_host.py` recognises a guardian by marker, pane and
+  stamp, passes open requests to a new one and answers `interim`; `tools/round_evidence.py::integration_gate` is the one
+  reader of `.plumbrule/integration-gate.json`, and `tools/wave_driver.py::round_base` says at which commit a round began;
+  the delivering session releases, and `toolkit-repair` starts from a diagnosis (`OP-01`..`OP-12`; `OP-10` rejected `G-478`,
+  `OP-09` discharged `G-479`: a Codex final close still reads the gate at its own wave's base).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
