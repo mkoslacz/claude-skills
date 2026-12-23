@@ -72,15 +72,11 @@ output/evidence, or a repeated observation is refused; zero values are never fab
 stdout: the value is re-extracted from the closed producer output, and a self-authored evidence
 payload, a raw-SHA mismatch, or a caller value that differs from the extraction is refused.
 
-A producer-owned raw stream, never a generic counter, carries the primary. Two such streams still
-exist in code and are the shape any future producer copies. `finding_guard.py check --observer-json`
-appends one exact `optimization-observer-v3` parser-count line and
-`split_optimization_observer_output` strips it; `tools/lifecycle_gate_dispatch.py --execute
---observer-json` appends its tagged GateId/exit line and `split_executed_gate_observer_output`
-strips that one. Each refuses a missing, duplicate, lookalike, or malformed observer line and
-retains every other byte, so a lower count is allowed while raw output provenance remains intact; it
-is not hidden or falsely treated as a parity failure. Semantic comparison then runs on a digest of
-the normalized observer-stripped stdout plus normalized stderr.
+A producer-owned raw stream, never a generic counter, carries the primary. Each refuses a missing,
+duplicate, lookalike, or malformed observer line and retains every other byte, so a lower count is
+allowed while raw output provenance remains intact; it is not hidden or falsely treated as a parity
+failure. Semantic comparison then runs on a digest of the normalized observer-stripped stdout plus
+normalized stderr.
 
 ## Semantic projection is never an admission bit
 

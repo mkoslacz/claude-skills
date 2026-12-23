@@ -17,7 +17,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -548,132 +548,11 @@ def _disable_inline(parser: MarkdownIt) -> None:
 _BLOCK_ONLY = MarkdownIt(PRESET)
 _disable_inline(_BLOCK_ONLY)
 
-# `_BLOCK_ONLY` is the canonical parser.  Tests (and parser differentials)
-# temporarily replace that binding with another parser; the observer below
-# counts only reads that actually executed this one, so a differential's reads
-# never inflate a canonical parser-call count.
-_CANONICAL_BLOCK_ONLY = _BLOCK_ONLY
-
-# The observer is an opt-in count from the process that actually executed
-# ``check``.  It is not a cache and not a selector: normal guard output does not
-# change.  The exact tagged line is intentionally easy for a later collector to
-# remove *and only that line* before it compares semantic guard output.
-OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
-OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
-
-
-@dataclass
-class _MarkdownReadObserver:
-    canonical_parser_calls: int = 0
-
-
-_MARKDOWN_READ_OBSERVER: _MarkdownReadObserver | None = None
-
 # The uncached reader is the executed reader, and the only one.  A memoizing
 # revision was measured beside it and deleted rather than enabled: -5.3% parse
 # CPU bought +174% peak RSS, so retaining the content map was the worse trade
 # on the corpus this guard actually reads.
 _MARKDOWN_READER_ROUTE = MarkdownReaderRoute.FULL_NO_CACHE_V2
-
-
-def _observed_reader(
-    reader: Callable[..., tuple[list[str], dict[int, int]]],
-) -> Callable[..., tuple[list[str], dict[int, int]]]:
-    """Count canonical reads for the opt-in observer; retain nothing.
-
-    A parser differential swaps ``_BLOCK_ONLY`` to another object.  Those reads
-    still execute, but they are not canonical reads and are therefore not
-    counted.
-    """
-
-    def observed(
-        content: str, *args: object, **kwargs: object
-    ) -> tuple[list[str], dict[int, int]]:
-        if _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY and _MARKDOWN_READ_OBSERVER is not None:
-            _MARKDOWN_READ_OBSERVER.canonical_parser_calls += 1
-        return reader(content, *args, **kwargs)
-
-    return observed
-
-
-def _optimization_observer_line(observer: _MarkdownReadObserver) -> str:
-    """Return the one machine-readable line an opt-in D2 arm may emit."""
-
-    payload = {
-        "canonical_parser_calls": observer.canonical_parser_calls,
-        "schema": OPTIMIZATION_OBSERVER_SCHEMA,
-    }
-    return OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
-        payload, separators=(",", ":"), sort_keys=True
-    )
-
-
-def split_optimization_observer_output(output: str) -> tuple[str, int]:
-    """Remove exactly one canonical observer line and return its parser count.
-
-    A D2 collector must retain every ordinary output byte.  In particular, a
-    lookalike tag, extra JSON field, non-canonical JSON spelling, or duplicate
-    observation refuses normalization rather than becoming ordinary output.
-    """
-
-    retained: list[str] = []
-    counts: list[int] = []
-    # The observer collector is deliberately not another Markdown line model.
-    # It only separates physical process-output records, retaining each exact
-    # terminator so ordinary output remains byte-for-byte comparable.  CRLF,
-    # CR, and LF are the only record endings this protocol accepts.
-    lines: list[str] = []
-    start = 0
-    index = 0
-    while index < len(output):
-        if output[index] == "\r":
-            end = index + 1
-            if end < len(output) and output[end] == "\n":
-                end += 1
-            lines.append(output[start:end])
-            start = end
-            index = end
-        elif output[index] == "\n":
-            end = index + 1
-            lines.append(output[start:end])
-            start = end
-            index = end
-        else:
-            index += 1
-    if start < len(output):
-        lines.append(output[start:])
-
-    for line in lines:
-        body = line.rstrip("\r\n")
-        if not body.startswith(OPTIMIZATION_OBSERVER_PREFIX):
-            retained.append(line)
-            continue
-        payload_text = body[len(OPTIMIZATION_OBSERVER_PREFIX) :]
-        try:
-            payload = json.loads(payload_text)
-        except json.JSONDecodeError as error:
-            raise ValueError(
-                "optimization observer output contains a malformed tagged line"
-            ) from error
-        if (
-            type(payload) is not dict
-            or set(payload) != {"canonical_parser_calls", "schema"}
-            or payload.get("schema") != OPTIMIZATION_OBSERVER_SCHEMA
-            or type(payload.get("canonical_parser_calls")) is not int
-            or payload["canonical_parser_calls"] < 0
-            or payload_text
-            != json.dumps(payload, separators=(",", ":"), sort_keys=True)
-        ):
-            raise ValueError(
-                "optimization observer output contains a malformed tagged line"
-            )
-        counts.append(payload["canonical_parser_calls"])
-    if len(counts) != 1:
-        raise ValueError(
-            "expected exactly one canonical optimization-observer-v3 line; "
-            f"found {len(counts)}"
-        )
-    return "".join(retained), counts[0]
 
 
 # The block types whose contents CommonMark does **not** parse as Markdown, so no line inside one can
@@ -697,7 +576,6 @@ QUOTED_BLOCKS = frozenset({"fence", "code_block", "html_block"})
 Quoted = Mapping[int, int]
 
 
-@_observed_reader
 def _read_markdown(
     content: str, inline_blocks: list[tuple[int, int]] | None = None
 ) -> tuple[list[str], dict[int, int]]:
@@ -2354,15 +2232,14 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
 class _ParsedArtifact(NamedTuple):
     """Everything parsing one artifact produced, and nothing else.
 
-    `parse_artifact` reports two of its three products through a caller-owned
-    list it appends to, and the third — the observer's parser count — through a
-    module global. Neither channel crosses a process boundary, so a fan-out has
-    to carry all three back as values. Every field is picklable on purpose.
+    `parse_artifact` returns the artifact and reports its errors through a
+    caller-owned list it appends to. That list does not cross a process
+    boundary, so a fan-out has to carry both back as values. Every field is
+    picklable on purpose.
     """
 
     artifact: Artifact
     errors: tuple[str, ...]
-    canonical_parser_calls: int
 
 
 def _parse_one(argument: tuple[str, str]) -> _ParsedArtifact:
@@ -2372,26 +2249,12 @@ def _parse_one(argument: tuple[str, str]) -> _ParsedArtifact:
     the same function is the serial route *and* the pool's task; a route that
     parsed differently in a child would make the fan-out a second reader of the
     corpus, which is exactly what this module refuses everywhere else.
-
-    The observer is rebound to a fresh instance for the duration and its count
-    returned, rather than incremented in place: in a child the module global is
-    a different object than the parent's, so counting in place would silently
-    lose every read the pool performed. `_parse_corpus` adds the counts back,
-    which is what keeps the observer's number identical on both routes.
     """
 
-    global _MARKDOWN_READ_OBSERVER
-
     root_text, path_text = argument
-    observer = _MarkdownReadObserver()
-    previous_observer = _MARKDOWN_READ_OBSERVER
-    _MARKDOWN_READ_OBSERVER = observer
     errors: list[str] = []
-    try:
-        artifact = parse_artifact(Path(root_text), Path(path_text), errors)
-    finally:
-        _MARKDOWN_READ_OBSERVER = previous_observer
-    return _ParsedArtifact(artifact, tuple(errors), observer.canonical_parser_calls)
+    artifact = parse_artifact(Path(root_text), Path(path_text), errors)
+    return _ParsedArtifact(artifact, tuple(errors))
 
 
 # Below this many artifacts the pool costs more than it saves: a spawned child pays its own interpreter
@@ -2465,11 +2328,6 @@ def _parse_corpus(root: Path, discovered: Sequence[Path]) -> list[_ParsedArtifac
             parsed = None
     if parsed is None:
         parsed = [_parse_one(argument) for argument in arguments]
-    observer = _MARKDOWN_READ_OBSERVER
-    if observer is not None:
-        observer.canonical_parser_calls += sum(
-            item.canonical_parser_calls for item in parsed
-        )
     return parsed
 
 
@@ -5493,16 +5351,8 @@ def main() -> int:
             "by name rather than aliased to it"
         ),
     )
-    parser.add_argument(
-        "--observer-json",
-        action="store_true",
-        help=(
-            "check only: append one optimization-observer-v3 JSON line with "
-            "the canonical Markdown parser-call count"
-        ),
-    )
     args = parser.parse_args()
-    global _MARKDOWN_READER_ROUTE, _MARKDOWN_READ_OBSERVER
+    global _MARKDOWN_READER_ROUTE
     _MARKDOWN_READER_ROUTE = MarkdownReaderRoute(args.reader_route)
     root = args.root.resolve()
     if not root.is_dir():
@@ -5533,9 +5383,6 @@ def main() -> int:
             "git option instead of a commit",
             file=sys.stderr,
         )
-        return 1
-    if args.observer_json and args.command != "check":
-        print("ERROR: --observer-json is accepted only by check", file=sys.stderr)
         return 1
     if args.command == "gate-plan":
         if args.base is not None:
@@ -5568,88 +5415,80 @@ def main() -> int:
             f"{TOOLKIT_ROOT}; stage the moves and commit them yourself"
         )
         return 0
-    observer = _MarkdownReadObserver() if args.observer_json else None
-    previous_observer = _MARKDOWN_READ_OBSERVER
-    _MARKDOWN_READ_OBSERVER = observer
-    try:
-        analysis = analyze(root)
-        errors = list(analysis.errors)
-        base = args.base
-        if base is not None:
-            # Resolve once, here, before `base` ever reaches a call site that
-            # takes it as a bare revision argument (`_changed_paths`'s `diff`,
-            # `_active_at_ref`'s `show`). Proving it is a real commit up front
-            # means neither of those is the first place an operator-typed
-            # string meets a `git` invocation that treats it positionally.
-            base, resolve_errors = _resolve_base(root, base)
-            errors.extend(resolve_errors)
-        elif args.command == "check":
-            base, base_errors = _default_base(root)
-            errors.extend(base_errors)
-            if base is None and not base_errors:
-                # No HEAD (an unborn repository or a root outside Git) means nothing is committed, so every report is
-                # new. The base comparison has nothing to compare, but the attempted-card contract is not a comparison
-                # and still binds every report here. `open`, `cards` and `closed` never reach this branch.
-                errors.extend(
-                    _attempted_subset_errors(
-                        root,
-                        {artifact.path: artifact for artifact in analysis.artifacts},
-                        None,
-                    )
+    analysis = analyze(root)
+    errors = list(analysis.errors)
+    base = args.base
+    if base is not None:
+        # Resolve once, here, before `base` ever reaches a call site that
+        # takes it as a bare revision argument (`_changed_paths`'s `diff`,
+        # `_active_at_ref`'s `show`). Proving it is a real commit up front
+        # means neither of those is the first place an operator-typed
+        # string meets a `git` invocation that treats it positionally.
+        base, resolve_errors = _resolve_base(root, base)
+        errors.extend(resolve_errors)
+    elif args.command == "check":
+        base, base_errors = _default_base(root)
+        errors.extend(base_errors)
+        if base is None and not base_errors:
+            # No HEAD (an unborn repository or a root outside Git) means nothing is committed, so every report is
+            # new. The base comparison has nothing to compare, but the attempted-card contract is not a comparison
+            # and still binds every report here. `open`, `cards` and `closed` never reach this branch.
+            errors.extend(
+                _attempted_subset_errors(
+                    root,
+                    {artifact.path: artifact for artifact in analysis.artifacts},
+                    None,
                 )
-                print(
-                    "warning: no Git HEAD to compare with; the base comparison's "
-                    "immutability, silent-downgrade, Handoff, carried-IV and "
-                    "expected-effects cell guards were skipped; the attempted-card "
-                    "contract was applied to every report",
-                    file=sys.stderr,
-                )
-        if base:
-            errors.extend(guard_changes(root, base, analysis))
-        if errors:
-            for error in sorted(set(errors)):
-                print(f"ERROR: {error}", file=sys.stderr)
-            return 1
-        if args.command == "open":
-            _print_open(analysis)
-        elif args.command == "closed":
-            # Base-free like `open`, and its exact complement: the closed side of the
-            # same tracked set, so a severity floor can be picked against a rate.
-            _print_closed(analysis)
-        elif args.command == "cards":
-            # Base-free, like `open`: this is a derivation of what the artifacts say,
-            # never a comparison against a commit.
-            _print_cards(analysis)
-        else:
-            # The open count rides on the one command every lifecycle step already runs, so open work stays visible
-            # without a separate checkpoint; `open` remains the detailed listing.
-            #
-            # `ok` is never bare: what the base comparison reached is named on the same line, so a run that checked
-            # nothing cannot look like one that found nothing. The clause follows the closing bracket, leaving the
-            # counts inside it byte-stable.
-            #
-            # Three numbers rather than one ratio (`IV-12`): `compared N of N artifacts` was true of Git visibility
-            # but read as work done (620 of 620 while zero paths were visited). `visited` alone would make an empty
-            # repository and a clean tree both print 0, which four tests read as legitimate, so it is reported beside
-            # the other two.
-            if analysis.compared is None:
-                reach = "; base comparison skipped"
-            else:
-                reach = (
-                    f"; {analysis.compared.discovered} artifacts in scope, "
-                    f"{analysis.compared.git_visible} Git-visible, "
-                    f"{analysis.compared.visited} changed since the base"
-                )
-            print(
-                f"finding guard: ok ({len(analysis.findings)} findings, "
-                f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"
-                f"{reach}"
             )
-        return 0
-    finally:
-        if observer is not None:
-            print(_optimization_observer_line(observer))
-        _MARKDOWN_READ_OBSERVER = previous_observer
+            print(
+                "warning: no Git HEAD to compare with; the base comparison's "
+                "immutability, silent-downgrade, Handoff, carried-IV and "
+                "expected-effects cell guards were skipped; the attempted-card "
+                "contract was applied to every report",
+                file=sys.stderr,
+            )
+    if base:
+        errors.extend(guard_changes(root, base, analysis))
+    if errors:
+        for error in sorted(set(errors)):
+            print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    if args.command == "open":
+        _print_open(analysis)
+    elif args.command == "closed":
+        # Base-free like `open`, and its exact complement: the closed side of the
+        # same tracked set, so a severity floor can be picked against a rate.
+        _print_closed(analysis)
+    elif args.command == "cards":
+        # Base-free, like `open`: this is a derivation of what the artifacts say,
+        # never a comparison against a commit.
+        _print_cards(analysis)
+    else:
+        # The open count rides on the one command every lifecycle step already runs, so open work stays visible
+        # without a separate checkpoint; `open` remains the detailed listing.
+        #
+        # `ok` is never bare: what the base comparison reached is named on the same line, so a run that checked
+        # nothing cannot look like one that found nothing. The clause follows the closing bracket, leaving the
+        # counts inside it byte-stable.
+        #
+        # Three numbers rather than one ratio (`IV-12`): `compared N of N artifacts` was true of Git visibility
+        # but read as work done (620 of 620 while zero paths were visited). `visited` alone would make an empty
+        # repository and a clean tree both print 0, which four tests read as legitimate, so it is reported beside
+        # the other two.
+        if analysis.compared is None:
+            reach = "; base comparison skipped"
+        else:
+            reach = (
+                f"; {analysis.compared.discovered} artifacts in scope, "
+                f"{analysis.compared.git_visible} Git-visible, "
+                f"{analysis.compared.visited} changed since the base"
+            )
+        print(
+            f"finding guard: ok ({len(analysis.findings)} findings, "
+            f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"
+            f"{reach}"
+        )
+    return 0
 
 
 if __name__ == "__main__":

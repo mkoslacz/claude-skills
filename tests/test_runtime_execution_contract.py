@@ -3933,8 +3933,6 @@ OPTIMIZATION_SHADOW_FRAGMENTS = (
     "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
     "the value is re-extracted from the closed producer output",
     "a self-authored evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction is refused.",
-    "`finding_guard.py check --observer-json` appends one exact `optimization-observer-v3` parser-count line and `split_optimization_observer_output` strips it",
-    "`split_executed_gate_observer_output` strips that one",
     "Each refuses a missing, duplicate, lookalike, or malformed observer line and retains every other byte",
     "a lower count is allowed while raw output provenance remains intact",
     "a digest of the normalized observer-stripped stdout plus normalized stderr.",
@@ -6474,23 +6472,6 @@ class OptimizationShadowContractTests(unittest.TestCase):
         ):
             with self.subTest(deleted=absent):
                 self.assertNotIn(absent, reference)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_two_surviving_observer_splitters_are_still_named(self) -> None:
-        """The one half of the apparatus that outlived it is code, so it is checked
-        against the code rather than against the prose that describes it."""
-        reference = self.reference()
-        guard = (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
-        dispatch = (ROOT / "tools" / "lifecycle_gate_dispatch.py").read_text(
-            encoding="utf-8"
-        )
-        for symbol, source in (
-            ("split_optimization_observer_output", guard),
-            ("split_executed_gate_observer_output", dispatch),
-        ):
-            with self.subTest(symbol=symbol):
-                self.assertIn(f"def {symbol}(", source)
-                self.assertIn(symbol, reference)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_b0_route_primary_metric_or_tolerance_refuses(self) -> None:

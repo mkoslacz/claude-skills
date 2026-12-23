@@ -1177,20 +1177,6 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             f"FAILED (failures={len(dispatch.ROLE_D2_FIXTURE_FAILURES)})\r\n"
         ).encode()
 
-    def role_fixture_stdout(self, binding: dispatch.RoleD2FixtureBinding) -> bytes:
-        gates = tuple(dispatch.GateId(gate_id) for gate_id in binding.gate_ids)
-        transcript = dispatch.ExecutedGateTranscript(
-            gates,
-            binding.argv_sha256,
-            len(gates),
-            tuple(0 for _ in gates[:-1]) + (1,),
-        )
-        return (
-            b'{"dispatcher":"role-fixture"}\r\n'
-            + dispatch._executed_gate_observer_line(transcript).encode("utf-8")
-            + b"\r\n"
-        )
-
     def test_every_gate_id_has_one_frozen_code_owned_argv_tuple(self) -> None:
         self.assertEqual(set(dispatch.GATE_COMMANDS), set(finding_guard.GateId))
         expected = {
@@ -1584,16 +1570,13 @@ class LifecycleGateDispatchTests(unittest.TestCase):
     def test_the_staged_subject_binding_leaves_the_executed_transcript_unchanged(
         self,
     ) -> None:
-        # `_argv_sha256` digests `argv` only, so binding a subject through `env`
-        # cannot move the executed-gate transcript. Asserted rather than assumed.
+        # A subject is bound through `env`, so `argv` cannot move. Asserted rather
+        # than assumed.
         plain = dispatch.commands_for_gate_ids((dispatch.GateId.REPORT_READER,))
         bound = dispatch.commands_for_gate_ids(
             (dispatch.GateId.REPORT_READER,), None, ("docs/impl-guides/a.md",)
         )
         self.assertEqual(plain[0].argv, bound[0].argv)
-        self.assertEqual(
-            dispatch._argv_sha256(plain[0]), dispatch._argv_sha256(bound[0])
-        )
         self.assertEqual(plain[0].env, bound[0].env[:1])
         self.assertEqual(len(bound[0].env), 2)
 
@@ -2375,150 +2358,6 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 self.assertEqual(dispatch.main(), 1)
             self.assertIn("dispatcher refused: closed", stderr.getvalue())
 
-    def test_observer_records_only_executed_fixed_commands_and_binds_each_argv(
-        self,
-    ) -> None:
-        plan = finding_guard.StagedGatePlan(
-            "exact",
-            (
-                dispatch.GateId.LOSSLESS,
-                dispatch.GateId.REPORT_READER,
-                dispatch.GateId.RUNTIME_READER,
-            ),
-            (),
-        )
-        results = (SimpleNamespace(returncode=0), SimpleNamespace(returncode=7))
-        transcript = dispatch.executed_gate_transcript(plan, results)
-        self.assertEqual(transcript.gate_ids, plan.gates[:2])
-        self.assertEqual(
-            transcript.argv_sha256,
-            tuple(
-                dispatch._argv_sha256(dispatch.GATE_COMMANDS[gate])
-                for gate in plan.gates[:2]
-            ),
-        )
-        self.assertEqual(transcript.launched, 2)
-        self.assertEqual(transcript.exit_codes, (0, 7))
-        self.assertEqual(transcript.launched, len(transcript.gate_ids))
-        self.assertEqual(len(transcript.argv_sha256), len(transcript.gate_ids))
-
-        line = dispatch._executed_gate_observer_line(transcript)
-        self.assertEqual(dispatch.parse_executed_gate_observer_line(line), transcript)
-        payload = json.loads(line.removeprefix(dispatch.OPTIMIZATION_OBSERVER_PREFIX))
-        assert isinstance(payload["argv_sha256"], list)
-        payload["argv_sha256"][1] = "0" * 64
-        altered = dispatch.OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
-            payload, separators=(",", ":"), sort_keys=True
-        )
-        with self.assertRaisesRegex(dispatch.DispatchRefused, "argv hashes"):
-            dispatch.parse_executed_gate_observer_line(altered)
-
-        payload = json.loads(line.removeprefix(dispatch.OPTIMIZATION_OBSERVER_PREFIX))
-        payload["launched"] = 1
-        altered = dispatch.OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
-            payload, separators=(",", ":"), sort_keys=True
-        )
-        with self.assertRaisesRegex(dispatch.DispatchRefused, "launch or exit"):
-            dispatch.parse_executed_gate_observer_line(altered)
-
-        no_lossless = finding_guard.StagedGatePlan(
-            "exact", (dispatch.GateId.REPORT_READER,), ()
-        )
-        with self.assertRaisesRegex(dispatch.DispatchRefused, "mandatory lossless"):
-            dispatch.executed_gate_transcript(
-                no_lossless, (SimpleNamespace(returncode=0),)
-            )
-
-    def test_observer_stdout_splitter_removes_only_one_exact_crlf_record(self) -> None:
-        transcript = dispatch.ExecutedGateTranscript(
-            (dispatch.GateId.LOSSLESS,),
-            (dispatch._argv_sha256(dispatch.GATE_COMMANDS[dispatch.GateId.LOSSLESS]),),
-            1,
-            (0,),
-        )
-        line = dispatch._executed_gate_observer_line(transcript)
-        ordinary = "plan-json\r\nordinary optimization-observer-v3 {}\r\n"
-        normalized, observed = dispatch.split_executed_gate_observer_output(
-            ordinary + line + "\r\n"
-        )
-        self.assertEqual(normalized, ordinary)
-        self.assertEqual(observed, transcript)
-
-        for malformed in (
-            dispatch.OPTIMIZATION_OBSERVER_PREFIX + "{}",
-            line.replace('"launched":1', '"launched":0'),
-            line + "\n" + line,
-            ordinary,
-        ):
-            with (
-                self.subTest(malformed=malformed),
-                self.assertRaisesRegex(dispatch.DispatchRefused, "observer"),
-            ):
-                dispatch.split_executed_gate_observer_output(malformed + "\n")
-
-    def test_execute_observer_is_unavailable_for_plan_only_or_internal_modes(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            for argv in (
-                ["dispatch", "--root", directory, "--observer-json"],
-                [
-                    "dispatch",
-                    "--root",
-                    directory,
-                    "--execute",
-                    "--observer-json",
-                    "--internal-python-integration",
-                ],
-            ):
-                stderr = io.StringIO()
-                with (
-                    self.subTest(argv=argv),
-                    patch.object(sys, "argv", argv),
-                    redirect_stderr(stderr),
-                ):
-                    self.assertEqual(dispatch.main(), 1)
-                self.assertIn("requires ordinary --execute dispatch", stderr.getvalue())
-
-    def test_execute_observer_is_emitted_after_the_dispatch_results(self) -> None:
-        executable = finding_guard.StagedGatePlan(
-            "exact", (dispatch.GateId.LOSSLESS,), ()
-        )
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            stdout = io.StringIO()
-            with (
-                patch.object(
-                    sys,
-                    "argv",
-                    [
-                        "dispatch",
-                        "--root",
-                        str(root),
-                        "--execute",
-                        "--observer-json",
-                    ],
-                ),
-                patch.object(
-                    dispatch, "derive_staged_gate_plan", return_value=executable
-                ),
-                patch.object(
-                    dispatch,
-                    "dispatch_plan",
-                    return_value=(SimpleNamespace(returncode=0),),
-                ) as run,
-                redirect_stdout(stdout),
-            ):
-                self.assertEqual(dispatch.main(), 0)
-            run.assert_called_once_with(root.resolve(), executable)
-        normalized_output, transcript = dispatch.split_executed_gate_observer_output(
-            stdout.getvalue()
-        )
-        plan_output = normalized_output.splitlines()[0]
-        self.assertEqual(json.loads(plan_output)["disposition"], "exact")
-        self.assertEqual(transcript.gate_ids, (dispatch.GateId.LOSSLESS,))
-        self.assertEqual(transcript.launched, 1)
-
 
 @test_level(E2E_LEVEL)
 class CompactGreenGateOutputTests(unittest.TestCase):
@@ -2821,7 +2660,7 @@ class GateCommitTests(unittest.TestCase):
                 wraps=resolver,
             ) as resolve,
         ):
-            status, output, error = self.invoke(*self.commit_flags(), "--observer-json")
+            status, output, error = self.invoke(*self.commit_flags())
         self.assertEqual(status, 0, error)
         head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
         self.assertNotEqual(head, self.base)
@@ -2880,14 +2719,7 @@ class GateCommitTests(unittest.TestCase):
             ],
         )
         self.assertTrue(commit_calls[0][5].startswith("Gate-Receipt: {"))
-        _, transcript = dispatch.split_executed_gate_observer_output(output)
-        self.assertEqual(
-            transcript.gate_ids,
-            tuple(dispatch.GateId(value) for value in payload["gates"]),
-        )
-        self.assertEqual(transcript.launched, len(payload["gates"]))
         self.assertEqual(dict(dispatch.GATE_COMMANDS), before_commands)
-        self.assertNotIn("--then-commit", str(transcript))
         self.assertTrue(
             all(
                 "--then-commit" not in command.argv and "commit" not in command.argv
@@ -5028,9 +4860,8 @@ class ConsumerTargetedGateTests(unittest.TestCase):
 class ReaderBatchTests(unittest.TestCase):
     """One child runs a dispatch's consecutive staged-artifact readers.
 
-    `_run_fixed` batches only for this module's own process runners; the table,
-    the transcript and the observer line are untouched, so one status per gate
-    still comes back in gate order.
+    `_run_fixed` batches only for this module's own process runners; the table is
+    untouched, so one status per gate still comes back in gate order.
     """
 
     SCOPE = ((dispatch.GATE_SCOPE_ENVIRONMENT, dispatch.STAGED_ARTIFACT_SCOPE),)
@@ -5084,12 +4915,6 @@ class ReaderBatchTests(unittest.TestCase):
         self.assertEqual(plan.gates[0], dispatch.GateId.LOSSLESS)
         self.assertEqual(len(plan.gates), 8)
         self.assertEqual([result.returncode for result in results], [0] * 8)
-        transcript = dispatch.parse_executed_gate_observer_line(
-            dispatch._executed_gate_observer_line(
-                dispatch.executed_gate_transcript(plan, results)
-            )
-        )
-        self.assertEqual(transcript.gate_ids, plan.gates)
         children = [
             argv
             for argv in spawned
