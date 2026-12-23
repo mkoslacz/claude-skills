@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.11] - 2026-12-23
+
+An unused mechanism goes, a final close waits for the host once, and code reviews share one severity scale ([review v183](docs/audits/pragmatic-review-report-v183.md), [verification](docs/impl-guides/observer-json-removal-impl-guide-20261223-1000-verify-report-20261223-1255.md), [outcome](docs/audits/outcome-review-pragmatic-review-report-v183-20261223-1336.md); [reviews v185](docs/audits/pragmatic-review-report-v185.md) and [v186](docs/audits/pragmatic-review-report-v186.md), [decision](docs/audits/operator-decisions-20261223-1241-v185-cr01-v186-cr01-landed.md)).
+
+### Removed
+- **`--observer-json` of `finding_guard.py check` and `lifecycle_gate_dispatch.py --execute` (v183 `CR-01`)**: each appended one JSON line about its own run, left over from an experiment of August 2026. Nothing but its own tests used it. The flag, the line writers, the parser, the splitters, the counter behind them, nine tests and the text that described them are gone. Both commands now answer the flag with `unrecognized arguments` and exit 2.
+
+### Changed
+- **A final close holds the host once for both of its gates (v186 `CR-01`)**: `wave_driver.py close-round --final` gave the host back after the whole suite and queued again for the quality gates, which take seconds. One hold now covers both, and a failure or a stop ends it.
+- **One severity scale for the three code reviews (v185 `CR-01`)**: `references/review-areas.md` now says what critical, medium and low mean. A latent case is low unless it would destroy stored data, lose money, breach security, or report a false pass or figure.
+
+### What to do
+- Nothing. No consumer repository needs a change.
+
+### Unchanged
+- Verdicts, refusals, exit statuses and ordinary output of the guard and the dispatcher. The independent verifier compared 16.13.9 with the deletion in 390 cases on copies of 13 repositories and found no difference. The comparison ran before 16.13.10 and the two changes above were merged in.
+
+### Size
+- 13,848 B and 170 statements less in `tools/*.py` and `references/*.py` than 16.13.10: the deletion takes 16,136 B and 190 statements, and the change to the close adds 2,288 B and 20. 20,656 B are free under the cap.
+
+### Known limits
+- A close already running keeps the driver it started with, and waits twice as before.
+- The verifier and the outcome review can still each repeat the full suite of a round, because the close commits one more file after its own gate.
+- Review v183 spells the full SHA of 16.13.9 wrongly. The commit is `a50d0c70e0dc13e6b2a524495552d82e85fc6f7a`; the readings do not depend on it.
+- v182 `CR-01` and `CR-03` stay open.
+
 ## [16.13.10] - 2026-12-23
 
 Whole gates stop queueing behind each other ([review v184](docs/audits/pragmatic-review-report-v184.md), [decision](docs/audits/operator-decisions-20261223-1055-v184-cr01-v182-cr02-landed.md)): `gate-run` took the whole host for every gate, including gates of seconds.
