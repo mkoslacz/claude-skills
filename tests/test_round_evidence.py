@@ -9150,14 +9150,14 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
     def setUp(self) -> None:
         self.build_gate_fixture()
 
-    def test_gate_run_holds_its_explicit_lock_class_and_heavy_without_one(
+    def test_gate_run_holds_its_explicit_lock_class_and_its_command_s_without_one(
         self,
     ) -> None:
         lock = evidence.host_gate_lock
         for extra, lane in (
             (("--lock-class", "medium"), "medium"),
             (("--lock-class", "light"), "light"),
-            ((), "heavy"),
+            ((), "medium"),
         ):
             with patch.object(lock, "hold", wraps=lock.hold) as held:
                 status, _, error = self.run_gate(*extra, argv=("sh", "-c", "true"))

@@ -971,7 +971,7 @@ def full_gate_run(
     pythons: Sequence[str] = (),
     environment: Sequence[str] = (),
     log: Path,
-    lock_class: str = "heavy",
+    lock_class: str | None = None,
     gitlinks: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Run one whole-tree gate over a clean checkout and record its identity.
@@ -1025,7 +1025,7 @@ def full_gate_run(
         interpreters.append(sys.executable)
     with _host_gate(
         f"round_evidence.py gate-run {' '.join(sorted(gate_names))} in {root}",
-        lock_class,
+        host_gate_lock.whole_gate_class(command, lock_class),
     ):
         measured = _clean_head(root, gitlinks)
         log = Path(log)
@@ -7442,9 +7442,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="inspect this materialized gitlink regardless of Git ignore settings",
     )
     run.add_argument("--log", type=Path, required=True)
-    run.add_argument(
-        "--lock-class", choices=host_gate_lock.LOCK_CLASSES, default="heavy"
-    )
+    run.add_argument("--lock-class", choices=host_gate_lock.LOCK_CLASSES)
     run.add_argument("gate_argv", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     cards = (
