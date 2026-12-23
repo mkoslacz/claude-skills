@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.8] - 2026-12-23
+
+Interrupted native Claude writer waves can be resumed ([review v179](docs/audits/pragmatic-review-report-v179.md), [source](docs/audits/operator-findings-20261222-2111-native-writer-resume.md), [guide](docs/impl-guides/native-writer-resume-impl-guide-20261222-2140.md), [verification](docs/impl-guides/native-writer-resume-impl-guide-20261222-2140-verify-report-20261223-0115.md), [outcome](docs/audits/outcome-review-operator-findings-20261222-2111-native-writer-resume-20261223-0207.md), [decision](docs/audits/operator-decisions-20261222-2057-native-writer-resume.md)): two consumers each spent a repair cycle on a wave that a session restart had cut off.
+
+### Added
+- **`wave_driver.py resume <run-id>` (`OP-01`, `OP-02`)**: continues an interrupted native Claude wave under the dispatch it already reserved. It writes one new script that relaunches only the writers that never returned, each in its existing worktree with its declared model and effort, under fresh model evidence. Finished writers keep their results. It adds no ledger row, changes no run file and spends no repair cycle. It refuses a run that never launched, a wave whose writers all returned (a `FAILED` card included), another or superseded reservation, a changed brief, protocol, model or effort, a worktree on another HEAD, and any change outside the writer's files; each refusal names a route that works. A recently written transcript is a warning only: stop the original Workflow first.
+- **Consumer-chain coverage (`OP-03`)**: an `interrupted-writer` cell runs the cut wave, the refused close, `resume` and the final close to `terminal` in both layouts with one cost row.
+
+### Fixed
+- **A second return can no longer hide a `FAILED` writer (v179 `CR-04`)**: `retain` ranked a native writer's returns as attempts and kept the last one. It now requires exactly one completed return per writer.
+- **Refusals an interrupted wave meets no longer send it in a circle (v179 `CR-03`)**: `retain`, `prepare` and the expired launch script name `resume`, the close, or a repair, whichever applies.
+- **One rule for a restarted writer (v179 `CR-01`, `CR-02`, `OP-04`)**: a started batch stays spent, but its unfinished native writers may continue under the same dispatch, and the clean-worktree condition of `references/runtime-execution.md` applies to a first start.
+
+### Known limits
+- `resume` refuses a writer whose only reply was a harness notice, such as a usage-limit message on its first turn (`IV-01`, low, open). The repair route still applies.
+- Nothing detects a first writer that is still alive and never returns.
+
 ## [16.13.7] - 2026-12-22
 
 Consumer hotfix release ([review v177](docs/audits/pragmatic-review-report-v177.md), [review v178](docs/audits/pragmatic-review-report-v178.md), [decision](docs/audits/operator-decisions-20261222-2040-v177-v178-landed.md)): two false refusals that left a consumer cycle no lawful step.
