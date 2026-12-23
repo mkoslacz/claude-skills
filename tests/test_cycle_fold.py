@@ -460,7 +460,7 @@ class ChainRuleTests(unittest.TestCase):
         cycle.put(path.replace("ledger", "notes"), f"# Notes\n\n{rows}")
         self.assertEqual(1, len(cycle.state().contradictions))
 
-    def test_an_unstarted_replan_gives_way_to_a_later_one(self) -> None:
+    def test_an_unstarted_replan_gives_way_only_to_started_work(self) -> None:
         cycle = Package(self)
         cycle.verify("verified", "verified")
         cycle.row()
@@ -470,10 +470,16 @@ class ChainRuleTests(unittest.TestCase):
         second = cycle.replan(
             OUTCOME, effect, guide=EFFECT_GUIDE.replace(".md", "-again.md")
         )
-        state = cycle.state()
-        self.assertEqual(((), second), (state.contradictions, state.guide.path))
-        # Work on both is two ends, whichever guide is newer.
-        for number, guide in enumerate((first, second), 2):
+
+        def ends() -> int:
+            return sum(
+                "more than one end" in fault for fault in cycle.state().contradictions
+            )
+
+        # Nobody says which of two unstarted guides stands; work on one does, and
+        # work on both is two ends again.
+        self.assertEqual(1, ends())
+        for number, (guide, expected) in enumerate(((second, 0), (first, 1)), 2):
             cycle.sources = {f"{guide}#IMPL-1": (effect,)}
             cycle.head = closures.VERIFY_1
             cycle.delivery(
@@ -482,12 +488,7 @@ class ChainRuleTests(unittest.TestCase):
                 touch=("src/1.py",),
                 guide=guide,
             )
-            ends = [
-                fault
-                for fault in cycle.state().contradictions
-                if "more than one end" in fault
-            ]
-            self.assertEqual(number - 2, len(ends))
+            self.assertEqual(expected, ends())
 
     def test_reports_of_one_guide_and_feedback_are_one_round(self) -> None:
         # R13, with the figure the first ledger row carries from a predecessor.

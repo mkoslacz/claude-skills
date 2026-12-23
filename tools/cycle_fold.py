@@ -982,11 +982,9 @@ def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
     }
 
     def replaced(guide: str) -> bool:
-        """Whether a guide nobody started gave way to one with the same source."""
+        """Whether work started on another guide of the source of an unstarted one."""
         return guide not in started and any(
-            source[other] == source[guide]
-            and (other in started or facts.order(other) > facts.order(guide))
-            for other in source
+            other in started and source[other] == source[guide] for other in source
         )
 
     ends = [ref for ref in owner if ref not in followed]
@@ -2094,7 +2092,9 @@ def fold(
             or document.record.package.get("Goal doc") == goal
         )
     )
-    refused = unadmitted(facts, [*checked, *outcomes])
+    # A scoped outcome measures nothing, so nobody asks its admission (R15).
+    asked = [item for item in outcomes if item.record.mode != "scoped"]
+    refused = unadmitted(facts, [*checked, *asked])
     wrong += refused.values()
     named = {item.act for item in links.rounds} | {
         report.record.act
