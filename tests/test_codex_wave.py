@@ -1838,8 +1838,10 @@ class CodexWaveCloseTests(unittest.TestCase):
                 cards=None,
                 records=fixture.records,
                 target_gate=target,
+                base="b" * 40,
             )
         gate_args = runner.call_args.args[1]
+        self.assertEqual("b" * 40, gate_args[gate_args.index("--declared-at") + 1])
         self.assertEqual(target, tuple(gate_args[gate_args.index("--") + 1 :]))
         self.assertEqual(0, result["target_gate_exit"])
         self.assertEqual(
@@ -1871,47 +1873,6 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
         git(fixture.root, "commit", "--quiet", "-m", "wave two reading")
         return fixture
-
-    def test_a_final_close_reads_the_gate_declared_before_its_round(self) -> None:
-        fixture = self._wave_two_reading_fixture()
-        root = fixture.root
-
-        def commit(name: str) -> str:
-            git(root, "commit", "--quiet", "--allow-empty", "-m", name)
-            return git(root, "rev-parse", "HEAD")
-
-        begun, own = commit("the round begins"), commit("wave 2 begins")
-        guide = str(fixture.guide.relative_to(root))
-        planned = git(root, "log", "--diff-filter=A", "--format=%H", "--", guide)
-        journal = subject._close_journal_path(fixture.records, 1)
-        record = {"guide": str(fixture.guide.resolve()), "base": begun}
-        for label, wave, cards, kept, expected in (
-            ("one wave", 1, None, None, own),
-            ("wave 1 left a journal", 2, None, record, begun),
-            ("no journal of wave 1", 2, None, None, planned),
-            ("another guide's journal", 2, None, {**record, "guide": "x"}, planned),
-            ("a repair without wave 1", 2, ("IMPL-3",), None, own),
-        ):
-            with self.subTest(label):
-                records = fixture.records / label.replace(" ", "-")
-                records.mkdir(parents=True)
-                if kept is not None:
-                    (records / journal.name).write_text(json.dumps(kept))
-                with patch.object(
-                    subject, "_run_tool", side_effect=self.fake_gate()
-                ) as runner:
-                    subject._close_final(
-                        root=root,
-                        guide=fixture.guide,
-                        wave=wave,
-                        cards=cards,
-                        records=records,
-                        target_gate=("python3", "-c", "print(7)"),
-                        base=own,
-                    )
-                arguments = runner.call_args.args[1]
-                at = arguments.index("--declared-at") + 1
-                self.assertEqual(expected, arguments[at])
 
     def test_final_close_card_subset_runs_exactly_those_readings_across_waves(
         self,
