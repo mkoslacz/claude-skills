@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/source-repair-p1-impl-guide-20261222-2230.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | srp1-r1-w1 | launch:961c1ff6d51846b292b3fb110dea754f35026bf998441a8290581932209dc1bb |
 | docs/impl-guides/source-repair-p1-impl-guide-20261222-2230.md | initial | 1 | 0 | planned | 2 | Agent 4 | srp1-r1-w2 | launch:36d830c07285814e484f3caff678184364c3314d7f49f858de8b66f1e5e86399 |
+| docs/impl-guides/source-repair-p1-impl-guide-20261222-2230.md | initial | 1 | 0 | planned | 3 | Agent 5 | srp1-r1-w3 | launch:f64ecc3abade4eaee442b930aa54542511df950ecaee25084614628d51ca0f0f |
