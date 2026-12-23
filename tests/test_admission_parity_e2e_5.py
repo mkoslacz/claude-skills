@@ -318,15 +318,17 @@ class ParallelVerificationCell(cells.AdmissionParityFixture):
                 "--ledger",
                 str(self.root / self.ledger),
             )
-            lines = resumed.stderr.strip().splitlines()
-            readings.append((resumed.returncode, lines[-1] if lines else ""))
-        fork = (
-            f"round close blocked: resume: {self.guide} has no unique committed "
-            f"verification-chain head: `{verification}`, `{parallel}`; a later "
-            "verification of one attempt names the earlier one as its Previous "
-            f"verification-chain head; {next_step()}"
-        )
-        self.assertEqual((False, [(1, fork), (1, fork)]), (published, readings))
+            state = json.loads(resumed.stdout)
+            readings.append(
+                (
+                    resumed.returncode,
+                    state["cycle_complete"],
+                    f"the chain has more than one end: {verification}, {parallel}"
+                    in state["contradictions"],
+                )
+            )
+        fork = (1, False, True)
+        self.assertEqual((False, [fork, fork]), (published, readings))
 
 
 class PlannedAfterRepairCell(cells.AdmissionParityFixture):

@@ -122,7 +122,8 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
             .replace("| 3 | baseline |", "| 1 | baseline |")
             .replace("| 1 | 4 | verify-complete |", "| 1 | 2 | verify-complete |")
         )
-        self.fixture.fixture.commit()
+        # One history: a cycle may not rewrite what it committed (R11, R12).
+        self.fixture.fixture.commit(first=True)
         self.fixture.refresh_head()
         self.head = git(self.root, "rev-parse", "HEAD")
         self.result = self.fixture.result

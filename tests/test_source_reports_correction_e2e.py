@@ -120,14 +120,20 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
                 round_close.NEXT_CORRECT_SOURCE.replace("<verification report>", report)
             )
         )
-        refused = [self.tool("round_close.py", *observe)]
-        refused.append(self.tool("round_close.py", *resume, report))
+        refused = self.tool("round_close.py", *observe)
         self.assertEqual(
-            [(1, refusal), (1, refusal)],
-            [
-                (done.returncode, done.stderr.strip().splitlines()[-1])
-                for done in refused
-            ],
+            (1, refusal), (refused.returncode, refused.stderr.strip().splitlines()[-1])
+        )
+        # `resume` reads the committed report as it stands and asks for its row.
+        read = self.tool("round_close.py", *resume, report)
+        state_read = json.loads(read.stdout)
+        self.assertEqual(
+            (0, [], "write O(2)"),
+            (
+                read.returncode,
+                state_read["contradictions"],
+                state_read["next_action"].partition(":")[0],
+            ),
         )
         written = self.tool(
             "round_close.py",
@@ -183,12 +189,9 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
                 [original],
                 [2],
                 (
-                    1,
-                    f"round close blocked: resume: {corrected} corrects the Source "
-                    f"reports of {report}; resume from {report}; "
-                    + next_step(
-                        round_close.NEXT_RESUME.replace("<verification report>", report)
-                    ),
+                    0,
+                    f"round close: --verification names {corrected}; the chain ends "
+                    f"at {report}",
                 ),
             ),
             (

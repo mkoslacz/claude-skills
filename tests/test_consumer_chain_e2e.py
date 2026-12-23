@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1442,16 +1443,28 @@ class BaselineInFlightRowCell(base.DeliveryFlowFixture):
         )
         self.assertEqual("ok", launched["status"])
         outcome = self.publish_outcome(path, verification)
-        # A rewritten row stays refused, whatever the reason for the rewrite.
+        # A rewritten row is a contradiction, whatever the reason for the rewrite.
         self.rewrite_row("\n| 1 | 0 | implement |", "\n| 1 | 1 | implement |")
-        self.step(
-            path,
-            "resume-rewritten-row",
-            "round_close.py",
-            *("resume", "--root", str(self.root), "--guide", self.guide),
-            *("--verification", verification, "--outcome", outcome),
-            *("--ledger", str(self.root / self.ledger)),
-            refusal=(1, "resume: O(1) changed since its committed first write; "),
+        rewritten = subprocess.run(
+            [
+                *(sys.executable, str(base.ROOT / "tools/round_close.py"), "resume"),
+                *("--root", str(self.root), "--guide", self.guide),
+                *("--verification", verification, "--outcome", outcome),
+                *("--ledger", str(self.root / self.ledger)),
+            ],
+            env=base.child_environment(None),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        state = json.loads(rewritten.stdout)
+        self.assertEqual(
+            (1, False, [f"{self.ledger}: the row first written as"]),
+            (
+                rewritten.returncode,
+                state["cycle_complete"],
+                [entry.partition(" | ")[0] for entry in state["contradictions"]],
+            ),
         )
         self.rewrite_row("\n| 1 | 1 | implement |", "\n| 1 | 0 | implement |")
         self.observe_outcomes(path, (outcome,), observed["snapshot"], iteration=3)

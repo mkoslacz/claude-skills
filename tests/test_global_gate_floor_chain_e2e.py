@@ -135,13 +135,23 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
         self.assertTrue(refused.stderr.startswith("round close blocked: "))
         return refused.stderr.strip()
 
-    def refused_resume(self, argv: list[str]) -> str:
-        """Run plain resume before its route is admitted; preserve the ledger."""
+    def plain_resume(self, argv: list[str]) -> tuple[str, str]:
+        """The next action and the notes of a resume that names no act; it admits no
+        attempt and preserves the ledger."""
         before = (self.root / self.ledger).read_bytes()
-        refused = self.tool("round_close.py", *argv)
-        self.assertEqual(1, refused.returncode, refused.stdout)
+        done = self.tool("round_close.py", *argv)
+        self.assertEqual(0, done.returncode, done.stderr)
         self.assertEqual(before, (self.root / self.ledger).read_bytes())
-        return self.reason(refused, "round close blocked: ")
+        state = json.loads(done.stdout)
+        self.assertEqual(
+            (False, None, None),
+            (
+                state["cycle_complete"],
+                state["next_attempt"],
+                state["repair_invocation"],
+            ),
+        )
+        return state["next_action"], done.stderr.strip()
 
     def blocked_findings(self, verification: str) -> dict[str, Any]:
         """FAIL global checks, and `IV-01` below the floor naming dirty `IMPL-1`."""
@@ -310,11 +320,10 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             f"{source}#OP-01",
             base.alias(self.artifact_root, f"{verification}#IV-01"),
         )
-        # Before the act no O(1) can be written: plain resume has none to replay
-        # and the act-less observation names the operator act route. Both refuse
-        # with the ledger byte-unchanged and one `Next:` tail.
-        before_resume = self.refused_resume(resume_args)
-        self.assertEqual(1, before_resume.count("Next:"))
+        # Before the act no O(1) can be written: plain resume asks for it, and the
+        # act-less observation refuses and names the operator act route.
+        action, notes = self.plain_resume(resume_args)
+        self.assertEqual(("write O(1)", ""), (action.partition(":")[0], notes))
         before_act = self.refused_handover(self.observe_one(op_01, act=None))
         self.assertTrue(
             before_act.endswith(
@@ -341,7 +350,15 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             path, "observe", "round_close.py", *self.observe_one(op_01, act=self.act)
         )
         self.commit_observation(observed)
-        after_act = self.refused_handover(resume_args)
+        action, notes = self.plain_resume(resume_args)
+        self.assertEqual(
+            (
+                "GLOBAL GATE",
+                f"round close: {self.act}: a committed resumption act that acts only "
+                "when --global-gate-resumption names it",
+            ),
+            (action.partition(":")[0], notes),
+        )
         resume_command = shlex.join(
             [
                 "python3",
@@ -351,8 +368,6 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
                 self.act,
             ]
         )
-        self.assertEqual(resume_command, after_act.rsplit("Next: ", 1)[-1])
-        self.assertEqual(1, after_act.count("Next:"))
         resumed_process = subprocess.run(
             shlex.split(resume_command),
             cwd=self.root,

@@ -28,7 +28,7 @@ from tests.test_round_close import budget_decision
 from tests.test_runtime_execution_contract import committed_budget_approvals
 from tools import round_close
 from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 #: Two first-round cards, both left `partial` by the re-card cell.
 PACKAGE_CARDS = (
@@ -317,9 +317,13 @@ Value at emission: stale
             "--ledger",
             str(self.root / self.ledger),
         )
+        # The state is readable; the launch it would lead to is not.
         self.assertEqual(
-            (1, f"round close blocked: {oracle}"),
-            (resumed.returncode, self.last_line(resumed)),
+            (0, f"the next launch is refused: {untail(oracle)[0]}", None),
+            (
+                resumed.returncode,
+                *map(json.loads(resumed.stdout).get, ("next_action", "next_attempt")),
+            ),
         )
         # Prepare reads the oracle's admission of the whole first attempt
         # (`pragmatic-review-report-v154.md#CR-01`) before `admit` would.
@@ -428,14 +432,17 @@ class RecardReplanCell(ReplanAdmissionFixture):
                 *("--verification", head, "--ledger", str(self.root / self.ledger)),
                 *(part for item in amendments for part in ("--budget-amendment", item)),
             )
-            return completed.returncode, self.last_line(completed)
+            state = json.loads(completed.stdout)
+            self.assertIsNone(state["next_attempt"])
+            return completed.returncode, state["next_action"]
 
         self.assertEqual(
-            (1, f"round close blocked: {PROVENANCE_REFUSAL}"), resumed(approval)
+            (0, f"the next launch is refused: {PROVENANCE_REFUSAL}"), resumed(approval)
         )
-        code, line = resumed()
-        self.assertEqual(1, code)
-        self.assertIn(BOUND_REFUSAL, line)
+        self.assertEqual(
+            (0, "BOUND: no further attempt without an operator-approved budget"),
+            resumed(),
+        )
 
         # Prepare reads the same admission once its request names the approval.
         self.prepare_refusal(

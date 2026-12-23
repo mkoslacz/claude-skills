@@ -213,6 +213,7 @@ NOT_IN_LANE: dict[str, str] = {
     "test_codex_wave": _OUTSIDE_THE_LANE,
     "test_consumer_chain_e2e": _SEAM_BUILDS_BOTH,
     "test_continuous_mode_contract": _OUTSIDE_THE_LANE,
+    "test_cycle_fold": _OUTSIDE_THE_LANE,
     "test_delivery_flow_e2e": _SEAM_BUILDS_BOTH,
     "test_delivery_flow_e2e_4": _SEAM_BUILDS_BOTH,
     "test_durable_projection": _OUTSIDE_THE_LANE,

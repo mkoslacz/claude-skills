@@ -114,7 +114,9 @@ def _record(path: str, text: str) -> Record:
 
     def named(label: str) -> str | None:
         value = round_close._unquoted(values.get(label))
-        return canonical_ref(value) if value else None
+        if not value or round_close.NONE_VALUE.match(value):
+            return None
+        return canonical_ref(value)
 
     mode = round_close._unquoted(values.get("Mode"))
     role = _role(artifact, shown, mode)
@@ -258,9 +260,17 @@ class Document:
 
     @cached_property
     def guides(self) -> frozenset[str]:
-        """The guides whose cards this document's own rows name."""
+        """The guides whose cards this document's own rows name.
+
+        A terminal ledger, the document that names its live register, repeats card
+        outcomes and is no report.
+        """
         rows = [*self.artifact.verifications, *self.artifact.results]
-        if not rows and self.fault:
+        if (
+            not rows
+            and self.fault
+            and "Live register" not in round_close._first_fields(self.text)
+        ):
             rows = round_close.CARD_REF_ROW.findall(self.text)
         return frozenset(canonical_ref(row.rpartition("#")[0]) for row in rows)
 
@@ -965,8 +975,22 @@ def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
         if len(placed) < len(checks):
             faults.append(f"the verifications of {guide} follow each other in a circle")
         orders[guide] = tuple(checks[ref] for ref in placed)
+    started = {
+        guide
+        for guide, reports in members.items()
+        if any(item.record.role == IMPLEMENTATION for item in reports)
+    }
+
+    def replaced(guide: str) -> bool:
+        """Whether a guide nobody started gave way to one with the same source."""
+        return guide not in started and any(
+            source[other] == source[guide]
+            and (other in started or facts.order(other) > facts.order(guide))
+            for other in source
+        )
+
     ends = [ref for ref in owner if ref not in followed]
-    ends += [guide for guide in source if not own[guide]]
+    ends += [guide for guide in source if not own[guide] and not replaced(guide)]
     if len(ends) > 1:
         faults.append(
             "the chain has more than one end: "
@@ -974,11 +998,6 @@ def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
                 sorted((guides.get(ref) or own[owner[ref]][ref]).path for ref in ends)
             )
         )
-    started = {
-        guide
-        for guide, reports in members.items()
-        if any(item.record.role == IMPLEMENTATION for item in reports)
-    }
     end = max(ends, key=facts.order, default=None) or max(
         guides,
         key=lambda ref: (
@@ -1397,6 +1416,16 @@ def first_written(
     return found
 
 
+def _moved_on(first: Sequence[str], now: Sequence[str]) -> bool:
+    """Whether a stage row only went forward: a stage not yet done holds no fact."""
+
+    def forward(old: str, new: str) -> bool:
+        before, after = round_close._stage_rank(old), round_close._stage_rank(new)
+        return old == new or before in {0, 1} and (after or 0) >= before
+
+    return len(first) == len(now) and all(map(forward, first, now))
+
+
 def changed_rows(facts: Facts, path: str) -> list[str]:
     """R12: the first-written rows of a ledger and its stage table HEAD lost or rewrote."""
     wrong = []
@@ -1422,6 +1451,10 @@ def changed_rows(facts: Facts, path: str) -> list[str]:
                 )
             )
             if cells not in standing
+            and not (
+                header == round_close.STAGE_HEADER
+                and any(_moved_on(cells, row) for row in standing)
+            )
         ]
     stem = f"/{PurePosixPath(path).stem}-open-refs-"
     return wrong + [

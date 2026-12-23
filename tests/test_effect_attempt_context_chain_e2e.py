@@ -139,6 +139,7 @@ class EffectAttemptContextCell(base.DeliveryFlowFixture):
         base.git(
             self.root,
             "commit",
+            "--amend",  # one first version: a rewritten outcome is a contradiction
             "--quiet",
             "--message",
             "fixture closing outcome emits EFF [IMPL-11]",

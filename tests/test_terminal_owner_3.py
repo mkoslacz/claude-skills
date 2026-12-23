@@ -126,7 +126,8 @@ class TerminalOwnerStallTests(unittest.TestCase):
                     "**Round bound:** 4", f"**Round bound:** {bound}"
                 )
             )
-        self.fixture.commit()
+        # One history: a cycle may not rewrite what it committed (R11, R12).
+        self.fixture.commit(first=True)
         self.refresh_head()
 
     def public_claude_terminal(self) -> tuple[int, list[str], str]:
@@ -287,10 +288,10 @@ class TerminalOwnerStallTests(unittest.TestCase):
         )
         data["terminal_owner"]["outcomes"] = [self.fixture.fixture.SOURCE]
         self.context.write_text(json.dumps(data))
-        # This legacy fixture rewrites O(0). Outcome replay now validates its
-        # original snapshot first, so that stronger refusal precedes the stop.
+        # This legacy fixture retains no snapshot. Outcome replay reads the
+        # original one first, so that refusal precedes the stop.
         with self.assertRaisesRegex(
-            ValueError, r"resume: O\(0\) changed since its committed first write"
+            ValueError, r"resume: \S+-open-refs-0\.json is absent at "
         ):
             subject.launch(self.context, socket="nonexistent")
         self.assertFalse((self.records / "calls.json").exists())
@@ -467,7 +468,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual((0, ""), (code, err))
         result = json.loads(out)
         self.assertEqual(
-            ("blocked", "stall", None, [iv], {iv: self.DECISION}),
+            ("blocked", "stall", None, [], {iv: self.DECISION}),
             (
                 result["phase"],
                 result["stop_reason"],

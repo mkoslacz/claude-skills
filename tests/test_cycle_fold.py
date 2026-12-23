@@ -362,6 +362,18 @@ class CompletionRuleTests(unittest.TestCase):
         cycle.rejects(f"{path}#EFF-01")
         self.assertEqual(COMPLETE, verdict(cycle.state()))
 
+    def test_an_effect_of_an_outcome_that_closes_nothing_stays_open(self) -> None:
+        # R15: a scoped outcome says "none" and names its verification beside it.
+        cycle = Package(self, {A: (OP_1,)}).finish()
+        path = "docs/audits/outcome-review-scoped-20260101-1700.md"
+        closing = f"**Closing report:** `{cycle.head}`"
+        cycle.edit = lambda _, text: text.replace(
+            closing,
+            f"**Verification report:** `{cycle.head}`\n**Closing report:** none — scoped",
+        )
+        cycle.measure(OP_1, path=path, owner="scoped", mode="scoped", effect=OP_1)
+        self.assertEqual(owing(f"{path}#EFF-01"), verdict(cycle.state()))
+
     def test_a_stop_ends_with_the_next_live_row(self) -> None:
         # R14: an answered gate, a raised bound and a lifted stall, each followed by
         # a row that reads complete.
@@ -433,6 +445,49 @@ class ChainRuleTests(unittest.TestCase):
         self.assertEqual(
             (False, 1), (cycle.state().complete, len(cycle.state().contradictions))
         )
+
+    def test_a_terminal_ledger_that_repeats_card_outcomes_is_no_report(self) -> None:
+        cycle = Package(self).finish()
+        rows = (
+            f"## Card outcomes\n\n| Card | Outcome |\n|---|---|\n| `{A}` | verified |\n"
+        )
+        path = "docs/impl-guides/cycle-ledger-20260101-1800.md"
+        cycle.put(
+            path, f"# Terminal ledger\n\n**Live register:** `ledger.md`\n\n{rows}"
+        )
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        # The same rows in a document that is no register stay a report nobody can read.
+        cycle.put(path.replace("ledger", "notes"), f"# Notes\n\n{rows}")
+        self.assertEqual(1, len(cycle.state().contradictions))
+
+    def test_an_unstarted_replan_gives_way_to_a_later_one(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        effect = cycle.measure(effect=OP_1) + "#EFF-01"
+        cycle.row(effect)
+        first = cycle.replan(OUTCOME, effect)
+        second = cycle.replan(
+            OUTCOME, effect, guide=EFFECT_GUIDE.replace(".md", "-again.md")
+        )
+        state = cycle.state()
+        self.assertEqual(((), second), (state.contradictions, state.guide.path))
+        # Work on both is two ends, whichever guide is newer.
+        for number, guide in enumerate((first, second), 2):
+            cycle.sources = {f"{guide}#IMPL-1": (effect,)}
+            cycle.head = closures.VERIFY_1
+            cycle.delivery(
+                number,
+                {f"{guide}#IMPL-1": "verified"},
+                touch=("src/1.py",),
+                guide=guide,
+            )
+            ends = [
+                fault
+                for fault in cycle.state().contradictions
+                if "more than one end" in fault
+            ]
+            self.assertEqual(number - 2, len(ends))
 
     def test_reports_of_one_guide_and_feedback_are_one_round(self) -> None:
         # R13, with the figure the first ledger row carries from a predecessor.
@@ -1044,6 +1099,26 @@ class LostContentTests(unittest.TestCase):
         )
         cycle.put("ledger.md", text, "a merge renumbers the row")
         self.lawful(cycle)
+
+    def test_a_stage_row_may_go_forward_in_place_and_never_back(self) -> None:
+        cycle = finished(self)
+        text = cycle.ledger.read_text()
+        cycle.ledger.unlink()
+        cycle.ledger = cycle.root / "docs/cycle-state/a-ledger-1.md"
+        cycle.ledger.parent.mkdir(exist_ok=True)
+        cycle.ledger.write_text(text)
+        stages = "docs/cycle-state/a-stages-1.md"
+        header = subject.STAGE_HEADER + " impl | impl-verify | outcome-review |"
+        owed = f"| `{GUIDE}` | **owed** | **owed** | **owed** |"
+        done = f"| `{GUIDE}` | done — `one` | **in flight** | **owed** |"
+        cycle.put(stages, f"{header}\n|---|---|---|---|\n{owed}\n")
+        cycle.rework(stages, owed, done)
+        self.lawful(cycle)
+        cycle.rework(stages, "done — `one`", "done — `another`")
+        self.lawful(cycle)
+        cycle.put(stages, f"{header}\n|---|---|---|---|\n{owed}\n{done}\n")
+        cycle.rework(stages, "done — `one`", "done — `another`")
+        self.contradicted(cycle, f"{stages}: the row first written as")
 
     def test_a_register_row_answered_in_place_is_lawful(self) -> None:
         cycle = finished(self)
