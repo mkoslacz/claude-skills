@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from tools import concurrent_test_run as runner
 from tools import host_gate_lock as subject
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -806,6 +807,128 @@ class PoolTests(HostGateCase):
         )
 
 
+class ModulePoolTests(HostGateCase):
+    """The module pool takes its own slots, whoever starts it: six slots, eighteen cores."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ[subject.SLOTS_ENVIRONMENT] = "6"
+        cores = mock.patch.object(runner, "default_jobs", return_value=18)
+        cores.start()
+        self.addCleanup(cores.stop)
+
+    def modules(self, count: int) -> tuple[Path, list[str]]:
+        """A checkout of ``count`` modules, each logging the gates it runs beside."""
+        checkout = Path(tempfile.mkdtemp(dir=self.scratch))
+        (checkout / "tests").mkdir()
+        (checkout / "tests" / "__init__.py").touch()
+        names = [f"m{number}" for number in range(count)]
+        for name in names:
+            (checkout / "tests" / f"test_{name}.py").write_text(
+                "import subprocess, unittest\n\n"
+                "class Block(unittest.TestCase):\n"
+                "    def test_block(self):\n"
+                f"        subprocess.run({self.gate_argv(name)!r}, check=True)\n"
+            )
+        return checkout, [f"tests.test_{name}" for name in names]
+
+    def run_pool(self, count: int, jobs: int | None = None) -> tuple[list[str], str]:
+        """The modules one pool ran, and what it said on stderr."""
+        checkout, modules = self.modules(count)
+        stderr = io.StringIO()
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    subject.WAIT_ENVIRONMENT: "0.3",
+                    "COVERAGE_FILE": str(checkout / ".coverage"),
+                },
+            ),
+            redirect_stderr(stderr),
+        ):
+            results = runner.run_modules(checkout, modules, jobs=jobs, timeout=60)
+        self.assertEqual([True] * count, [result.ok for result in results])
+        self.assertEqual(modules, [result.module for result in results])
+        return [result.module for result in results], stderr.getvalue()
+
+    def test_the_share_follows_what_runs_at_once(self) -> None:
+        for jobs, children, expected in (
+            (None, 138, (18, "heavy")),
+            (None, 18, (18, "heavy")),
+            (None, 9, (6, "medium")),
+            (None, 4, (6, "medium")),
+            (None, 3, (6, None)),
+            (1, 197, (1, None)),
+            (6, 197, (6, "medium")),
+            (7, 197, (7, "heavy")),
+            (18, 5, (18, "medium")),
+        ):
+            with self.subTest(jobs=jobs, children=children):
+                self.assertEqual(expected, runner.pool_share(jobs, children))
+
+    def test_a_wide_pool_waits_for_a_whole_gate_and_a_short_one_does_not(self) -> None:
+        holder = self.holder(-1)
+        for count in (4, 18):
+            with self.subTest(count=count), self.assertRaises(subject.HostGateBusy):
+                self.run_pool(count)
+        self.assertEqual(self.log(), ["holder started beside []"])
+        self.run_pool(2)
+        self.assertEqual(len(self.log()), 3)
+        self.assertIsNone(holder.poll())
+
+    def test_a_small_set_shares_the_host_and_a_filling_one_does_not(self) -> None:
+        with subject.hold("medium", lock_class="medium", wait_seconds=0):
+            token = os.environ.pop(subject.HOLDER_ENVIRONMENT)
+            self.run_pool(5)
+            with self.assertRaises(subject.HostGateBusy):
+                self.run_pool(18)
+            os.environ[subject.HOLDER_ENVIRONMENT] = token
+
+    def test_under_a_smaller_holder_the_same_modules_run_fewer_at_a_time(self) -> None:
+        # Another gate has the other slots: asking for more would be refused.
+        with subject.hold("another", lock_class="medium", wait_seconds=0):
+            another = os.environ.pop(subject.HOLDER_ENVIRONMENT)
+            for lock_class, jobs in (("light", 3), ("medium", 6)):
+                with (
+                    self.subTest(holder=lock_class),
+                    subject.hold("holder", lock_class=lock_class, wait_seconds=0),
+                ):
+                    self.assertEqual(jobs, runner.pool_share(None, 20)[0])
+                    ran, stderr = self.run_pool(20)
+                    self.assertEqual((20, ""), (len(ran), stderr))
+            os.environ[subject.HOLDER_ENVIRONMENT] = another
+
+    def test_a_sandbox_without_the_lock_files_runs_the_check_and_says_so(self) -> None:
+        closed = self.scratch / "closed"
+        closed.mkdir()
+        closed.chmod(0o500)
+        self.addCleanup(closed.chmod, 0o700)
+        os.environ[subject.LOCK_ENVIRONMENT] = str(closed / "host-gate.lock")
+        ran, stderr = self.run_pool(4)
+        self.assertEqual(4, len(ran))
+        self.assertEqual("HOST_GATE_UNHELD: ", stderr[:18])
+        # A whole gate is never run unheld.
+        checkout, _ = self.modules(1)
+        whole = subprocess.run(
+            self.runner_argv(checkout), capture_output=True, text=True, check=False
+        )
+        self.assertEqual(subject.UNAVAILABLE_EXIT, whole.returncode, whole.stderr)
+
+    def test_the_runner_reports_a_busy_host_as_not_run(self) -> None:
+        self.holder(-1)
+        checkout, modules = self.modules(4)
+        argv = [part for name in modules for part in ("--module", name)]
+        busy = subprocess.run(
+            [*self.runner_argv(checkout), "--jobs", "18", *argv],
+            env={**os.environ, subject.WAIT_ENVIRONMENT: "0.3"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(subject.BUSY_EXIT, busy.returncode, busy.stderr)
+        self.assertEqual("HOST_GATE_BUSY: ", busy.stderr.splitlines()[-1][:16])
+
+
 class BoundAndReleaseTests(HostGateCase):
     """A bounded wait refuses by name; no ending of a holder leaves the lock held."""
 
@@ -1158,9 +1281,7 @@ class ScopeTests(HostGateCase):
             )
             self.assertEqual(nested.returncode, 0)
 
-    def test_a_shallow_runner_depth_runs_beside_a_full_gate(self) -> None:
-        from tools import concurrent_test_run as runner
-
+    def test_a_short_shallow_run_goes_beside_a_full_gate(self) -> None:
         checkout = self.fake_checkout("shallow", "pass")
         holder = self.holder(-1)
         with (

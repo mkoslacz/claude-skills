@@ -17,7 +17,8 @@ A gate stays in its holder's process group, so a terminal's Ctrl-C and Ctrl-Z re
 before. A stop reaching the holder ends the gate first (`spawn`): half of
 `STOP_GRACE_SECONDS` to end itself, then SIGTERM, then SIGKILL, so a stopped holder never
 keeps a slot without a bound. Processes that gate started itself, and a gate whose holder got
-SIGKILL, can outlive the slots. A targeted module run outside these launchers takes no slot.
+SIGKILL, can outlive the slots. `concurrent_test_run.pool_share` says what a pool of test
+modules takes; a module started without the runner takes no slot.
 """
 
 from __future__ import annotations
@@ -299,6 +300,13 @@ def _held_by_ancestor(path: Path, token: str) -> bool:
         os.close(descriptor)
 
 
+def inherited_slots() -> list[Path]:
+    """The slots an ancestor of this process holds for it."""
+
+    token = os.environ.get(HOLDER_ENVIRONMENT) or ""
+    return [path for path in slot_paths() if token and _held_by_ancestor(path, token)]
+
+
 def _in_main_thread() -> bool:
     return threading.current_thread() is threading.main_thread()
 
@@ -497,7 +505,7 @@ def hold(
     paths = slot_paths()
     weight = min(_CLASS_WEIGHTS.get(lock_class, len(paths)), len(paths))
     token = os.environ.get(HOLDER_ENVIRONMENT) or ""
-    inherited = [path for path in paths if token and _held_by_ancestor(path, token)]
+    inherited = inherited_slots()
     if len(inherited) >= weight:
         with _stops_raise():
             yield "nested"
@@ -631,16 +639,21 @@ def call(
     wait_seconds: float | None = None,
     lock_class: str = "heavy",
 ) -> int:
-    """Run ``block`` as the holder, or inside its own holder; return its status.
+    """Run ``block`` as the holder, or inside its own holder; return its status."""
+
+    held = hold(purpose, wait_seconds=wait_seconds, lock_class=lock_class)
+    return refusals(held(block))
+
+
+def refusals(block: Callable[[], int]) -> int:
+    """``block``'s status, or a named refusal's when the lock kept it from running.
 
     A lock that stays busy past the bound, a wait that is interrupted, or a lock
-    that cannot be taken at all returns a named refusal instead: the block did
-    not run, so it has no status to give.
+    that cannot be taken at all gives no status of the block's own.
     """
 
     try:
-        with hold(purpose, wait_seconds=wait_seconds, lock_class=lock_class):
-            return block()
+        return block()
     except HostGateInterrupted as error:
         print(f"HOST_GATE_INTERRUPTED: {error}", file=sys.stderr)
         return 128 + signal.SIGINT

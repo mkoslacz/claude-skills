@@ -258,12 +258,18 @@ evidence, and a report from it is not deficient for lacking that schema.
 **One gate block per host.** `references/runtime-execution.md` → `## Cross-invocation
 concurrency` serializes whole gate blocks across checkouts; `tools/host_gate_lock.py` executes
 it. `gate-run`, the dispatcher's integration gates, the toolkit's runner at `--depth full` and
-the `plumbrule_workspace` `acceptance`/`gate` measurements take its lock themselves; a shallower
-runner depth, a single module and a targeted reading do not. A whole-tree gate or whole-set
+the `plumbrule_workspace` `acceptance`/`gate` measurements take its lock themselves. So does any
+other pool of test modules the runner starts (a shallower depth, `--module`, a wave close's reach
+steps, the targeted gate), by how many modules run at once; one no wider than a single slot takes
+none, nor does a targeted reading. A `HOST_GATE_UNHELD` line means the pool ran without a slot
+because its sandbox cannot open the lock files. A whole-tree gate or whole-set
 sweep started from a shell, as on the native route above, runs as
 `python3 <resolved-toolkit>/tools/host_gate_lock.py run --lock-class heavy -- <exact argv>`; nothing enforces
 that wrap on this route, so a gate started from a shell without it is not serialized. A gate
-started under a holder passes through instead of waiting for it. A `HOST_GATE_BUSY` (exit
+started under a holder passes through instead of waiting for it. A verifier or
+orchestrator that runs both whole-tree gates itself puts the two `gate-run` calls in one script and
+starts that script once through this wrapper; started apart, the short second gate queues behind every gate that came in
+during the first. A `HOST_GATE_BUSY` (exit
 75), `HOST_GATE_UNAVAILABLE` (exit 78) or `HOST_GATE_INTERRUPTED` (exit 130) line means the
 gate did not run: record `blocked — {that line}`, never a result. A stopped holder ends the
 gate it started within 10 s (5 s to stop by itself, then SIGTERM, then SIGKILL), and the stop
