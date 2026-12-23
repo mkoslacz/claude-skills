@@ -6342,7 +6342,11 @@ def final_readings(
 
 
 def target_gate_arguments(
-    clone: Path, log: Path, gate: Sequence[str], overlays: Sequence[str] = ()
+    clone: Path,
+    log: Path,
+    gate: Sequence[str],
+    overlays: Sequence[str] = (),
+    declared_at: str | None = None,
 ) -> list[str]:
     """`round_evidence.py gate-run`'s arguments for a target repository's own gate."""
 
@@ -6356,6 +6360,7 @@ def target_gate_arguments(
         "python3",
         "--log",
         str(log),
+        *(("--declared-at", declared_at) if declared_at else ()),
         *gate_gitlink_check_arguments(overlays),
         "--",
         *gate,
@@ -8342,25 +8347,29 @@ def require_plain_gate_command(gate_command: Sequence[str] | None) -> None:
 
 
 def require_gate_command_for_root(
-    root: Path, gate_command: Sequence[str] | None
-) -> None:
-    """Require foreign close-round calls to choose their own quality gate."""
-    if gate_command is not None:
-        return
-    toolkit_markers = (
-        root / "tools" / "concurrent_test_run.py",
-        root / "tools" / "skill_payload_budget.py",
-    )
-    if all(path.is_file() for path in toolkit_markers):
-        return
-    raise WaveDriverError(
-        "WAVE_DRIVER_FOREIGN_GATE_COMMAND: target is missing Plumbrule's implicit "
-        "gate; pass --gate-command using the target repo's CLAUDE.md `## Quality gates`"
-        "; "
-        + next_step(
-            _driver("close-round", "<wave>", "<run-id>", "--gate-command <command>")
+    root: Path, gate_command: Sequence[str] | None, commit: str = "HEAD"
+) -> tuple[str, ...] | None:
+    """A foreign close's gate argv, as *commit* declares it."""
+    markers = ("concurrent_test_run.py", "skill_payload_budget.py")
+    if gate_command is not None or all((root / "tools" / m).is_file() for m in markers):
+        return None
+    from tools import round_evidence
+
+    name = round_evidence.INTEGRATION_GATE
+    route = _driver("close-round", "<wave>", "<run-id>", "--gate-command <command>")
+    try:
+        gate = round_evidence.integration_gate(root, commit)
+    except ValueError as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_GATE_DECLARATION: {name} at {commit}: {error}; commit its repair; "
+            + next_step(route)
+        ) from error
+    if gate is None:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_FOREIGN_GATE_COMMAND: no implicit gate, {commit} declares "
+            "none; " + next_step(f"{route}, or declare one in {name}")
         )
-    )
+    return gate.argv
 
 
 def close_round(
@@ -8378,7 +8387,7 @@ def close_round(
     """Retain, commit every writer, close the wave and, with `--final`, run the official gates."""
 
     require_plain_gate_command(inputs.target_gate)
-    require_gate_command_for_root(root, inputs.target_gate or None)
+    declared_gate = require_gate_command_for_root(root, inputs.target_gate or None)
     try:
         gate_overlays = validate_gate_overlays(root, inputs.gate_overlays)
         if gate_overlays and not inputs.final:
@@ -8433,22 +8442,35 @@ def close_round(
     # A final close's readings and handover cover the whole attempt, every wave,
     # and this wave's earlier pass; a `--with-run` sibling is already one of `runs`.
     siblings = {owner_run for owner_run, _launch in runs}
-    attempt = (
-        [
-            run
-            for run in _attempt_earlier_runs(
-                records_root,
-                run_id,
-                wave,
-                declared,
-                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
-                inputs.collections,
-            )
-            if run[0] not in siblings
-        ]
-        if inputs.final
+    prior = (
+        _attempt_earlier_runs(
+            records_root,
+            run_id,
+            wave,
+            declared,
+            read_artifact(root, physical_path(root, guide), encoding="utf-8"),
+            inputs.collections,
+        )
+        if inputs.final or declared_gate
         else []
     )
+    gate_base = None
+    if declared_gate:
+        # The attempt's oldest base: the round cannot choose its gate.
+        bases = [str(launch["base"]) for _run, launch, _path in prior]
+        gate_base = _git(root, "merge-base", "--octopus", *bases, *run_bases.values())
+        gate = require_gate_command_for_root(root, None, gate_base) or ()
+        from tools import lifecycle_gate_dispatch as dispatch
+
+        if dispatch.project_execution_consent() is None:
+            opt_in = f"{dispatch.PROJECT_GATE_ENVIRONMENT}=1"
+            again = shlex.join(invocation) or _driver("close-round", wave, run_id)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_GATE_NOT_OPTED_IN: set {opt_in} to run {json.dumps(gate)}; "
+                + next_step(f"{opt_in} {again}")
+            )
+        inputs = replace(inputs, target_gate=gate)
+    attempt = [run for run in prior if inputs.final and run[0] not in siblings]
     attempt_cards = _combined_round_cards(
         inputs.cards, [*((run, launch) for run, launch, _path in attempt), *runs]
     )
@@ -8975,6 +8997,7 @@ def close_round(
                     log.directory / "target-gate.log",
                     inputs.target_gate,
                     gate_overlays,
+                    gate_base,
                 ),
             ]
             step, _ = log.command(name, gate_argv, cwd=root)

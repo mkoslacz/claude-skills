@@ -1097,18 +1097,18 @@ never share one checkout**: each report's mandated staged re-run makes that chec
 measurement state, so each run would read the other's uncommitted report. **Remedy: isolation** —
 one checkout per invocation, pinned to its own commit; serializing also works, at wall-clock cost.
 
-**Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in: the
-suites starve each other and a bounded command dies on its budget rather than on a defect, so
-**two full gate blocks never run at once regardless of checkout**. The measured budgets live beside
-`NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`. **Isolation does not cure this** — a second
-worktree buys a second tree, not a second machine. **Remedy: serialization** — let one gate block
-finish before the next starts.
+**Machine contention.** Whatever checkout each sits in, the suites starve each other and a bounded
+command dies on its budget rather than on a defect, so **a `heavy` gate never runs beside another
+gate**. A repository's declared `light` or `medium` gates may overlap, up to the slot pool,
+which judges saturation. The measured budgets live beside `NODE_TEST_BUDGET_MS` and
+`COVERAGE_PACKAGE_BUDGET_MS`. **Isolation does not cure this** — a second worktree buys a second
+tree, not a second machine. **Remedy: serialization** — a `heavy` gate runs alone.
 
 | Invocation pair | Tree/HEAD collision | Machine contention |
 |---|---|---|
-| implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
-| two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
-| two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
+| implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe beside a `heavy` gate — serialize |
+| two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe beside a `heavy` gate — serialize |
+| two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe beside a `heavy` gate — serialize |
 | outcome review beside anything | safe in separate pinned checkouts | safe: it runs no gate block |
 
 Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap

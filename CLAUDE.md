@@ -616,7 +616,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   its time limit are one committed declaration, `.plumbrule/integration-gate.json`, read by
   `round_evidence.integration_gate` (`references/full-measurements.md` `## The gate
   declaration`); `gate-run` and the staged and targeted gates take `heavy` and no limit unless
-  that file says otherwise for the argv they run. The runner at `--depth full` and protected
+  that file says otherwise for the argv they run. A consumer's `close-round` without
+  `--gate-command` runs the argv declared at the round's oldest base (`gate-run --declared-at`),
+  behind the project opt-in. The runner at `--depth full` and protected
   `gate`/`acceptance` measurements take `heavy`; a shell-started full gate runs under
   `run --lock-class heavy --`. A gate a holder starts passes through, or is refused at once when
   its class needs slots the pool cannot give. Exit 75/78/130 with a `HOST_GATE_*` line means it

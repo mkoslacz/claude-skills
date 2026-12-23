@@ -10,12 +10,16 @@ commits only the implementation report changed. Every card's Definition of Done 
 78" and no text named who runs it. The same round's ten-minute whole-tree gate was rerun too, because
 no report field recorded the run's command, runtime, tool versions or environment.
 
-`wave_driver.py close-round --final --gate-command '<argv>'` gives a consumer repository its own
-final gate while retaining the toolkit's ordinary final-close sequence when the option is absent.
-The command is parsed once with shell-word rules, then passed as an argv vector to
-`round_evidence.py gate-run` in the final clean clone under the host gate lock. Its
-`full-gate-run-v1` record, complete log and environment file are retained and named in the handover;
-the follow-up `launch-verify` command carries the environment file and required readings.
+`wave_driver.py close-round` gives a consumer repository its own gate. Without `--gate-command` it
+takes the command the repository declares (`## The gate declaration`) as committed at the round's
+oldest base, so no work of the round chooses its own gate, and passes that base to `gate-run` as
+`--declared-at`, which applies the declared class and limit. It runs that command only with
+`PLUMBRULE_ALLOW_PROJECT_GATE=1` or `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`. `--gate-command '<argv>'`
+names the command instead: it is parsed once with shell-word rules and passed as an argv vector to
+`round_evidence.py gate-run`. A final close keeps its ordinary sequence and runs either command in
+the final clean clone under the host gate lock. Its `full-gate-run-v1` record, complete log and
+environment file are retained and named in the handover; the follow-up `launch-verify` command
+carries the environment file and required readings.
 
 ## Acceptance sweep
 

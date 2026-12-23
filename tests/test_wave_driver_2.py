@@ -23,7 +23,8 @@ import tempfile
 import time
 import unittest
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -183,6 +184,35 @@ class CloseRoundTests(base.StubToolkitFixture):
         "test_a_same_wave_redispatch_s_final_close_reads_its_first_pass": ("IMPL-2",),
     }
 
+    #: Tests whose target is a consumer: no implicit gate, maybe a declared one.
+    DECLARED_GATE = "test_a_declared_gate_"
+    #: A declared gate that prints the host gate class and slots it runs under.
+    GATE_SCRIPT = (
+        "import json, os, pathlib, time\n"
+        "lock = pathlib.Path(os.environ['PLUMBRULE_HOST_GATE_LOCK'])\n"
+        "held = [json.loads(t) for f in lock.parent.glob('*slot-*') if (t := f.read_text())]\n"
+        "print(held[0]['class'] + str(held[0]['slots']), flush=True)\n"
+        "time.sleep(float(os.environ.get('FIXTURE_GATE_SLEEP', '0')))\n"
+    )
+
+    def declare_gate(self, **declaration: Any) -> None:
+        path = self.root / round_evidence.INTEGRATION_GATE
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": round_evidence.INTEGRATION_GATE_SCHEMA,
+                    "argv": ["python3", "gate.py"],
+                    "reason": "one core",
+                    "lock_class": "light",
+                    "limit_seconds": 60,
+                    **declaration,
+                }
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", round_evidence.INTEGRATION_GATE)
+
     SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
     #: Tests whose target mirrors this toolkit: it carries `tools/gate_depth.py`,
     #: and `tests.test_beta` reaches `tools/alpha.py` through its import.
@@ -311,7 +341,21 @@ class CloseRoundTests(base.StubToolkitFixture):
                     "Value at emission: one lead\n"
                 )
             text = text.replace(files, files + card_reading.format(n=number), 1)
-        if self._testMethodName == self.CROSS_MODULE_TEST:
+        if self._testMethodName.startswith(self.DECLARED_GATE):
+            git(self.root, "rm", "--quiet", "--", "tools/skill_payload_budget.py")
+            (self.root / "gate.py").write_text(self.GATE_SCRIPT, encoding="utf-8")
+            git(self.root, "add", "--", "gate.py")
+            if "_absent_at_base" not in self._testMethodName:
+                overrides: dict[str, Any] = {}
+                if "_malformed_at_base" in self._testMethodName:
+                    overrides = {"argv": []}
+                elif "_at_its_limit" in self._testMethodName:
+                    overrides = {"limit_seconds": 1}
+                self.declare_gate(**overrides)
+        if self._testMethodName in (
+            self.CROSS_MODULE_TEST,
+            "test_a_declared_gate_runs_at_a_cross_module_non_final_close",
+        ):
             text = text.replace(
                 "### Guide execution wave 1 (parallel)",
                 "### Guide execution wave 1 (parallel; cross-module)",
@@ -1205,6 +1249,113 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertEqual(0, list(inner_steps).count("install"))
 
+    @contextmanager
+    def real_target_gate(self, sleep: int = 0) -> Iterator[None]:
+        """Run the target-gate step with the real `gate-run` and its own host lock."""
+        original = subject.StepLog.command
+
+        def command(log, name, argv, **kwargs: Any):
+            if name == "target-gate":
+                real = subject.TOOLKIT_ROOT / "tools" / "round_evidence.py"
+                argv = [argv[0], str(real), *argv[2:]]
+            return original(log, name, argv, **kwargs)
+
+        environment = {
+            "PLUMBRULE_ALLOW_PROJECT_GATE": "1",
+            "PLUMBRULE_HOST_GATE_LOCK": str(self.directory / "gate.lock"),
+            "PLUMBRULE_HOST_GATE_SLOTS": "6",
+            "PLUMBRULE_HOST_GATE_HOLDER": "",
+            "FIXTURE_GATE_SLEEP": str(sleep),
+        }
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(subject.StepLog, "command", new=command),
+        ):
+            yield
+
+    def test_a_declared_gate_is_the_one_of_the_round_s_base(self) -> None:
+        # Work of the round replaces the declaration; the close keeps the base's.
+        self.declare_gate(argv=["python3", "other.py"], lock_class="heavy")
+        git(self.root, "commit", "--quiet", "--message", "the round's own gate")
+        with self.real_target_gate():
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        step = next(step for step in result["steps"] if step["step"] == "target-gate")
+        argv = step["argv"]
+        self.assertEqual(self.base, argv[argv.index("--declared-at") + 1])
+        self.assertEqual(["python3", "gate.py"], argv[argv.index("--") + 1 :])
+        directory = self.run_dir / "close-round"
+        record = json.loads((directory / "target-gate.record.json").read_text())
+        self.assertEqual((["python3", "gate.py"], 0), (record["argv"], record["exit"]))
+        self.assertEqual("light1\n", (directory / "target-gate.log").read_text())
+
+    def test_a_declared_gate_ended_at_its_limit_fails_the_gate_step(self) -> None:
+        with self.real_target_gate(sleep=30):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((1, "target-gate"), (code, result["failed_step"]), err)
+        step = next(step for step in result["steps"] if step["step"] == "target-gate")
+        self.assertEqual(124, step["exit"])
+        self.assertEqual("HOST_GATE_LIMIT:", step["detail"].split()[0])
+
+    def test_a_declared_gate_needs_the_opt_in_and_names_a_spelling_that_works(
+        self,
+    ) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        with patch.dict(os.environ):
+            os.environ.pop("PLUMBRULE_ALLOW_PROJECT_GATE", None)
+            os.environ.pop("PLUMBRULE_ALLOW_PACKAGE_SCRIPTS", None)
+            code, result, error = self.close_round("--final")
+            self.assertEqual((2, {}), (code, result))
+            self.assertEqual("WAVE_DRIVER_GATE_NOT_OPTED_IN:", error.split()[2])
+            self.assertEqual([], self.calls())
+            self.assertFalse((self.run_dir / "close-round").exists())
+            self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+            opt_in, _python, _driver, *argv = shlex.split(error.split("Next: ", 1)[1])
+            os.environ.update([opt_in.split("=", 1)])
+            code, out, error = drive(*argv)
+        self.assertEqual((0, "ok"), (code, json.loads(out)["status"]), error)
+
+    def test_a_declared_gate_runs_at_a_cross_module_non_final_close(self) -> None:
+        with patch.dict(os.environ, {"PLUMBRULE_ALLOW_PROJECT_GATE": "1"}):
+            code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        step = next(step for step in result["steps"] if step["step"] == "target-gate")
+        self.assertEqual(
+            ["python3", "gate.py"], step["argv"][step["argv"].index("--") + 1 :]
+        )
+
+    def test_a_declared_gate_absent_at_base_is_refused_once_the_run_is_read(
+        self,
+    ) -> None:
+        self.declare_gate()
+        git(self.root, "commit", "--quiet", "--message", "declared by the round")
+        code, result, error = self.close_round("--final")
+        self.assertEqual((2, {}), (code, result))
+        self.assertEqual("WAVE_DRIVER_FOREIGN_GATE_COMMAND:", error.split()[2])
+        self.assertIn(self.base, error)
+        self.assertEqual([], self.calls())
+
+    def test_a_declared_gate_malformed_at_base_is_refused_by_name(self) -> None:
+        self.declare_gate()
+        git(self.root, "commit", "--quiet", "--message", "repaired after the base")
+        with patch.dict(os.environ, {"PLUMBRULE_ALLOW_PROJECT_GATE": "1"}):
+            code, result, error = self.close_round("--final")
+        self.assertEqual((2, {}), (code, result))
+        self.assertEqual("WAVE_DRIVER_GATE_DECLARATION:", error.split()[2])
+        self.assertIn(self.base, error)
+        self.assertEqual([], self.calls())
+
+    def test_a_declared_gate_argument_names_the_base_and_no_class(self) -> None:
+        arguments = subject.target_gate_arguments(
+            Path("/clone"), Path("/log"), ["./check.sh"], (), "a" * 40
+        )
+        self.assertEqual("a" * 40, arguments[arguments.index("--declared-at") + 1])
+        self.assertNotIn("--lock-class", arguments)
+        self.assertNotIn(
+            "--declared-at",
+            subject.target_gate_arguments(Path("/c"), Path("/l"), ["./check.sh"]),
+        )
+
     def test_foreign_close_round_refuses_implicit_gate_before_any_close_step(
         self,
     ) -> None:
@@ -1229,7 +1380,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((2, ""), (code, output))
         self.assertIn("WAVE_DRIVER_FOREIGN_GATE_COMMAND", error)
         self.assertIn("--gate-command", error)
-        self.assertIn("CLAUDE.md `## Quality gates`", error)
+        self.assertIn(round_evidence.INTEGRATION_GATE, error)
         self.assertEqual([], self.calls())
         self.assertFalse((self.run_dir / "close-round" / "final-clone").exists())
 

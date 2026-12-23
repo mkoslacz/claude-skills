@@ -929,7 +929,7 @@ MACHINE_CONTENTION_ISOLATION_LIMIT = "Isolation does not cure this"
 # sentences that carry it, asserted separately so deleting either reddens a test naming
 # that cause alone. The reader below is the finding's own `Read how`, kept verbatim.
 TWO_MEASURING_RUNS_RULE = "two measuring runs never share one checkout"
-TWO_GATE_BLOCKS_RULE = "two full gate blocks never run at once regardless of checkout"
+TWO_GATE_BLOCKS_RULE = "a `heavy` gate never runs beside another gate"
 TWO_MEASURING_RUNS_READER = re.compile(
     r"two verifications|two measuring runs|second measurement into", re.IGNORECASE
 )
@@ -9628,7 +9628,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         paragraph = cross_invocation_paragraph(
             self.cross_invocation_body(), MACHINE_CONTENTION_LEAD
         )
-        self.assertIn("Never run two full gate blocks at once", paragraph)
+        self.assertIn("`light` or `medium` gates may overlap", paragraph)
         self.assertIn(MACHINE_CONTENTION_ISOLATION_LIMIT, paragraph)
         self.assertIn(
             "a second worktree buys a second tree, not a second machine", paragraph
