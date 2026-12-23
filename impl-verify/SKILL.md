@@ -356,13 +356,13 @@ in-run fallback. Use
 - When a card changed code, walk `references/impl-verify-templates.md` → `## Layer checklist`.
 
 #### 2e. Endpoints and contracts (if applicable)
-- When a card adds or changes an endpoint, walk `references/impl-verify-templates.md` → `## Endpoint checklist`.
+- For an endpoint change, walk that file's `## Endpoint checklist`.
 
 #### 2f. Convention fit
-- When an attempted card adds code: every check of `references/convention-fit.md`; each miss an `IV-nn` naming the card.
+- When a card adds code: every check of `references/convention-fit.md`; each miss an `IV-nn` naming the card.
 
 #### 2g. Finding class
-- When a card's source declares a `Class:` sweep: re-run it, plant one sibling in a probe worktree and record `## Class negative controls` per `references/finding-class.md`; every `IV-nn` declares its class.
+- When a card repairs a defect, `singular` or not, look for it beyond its files; a sibling is a class-form `IV-nn`. When a sweep is declared, re-run it, plant one sibling in a probe worktree and record `## Class negative controls` per `references/finding-class.md`.
 
 ### Step 3: Holistic consistency audit
 
