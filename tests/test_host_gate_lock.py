@@ -1308,6 +1308,28 @@ class ScopeTests(HostGateCase):
         self.assertEqual((shallow, full), (0, subject.BUSY_EXIT))
         self.assertIsNone(holder.poll())
 
+    def test_only_a_holder_of_every_slot_shares_its_lock_with_the_suite(self) -> None:
+        """Under a smaller hold a test's own whole gate would be refused as busy."""
+        os.environ[subject.SLOTS_ENVIRONMENT] = "6"
+        for lock_class, shared in (("medium", False), ("heavy", True)):
+            with (
+                self.subTest(holder=lock_class),
+                subject.hold("h", lock_class=lock_class),
+            ):
+                used = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import os, tests; "
+                        f"print(os.environ[{subject.LOCK_ENVIRONMENT!r}])",
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                self.assertEqual(shared, used == str(self.lock), used)
+
     def test_a_test_run_outside_a_real_gate_never_uses_the_host_lock(self) -> None:
         probe = (
             "import os, tests; "

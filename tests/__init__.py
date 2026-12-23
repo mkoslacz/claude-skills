@@ -299,10 +299,11 @@ def isolate_host_gate_lock() -> str | None:
     the dispatcher's integration gates — and each takes `tools/host_gate_lock.py`'s
     host-wide slot pool. Run alone, as a writer's targeted check or any light run, such
     a module must neither wait behind another session's full gate nor delay one,
-    nor fail where the host's state directory is not writable. A process a live
-    holder started inherits the holder's token and keeps the real pool, so the
-    whole-tree gate still nests into its own hold; a token no live holder issued
-    is dropped. Fails soft: with no writable temporary directory the ambient
+    nor fail where the host's state directory is not writable. A process whose live
+    holder has every slot keeps the real pool, so the whole-tree gate still nests into
+    its own hold. Under a smaller hold a test's own whole gate would ask the host for
+    the slots it misses and be refused, so that token is dropped, as is one no live
+    holder issued. Fails soft: with no writable temporary directory the ambient
     lock stays.
     """
 
@@ -311,11 +312,11 @@ def isolate_host_gate_lock() -> str | None:
         try:
             from tools.host_gate_lock import _held_by_ancestor, slot_paths
 
-            if any(_held_by_ancestor(path, token) for path in slot_paths()):
+            if all(_held_by_ancestor(path, token) for path in slot_paths()):
                 return None
         except Exception:
             return None
-        # A token no live holder issued: the gate that exported it is gone.
+        # A smaller hold, or a token whose gate is gone.
         del os.environ["PLUMBRULE_HOST_GATE_HOLDER"]
     try:
         directory = tempfile.mkdtemp(prefix="plumbrule-suite-gate-lock-")
