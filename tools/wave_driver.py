@@ -8479,15 +8479,16 @@ def close_round(
             read_artifact(root, physical_path(root, guide), encoding="utf-8"),
             inputs.collections,
         )
-        if inputs.final or declared_gate
+        if inputs.final or inputs.target_gate or declared_gate
         else []
     )
     gate_base = None
-    if declared_gate:
-        # The attempt's oldest base: the round cannot choose its gate.
+    if inputs.target_gate or declared_gate:
+        # The attempt's oldest base: the round cannot choose its gate or its class.
         bases = [str(launch["base"]) for _run, launch, _path in prior]
         gate_base = _git(root, "merge-base", "--octopus", *bases, *run_bases.values())
-        gate = require_gate_command_for_root(root, None, gate_base) or ()
+    if declared_gate:
+        gate = require_gate_command_for_root(root, None, str(gate_base)) or ()
         from tools import lifecycle_gate_dispatch as dispatch
 
         if dispatch.project_execution_consent() is None:

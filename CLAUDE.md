@@ -619,7 +619,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `whole_gate_class` gives the command (an unrecognised one `medium`) and no limit unless
   that file says otherwise for the argv they run. A consumer's `close-round` without
   `--gate-command` runs the argv declared at the round's oldest base (`gate-run --declared-at`),
-  behind the project opt-in. The runner at `--depth full` and protected
+  behind the project opt-in. A typed `--gate-command` takes its class and limit from that same
+  base. The runner at `--depth full` and protected
   `gate`/`acceptance` measurements take `heavy`; a shell-started full gate runs under
   `run --lock-class heavy --`. A gate a holder starts passes through, or is refused at once when
   its class needs slots the pool cannot give. Exit 75/78/130 with a `HOST_GATE_*` line means it

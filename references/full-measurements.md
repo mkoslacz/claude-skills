@@ -16,9 +16,10 @@ oldest base, so no work of the round chooses its own gate, and passes that base 
 `--declared-at`, which applies the declared class and limit. It runs that command only with
 `PLUMBRULE_ALLOW_PROJECT_GATE=1` or `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`. `--gate-command '<argv>'`
 names the command instead: it is parsed once with shell-word rules and passed as an argv vector to
-`round_evidence.py gate-run`. A final close keeps its ordinary sequence and runs either command in
-the final clean clone under the host gate lock. Its `full-gate-run-v1` record, complete log and
-environment file are retained and named in the handover; the follow-up `launch-verify` command
+`round_evidence.py gate-run` with that same `--declared-at`, so a typed argv takes the declared class
+and limit only when it equals the argv declared at that base. A final close keeps its ordinary
+sequence and runs either command in the final clean clone under the host gate lock. Its
+`full-gate-run-v1` record, complete log and environment file are retained and named in the handover; the follow-up `launch-verify` command
 carries the environment file and required readings.
 
 ## Acceptance sweep

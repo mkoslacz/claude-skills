@@ -1465,6 +1465,17 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((["python3", "gate.py"], 0), (record["argv"], record["exit"]))
         self.assertEqual("light1\n", (directory / "target-gate.log").read_text())
 
+    def test_a_declared_gate_typed_takes_the_class_of_the_round_s_base(self) -> None:
+        self.declare_gate(lock_class="heavy")
+        git(self.root, "commit", "--quiet", "--message", "the round's own class")
+        with self.real_target_gate():
+            code, result, err = self.close_round(
+                "--final", "--gate-command", "python3 gate.py"
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        log = self.run_dir / "close-round" / "target-gate.log"
+        self.assertEqual("light1\n", log.read_text())
+
     def test_a_declared_gate_ended_at_its_limit_fails_the_gate_step(self) -> None:
         with self.real_target_gate(sleep=30):
             code, result, err = self.close_round("--final")
