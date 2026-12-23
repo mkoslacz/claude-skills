@@ -172,6 +172,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.13.8: native writer resume (`db1f89b5`) — `tools/wave_driver.py resume` continues an interrupted
   native Claude wave under its reserved dispatch, and `retain` keeps exactly one completed return per
   native writer (pragmatic v179, `OP-01`..`OP-04`; `IV-01`, low, stays open).
+  16.13.9: consumer hotfix (`08cf8bcd`, `ad4f60a3`, `bcb36b03`, `6c43031c`) — `tools/round_close.py`
+  replays a committed in-flight row naming the starting round, `observe` refuses a new one, and a controls
+  table beside the measurements is another table (pragmatic v181 `CR-01`..`CR-04`; `CR-05` stays open).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

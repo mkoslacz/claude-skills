@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.9] - 2026-12-23
+
+Consumer hotfix release ([review v181](docs/audits/pragmatic-review-report-v181.md), [decision](docs/audits/operator-decisions-20261223-0814-v181-landed.md)): a finished cycle could not record its closing outcome.
+
+### Fixed
+- **A committed in-flight row that names the starting round is replayed (v181 `CR-01`)**: `round_close.py` replays an `implement` row one round back, so a row written with the ledger's starting round fell before the ledger began and the cycle could never close. It now replays at the starting round. Change of verdict: these rows were refused as `expected ledger observation 1, got 2` and are now accepted; no other committed row reads differently. A row rewritten after its first commit is still refused.
+- **`observe` refuses such a row when it is written (v181 `CR-02`)**: before the first verification it checked only the row's targets. It now refuses a round `resume` could never replay and names the lawful one.
+- **A refused round names the right one (v181 `CR-03`)**: after a verification, the same slip was refused as contradictory ledger deltas with no route. The refusal now carries the round to use. An in-flight row recorded after its own round was verified is refused too.
+- **A controls table no longer ends a cycle (v181 `CR-04`)**: a table in an outcome report's `## Measurements` that shares only the `Finding` column with the measurements is read as another table. A changed schema, a duplicate measurement and a missing one are still refused. This is a temporary repair; `CR-05`, one owner for reading Markdown tables, stays open.
+
+### Removed
+- **Dead code**: `references/finding_guard.py::_role_d2_trusted_git_executable`, its constant and its test. Its last caller was deleted earlier (`116e2c86`), so no protection is dropped. `tools/*.py` and `references/*.py` are 119 bytes smaller than in 16.13.8.
+
+### Known limits
+- After a gate stop and before the first verification, `observe` still accepts an in-flight row that repeats the stopped round; `resume` refuses it later.
+
 ## [16.13.8] - 2026-12-23
 
 Interrupted native Claude writer waves can be resumed ([review v179](docs/audits/pragmatic-review-report-v179.md), [source](docs/audits/operator-findings-20261222-2111-native-writer-resume.md), [guide](docs/impl-guides/native-writer-resume-impl-guide-20261222-2140.md), [verification](docs/impl-guides/native-writer-resume-impl-guide-20261222-2140-verify-report-20261223-0115.md), [outcome](docs/audits/outcome-review-operator-findings-20261222-2111-native-writer-resume-20261223-0207.md), [decision](docs/audits/operator-decisions-20261222-2057-native-writer-resume.md)): two consumers each spent a repair cycle on a wave that a session restart had cut off.
