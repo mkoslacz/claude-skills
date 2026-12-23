@@ -12,7 +12,7 @@ Verifiers stop repeating a green suite, and every wide test run now queues for t
 ### Changed
 - **A wide pool of test modules takes its own share of the host (v189 `CR-01`)**: a wave close's reach steps, the targeted gate, `concurrent_test_run.py --module` and shallower depths ran up to 18 modules at once without a place in the queue, beside a whole gate that held every slot. The pool now takes slots by how many modules run at once. A set too small to fill the host runs on a third of it. Under a holder the same modules run on what that holder has, fewer at a time.
 - **A final close no longer writes the last wave's "collected" row (v187 `CR-01`)**: that commit came after the green gates, so `gate-reuse` refused the run and the verifier ran the whole suite again, in nine measured rounds out of nine. A verifier can now reuse the close's run. Rows of earlier waves stay. This narrows `OP-02` of the run-wave readability request accepted on 2026-12-19, which asked for the row after every close that ends `ok`.
-- **Two gates run by hand share one hold (v188 `CR-01`)**: `impl-verify` and `references/full-measurements.md` tell whoever runs the whole suite and the quality gates themselves to start both from one script under `host_gate_lock.py run --lock-class heavy`.
+- **Two gates run by hand share one hold (v188 `CR-01`)**: `impl-verify` and `references/full-measurements.md` tell whoever runs the whole suite and the quality gates themselves to start both from one script under one heavy hold of `host_gate_lock.py`.
 
 ### What to do
 - Nothing in most repositories.
