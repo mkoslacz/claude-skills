@@ -7325,10 +7325,11 @@ def resume_machine(
         # additional distinct blocked report covers one unobserved round. Keep
         # the ledger and its observations byte-identical.
         spent = completed
-    if prospective and spent not in {completed, completed + 1}:
+    due = completed + (observations[-1]["phase"] == "implement")
+    if prospective and spent not in {due, completed + 1}:
         raise RoundCloseError(
             "observe/lineage: observation must name the completed or next delivery round"
-            f"; {next_step(NEXT_OBSERVE)}"
+            f"; {next_step(NEXT_OBSERVE.replace('<round>', str(due)))}"
         )
     if rounds != list(range(baseline + 1, (completed if prospective else spent) + 1)):
         raise RoundCloseError(

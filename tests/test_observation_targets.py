@@ -41,7 +41,9 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         admission.start()
         self.addCleanup(admission.stop)
 
-    def arguments(self, *targets: str, delivery_round: int = 4) -> tuple[str, ...]:
+    def arguments(
+        self, *targets: str, delivery_round: int = 4, phase: str = "verify"
+    ) -> tuple[str, ...]:
         return (
             "observe",
             "--root",
@@ -53,7 +55,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             "--delivery-round",
             str(delivery_round),
             "--phase",
-            "verify",
+            phase,
             "--guide",
             self.helper.guide,
             "--round-cost",
@@ -93,6 +95,38 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         for targets in ((), (self.op,), (self.iv,)):
             with self.subTest(targets=targets):
                 self.assertEqual(expected, self.refused_without_mutation(*targets))
+
+    def test_a_refused_delivery_round_names_the_one_that_replays(self) -> None:
+        """Round 4 is verified: an in-flight row runs in round 5, any other may name 4."""
+        ledger, snapshots = self.helper.ledger.read_bytes(), self.retained()
+        for phase, number, lawful in (
+            ("implement", 4, 5),
+            ("implement", 3, 5),
+            ("verify", 3, 4),
+        ):
+            with self.subTest(phase=phase, delivery_round=number):
+                route = subject.NEXT_OBSERVE.replace("<round>", str(lawful))
+                self.assertEqual(
+                    (
+                        1,
+                        "",
+                        "round close blocked: observe/lineage: observation must name "
+                        "the completed or next delivery round; "
+                        f"{next_step(route)}\n",
+                    ),
+                    fixture.drive(
+                        *self.arguments(
+                            self.op, self.iv, delivery_round=number, phase=phase
+                        )
+                    ),
+                )
+                self.assertEqual(ledger, self.helper.ledger.read_bytes())
+                self.assertEqual(snapshots, self.retained())
+        observed = fixture.succeeds(
+            self,
+            *self.arguments(self.op, self.iv, delivery_round=5, phase="implement"),
+        )
+        self.assertEqual((2, 5), (observed["iteration"], observed["delivery_round"]))
 
     def test_a_departed_target_is_named_in_the_contradiction_refusal(self) -> None:
         closed = f"{self.helper.fixture.SOURCE}#OP-01"
