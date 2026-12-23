@@ -1821,7 +1821,8 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
         if unreached:
             raise DispatchRefused(
                 f"TARGETED_GATE_SELECTS_NOTHING: {', '.join(unreached)} reaches no "
-                "test module; take the full route"
+                f"test module; commit {round_evidence.INTEGRATION_GATE}, or take the "
+                "full route"
             )
         full_suite = runs_every_test_module(staged)
         modules = (

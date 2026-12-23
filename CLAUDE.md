@@ -611,11 +611,12 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   advances require unchanged bound originals/semantic subject and fresh integration evidence.
   See `docs/diagnostics/20260930-1810-terminal-abort-recovery.md`; no consumer recovery or global
   activation is implied by these toolkit changes.
-- Two full gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
+- Two heavy gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
   of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all). A repository's gate, its class and
   its time limit are one committed declaration, `.plumbrule/integration-gate.json`, read by
   `round_evidence.integration_gate` (`references/full-measurements.md` `## The gate
-  declaration`); `gate-run` and the staged and targeted gates take `heavy` and no limit unless
+  declaration`); `gate-run` and the staged and targeted gates take the class
+  `whole_gate_class` gives the command (an unrecognised one `medium`) and no limit unless
   that file says otherwise for the argv they run. A consumer's `close-round` without
   `--gate-command` runs the argv declared at the round's oldest base (`gate-run --declared-at`),
   behind the project opt-in. The runner at `--depth full` and protected

@@ -1099,8 +1099,8 @@ one checkout per invocation, pinned to its own commit; serializing also works, a
 
 **Machine contention.** Whatever checkout each sits in, the suites starve each other and a bounded
 command dies on its budget rather than on a defect, so **a `heavy` gate never runs beside another
-gate**. A repository's declared `light` or `medium` gates may overlap, up to the slot pool,
-which judges saturation. The measured budgets live beside `NODE_TEST_BUDGET_MS` and
+gate**. A repository's `light` or `medium` gates may overlap, up to the host slot pool,
+which judges its saturation. The measured budgets live beside `NODE_TEST_BUDGET_MS` and
 `COVERAGE_PACKAGE_BUDGET_MS`. **Isolation does not cure this** — a second worktree buys a second
 tree, not a second machine. **Remedy: serialization** — a `heavy` gate runs alone.
 

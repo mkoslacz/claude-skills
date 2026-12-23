@@ -294,8 +294,9 @@ A repository names its own gate, and what that gate weighs, in one committed fil
 {"schema": "plumbrule-integration-gate-v1", "argv": ["./check.sh"], "reason": "why this is the gate", "lock_class": "medium", "limit_seconds": 1800}
 ```
 
-`schema`, `argv` and `reason` are required. `lock_class` (`light`, `medium` or `heavy`; absent
-means `heavy`) is the share of the host gate pool the gate holds. `limit_seconds` (a positive
+`schema`, `argv` and `reason` are required. `lock_class` (`light`, `medium` or `heavy`; absent,
+the class `host_gate_lock.whole_gate_class` gives the command, where an unrecognised one is
+`medium`) is the share of the host gate pool the gate holds. `limit_seconds` (a positive
 whole number; absent means no limit) bounds its run. Any other key or value is refused by name.
 
 It is read from a commit, never from the index or the worktree, so a change to it takes effect
@@ -308,7 +309,8 @@ once committed:
   `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`.
 - **`gate-run`** (below) reads it at HEAD, or with `--declared-at <commit>` at that ancestor of
   HEAD, and applies the class and limit only when the typed argv equals `argv` element by element.
-  A typed command that differs is undeclared: `heavy`, no limit. No option sets either.
+  A typed command that differs is undeclared: its own `whole_gate_class`, no limit. No option
+  sets either.
 
 ## Full-gate runs
 

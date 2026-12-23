@@ -1086,7 +1086,8 @@ class CycleStateHookTests(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertEqual(
             "dispatcher refused: TARGETED_GATE_SELECTS_NOTHING: pkg/mod.py reaches "
-            "no test module; take the full route",
+            "no test module; commit .plumbrule/integration-gate.json, or take the "
+            "full route",
             result.stderr.splitlines()[-1],
         )
         self.assertEqual("", result.stdout)
@@ -4752,7 +4753,8 @@ class ConsumerTargetedGateTests(unittest.TestCase):
                         self.gate(root, staged, inline=True)
                     self.assertEqual(
                         f"TARGETED_GATE_SELECTS_NOTHING: {staged} reaches no test "
-                        "module; take the full route",
+                        "module; commit .plumbrule/integration-gate.json, or take the "
+                        "full route",
                         str(raised.exception),
                     )
 
