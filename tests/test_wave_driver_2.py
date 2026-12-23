@@ -246,6 +246,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         git(self.root, "add", "--", round_evidence.INTEGRATION_GATE)
 
+    TWO_WAVE_GATE_TEST = "test_a_declared_gate_is_read_before_the_round_s_first_wave"
     SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
     #: Tests whose target mirrors this toolkit: it carries `tools/gate_depth.py`,
     #: and `tests.test_beta` reaches `tools/alpha.py` through its import.
@@ -263,6 +264,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             SECOND_WAVE_TEST,
             "test_a_repair_round_s_final_handover_hands_each_wave_s_collection_in_wave_order",
             "test_a_final_close_reads_every_wave_of_its_attempt",
+            TWO_WAVE_GATE_TEST,
         }
     )
 
@@ -387,6 +389,8 @@ class CloseRoundTests(base.StubToolkitFixture):
                     overrides = {"argv": []}
                 elif "_at_its_limit" in self._testMethodName:
                     overrides = {"limit_seconds": 1}
+                elif self._testMethodName == self.TWO_WAVE_GATE_TEST:
+                    overrides = {"lock_class": "heavy"}
                 self.declare_gate(**overrides)
         if self._testMethodName in (
             self.CROSS_MODULE_TEST,
@@ -407,6 +411,13 @@ class CloseRoundTests(base.StubToolkitFixture):
             git(self.root, "add", "--", "check.sh")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
         self.base = git(self.root, "rev-parse", "HEAD")
+        if self._testMethodName == self.TWO_WAVE_GATE_TEST:
+            self.round_base = self.base
+            self.declare_gate(lock_class="light")
+            git(self.root, "commit", "--quiet", "--message", "wave 1 changes the class")
+            self.changed_base = git(self.root, "rev-parse", "HEAD")
+            git(self.root, "commit", "--quiet", "--allow-empty", "--message", "wave 1")
+            self.base = git(self.root, "rev-parse", "HEAD")
         if (
             self._testMethodName
             == "test_operator_acts_start_after_writer_only_collection"
@@ -1476,6 +1487,61 @@ class CloseRoundTests(base.StubToolkitFixture):
         log = self.run_dir / "close-round" / "target-gate.log"
         self.assertEqual("light1\n", log.read_text())
 
+    def test_a_declared_gate_is_read_before_the_round_s_first_wave(self) -> None:
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        empty = {
+            "writers": [],
+            "receipts": [],
+            "manifest": {"workers": []},
+            "terminal_records": [],
+        }
+
+        def run(directory: Path, base: str, *, closed=True, **changed: Any) -> Path:
+            directory.mkdir()
+            (directory / "launch-input.json").write_text(
+                json.dumps({**launch, "wave": 1, "base": base, **changed})
+            )
+            if closed:
+                (directory / "collect.json").write_text(json.dumps(empty))
+            return directory / "collect.json"
+
+        # Another attempt and another guide started before the gate was declared.
+        older = git(self.root, "rev-parse", f"{self.round_base}^")
+        run(self.records_root / "attempt", older, verification="docs/other.md")
+        run(self.records_root / "guide", older, guide="docs/other-guide.md")
+
+        def close(*typed: str) -> None:
+            shutil.rmtree(self.run_dir / "close-round", ignore_errors=True)
+            with self.real_target_gate():
+                code, result, err = self.close_round("--final", *typed, wave="2")
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            step = next(s for s in result["steps"] if s["step"] == "target-gate")
+            argv = step["argv"]
+            self.assertEqual(self.round_base, argv[argv.index("--declared-at") + 1])
+            log = self.run_dir / "close-round" / "target-gate.log"
+            self.assertEqual("heavy6\n", log.read_text())
+
+        # Wave 1 ran once, then twice: the redispatch started after the change.
+        redispatch = ("redispatch", self.changed_base)
+        for name, at in (("first", self.round_base), redispatch):
+            run(self.records_root / name, at)
+            with self.subTest(run=name):
+                close()
+                close("--gate-command", "python3 gate.py")
+        # A run that never closed still dates the round.
+        shutil.rmtree(self.records_root / "first")
+        run(self.records_root / "abandoned", self.round_base, closed=False)
+        close()
+        # So does the run beside a `--collection` kept elsewhere.
+        outside = run(self.directory / "elsewhere", self.round_base)
+        nowhere = self.directory / "no-records"
+        declared = {**launch, "base": self.base}
+        self.assertEqual(self.base, subject.round_base(self.root, nowhere, declared))
+        self.assertEqual(
+            self.round_base,
+            subject.round_base(self.root, nowhere, declared, collections=[outside]),
+        )
+
     def test_a_declared_gate_ended_at_its_limit_fails_the_gate_step(self) -> None:
         with self.real_target_gate(sleep=30):
             code, result, err = self.close_round("--final")
@@ -1490,7 +1556,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         head = git(self.root, "rev-parse", "HEAD")
         with patch.dict(os.environ):
             os.environ.pop("PLUMBRULE_ALLOW_PROJECT_GATE", None)
-            os.environ.pop("PLUMBRULE_ALLOW_PACKAGE_SCRIPTS", None)
+            os.environ.pop("REFRESH_ALLOW_PACKAGE_SCRIPTS", None)
             code, result, error = self.close_round("--final")
             self.assertEqual((2, {}), (code, result))
             self.assertEqual("WAVE_DRIVER_GATE_NOT_OPTED_IN:", error.split()[2])

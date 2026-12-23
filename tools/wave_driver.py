@@ -43,7 +43,7 @@ import sys
 import tempfile
 from io import BytesIO, TextIOWrapper
 from itertools import takewhile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -7054,6 +7054,32 @@ def _attempt_earlier_runs(
     )
 
 
+def round_base(
+    root: Path,
+    records_root: Path,
+    declared: Mapping[str, Any],
+    bases: Iterable[str] = (),
+    collections: Sequence[Path] = (),
+) -> str:
+    """The round's base, where a close reads the gate's declaration and class.
+
+    The oldest of `declared["base"]`, *bases* and the base of every launch input of
+    this attempt under *records_root* or beside a collection, whatever its wave and
+    whether its run closed. `_attempt_collections` answers a narrower question.
+    """
+
+    recorded = [str(declared["base"]), *bases]
+    beside = (path.parent / LAUNCH_INPUT_NAME for path in collections)
+    for launch in [*records_root.glob(f"*/{LAUNCH_INPUT_NAME}"), *beside]:
+        try:
+            other = json.loads(launch.read_text(encoding="utf-8"))
+            if attempt_identity.same_dispatch(other, declared):
+                recorded.append(str(other["base"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return _git(root, "merge-base", "--octopus", *recorded)
+
+
 def _validate_sibling_runs(
     root: Path,
     records_root: Path,
@@ -8479,14 +8505,14 @@ def close_round(
             read_artifact(root, physical_path(root, guide), encoding="utf-8"),
             inputs.collections,
         )
-        if inputs.final or inputs.target_gate or declared_gate
+        if inputs.final
         else []
     )
     gate_base = None
     if inputs.target_gate or declared_gate:
-        # The attempt's oldest base: the round cannot choose its gate or its class.
-        bases = [str(launch["base"]) for _run, launch, _path in prior]
-        gate_base = _git(root, "merge-base", "--octopus", *bases, *run_bases.values())
+        gate_base = round_base(
+            root, records_root, declared, run_bases.values(), inputs.collections
+        )
     if declared_gate:
         gate = require_gate_command_for_root(root, None, str(gate_base)) or ()
         from tools import lifecycle_gate_dispatch as dispatch
