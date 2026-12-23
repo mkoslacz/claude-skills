@@ -509,16 +509,7 @@ Every plan includes `finding_guard.py check`. Staged role plans use code-owned r
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes
 full/superset; foreign/unsafe/unreadable input refuses before subprocess. `gate-plan` is
 evidence-only. The dispatcher maps closed IDs to frozen argv with `shell=False`; Markdown
-(including `Read how`) is inert data. For the prospective V3 observation only,
-`finding_guard.py check --observer-json` appends one exact `optimization-observer-v3` JSON line
-with the canonical parser-call count. `tools/lifecycle_gate_dispatch.py --execute --observer-json`
-appends one exact tagged line only after its fixed subprocesses run, with ordered GateIds, each
-frozen argv SHA-256, launched count, and exit codes. Those GateIds and hashes name only the
-actually executed fail-stop prefix; the preceding plan JSON remains the separate record of the
-complete planned gate set. A D2 collector may strip only that exact, schema-valid tagged line
-with `split_optimization_observer_output` for the guard and
-`split_executed_gate_observer_output` for the dispatcher before comparing semantic output; both
-retain every other byte and refuse a duplicate, lookalike, or malformed tagged line.
+(including `Read how`) is inert data.
 
 #### A card can redden the reader that gates its own round
 
