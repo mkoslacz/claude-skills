@@ -1594,7 +1594,14 @@ class SharedGuardianTests(unittest.TestCase):
         retired = binding
         self.replace_guardian()
         before = set(self.inbox.iterdir())
-        self.invoke(self.client, "send", retired, "report", "late", refuse=True)
+        refused = self.invoke(
+            self.client, "send", retired, "report", "late", refuse=True
+        )
+        self.assertEqual(
+            refused.strip(),
+            "GUARDIAN_HOST_REFUSED: wrong guardian binding; run start for the "
+            "current one",
+        )
         self.assertEqual(set(self.inbox.iterdir()), before)
         self.assertEqual(path.name, f"{retired}.{request}")
 

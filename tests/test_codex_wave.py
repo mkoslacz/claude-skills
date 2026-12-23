@@ -1823,6 +1823,7 @@ class CodexWaveCloseTests(unittest.TestCase):
                     phase.assert_called_once()
                     final.assert_called_once()
                     self.assertEqual(admitted, final.call_args.kwargs["target_gate"])
+                    self.assertEqual("b" * 40, final.call_args.kwargs["base"])
 
     def test_final_close_forwards_argv_runs_selected_readings_and_keeps_gate_evidence(
         self,
@@ -1837,8 +1838,10 @@ class CodexWaveCloseTests(unittest.TestCase):
                 cards=None,
                 records=fixture.records,
                 target_gate=target,
+                base="b" * 40,
             )
         gate_args = runner.call_args.args[1]
+        self.assertEqual("b" * 40, gate_args[gate_args.index("--declared-at") + 1])
         self.assertEqual(target, tuple(gate_args[gate_args.index("--") + 1 :]))
         self.assertEqual(0, result["target_gate_exit"])
         self.assertEqual(

@@ -748,7 +748,7 @@ def run(arguments: list[str]) -> int:
             host.runtime,
             host.address,
         ):
-            _refuse("wrong guardian binding")
+            _refuse("wrong guardian binding; run start for the current one")
     elif not host.own:
         _refuse("guardian only")
     if command == "bind":
