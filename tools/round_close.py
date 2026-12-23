@@ -1354,7 +1354,7 @@ def _register_rows(
     """Read matching tables plus headerless continuations, excluding other tables.
 
     The first matching header owns the schema. A blank line ends a block, not the
-    register; live cycle registers have later rows separated by narrative sections.
+    register. A table sharing only its first column with that schema is another table.
     """
 
     start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
@@ -1383,7 +1383,7 @@ def _register_rows(
             re.fullmatch(r":?-+:?", cell) is not None for cell in block[1]
         )
         if has_header:
-            if block[0][0] != columns[0]:
+            if block[0][0] != columns[0] or not set(block[0][1:]) & set(columns[1:]):
                 index = end
                 continue
             if block[0] != columns:
@@ -4186,7 +4186,7 @@ def _replay_outcome_group(
             report_preflight._section(
                 report_preflight._visible(text), "## Measurements"
             ),
-            "| Finding |",
+            "| Finding | Class |",
             step="resume/outcome-measurements",
         )
         triples = []
