@@ -65,11 +65,11 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 
 ### Step 3: Load the review areas checklist
 
-**Read `references/review-areas.md` (relative to this skill).** This is the same 24-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 24 areas.
+**Read `references/review-areas.md` (relative to this skill).**
 
 ### Step 4: Perform a full audit
 
-Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
+Audit all 24 areas in full: do not skip or shorten, and never review only a diff. Rate each area, provide locations and concrete fixes.
 
 Apply `references/review-areas.md` **Code-lens source routing** to every selected source. Retain
 the complete ephemeral source-to-cluster rows; empty, unknown, or ambiguously sensitive routes take
@@ -82,9 +82,8 @@ exact current HEAD, current-tree source inventory, digests, classifications, and
 `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin with
 `consumer: "redo"`. The planner is routes-and-bytes evidence only; it never launches a review or
 owns a semantic result, and there is no `route` key to supply. Every planned source remains
-available in its original bytes to protected synthesis. An unknown, ambiguous, or sensitive source
-expands to C1 through C5 for that source alone; a changed digest, malformed record, or unsafe path
-**refuses** the plan rather than widening every source to every cluster.
+available in its original bytes to protected synthesis. A changed digest, malformed record, or
+unsafe path **refuses** the plan rather than widening every source to every cluster.
 
 The planner emits canonical non-empty cluster briefs with ordered path/digest rows, one brief per
 cluster rather than per source-cluster pair. A refused plan is corrected and re-run; a refusal is
