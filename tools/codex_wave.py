@@ -1980,6 +1980,35 @@ def _clone_integrated_checkout(root: Path, clone: Path, head: str) -> None:
         )
 
 
+def _round_base(
+    root: Path, guide: Path, wave: int, base: str, records: Path, cards: Sequence[str]
+) -> str:
+    """The oldest base among this round's waves, from their close journals.
+
+    An earlier wave without a journal under *records* leaves the commit that added the
+    guide, older than any round of it; one that plans none of *cards* is no wave of it.
+    """
+
+    text, bases = guide.read_text(encoding="utf-8"), []
+    for earlier in range(1, wave):
+        with suppress(wave_driver.WaveDriverError):
+            planned = set(wave_driver._wave_cards(text, earlier))
+            if cards and not planned & set(cards):
+                continue
+        try:
+            journal = json.loads(
+                _close_journal_path(records, earlier).read_text(encoding="utf-8")
+            )
+            if journal["guide"] == str(guide):
+                bases.append(str(journal["base"]))
+                continue
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        added = _git(root, "log", "--diff-filter=A", "--format=%H", "--", str(guide))
+        bases += added.split()[-1:]
+    return wave_driver.round_base(root, records, {"base": base}, bases)
+
+
 def _close_final(
     *,
     root: Path,
@@ -1994,7 +2023,7 @@ def _close_final(
 ) -> dict[str, Any]:
     """Run the final gate and selected readings in a clean integrated clone.
 
-    The gate's class and limit are the ones declared at *base*, the wave's base.
+    The gate's class is the one declared before the round whose wave starts at *base*.
 
     The readings cover the attempt: a repair's admitted cards (its attempt
     context, which `close_integration` has already re-derived), else *cards*.
@@ -2010,8 +2039,18 @@ def _close_final(
     if final_dir.exists():
         raise CodexWaveError(f"CODEX_WAVE_FINAL_EXISTS: {final_dir}")
     final_dir.mkdir(parents=True)
+    attempt_cards = tuple(
+        str(card).rpartition("#")[2]
+        for card in (
+            json.loads(attempt_context.read_text(encoding="utf-8"))["attempted_cards"]
+            if attempt_context is not None
+            else cards or ()
+        )
+    )
     _clone_integrated_checkout(root, clone, integrated_head)
     wave_driver.apply_gate_overlays(root, clone, gate_overlays)
+    if base is not None:
+        base = _round_base(root, guide, wave, base, records, attempt_cards)
     gate = _run_tool(
         "round_evidence.py",
         tuple(
@@ -2043,16 +2082,6 @@ def _close_final(
         )
     # The Claude final close's one readings step: its card selection and rows.
     try:
-        attempt_cards = tuple(
-            str(card).rpartition("#")[2]
-            for card in (
-                json.loads(attempt_context.read_text(encoding="utf-8"))[
-                    "attempted_cards"
-                ]
-                if attempt_context is not None
-                else cards or ()
-            )
-        )
         rows, _transcript = wave_driver.final_readings(
             clone, guide.relative_to(root).as_posix(), attempt_cards
         )
