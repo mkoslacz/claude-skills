@@ -2,7 +2,7 @@
 """Share the host's cores between gate blocks through a pool of slots.
 
 `references/runtime-execution.md` `## Cross-invocation concurrency` owns the rule that two
-full gate blocks never run at once, whatever checkout each sits in. A pool of `slot_count()`
+`heavy` gate blocks never run at once, whatever checkout each sits in. A pool of `slot_count()`
 advisory `flock` slot files beside `lock_path()` is held by the process that runs a block, for
 as long as that process lives: a `light` gate takes 1 slot, a `medium` gate 2 and a `heavy`
 gate all of them. Waiters queue in arrival order across classes.
@@ -16,11 +16,11 @@ with a refusal saying the gate did not run: a busy host is never a gate result.
 A gate without a limit stays in its holder's process group, so a terminal's Ctrl-C and Ctrl-Z
 reach it. A stop reaching the holder ends the gate first (`spawn`): half of
 `STOP_GRACE_SECONDS` to end itself, then SIGTERM, then SIGKILL, so a stopped holder never
-keeps a slot without a bound. A gate with a limit gets a group of its own, to which the holder
-passes Ctrl-C, Ctrl-Z and the continue; a stop, or the limit, ends that whole group. Processes
-an unlimited gate started itself, a process that detached into its own session, and the gate of
-a holder that got SIGKILL can outlive the slots. A targeted module run outside these launchers
-takes no slot.
+keeps a slot without a bound. A gate with a limit gets a session of its own, to whose first
+group the holder passes Ctrl-C, Ctrl-Z (as SIGSTOP) and the continue; a stop, or the limit,
+ends every process of that session, orphans included. Processes an unlimited gate started
+itself, a process that detached into its own session, and the gate of a holder that got SIGKILL
+can outlive the slots. A targeted module run outside these launchers takes no slot.
 """
 
 from __future__ import annotations
@@ -691,8 +691,8 @@ def spawn(
 
     On a stop the gate is ended within ``grace`` (default `STOP_GRACE_SECONDS`)
     and the stop raised again, so no result is recorded. A gate running ``limit``
-    seconds after its start is ended with its process group, and `HostGateLimit`
-    raised. `OSError` means the gate did not start.
+    seconds after its start is ended with every process of its session, and
+    `HostGateLimit` raised. `OSError` means the gate did not start.
     """
 
     grace = STOP_GRACE_SECONDS if grace is None else grace
@@ -709,10 +709,10 @@ def spawn(
 def _spawn_limited(
     argv: list[str], limit: float, grace: float, popen: dict[str, Any]
 ) -> int:
-    # A group of its own is not the terminal's: reading it would stop the gate.
+    # A session of its own has no terminal: reading the holder's would take its input.
     popen.setdefault("stdin", subprocess.DEVNULL if os.isatty(0) else None)
     started = time.monotonic()
-    child = subprocess.Popen(argv, process_group=0, **popen)
+    child = subprocess.Popen(argv, start_new_session=True, **popen)
     with _forwarded(child.pid):
         try:
             try:
@@ -722,13 +722,13 @@ def _spawn_limited(
                 if child.poll() is not None:
                     return child.returncode
         except BaseException as stop:
-            # Ctrl-C was passed on already; any other stop never reached the group.
+            # Ctrl-C was passed on already; any other stop never reached the gate.
             # A third of the grace a step ends it before an outer holder's kill.
             first = (None,) if isinstance(stop, KeyboardInterrupt) else ()
-            _end_group(child, (*first, signal.SIGTERM, signal.SIGKILL), grace / 3)
+            _end_session(child, (*first, signal.SIGTERM, signal.SIGKILL), grace / 3)
             raise
         elapsed = time.monotonic() - started
-        stopped = _end_group(child, (signal.SIGTERM, signal.SIGKILL), grace)
+        stopped = _end_session(child, (signal.SIGTERM, signal.SIGKILL), grace)
         if stopped is not None:
             raise stopped
     command = " ".join(shlex.join(argv).split())  # one line, whatever the argv
@@ -737,20 +737,32 @@ def _spawn_limited(
     )
 
 
-def _signal_group(group: int, action: int) -> bool:
-    """Send ``action`` (0 only asks) to ``group``; whether a process of it was there."""
-
-    try:
+def _signal_group(group: int, action: int) -> None:
+    # macOS answers EPERM for a group of zombies only.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(group, action)
-    except (ProcessLookupError, PermissionError):  # macOS: only zombies are EPERM
-        return False
-    return True
 
 
-def _end_group(
+def _groups(session: int) -> set[int]:
+    """The process groups with a live process of ``session``; a zombie counts in none."""
+
+    pids: Sequence[int]
+    try:
+        pids = [int(name) for name in os.listdir("/proc") if name.isdecimal()]
+    except FileNotFoundError:  # macOS: no /proc, and no pid above 99999
+        pids = range(1, 100_000)
+    groups = set()
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            if os.getsid(pid) == session:
+                groups.add(os.getpgid(pid))
+    return groups
+
+
+def _end_session(
     child: subprocess.Popen[Any], steps: Sequence[int | None], wait: float
 ) -> BaseException | None:
-    """Signal the gate's group step by step until no process of it is left.
+    """Signal the gate's session step by step until no process of it is left.
 
     Return a stop that arrived meanwhile: it hurries the next step, and the
     caller raises it.
@@ -759,11 +771,12 @@ def _end_group(
     stopped: BaseException | None = None
     for action in steps:
         if action is not None:
-            _signal_group(child.pid, action)
-            _signal_group(child.pid, signal.SIGCONT)  # a stopped one cannot end
+            for group in _groups(child.pid):
+                _signal_group(group, action)
+                _signal_group(group, signal.SIGCONT)  # a stopped one cannot end
         deadline = time.monotonic() + wait
         try:
-            while child.poll() is None or _signal_group(child.pid, 0):
+            while child.poll() is None or _groups(child.pid):
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(0.02)
@@ -788,7 +801,7 @@ def _forwarded(group: int) -> Iterator[None]:
         (handler if callable(handler) else signal.default_int_handler)(signum, frame)
 
     def suspend(signum: int, _frame: object) -> None:
-        _signal_group(group, signum)
+        _signal_group(group, signal.SIGSTOP)  # an orphaned group discards SIGTSTP
         signal.signal(signum, signal.SIG_DFL)
         signal.raise_signal(signum)  # the holder stops here until it is continued
         signal.signal(signum, suspend)

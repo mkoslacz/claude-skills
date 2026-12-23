@@ -1,4 +1,4 @@
-"""Two whole gate blocks never run at once on one host (`tools/host_gate_lock.py`).
+"""Two `heavy` gate blocks never run at once on one host (`tools/host_gate_lock.py`).
 
 `references/runtime-execution.md` → `## Cross-invocation concurrency` rules it; the
 cases below drive the real launch paths that execute it — the published runner,
@@ -1244,16 +1244,19 @@ class ScopeTests(HostGateCase):
 
 #: A gate that records its own pid, then starts a child that starts a grandchild.
 #: Each of the three records its pid and sleeps; ``deaf`` makes all ignore SIGTERM.
+#: ``orphan``: the grandchild takes a process group of its own and the child ends.
 FAMILY = textwrap.dedent(
     """
     import os, pathlib, signal, subprocess, sys, time
     where, depth, deaf = pathlib.Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
     if deaf == "deaf":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    leaves = deaf == "orphan" and depth == 1
     if depth:
-        subprocess.Popen([sys.executable, __file__, str(where), str(depth - 1), deaf])
+        argv = [sys.executable, __file__, str(where), str(depth - 1), deaf]
+        subprocess.Popen(argv, process_group=0 if leaves else None)
     (where / f"pid-{depth}").write_text(str(os.getpid()))
-    time.sleep(60)
+    time.sleep(0 if leaves else 60)
     """
 )
 
@@ -1313,7 +1316,7 @@ class LimitTests(HostGateCase):
     def test_at_the_limit_nothing_the_gate_started_lives_and_the_slots_are_free(
         self,
     ) -> None:
-        for name, deaf in (("polite", ""), ("deaf", "deaf")):
+        for name, deaf in (("polite", ""), ("deaf", "deaf"), ("orphan", "orphan")):
             with self.subTest(name):
                 argv = self.family_argv(name, deaf)
                 with (
@@ -1341,6 +1344,7 @@ class LimitTests(HostGateCase):
         pid = int(left.read_text())
         self.addCleanup(os.kill, pid, signal.SIGKILL)
         self.assertEqual(status, 0)
+        time.sleep(0.5)  # a signalled child takes a moment to go
         os.kill(pid, 0)  # raises if the child it left was ended
 
     def test_waiting_for_a_slot_does_not_use_up_the_limit(self) -> None:

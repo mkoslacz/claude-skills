@@ -275,8 +275,8 @@ nothing. A declared limit ends a gate the same way, counted from the gate's star
 the queue: the gate and every process it started get SIGTERM, then SIGKILL 10 s later, the slots
 are free, and a `HOST_GATE_LIMIT:` line with exit 124 means the gate neither passed nor stayed
 unrun. `gate-run` then prints no record and names the log, and the staged gate commits nothing.
-A gate with a limit runs in a process group of its own, to which its holder passes Ctrl-C,
-Ctrl-Z and the continue after it; it cannot read the terminal. A process that detached into its
+A gate with a limit has its own session, to whose first group its holder passes Ctrl-C,
+Ctrl-Z and the continue; it cannot read the terminal. A process that detached into its
 own session is outside the limit's promise. Without a limit, processes a stopped gate started
 itself can outlive the lock, as can a gate whose holder got `kill -9`.
 
