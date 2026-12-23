@@ -164,7 +164,9 @@ def _caller() -> Caller:
                 if row.get("type") == "assistant":
                     model = row["message"]["model"]
                     effort = os.getenv("CLAUDE_EFFORT") or row.get("effort", "")
-    moved = context.get("cwd") != os.getcwd()
+    moved = True  # a directory that cannot be read is a directory that moved
+    with contextlib.suppress(OSError):
+        moved = context.get("cwd") != os.getcwd()
     if codex:
         mode = context["sandbox_policy"]["type"]
         approval = context["approval_policy"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import contextlib
 import hashlib
 import io
@@ -663,6 +664,14 @@ class SharedGuardianTests(unittest.TestCase):
         path.mkdir(exist_ok=True)
         return path
 
+    @contextlib.contextmanager
+    def deleted(self) -> Iterator[None]:
+        gone = self.home / "gone"
+        gone.mkdir()
+        with contextlib.chdir(gone):
+            gone.rmdir()
+            yield
+
     def leftover(self, shell: str = "sh") -> None:
         self.sessions = ["other", SESSION]
         self.persist = True
@@ -1281,12 +1290,13 @@ class SharedGuardianTests(unittest.TestCase):
             ("both moved", self.elsewhere(), self.elsewhere(), "codex", self.root),
             ("pane moved", self.root, self.root, "codex", self.elsewhere()),
             ("renamed", self.root, self.root, "codex.exe", self.root),
+            ("process deleted", self.root, None, "codex", self.root),
         ):
             with self.subTest(label):
                 request = self.send(binding)
                 runtime_record(self.home, record, "codex", GUARDIAN)
                 self.pane[4], self.pane[5] = name, str(pane_directory)
-                with contextlib.chdir(process):
+                with contextlib.chdir(process) if process else self.deleted():
                     self.assertEqual(self.receive()["id"], request)
                     self.invoke(self.guardian, "reply", request, "notice", "ok")
                 self.assertEqual(self.read(binding, request)["text"], "ok")
@@ -1297,13 +1307,20 @@ class SharedGuardianTests(unittest.TestCase):
 
     def test_receive_wait_claims_after_the_guardian_changes_directory(self) -> None:
         binding = self.attach()
+        gone = self.home / "gone"
+        gone.mkdir()
 
         def move(_: float) -> None:
-            self.send(binding, text="arrived")
+            with contextlib.chdir(self.root):
+                self.send(binding, text="arrived")
             os.utime(self.inbox, (1, 1))
             runtime_record(self.home, self.elsewhere(), "codex", GUARDIAN)
+            gone.rmdir()
 
-        with mock.patch.object(guardian_host.time, "sleep", side_effect=move):
+        with (
+            contextlib.chdir(gone),
+            mock.patch.object(guardian_host.time, "sleep", side_effect=move),
+        ):
             message = json.loads(self.invoke(self.guardian, "receive", "--wait"))
         self.assertEqual(message["text"], "arrived")
 
@@ -1328,9 +1345,10 @@ class SharedGuardianTests(unittest.TestCase):
         for process, record in (
             (self.root, self.elsewhere()),
             (self.elsewhere(), self.root),
+            (None, self.root),
         ):
             runtime_record(self.home, record, "codex", CALLER)
-            with contextlib.chdir(process):
+            with contextlib.chdir(process) if process else self.deleted():
                 for args in (
                     ("start",),
                     ("send", binding, "report", "x"),
