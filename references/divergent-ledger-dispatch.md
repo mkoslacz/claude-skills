@@ -2,11 +2,9 @@
 
 ## Divergent blocked ledger
 
-Divergent: `DeliveryPhaseMachine.rehydrate_continuation` before `/start-impl`:
-caller-derived `ContinuationResumeScope` (package tuple/roots/bound/cards/findings) + fresh `O(0)`;
-cost-only, no head/outcomes/IVs/checks. Cycle A 19-card
-`docs/impl-guides/session-learnings-impl-guide-20260819-1620.md` is attempt 7/12; manual/direct refused;
-serial paths replay; scope/Goal unchanged.
+Before `/start-impl`, a divergent ledger carries cost only: `round_close.py replay` before a guide
+has any report, `ledger-init --cost-predecessor` for a metadata successor, and `resume` once reports
+exist. No head, outcome, IV or check is copied onto a bootstrap; scope and Goal stay unchanged.
 
 ## Combined projection
 

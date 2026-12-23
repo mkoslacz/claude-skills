@@ -256,8 +256,8 @@ repair still consumes its real implementation→verification attempt; it is not 
 Use a new minute-stamped report, retain historical reports unchanged, and collect the new report
 writer with the same existing capture/collection path before preflight. Missing historical native
 evidence cannot be invented: recover the actual receipt or obtain a newly attributed measurement
-and the complete admission provenance. A pre-admission-blocked report uses the existing
-`recover_pre_admission_block` transition. A fresh independent verifier checks the correction and
+and the complete admission provenance. A pre-admission-blocked report is the feedback head of that
+repair: `round_close.py resume` reads it and `repair-preflight` admits it. A fresh independent verifier checks the correction and
 the card's unchanged requirements; only its verdict can close the card. If no card is dirty and
 only an independent remeasurement is needed, use the existing remeasurement route instead of
 claiming another implementation. Never infer repair scope from an open OP count or green probes.

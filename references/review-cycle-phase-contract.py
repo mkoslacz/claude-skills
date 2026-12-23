@@ -1550,12 +1550,6 @@ def _targets_at_or_above_floor(
     )
 
 
-class VerificationRoute(StrEnum):
-    INITIAL = "initial"
-    SELECTIVE_REPAIR = "selective repair"
-    PARTIAL_REPAIR = "partial repair"
-
-
 class ImplementationRoute(StrEnum):
     INITIAL = "initial"
     REPAIR = "repair"
@@ -1813,18 +1807,6 @@ class ImplementationAttemptAdmission:
             )
 
 
-@dataclass(frozen=True)
-class VerificationInvocation:
-    route: VerificationRoute
-    guide: str
-    implementation_report: str
-    implementation_order: int
-    chain_head_implementation_order: int
-    interface_gate_open: bool
-    prelude: str | None
-    command: str
-
-
 def plan_implementation_invocation(
     *,
     route: ImplementationRoute | str,
@@ -1885,61 +1867,6 @@ def plan_implementation_invocation(
         guide=guide,
         repair_cards=repair_cards,
         verification_feedback=verification_feedback,
-        interface_gate_open=interface_gate_open,
-        prelude=prelude,
-        command=command,
-    )
-
-
-def plan_verification_invocation(
-    *,
-    route: VerificationRoute | str,
-    guide: str,
-    implementation_report: str,
-    implementation_order: int,
-    chain_head_implementation_order: int,
-    interface_gate_open: bool,
-) -> VerificationInvocation:
-    """Return the only legal command form; every route requires exact evidence."""
-
-    try:
-        exact_route = VerificationRoute(route)
-    except ValueError as error:
-        raise EvidenceViolation(f"unknown verification route {route!r}") from error
-    _exact_markdown_path(guide, kind="verification guide")
-    _exact_markdown_path(
-        implementation_report,
-        kind="verification implementation report",
-    )
-    if implementation_report == guide:
-        raise EvidenceViolation(
-            "verification implementation report cannot name its guide"
-        )
-    if implementation_order < 1 or chain_head_implementation_order < 0:
-        raise EvidenceViolation("implementation evidence order is invalid")
-    if implementation_order <= chain_head_implementation_order:
-        raise EvidenceViolation(
-            "every verification route requires implementation evidence newer "
-            "than the verification-chain head"
-        )
-    # Same rule as the repair prelude above: an open gate names the report as the
-    # second argument, so the announcement is retired; a closed gate still needs it.
-    prelude = (
-        None
-        if interface_gate_open
-        else f"Implementation report under test: {implementation_report}"
-    )
-    command = (
-        f"/impl-verify {guide} {implementation_report}"
-        if interface_gate_open
-        else f"/impl-verify {guide}"
-    )
-    return VerificationInvocation(
-        route=exact_route,
-        guide=guide,
-        implementation_report=implementation_report,
-        implementation_order=implementation_order,
-        chain_head_implementation_order=chain_head_implementation_order,
         interface_gate_open=interface_gate_open,
         prelude=prelude,
         command=command,
@@ -2383,247 +2310,6 @@ def _normalise_committed_ledger_cost_evidence(
 
 
 @dataclass(frozen=True)
-class FrozenPredecessorAttempt:
-    """One Markdown/Git-derived completed attempt retained only as provenance.
-
-    ``guide`` is the guide that owns both report facts.  The duplicated guide
-    and order fields are deliberate: a caller extracts them from the two
-    reports, and the oracle rejects a pair that merely *looks* associated from
-    its filename.  ``previous_verification_report`` describes the old graph
-    without making it the resumed branch's head.
-    """
-
-    delivery_round: int
-    guide: str
-    implementation_report: str
-    implementation_guide: str
-    implementation_order: int
-    verification_report: str
-    verification_guide: str
-    verification_implementation_order: int
-    verification_report_commit: str
-    previous_verification_report: str | None
-    package_identity: ContinuationPackageIdentity
-
-    def __post_init__(self) -> None:
-        if type(self.delivery_round) is not int or self.delivery_round < 1:
-            raise EvidenceViolation("frozen predecessor round must be positive")
-        _exact_markdown_path(self.guide, kind="frozen predecessor guide")
-        _exact_markdown_path(
-            self.implementation_report,
-            kind="frozen predecessor implementation report",
-        )
-        _exact_markdown_path(
-            self.implementation_guide,
-            kind="frozen predecessor implementation guide",
-        )
-        if self.implementation_report in {self.guide, self.implementation_guide}:
-            raise EvidenceViolation(
-                "frozen predecessor implementation report cannot name a guide"
-            )
-        if (
-            type(self.implementation_order) is not int
-            or self.implementation_order != self.delivery_round
-        ):
-            raise EvidenceViolation(
-                "frozen predecessor implementation order must equal its round"
-            )
-        _exact_markdown_path(
-            self.verification_report,
-            kind="frozen predecessor verification report",
-            marker="-verify-report-",
-        )
-        _exact_markdown_path(
-            self.verification_guide,
-            kind="frozen predecessor verification guide",
-        )
-        if (
-            type(self.verification_implementation_order) is not int
-            or self.verification_implementation_order != self.delivery_round
-        ):
-            raise EvidenceViolation(
-                "frozen predecessor verification order must equal its round"
-            )
-        if (
-            self.implementation_guide != self.guide
-            or self.verification_guide != self.guide
-        ):
-            raise EvidenceViolation(
-                "frozen predecessor implementation and verification guides must match"
-            )
-        if (
-            type(self.verification_report_commit) is not str
-            or re.fullmatch(r"[0-9a-f]{40}", self.verification_report_commit) is None
-        ):
-            raise EvidenceViolation(
-                "frozen predecessor verification commit must be canonical lowercase 40-hex"
-            )
-        if self.previous_verification_report is not None:
-            _exact_markdown_path(
-                self.previous_verification_report,
-                kind="frozen predecessor previous verification report",
-                marker="-verify-report-",
-            )
-        object.__setattr__(
-            self,
-            "package_identity",
-            _normalise_continuation_package_identity(
-                self.package_identity,
-                boundary="frozen predecessor package identity",
-            ),
-        )
-
-
-def _normalise_frozen_predecessor_attempt(
-    value: object, *, boundary: str
-) -> FrozenPredecessorAttempt:
-    """Rebuild one frozen attempt before a rehydration boundary consumes it."""
-
-    if type(value) is not FrozenPredecessorAttempt:
-        raise EvidenceViolation(f"{boundary} requires exact FrozenPredecessorAttempt")
-    return FrozenPredecessorAttempt(
-        delivery_round=value.delivery_round,
-        guide=value.guide,
-        implementation_report=value.implementation_report,
-        implementation_guide=value.implementation_guide,
-        implementation_order=value.implementation_order,
-        verification_report=value.verification_report,
-        verification_guide=value.verification_guide,
-        verification_implementation_order=value.verification_implementation_order,
-        verification_report_commit=value.verification_report_commit,
-        previous_verification_report=value.previous_verification_report,
-        package_identity=value.package_identity,
-    )
-
-
-@dataclass(frozen=True)
-class ContinuationRehydrationEvidence:
-    """A complete, cost-only adoption proof for a divergent completed history.
-
-    Callers obtain the facts from committed Markdown and Git.  The contract
-    validates the facts in memory and deliberately keeps the predecessor graph
-    out of the resumed verification-chain state.
-    """
-
-    resume_scope: ContinuationResumeScope
-    predecessor_attempts: tuple[FrozenPredecessorAttempt, ...]
-
-    def __post_init__(self) -> None:
-        resume_scope = _normalise_continuation_resume_scope(
-            self.resume_scope,
-            boundary="continuation rehydration resume scope",
-        )
-        if (
-            type(self.predecessor_attempts) is not tuple
-            or not self.predecessor_attempts
-        ):
-            raise EvidenceViolation(
-                "continuation evidence requires a non-empty ordered attempt tuple"
-            )
-        attempts = tuple(
-            _normalise_frozen_predecessor_attempt(
-                attempt,
-                boundary="continuation predecessor attempts",
-            )
-            for attempt in self.predecessor_attempts
-        )
-        expected_rounds = tuple(range(1, len(attempts) + 1))
-        actual_rounds = tuple(attempt.delivery_round for attempt in attempts)
-        if actual_rounds != expected_rounds:
-            raise EvidenceViolation(
-                "continuation predecessor rounds must be exact continuous 1..n order"
-            )
-        if len(attempts) >= resume_scope.active_round_bound:
-            raise EvidenceViolation(
-                "continuation predecessor rounds exhaust the active round bound"
-            )
-        if any(
-            attempt.package_identity != resume_scope.package_identity
-            for attempt in attempts
-        ):
-            raise EvidenceViolation(
-                "every frozen predecessor attempt must copy one continuation package identity"
-            )
-
-        report_paths = tuple(
-            path
-            for attempt in attempts
-            for path in (attempt.implementation_report, attempt.verification_report)
-        )
-        if len(set(report_paths)) != len(report_paths):
-            raise EvidenceViolation(
-                "continuation predecessor report artifacts must be unique"
-            )
-        guide_paths = {attempt.guide for attempt in attempts}
-        if guide_paths & set(report_paths):
-            raise EvidenceViolation(
-                "continuation predecessor guide and report artifact roles must not collide"
-            )
-
-        prior_verification_reports: set[str] = set()
-        for attempt in attempts:
-            previous = attempt.previous_verification_report
-            if previous is not None and previous not in prior_verification_reports:
-                raise EvidenceViolation(
-                    "continuation predecessor verification may name only an earlier predecessor head"
-                )
-            prior_verification_reports.add(attempt.verification_report)
-
-        # A singleton has no internal predecessor edge that could be replayed.
-        # Its fresh round-zero bootstrap and new resume guide are the divergent
-        # boundary; only a multi-record serial graph is the replay path this
-        # oracle must refuse.
-        is_serial_chain = len(attempts) > 1 and all(
-            attempt.previous_verification_report
-            == (None if index == 0 else attempts[index - 1].verification_report)
-            for index, attempt in enumerate(attempts)
-        )
-        if is_serial_chain:
-            raise EvidenceViolation(
-                "continuation rehydration requires divergent predecessor evidence; "
-                "a serial chain must use ordinary committed-chain replay"
-            )
-
-        object.__setattr__(self, "resume_scope", resume_scope)
-        object.__setattr__(self, "predecessor_attempts", attempts)
-
-    @property
-    def spent_rounds(self) -> int:
-        """The factory derives this count; callers never supply a counter."""
-
-        return len(self.predecessor_attempts)
-
-    @property
-    def predecessor_artifact_paths(self) -> frozenset[str]:
-        """Every historical guide/report path kept unavailable to new evidence."""
-
-        return frozenset(
-            path
-            for attempt in self.predecessor_attempts
-            for path in (
-                attempt.guide,
-                attempt.implementation_report,
-                attempt.verification_report,
-            )
-        )
-
-
-def _normalise_continuation_rehydration_evidence(
-    value: object, *, boundary: str
-) -> ContinuationRehydrationEvidence:
-    """Freeze a full divergent-continuation proof at the factory boundary."""
-
-    if type(value) is not ContinuationRehydrationEvidence:
-        raise EvidenceViolation(
-            f"{boundary} requires exact ContinuationRehydrationEvidence"
-        )
-    return ContinuationRehydrationEvidence(
-        resume_scope=value.resume_scope,
-        predecessor_attempts=value.predecessor_attempts,
-    )
-
-
-@dataclass(frozen=True)
 class ImplementationEvidence:
     report: str
     guide: str
@@ -2747,64 +2433,6 @@ class GlobalGateResumption:
             raise EvidenceViolation(
                 "global-gate resumption keeps verdicts only for quality gates alone"
             )
-
-
-@dataclass(frozen=True)
-class PreAdmissionBlockedEvidence:
-    """A fresh verifier's blocked-before-admission report used for repair routing."""
-
-    report: str
-    guide: str
-    implementation_report: str
-    implementation_order: int
-    attempted_cards: frozenset[str] | set[str] | tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _exact_markdown_path(
-            self.report, kind="pre-admission blocked evidence", marker="-verify-report-"
-        )
-        _exact_markdown_path(self.guide, kind="pre-admission blocked guide")
-        _exact_markdown_path(
-            self.implementation_report,
-            kind="pre-admission blocked implementation report",
-        )
-        if self.implementation_report == self.guide:
-            raise EvidenceViolation(
-                "pre-admission blocked implementation report cannot name its guide"
-            )
-        if type(self.implementation_order) is not int or self.implementation_order < 1:
-            raise EvidenceViolation(
-                "pre-admission blocked implementation order must be positive"
-            )
-        object.__setattr__(
-            self,
-            "attempted_cards",
-            _normalise_ref_set(
-                self.attempted_cards,
-                boundary="pre-admission blocked evidence",
-                label="attempted cards",
-                prefix="IMPL-",
-                nonempty=True,
-            ),
-        )
-
-
-def _normalise_pre_admission_blocked_evidence(
-    value: object, *, boundary: str
-) -> PreAdmissionBlockedEvidence:
-    """Rebuild the blocked-before-admission repair handoff at the boundary."""
-
-    if type(value) is not PreAdmissionBlockedEvidence:
-        raise EvidenceViolation(
-            f"{boundary} requires exact PreAdmissionBlockedEvidence"
-        )
-    return PreAdmissionBlockedEvidence(
-        report=value.report,
-        guide=value.guide,
-        implementation_report=value.implementation_report,
-        implementation_order=value.implementation_order,
-        attempted_cards=value.attempted_cards,
-    )
 
 
 @dataclass(frozen=True)
@@ -2939,341 +2567,6 @@ def _normalise_verification_evidence(
 
 
 @dataclass(frozen=True)
-class DirectTargetIVOriginProvenance:
-    """One direct target IV linked to its original card and sole origin OP.
-
-    This is a finite bridge for the first direct-IV replan only.  The current
-    dirty verification remains the guide's sole direct root; the original card
-    and OP are frozen proof that lets the repair card retain the Markdown
-    closure source.  It is deliberately not an ancestry collection.
-    """
-
-    current_head: str
-    direct_current_iv: str
-    origin_card: str
-    direct_current_iv_cards: frozenset[str] | set[str] | tuple[str, ...]
-    origin_op: str
-    origin_card_sources: frozenset[str] | set[str] | tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _exact_markdown_path(
-            self.current_head,
-            kind="direct-origin target-IV current dirty verification report",
-            marker="-verify-report-",
-        )
-        _exact_ref(self.direct_current_iv, prefix="IV-")
-        _exact_ref(self.origin_card, prefix="IMPL-")
-        exact_direct_cards = frozenset(
-            _exact_ref(card, prefix="IMPL-") for card in self.direct_current_iv_cards
-        )
-        _exact_ref(self.origin_op, prefix="OP-")
-        exact_direct_origin_sources = frozenset(
-            _exact_ref(source, prefix="OP-") for source in self.origin_card_sources
-        )
-        if not self.origin_op.rpartition("#")[0].startswith("docs/audits/"):
-            raise EvidenceViolation(
-                "direct-origin OP must be one exact docs/audits source finding"
-            )
-        direct_origin_iv_report = self.direct_current_iv.rpartition("#")[0]
-        if direct_origin_iv_report != self.current_head:
-            raise EvidenceViolation(
-                "direct-origin current IV must belong to its exact dirty verification report"
-            )
-        if exact_direct_cards != frozenset({self.origin_card}):
-            raise EvidenceViolation(
-                "direct-origin current IV must name only the exact original guide card"
-            )
-        if exact_direct_origin_sources != frozenset({self.origin_op}):
-            raise EvidenceViolation(
-                "direct-origin original guide card must have the origin OP as its sole source"
-            )
-        object.__setattr__(self, "direct_current_iv_cards", exact_direct_cards)
-        object.__setattr__(self, "origin_card_sources", exact_direct_origin_sources)
-
-
-@dataclass(frozen=True)
-class CarriedTargetIVProvenance:
-    """One narrow, immutable transitive lineage for a current target-IV replan.
-
-    The direct IV remains the finding emitted by the active dirty verification.
-    A predecessor IV may be carried only when the current dirty verification's
-    complete parent set names its exact report, and one canonical OP may
-    accompany it only when that OP's complete parent set names this direct
-    current IV.  The caller derives all of these facts from committed Markdown;
-    this value only freezes and validates them in memory.
-    """
-
-    current_head: str
-    direct_current_iv: str
-    predecessor_report: str
-    current_head_predecessor_reports: frozenset[str] | set[str] | tuple[str, ...]
-    carried_predecessor_iv: str
-    canonical_op: str
-    canonical_op_parents: frozenset[str] | set[str] | tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _exact_markdown_path(
-            self.current_head,
-            kind="carried target-IV current dirty verification report",
-            marker="-verify-report-",
-        )
-        _exact_ref(self.direct_current_iv, prefix="IV-")
-        _exact_markdown_path(
-            self.predecessor_report,
-            kind="carried target-IV predecessor report",
-            marker="-verify-report-",
-        )
-        exact_current_predecessors = frozenset(
-            _exact_markdown_path(
-                report,
-                kind="carried target-IV current-head predecessor report",
-                marker="-verify-report-",
-            )
-            for report in self.current_head_predecessor_reports
-        )
-        _exact_ref(self.carried_predecessor_iv, prefix="IV-")
-        _exact_ref(self.canonical_op, prefix="OP-")
-        if not self.canonical_op.rpartition("#")[0].startswith("docs/audits/"):
-            raise EvidenceViolation(
-                "canonical OP must be one exact docs/audits source finding"
-            )
-        exact_parents = frozenset(
-            _exact_ref(parent, prefix="IV-") for parent in self.canonical_op_parents
-        )
-        if self.direct_current_iv.rpartition("#")[0] != self.current_head:
-            raise EvidenceViolation(
-                "direct current IV must belong to its exact current dirty verification report"
-            )
-        if self.carried_predecessor_iv.rpartition("#")[0] != self.predecessor_report:
-            raise EvidenceViolation(
-                "carried predecessor IV must belong to its exact predecessor report"
-            )
-        if exact_current_predecessors != frozenset({self.predecessor_report}):
-            raise EvidenceViolation(
-                "current dirty verification parent set must contain only the exact predecessor report"
-            )
-        if exact_parents != frozenset({self.direct_current_iv}):
-            raise EvidenceViolation(
-                "canonical OP parent set must contain only the direct current IV"
-            )
-        object.__setattr__(
-            self, "current_head_predecessor_reports", exact_current_predecessors
-        )
-        object.__setattr__(self, "canonical_op_parents", exact_parents)
-
-
-@dataclass(frozen=True)
-class RecarriedTargetIVProvenance:
-    """One fixed two-hop IV lineage with its canonical and origin OP proofs.
-
-    This is intentionally a separate shape from ``CarriedTargetIVProvenance``.
-    It admits exactly one current IV, one immediate predecessor IV, one ancestor
-    IV, one canonical OP, and one origin OP.  The original guide card is proof
-    connecting the ancestor IV to the origin OP; it is not a sixth finding and
-    no arbitrary ancestry collection is accepted.
-    """
-
-    current_head: str
-    direct_current_iv: str
-    immediate_predecessor_report: str
-    current_head_parent_reports: frozenset[str] | set[str] | tuple[str, ...]
-    immediate_predecessor_iv: str
-    ancestor_report: str
-    immediate_predecessor_parent_reports: frozenset[str] | set[str] | tuple[str, ...]
-    ancestor_iv: str
-    canonical_op: str
-    canonical_op_parents: frozenset[str] | set[str] | tuple[str, ...]
-    origin_card: str
-    ancestor_iv_cards: frozenset[str] | set[str] | tuple[str, ...]
-    origin_op: str
-    origin_card_sources: frozenset[str] | set[str] | tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _exact_markdown_path(
-            self.current_head,
-            kind="re-carried target-IV current dirty verification report",
-            marker="-verify-report-",
-        )
-        _exact_ref(self.direct_current_iv, prefix="IV-")
-        _exact_markdown_path(
-            self.immediate_predecessor_report,
-            kind="re-carried target-IV immediate predecessor report",
-            marker="-verify-report-",
-        )
-        exact_current_parents = frozenset(
-            _exact_markdown_path(
-                report,
-                kind="re-carried target-IV current-head parent report",
-                marker="-verify-report-",
-            )
-            for report in self.current_head_parent_reports
-        )
-        _exact_ref(self.immediate_predecessor_iv, prefix="IV-")
-        _exact_markdown_path(
-            self.ancestor_report,
-            kind="re-carried target-IV ancestor report",
-            marker="-verify-report-",
-        )
-        exact_immediate_parents = frozenset(
-            _exact_markdown_path(
-                report,
-                kind="re-carried target-IV immediate-predecessor parent report",
-                marker="-verify-report-",
-            )
-            for report in self.immediate_predecessor_parent_reports
-        )
-        _exact_ref(self.ancestor_iv, prefix="IV-")
-        _exact_ref(self.canonical_op, prefix="OP-")
-        _exact_ref(self.origin_card, prefix="IMPL-")
-        exact_ancestor_cards = frozenset(
-            _exact_ref(card, prefix="IMPL-") for card in self.ancestor_iv_cards
-        )
-        _exact_ref(self.origin_op, prefix="OP-")
-        exact_origin_sources = frozenset(
-            _exact_ref(source, prefix="OP-") for source in self.origin_card_sources
-        )
-        exact_canonical_parents = frozenset(
-            _exact_ref(parent, prefix="IV-") for parent in self.canonical_op_parents
-        )
-        for label, op in (
-            ("canonical OP", self.canonical_op),
-            ("origin OP", self.origin_op),
-        ):
-            if not op.rpartition("#")[0].startswith("docs/audits/"):
-                raise EvidenceViolation(
-                    f"{label} must be one exact docs/audits source finding"
-                )
-        reports = (
-            self.current_head,
-            self.immediate_predecessor_report,
-            self.ancestor_report,
-        )
-        if len(set(reports)) != 3:
-            raise EvidenceViolation(
-                "re-carried target-IV ancestry requires three distinct reports"
-            )
-        findings = (
-            self.direct_current_iv,
-            self.immediate_predecessor_iv,
-            self.ancestor_iv,
-            self.canonical_op,
-            self.origin_op,
-        )
-        if len(set(findings)) != 5:
-            raise EvidenceViolation(
-                "re-carried target-IV provenance requires exactly five distinct refs"
-            )
-        if self.direct_current_iv.rpartition("#")[0] != self.current_head:
-            raise EvidenceViolation(
-                "re-carried direct current IV must belong to its exact current head"
-            )
-        if (
-            self.immediate_predecessor_iv.rpartition("#")[0]
-            != self.immediate_predecessor_report
-        ):
-            raise EvidenceViolation(
-                "re-carried immediate predecessor IV must belong to its exact report"
-            )
-        if self.ancestor_iv.rpartition("#")[0] != self.ancestor_report:
-            raise EvidenceViolation(
-                "re-carried ancestor IV must belong to its exact report"
-            )
-        if exact_current_parents != frozenset({self.immediate_predecessor_report}):
-            raise EvidenceViolation(
-                "current dirty verification parent set must contain only the exact immediate predecessor report"
-            )
-        if exact_immediate_parents != frozenset({self.ancestor_report}):
-            raise EvidenceViolation(
-                "immediate predecessor parent set must contain only the exact ancestor report"
-            )
-        if exact_canonical_parents != frozenset({self.immediate_predecessor_iv}):
-            raise EvidenceViolation(
-                "canonical OP parent set must contain only the immediate predecessor IV"
-            )
-        if exact_ancestor_cards != frozenset({self.origin_card}):
-            raise EvidenceViolation(
-                "ancestor IV must name only the exact original guide card"
-            )
-        if exact_origin_sources != frozenset({self.origin_op}):
-            raise EvidenceViolation(
-                "original guide card must have the origin OP as its sole source"
-            )
-        object.__setattr__(self, "current_head_parent_reports", exact_current_parents)
-        object.__setattr__(
-            self,
-            "immediate_predecessor_parent_reports",
-            exact_immediate_parents,
-        )
-        object.__setattr__(self, "canonical_op_parents", exact_canonical_parents)
-        object.__setattr__(self, "ancestor_iv_cards", exact_ancestor_cards)
-        object.__setattr__(self, "origin_card_sources", exact_origin_sources)
-
-
-def _normalise_direct_target_iv_origin(
-    value: object, *, boundary: str
-) -> DirectTargetIVOriginProvenance:
-    """Rebuild the finite direct-origin proof at a public boundary."""
-
-    if type(value) is not DirectTargetIVOriginProvenance:
-        raise EvidenceViolation(
-            f"{boundary} requires exact DirectTargetIVOriginProvenance"
-        )
-    return DirectTargetIVOriginProvenance(
-        current_head=value.current_head,
-        direct_current_iv=value.direct_current_iv,
-        origin_card=value.origin_card,
-        direct_current_iv_cards=value.direct_current_iv_cards,
-        origin_op=value.origin_op,
-        origin_card_sources=value.origin_card_sources,
-    )
-
-
-def _normalise_carried_target_iv_provenance(
-    value: object, *, boundary: str
-) -> CarriedTargetIVProvenance:
-    """Rebuild the one-hop carried proof at a public boundary."""
-
-    if type(value) is not CarriedTargetIVProvenance:
-        raise EvidenceViolation(f"{boundary} requires exact CarriedTargetIVProvenance")
-    return CarriedTargetIVProvenance(
-        current_head=value.current_head,
-        direct_current_iv=value.direct_current_iv,
-        predecessor_report=value.predecessor_report,
-        current_head_predecessor_reports=value.current_head_predecessor_reports,
-        carried_predecessor_iv=value.carried_predecessor_iv,
-        canonical_op=value.canonical_op,
-        canonical_op_parents=value.canonical_op_parents,
-    )
-
-
-def _normalise_recarried_target_iv_provenance(
-    value: object, *, boundary: str
-) -> RecarriedTargetIVProvenance:
-    """Rebuild the fixed two-hop carried proof at a public boundary."""
-
-    if type(value) is not RecarriedTargetIVProvenance:
-        raise EvidenceViolation(
-            f"{boundary} requires exact RecarriedTargetIVProvenance"
-        )
-    return RecarriedTargetIVProvenance(
-        current_head=value.current_head,
-        direct_current_iv=value.direct_current_iv,
-        immediate_predecessor_report=value.immediate_predecessor_report,
-        current_head_parent_reports=value.current_head_parent_reports,
-        immediate_predecessor_iv=value.immediate_predecessor_iv,
-        ancestor_report=value.ancestor_report,
-        immediate_predecessor_parent_reports=value.immediate_predecessor_parent_reports,
-        ancestor_iv=value.ancestor_iv,
-        canonical_op=value.canonical_op,
-        canonical_op_parents=value.canonical_op_parents,
-        origin_card=value.origin_card,
-        ancestor_iv_cards=value.ancestor_iv_cards,
-        origin_op=value.origin_op,
-        origin_card_sources=value.origin_card_sources,
-    )
-
-
-@dataclass(frozen=True)
 class HistoricalTargetIVProvenance:
     """One open historical reader-adjudication IV carded by a direct-only replan.
 
@@ -3339,20 +2632,15 @@ def _normalise_historical_target_ivs(
 class TargetIVReplanEvidence:
     """Immutable Markdown-derived lineage for one target-IV replan guide.
 
-    ``source_reports`` is the guide's direct root only.  The direct-origin
-    form, one-hop carried form, and separate fixed five-ref
-    re-carried form hold typed transitive provenance, never additional direct
-    roots.  The caller derives those facts from committed Markdown; this oracle
-    validates them in memory and never opens a path, discovers artifacts, or
-    persists a second lifecycle store.
+    ``source_reports`` is the guide's direct root only.  The caller derives
+    those facts from committed Markdown; this oracle validates them in memory
+    and never opens a path, discovers artifacts, or persists a second lifecycle
+    store.
     """
 
     guide: str
     source_reports: frozenset[str] | set[str] | tuple[str, ...]
     card_sources: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
-    direct_origin_provenance: DirectTargetIVOriginProvenance | None = None
-    carried_provenance: CarriedTargetIVProvenance | None = None
-    recarried_provenance: RecarriedTargetIVProvenance | None = None
     carried_target_ivs: frozenset[str] = frozenset()
     historical_target_ivs: tuple[HistoricalTargetIVProvenance, ...] = ()
 
@@ -3370,87 +2658,18 @@ class TargetIVReplanEvidence:
             raise EvidenceViolation(
                 "target IV replan evidence requires complete guide source reports"
             )
-        direct_origin = (
-            None
-            if self.direct_origin_provenance is None
-            else _normalise_direct_target_iv_origin(
-                self.direct_origin_provenance,
-                boundary="target-IV evidence direct-origin provenance",
-            )
-        )
-        carried = (
-            None
-            if self.carried_provenance is None
-            else _normalise_carried_target_iv_provenance(
-                self.carried_provenance,
-                boundary="target-IV evidence carried provenance",
-            )
-        )
-        recarried = (
-            None
-            if self.recarried_provenance is None
-            else _normalise_recarried_target_iv_provenance(
-                self.recarried_provenance,
-                boundary="target-IV evidence re-carried provenance",
-            )
-        )
-        provenance_forms = tuple(
-            provenance
-            for provenance in (direct_origin, carried, recarried)
-            if provenance is not None
-        )
         carried_targets = _normalise_ref_set(
             self.carried_target_ivs,
             boundary="target IV replan evidence",
             label="carried target IVs",
             prefix="IV-",
         )
-        if carried_targets and provenance_forms:
-            raise EvidenceViolation(
-                "carried target IV projection cannot mix typed provenance forms"
-            )
-        if len(provenance_forms) > 1:
-            raise EvidenceViolation(
-                "target-IV provenance must use either one direct-origin, one-carry, "
-                "or re-carry shape, never more than one"
-            )
-        direct_origin_reports = (
-            frozenset({direct_origin.origin_op.rpartition("#")[0]})
-            if direct_origin is not None
-            else frozenset()
-        )
-        carried_reports = (
-            frozenset(
-                {
-                    carried.predecessor_report,
-                    carried.canonical_op.rpartition("#")[0],
-                }
-            )
-            if carried is not None
-            else frozenset()
-        )
-        recarried_reports = (
-            frozenset(
-                {
-                    recarried.immediate_predecessor_report,
-                    recarried.ancestor_report,
-                    recarried.canonical_op.rpartition("#")[0],
-                    recarried.origin_op.rpartition("#")[0],
-                }
-            )
-            if recarried is not None
-            else frozenset()
-        )
         historical = _normalise_historical_target_ivs(
             self.historical_target_ivs, boundary="target IV replan evidence"
         )
-        permitted_reports = (
-            exact_source_reports
-            | direct_origin_reports
-            | carried_reports
-            | recarried_reports
-            | {row.adjudication_iv.rpartition("#")[0] for row in historical}
-        )
+        permitted_reports = exact_source_reports | {
+            row.adjudication_iv.rpartition("#")[0] for row in historical
+        }
         exact_card_sources = _normalise_card_source_mapping(
             self.card_sources,
             boundary="target IV replan evidence",
@@ -3468,9 +2687,6 @@ class TargetIVReplanEvidence:
                 )
         object.__setattr__(self, "source_reports", exact_source_reports)
         object.__setattr__(self, "card_sources", exact_card_sources)
-        object.__setattr__(self, "direct_origin_provenance", direct_origin)
-        object.__setattr__(self, "carried_provenance", carried)
-        object.__setattr__(self, "recarried_provenance", recarried)
         object.__setattr__(self, "carried_target_ivs", carried_targets)
         object.__setattr__(self, "historical_target_ivs", historical)
 
@@ -3486,9 +2702,6 @@ def _normalise_target_iv_replan_evidence(
         guide=value.guide,
         source_reports=value.source_reports,
         card_sources=value.card_sources,
-        direct_origin_provenance=value.direct_origin_provenance,
-        carried_provenance=value.carried_provenance,
-        recarried_provenance=value.recarried_provenance,
         carried_target_ivs=value.carried_target_ivs,
         historical_target_ivs=value.historical_target_ivs,
     )
@@ -3550,53 +2763,6 @@ def select_repair_cards(
         card for card, outcome in outcomes.items() if outcome in REPAIRABLE_OUTCOMES
     }
     return frozenset(repairable | set(changed_declared_scope))
-
-
-@dataclass(frozen=True)
-class LineageClassification:
-    target_findings: frozenset[str]
-    target_cards: frozenset[str]
-    target_open: frozenset[str]
-    legacy_open: frozenset[str]
-
-
-def classify_open_lineage(
-    *,
-    open_refs: frozenset[str],
-    target_sources: frozenset[str],
-    card_sources: Mapping[str, frozenset[str]],
-    iv_cards: Mapping[str, frozenset[str]],
-    holistic_ivs: frozenset[str] = frozenset(),
-) -> LineageClassification:
-    """Derive target/legacy classification by fixed point from exact Markdown refs."""
-
-    target_findings = {_exact_ref(ref) for ref in target_sources}
-    normalised_card_sources = {
-        _exact_ref(card, prefix="IMPL-"): frozenset(_exact_ref(ref) for ref in sources)
-        for card, sources in card_sources.items()
-    }
-    normalised_ivs = _normalise_iv_cards(iv_cards, holistic_ivs)
-    target_findings.update(holistic_ivs)
-    target_cards: set[str] = set()
-    changed = True
-    while changed:
-        changed = False
-        for card, sources in normalised_card_sources.items():
-            if card not in target_cards and sources & target_findings:
-                target_cards.add(card)
-                changed = True
-        for finding, named_cards in normalised_ivs.items():
-            if finding not in target_findings and named_cards & target_cards:
-                target_findings.add(finding)
-                changed = True
-    exact_open = frozenset(_exact_ref(ref) for ref in open_refs)
-    target_open = exact_open & target_findings
-    return LineageClassification(
-        target_findings=frozenset(target_findings),
-        target_cards=frozenset(target_cards),
-        target_open=frozenset(target_open),
-        legacy_open=frozenset(exact_open - target_open),
-    )
 
 
 @dataclass(frozen=True)
@@ -3723,9 +2889,6 @@ def _normalise_iteration_snapshot(
     exact_target_subset = exact_refs(target_subset, label="target_subset")
     if not exact_target_subset <= exact_open_set:
         raise ScopeViolation("target subset must be a subset of O(n)")
-    # The digest is copied, never recomputed: a hand-edited one has to survive
-    # this boundary so the ledger check below can reject it against the stored
-    # O(n-1) reconstruction.
     exact_digest = _exact_sha256(
         open_set_digest, label=f"{boundary} snapshot open-set digest"
     )
@@ -4077,10 +3240,6 @@ class DeliveryPhaseMachine:
     measurement never advances ``delivery_round``.
     """
 
-    # Compatibility alias for callers that need the default. The machine snapshots
-    # its plan-selected bound at construction; PhasePointers carries that value in
-    # every rendered state transition.
-    MAX_DELIVERY_ROUNDS = DEFAULT_ROUND_BOUND
     GLOBAL_STALL_WINDOW = 2
 
     @staticmethod
@@ -4304,13 +3463,6 @@ class DeliveryPhaseMachine:
         # admitted source and guide paths, then retain successful report paths
         # even after a replan replaces the visible pointers.
         self._used_artifact_paths = self._active_artifact_role_paths()
-        self._continuation_predecessor_artifact_paths: frozenset[str] = frozenset()
-        # A verifier may block repeatedly before semantic admission (for example
-        # when a launcher receipt is unavailable).  Those blocked reports form a
-        # feedback chain, but they are not accepted verification heads.  Keep the
-        # distinction explicit so a later exact repair can replace such a head
-        # without allowing recovery to overwrite a real verification result.
-        self._pre_admission_blocked_heads: set[str] = set()
 
     @classmethod
     def rehydrate_committed_ledger_cost(
@@ -4427,180 +3579,6 @@ class DeliveryPhaseMachine:
             terminal_context=exact_terminal_context,
         )
         machine._install_delivery_round(cost.spent_rounds)
-        return machine
-
-    @classmethod
-    def rehydrate_continuation(
-        cls,
-        *,
-        bootstrap_pointers: PhasePointers,
-        resume_scope: ContinuationResumeScope,
-        evidence: ContinuationRehydrationEvidence,
-        terminal_context: TerminalPackageContext,
-    ) -> DeliveryPhaseMachine:
-        """Adopt divergent completed attempts as cost/provenance only.
-
-        The ordinary constructor intentionally accepts a fresh round-zero chain
-        only.  This is the sole nonzero entry: it validates a clean round-zero
-        bootstrap and immutable predecessor facts, builds that ordinary fresh
-        machine, then derives the spent count.  It never imports a predecessor
-        implementation report, verification-chain head, outcome, IV, or global
-        check into the new branch.
-        """
-
-        pointers = _normalise_phase_pointers(
-            bootstrap_pointers,
-            boundary="continuation rehydration bootstrap",
-        )
-        continuation = _normalise_continuation_rehydration_evidence(
-            evidence,
-            boundary="continuation rehydration",
-        )
-        exact_resume_scope = _normalise_continuation_resume_scope(
-            resume_scope,
-            boundary="continuation rehydration caller-derived scope",
-        )
-        exact_terminal_context = _normalise_terminal_package_context(terminal_context)
-
-        if continuation.resume_scope != exact_resume_scope:
-            raise EvidenceViolation(
-                "continuation evidence scope must equal the caller-derived resume scope"
-            )
-
-        package_identity = exact_resume_scope.package_identity
-        if (
-            exact_terminal_context.goal_doc != package_identity.goal_doc
-            or exact_terminal_context.goal_sha256 != package_identity.goal_sha256
-            or exact_terminal_context.first_guide != package_identity.first_guide
-            or exact_terminal_context.parent_cycle != package_identity.parent_cycle
-            or exact_terminal_context.severity_floor != package_identity.severity_floor
-            or exact_terminal_context.start_profile != package_identity.start_profile
-            or exact_terminal_context.entry_guide != exact_resume_scope.resume_guide
-            or exact_terminal_context.business_criterion_ids
-            != package_identity.business_criterion_ids
-        ):
-            raise EvidenceViolation(
-                "continuation terminal package context must equal the exact resume package and guide"
-            )
-
-        if pointers.delivery_round != 0:
-            raise EvidenceViolation(
-                "continuation rehydration requires a clean bootstrap at delivery_round zero"
-            )
-        if (
-            pointers.pending_implementation_attempt is not None
-            or pointers.latest_implementation_report is not None
-            or pointers.verification_chain_head is not None
-            or pointers.repair_cards
-        ):
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap must have no inherited implementation or verification chain state"
-            )
-        if (
-            pointers.effect_source is not None
-            or pointers.current_effect_source is not None
-            or pointers.effect_queue
-        ):
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap must not inherit an effect branch"
-            )
-        if pointers.outcome_pending != pointers.root_sources:
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap must have every resume root pending"
-            )
-        if (
-            pointers.global_left
-            or pointers.global_entered
-            or pointers.entering_ref_accounting
-            or pointers.outside_entered
-        ):
-            raise EvidenceViolation(
-                "continuation rehydration requires a fresh O(0) without prior deltas"
-            )
-        if pointers.current_guide != exact_resume_scope.resume_guide:
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap guide must equal the resume guide"
-            )
-        if pointers.root_sources != exact_resume_scope.resume_roots:
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap roots must equal the resume roots"
-            )
-        if pointers.closure_guide != exact_resume_scope.package_identity.first_guide:
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap closure guide must equal the package first guide"
-            )
-        if pointers.round_bound != exact_resume_scope.active_round_bound:
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap bound must equal the active bound"
-            )
-        if (
-            pointers.severity_floor
-            != exact_resume_scope.package_identity.severity_floor
-        ):
-            raise EvidenceViolation(
-                "continuation rehydration bootstrap severity floor must equal the package identity"
-            )
-        if pointers.target_open_refs != exact_resume_scope.target_findings:
-            raise ScopeViolation(
-                "continuation rehydration bootstrap target refs must equal the resume target findings"
-            )
-        if not exact_resume_scope.target_findings <= pointers.global_open_set:
-            raise ScopeViolation(
-                "continuation rehydration fresh O(0) must contain every target finding"
-            )
-        predecessor_paths = continuation.predecessor_artifact_paths
-        if exact_resume_scope.resume_guide in predecessor_paths:
-            raise EvidenceViolation(
-                "continuation resume guide must not reuse a predecessor artifact"
-            )
-        bootstrap_source_report_paths = {
-            *pointers.root_sources,
-            pointers.work_source,
-            *pointers.outcome_pending,
-        }
-        for path in (
-            pointers.entry_projection,
-            pointers.effect_source,
-            pointers.current_effect_source,
-            pointers.latest_implementation_report,
-            pointers.verification_chain_head,
-        ):
-            if path is not None:
-                bootstrap_source_report_paths.add(path)
-        if pointers.pending_implementation_attempt is not None:
-            feedback = pointers.pending_implementation_attempt.verification_feedback
-            if feedback is not None:
-                bootstrap_source_report_paths.add(feedback)
-        for batch in pointers.effect_queue:
-            bootstrap_source_report_paths.add(batch.branch_origin)
-            bootstrap_source_report_paths.add(batch.source_report)
-        collisions = predecessor_paths & bootstrap_source_report_paths
-        if collisions:
-            raise EvidenceViolation(
-                "continuation bootstrap source/report roles must not reuse predecessor artifacts: "
-                + ", ".join(sorted(collisions))
-            )
-
-        machine = cls(
-            pointers=pointers,
-            target_cards=cast(frozenset[str], exact_resume_scope.resume_cards),
-            target_findings=cast(frozenset[str], exact_resume_scope.target_findings),
-            terminal_context=exact_terminal_context,
-        )
-        machine._install_delivery_round(continuation.spent_rounds)
-        machine._continuation_predecessor_artifact_paths = (
-            continuation.predecessor_artifact_paths
-        )
-        machine._used_artifact_paths.update(
-            machine._continuation_predecessor_artifact_paths
-        )
-        machine._terminal_report_paths.update(
-            attempt.implementation_report
-            for attempt in continuation.predecessor_attempts
-        )
-        machine._terminal_report_paths.update(
-            attempt.verification_report for attempt in continuation.predecessor_attempts
-        )
         return machine
 
     def _install_delivery_round(self, delivery_round: int, **changes: Any) -> None:
@@ -4730,24 +3708,6 @@ class DeliveryPhaseMachine:
                 f"got {exact_snapshot.iteration}"
             )
         stored_open = self.pointers.global_open_set
-        # The digest comparison runs **first**, and that order is the contract.
-        # The printed O(n) is a bounded stand-in, so the digest must re-derive
-        # from O(n-1) - left + entered — a reconstruction, never the snapshot's
-        # own open set. Downstream of the delta check it could not be either:
-        # once the deltas are known to derive from O(n-1), the reconstruction
-        # *equals* `open_set` by algebra, so `reconstructed` and
-        # `exact_snapshot.open_set` were interchangeable and the comparison
-        # asserted nothing about the printed digest that the delta check had not
-        # already settled. Ahead of it, a snapshot whose deltas do not
-        # reconstruct its own open set is caught here, by digest, and the two
-        # checks are genuinely independent rather than one subsuming the other.
-        reconstructed = (stored_open - exact_snapshot.left) | exact_snapshot.entered
-        expected_digest = _open_set_digest(reconstructed)
-        if exact_snapshot.open_set_digest != expected_digest:
-            raise EvidenceViolation(
-                "ledger snapshot digest must equal the digest of "
-                f"O(n-1) - left(n) + entered(n); expected {expected_digest}"
-            )
         expected_left = stored_open - exact_snapshot.open_set
         expected_entered = exact_snapshot.open_set - stored_open
         if (
@@ -5214,7 +4174,6 @@ class DeliveryPhaseMachine:
         *,
         entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
         repair_cards: frozenset[str] = frozenset(),
-        recurrence_refs: frozenset[str] = frozenset(),
         decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
         outside_cycle_refs: frozenset[str] = frozenset(),
         card_closures: tuple[DischargedCardClosure, ...] = (),
@@ -5264,11 +4223,6 @@ class DeliveryPhaseMachine:
             label="repair cards",
             prefix="IMPL-",
         )
-        exact_recurrence_refs = _normalise_ref_set(
-            recurrence_refs,
-            boundary="record_iteration",
-            label="recurrence refs",
-        )
         exact_decision_closures = _normalise_target_iv_decision_closures(
             decision_closures,
             boundary="record_iteration decision closures",
@@ -5303,7 +4257,6 @@ class DeliveryPhaseMachine:
             or ref in self._cycle_target_lineage
             or ref in self.target_findings
             or ref in self._decision_closures
-            or ref in exact_recurrence_refs
             or ref.rpartition("#")[0] in own_artifacts
         )
         if claimed:
@@ -5329,10 +4282,6 @@ class DeliveryPhaseMachine:
         if accounting_refs != set(snapshot.entered - exact_outside_refs):
             raise EvidenceViolation(
                 "every globally entering ref requires exact subject/cycle/cost accounting"
-            )
-        if exact_recurrence_refs - snapshot.entered:
-            raise EvidenceViolation(
-                "recurrence refs must be entering refs in this iteration"
             )
         self._check_card_closures(exact_card_closures, snapshot.open_set)
         closed_cards = frozenset(self._card_closures) | {
@@ -5386,15 +4335,6 @@ class DeliveryPhaseMachine:
                     + ", ".join(sorted(entered_legacy))
                 ),
                 next_action="operator must explicitly approve a new scoped run",
-            )
-        if exact_recurrence_refs:
-            return self.stop(
-                StopReason.RECURRENCE,
-                triggering_evidence=(
-                    "non-converging entering subjects: "
-                    + ", ".join(sorted(exact_recurrence_refs))
-                ),
-                next_action="operator must decide whether the subject gets another cycle",
             )
         self._empty_left_streak = (
             self._empty_left_streak + 1 if not snapshot.left else 0
@@ -5664,292 +4604,80 @@ class DeliveryPhaseMachine:
                 "every target IV replan card must belong to its proposed guide"
             )
         card_sources = cast(Mapping[str, frozenset[str]], evidence.card_sources)
-        direct_origin = getattr(evidence, "direct_origin_provenance", None)
-        carried = getattr(evidence, "carried_provenance", None)
-        recarried = getattr(evidence, "recarried_provenance", None)
-        next_target_open_refs = self.pointers.target_open_refs
         historical_rows = evidence.historical_target_ivs
         historical_ivs = frozenset(row.adjudication_iv for row in historical_rows)
-        typed = (
-            direct_origin is not None or carried is not None or recarried is not None
-        )
-        if typed and historical_ivs:
+        # A current dirty head is the guide's sole source and its IVs are the sole
+        # card sources and next target findings.  An open historical
+        # adjudication IV joins them only through its typed provenance,
+        # in its own card, and then closes like any other target finding.
+        if historical_ivs != open_historical:
             raise ScopeViolation(
-                "an open historical adjudication IV is carded only by the "
-                "direct-only target-IV replan, never a typed provenance route"
+                "a target-IV replan must card exactly the open historical "
+                "adjudication IVs through typed historical provenance; "
+                f"expected {sorted(open_historical)}, got {sorted(historical_ivs)}"
             )
-        # A typed route reads its exact shape without an open historical IV and
-        # carries that IV forward uncarded; a later direct-only replan cards it.
-        typed_open_refs = self.pointers.target_open_refs - open_historical
-        if direct_origin is None and carried is None and recarried is None:
-            # Preserve the original direct-only route exactly.  A current dirty
-            # head remains its sole guide source and its IVs remain the sole
-            # card sources and next target findings.  An open historical
-            # adjudication IV joins them only through its typed provenance,
-            # in its own card, and then closes like any other target finding.
-            if historical_ivs != open_historical:
-                raise ScopeViolation(
-                    "a target-IV replan must card exactly the open historical "
-                    "adjudication IVs through typed historical provenance; "
-                    f"expected {sorted(open_historical)}, got {sorted(historical_ivs)}"
-                )
-            for row in historical_rows:
-                if (
-                    row.source.rpartition("#")[0] not in self.pointers.root_sources
-                    or row.source in self.target_findings
-                    or row.original_card in self.target_cards
-                ):
-                    raise ScopeViolation(
-                        "historical target IV must preserve original Goal acceptance "
-                        "outside the current cards and sources"
-                    )
-            if any(
-                sources & historical_ivs and len(sources) != 1
-                for sources in card_sources.values()
-            ):
-                raise EvidenceViolation(
-                    "a card sourcing a historical adjudication IV must name only that IV"
-                )
-            retained = target_ivs | historical_ivs
-            if evidence.source_reports != frozenset({chain_head}):
-                raise EvidenceViolation(
-                    "target IV guide sources must equal the exact dirty verification report"
-                )
-            carried_targets = frozenset(
-                ref for ref in target_ivs if ref.rpartition("#")[0] != chain_head
-            )
-            # The head's carry table may predate a decision that closed one of
-            # its refs; a decision closure has already released that IV.
+        for row in historical_rows:
             if (
-                evidence.carried_target_ivs
-                - frozenset(self._decision_closures)
-                - frozenset(self._below_floor_ivs)  # a carried row held below the floor
-                != carried_targets
+                row.source.rpartition("#")[0] not in self.pointers.root_sources
+                or row.source in self.target_findings
+                or row.original_card in self.target_cards
             ):
-                raise EvidenceViolation(
-                    "target IV carry projection must equal the accepted original open IV refs"
-                )
-            pending_effect_refs = frozenset(
-                ref for batch in self.outcomes.effect_pending for ref in batch.refs
-            )
-            direct_open_refs = self.pointers.target_open_refs - pending_effect_refs
-            if direct_open_refs != retained:
                 raise ScopeViolation(
-                    "a direct-only target-IV replan requires its IVs to be the "
-                    "only remaining target-open refs; retain prior refs through "
-                    "typed direct-origin or carried provenance"
+                    "historical target IV must preserve original Goal acceptance "
+                    "outside the current cards and sources"
                 )
-            next_target_open_refs = retained | (
-                self.pointers.target_open_refs & pending_effect_refs
-            )
-            if any(sources - retained for sources in card_sources.values()):
-                raise EvidenceViolation(
-                    "target IV replan card sources may name only current emitted target IV refs"
-                )
-            target_iv_sources = frozenset().union(
-                *(card_sources[card] for card in target_cards)
-            )
-            if target_iv_sources != retained:
-                raise EvidenceViolation(
-                    "target IV replan target-card sources must cover every emitted target IV"
-                )
-            # The head's validated carry table projects the still-open original
-            # identities. A repair round does not mint replacement IV sources.
-            next_target_findings = retained
-        elif direct_origin is not None:
-            # The finite direct-origin route binds one current IV to the exact
-            # original target card it names and that card's sole originating
-            # OP.  The dirty verification remains the only direct guide root;
-            # the card and OP are typed closure proof, not general ancestry.
-            # Like both siblings it also declares the exact subset it inherits,
-            # so no arm silently drops a planned, still-open target ref.
-            assert isinstance(direct_origin, DirectTargetIVOriginProvenance)
-            if direct_origin.current_head != chain_head:
-                raise EvidenceViolation(
-                    "direct-origin target-IV current report must equal the exact dirty verification head"
-                )
-            if target_ivs != frozenset({direct_origin.direct_current_iv}):
-                raise EvidenceViolation(
-                    "direct-origin target-IV replan requires exactly one direct current IV"
-                )
-            if (
-                self.open_target_ivs[direct_origin.direct_current_iv]
-                != direct_origin.direct_current_iv_cards
-            ):
-                raise EvidenceViolation(
-                    "direct-origin current IV must name exactly its proven original guide card"
-                )
-            if direct_origin.origin_card not in self.target_cards:
-                raise EvidenceViolation(
-                    "direct-origin original guide card is not an active target card"
-                )
-            if (
-                direct_origin.origin_card.rpartition("#")[0]
-                != self.pointers.current_guide
-            ):
-                raise EvidenceViolation(
-                    "direct-origin original target card belongs to another guide"
-                )
-            if direct_origin.origin_op not in self.target_findings:
-                raise EvidenceViolation(
-                    "direct-origin OP is not an active target finding"
-                )
-            if direct_origin.origin_op not in typed_open_refs:
-                raise EvidenceViolation(
-                    "direct-origin OP is not open in the current target subset"
-                )
-            exact_direct_origin_refs = frozenset(
-                {direct_origin.direct_current_iv, direct_origin.origin_op}
-            )
-            if typed_open_refs != exact_direct_origin_refs:
-                raise ScopeViolation(
-                    "a direct-origin target-IV replan requires its current IV and "
-                    "origin OP to be the only remaining target-open refs; retain "
-                    "any other still-open target ref through carried provenance"
-                )
-            if not exact_direct_origin_refs <= self.pointers.global_open_set:
-                raise EvidenceViolation(
-                    "direct-origin IV and OP must remain open in global O(n)"
-                )
-            direct_origin_source_reports = frozenset({chain_head})
-            if evidence.source_reports != direct_origin_source_reports:
-                raise EvidenceViolation(
-                    "direct-origin target-IV guide direct sources must equal the exact dirty verification report"
-                )
-            if any(
-                card_sources[card] != exact_direct_origin_refs
-                for card in admitted_cards
-            ):
-                raise EvidenceViolation(
-                    "every direct-origin target-IV card must name exactly the current IV and origin OP"
-                )
-            next_target_findings = exact_direct_origin_refs
-            next_target_open_refs = exact_direct_origin_refs | open_historical
-        elif carried is not None:
-            # This is deliberately not a generic multi-source route.  The one
-            # carried form has one current IV, one predecessor IV from the exact
-            # previous chain head, and one canonical OP parented only by that
-            # current IV.  Every fact is frozen in ``carried`` before admission.
-            if carried.current_head != chain_head:
-                raise EvidenceViolation(
-                    "carried target-IV current report must equal the exact dirty verification head"
-                )
-            if target_ivs != frozenset({carried.direct_current_iv}):
-                raise EvidenceViolation(
-                    "carried target-IV replan requires exactly one direct current IV"
-                )
-            if carried.direct_current_iv.rpartition("#")[0] != chain_head:
-                raise EvidenceViolation(
-                    "carried target-IV direct IV must belong to the exact dirty verification report"
-                )
-            if carried.predecessor_report != self.pointers.work_source:
-                raise EvidenceViolation(
-                    "carried target-IV predecessor report is not in the current verification chain"
-                )
-            if carried.carried_predecessor_iv not in self.target_findings:
-                raise EvidenceViolation(
-                    "carried target-IV predecessor is not an active target finding"
-                )
-            if carried.carried_predecessor_iv not in typed_open_refs:
-                raise EvidenceViolation(
-                    "carried target-IV predecessor is not open in the current target subset"
-                )
-            current_direct_sources = frozenset({chain_head})
-            if evidence.source_reports != current_direct_sources:
-                raise EvidenceViolation(
-                    "carried target-IV guide direct sources must equal the exact dirty verification report"
-                )
-            carried_card_sources = frozenset(
-                {
-                    carried.direct_current_iv,
-                    carried.carried_predecessor_iv,
-                    carried.canonical_op,
-                }
-            )
-            if any(sources - carried_card_sources for sources in card_sources.values()):
-                raise EvidenceViolation(
-                    "carried target-IV card sources may name only the exact direct IV, predecessor IV, and canonical OP"
-                )
-            if any(card_sources[card] != carried_card_sources for card in target_cards):
-                raise EvidenceViolation(
-                    "every carried target-IV target card must name the exact direct IV, predecessor IV, and canonical OP"
-                )
-            next_target_findings = target_ivs | frozenset(
-                {carried.carried_predecessor_iv}
-            )
-        else:
-            # This second fixed shape re-carries exactly two IV ancestry hops,
-            # the canonical OP parented by the immediate IV, and the origin OP
-            # proven through the sole original card named by the ancestor IV.
-            # It is deliberately separate from the one-carry route above and
-            # contains no general ancestry collection.
-            assert isinstance(recarried, RecarriedTargetIVProvenance)
-            if recarried.current_head != chain_head:
-                raise EvidenceViolation(
-                    "re-carried target-IV current report must equal the exact dirty verification head"
-                )
-            if target_ivs != frozenset({recarried.direct_current_iv}):
-                raise EvidenceViolation(
-                    "re-carried target-IV replan requires exactly one direct current IV"
-                )
-            if recarried.direct_current_iv.rpartition("#")[0] != chain_head:
-                raise EvidenceViolation(
-                    "re-carried target-IV direct IV must belong to the exact dirty verification report"
-                )
-            if recarried.immediate_predecessor_report != self.pointers.work_source:
-                raise EvidenceViolation(
-                    "re-carried immediate predecessor report is not the current work source"
-                )
-            carried_history = frozenset(
-                {
-                    recarried.immediate_predecessor_iv,
-                    recarried.ancestor_iv,
-                }
-            )
-            if not carried_history <= self.target_findings:
-                raise EvidenceViolation(
-                    "re-carried IV ancestry is not retained in active target findings"
-                )
-            exact_five_refs = frozenset(
-                {
-                    recarried.direct_current_iv,
-                    recarried.immediate_predecessor_iv,
-                    recarried.ancestor_iv,
-                    recarried.canonical_op,
-                    recarried.origin_op,
-                }
-            )
-            current_four_refs = exact_five_refs - frozenset({recarried.origin_op})
-            if typed_open_refs not in {
-                current_four_refs,
-                exact_five_refs,
-            }:
-                raise EvidenceViolation(
-                    "re-carried target subset must contain exactly the current IV, two ancestor IVs, canonical OP, and optionally the origin OP"
-                )
-            if not exact_five_refs <= self.pointers.global_open_set:
-                raise EvidenceViolation(
-                    "re-carried origin provenance must remain open in global O(n)"
-                )
-            recarried_direct_sources = frozenset({chain_head})
-            if evidence.source_reports != recarried_direct_sources:
-                raise EvidenceViolation(
-                    "re-carried target-IV guide direct sources must equal the exact dirty verification report"
-                )
-            if any(sources - exact_five_refs for sources in card_sources.values()):
-                raise EvidenceViolation(
-                    "re-carried target-IV card sources may name only the exact five-ref lineage"
-                )
-            if any(card_sources[card] != exact_five_refs for card in target_cards):
-                raise EvidenceViolation(
-                    "every re-carried target-IV target card must name the exact five-ref lineage"
-                )
-            next_target_findings = exact_five_refs
-            next_target_open_refs = exact_five_refs | open_historical
-        if not target_ivs <= self.pointers.target_open_refs:
+        if any(
+            sources & historical_ivs and len(sources) != 1
+            for sources in card_sources.values()
+        ):
             raise EvidenceViolation(
-                "target IV guide requires the fresh ledger target subset to contain every IV"
+                "a card sourcing a historical adjudication IV must name only that IV"
             )
+        retained = target_ivs | historical_ivs
+        if evidence.source_reports != frozenset({chain_head}):
+            raise EvidenceViolation(
+                "target IV guide sources must equal the exact dirty verification report"
+            )
+        carried_targets = frozenset(
+            ref for ref in target_ivs if ref.rpartition("#")[0] != chain_head
+        )
+        # The head's carry table may predate a decision that closed one of
+        # its refs; a decision closure has already released that IV.
+        if (
+            evidence.carried_target_ivs
+            - frozenset(self._decision_closures)
+            - frozenset(self._below_floor_ivs)  # a carried row held below the floor
+            != carried_targets
+        ):
+            raise EvidenceViolation(
+                "target IV carry projection must equal the accepted original open IV refs"
+            )
+        pending_effect_refs = frozenset(
+            ref for batch in self.outcomes.effect_pending for ref in batch.refs
+        )
+        direct_open_refs = self.pointers.target_open_refs - pending_effect_refs
+        if direct_open_refs != retained:
+            raise ScopeViolation(
+                "a direct-only target-IV replan requires its IVs to be the "
+                "only remaining target-open refs"
+            )
+        next_target_open_refs = retained | (
+            self.pointers.target_open_refs & pending_effect_refs
+        )
+        if any(sources - retained for sources in card_sources.values()):
+            raise EvidenceViolation(
+                "target IV replan card sources may name only current emitted target IV refs"
+            )
+        target_iv_sources = frozenset().union(
+            *(card_sources[card] for card in target_cards)
+        )
+        if target_iv_sources != retained:
+            raise EvidenceViolation(
+                "target IV replan target-card sources must cover every emitted target IV"
+            )
+        # The head's validated carry table projects the still-open original
+        # identities. A repair round does not mint replacement IV sources.
+        next_target_findings = retained
         self._reset_for_replanned_guide(
             guide=guide,
             target_cards=target_cards,
@@ -6228,65 +4956,6 @@ class DeliveryPhaseMachine:
         resumed._global_gate_resumptions[implementation.report] = evidence
         resumed._recover_unverified_cards()
         return resumed
-
-    def recover_pre_admission_block(
-        self, evidence: PreAdmissionBlockedEvidence
-    ) -> None:
-        """Route a verifier admission block into an exact same-guide repair.
-
-        A verifier that cannot establish protected admission has no semantic result to
-        accept; its immutable blocked report is the exact feedback head for the repair
-        `start-impl` mandates. What may never be re-classified is the report being
-        routed: one that **is** the accepted chain head is refused, and a repeat of a
-        report this route already carried is refused as stale, so it never spends a
-        second delivery round.
-        """
-
-        evidence = _normalise_pre_admission_blocked_evidence(
-            evidence,
-            boundary="recover_pre_admission_block",
-        )
-        if self.phase is not Phase.VERIFY or self._latest_implementation is None:
-            raise TransitionViolation(
-                "pre-admission recovery requires the current implementation VERIFY phase"
-            )
-        chain_head = self.pointers.verification_chain_head
-        head_routed_by_this_recovery = chain_head in self._pre_admission_blocked_heads
-        if evidence.report == chain_head and not head_routed_by_this_recovery:
-            raise TransitionViolation(
-                "pre-admission recovery cannot re-classify the accepted verification head"
-            )
-        implementation = self._latest_implementation
-        if evidence.guide != self.pointers.current_guide:
-            raise EvidenceViolation(
-                "pre-admission blocked report belongs to another guide"
-            )
-        if (
-            evidence.implementation_report != implementation.report
-            or evidence.implementation_order != implementation.order
-        ):
-            raise EvidenceViolation(
-                "pre-admission blocked report must name the exact latest implementation report"
-            )
-        if evidence.attempted_cards != implementation.attempted_cards:
-            raise ScopeViolation(
-                "pre-admission blocked repair must retain the exact attempted-card selection"
-            )
-        self._require_fresh_artifact_path(
-            evidence.report,
-            kind="pre-admission blocked evidence",
-        )
-        self.latest_measured_outcomes = dict.fromkeys(
-            evidence.attempted_cards, CardOutcome.BLOCKED
-        )
-        self.open_target_ivs = {}
-        self._replace_pointers(
-            verification_chain_head=evidence.report,
-            repair_cards=evidence.attempted_cards,
-        )
-        self._pre_admission_blocked_heads.add(evidence.report)
-        self.phase = Phase.VERIFY_DIRTY
-        self._remember_report_path(evidence.report)
 
     def accept_verification(
         self,

@@ -57,10 +57,6 @@ CLASSIFIED: dict[str, str] = {
         "Checks authored-report attempted-card scope inside the reference guard; "
         "it is a validation input to the owner-facing readers."
     ),
-    "references/review-cycle-phase-contract.py:_normalise_frozen_predecessor_attempt": (
-        "Rebuilds the typed frozen predecessor record at the phase oracle's "
-        "rehydration boundary."
-    ),
     "references/review-cycle-phase-contract.py:begin_implementation_attempt": (
         "Applies the phase oracle's round and card admission before an "
         "implementation attempt starts."

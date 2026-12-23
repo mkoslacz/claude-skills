@@ -106,10 +106,10 @@ committed replay. Unsupported unlimited budgets stop intake; successors preserve
 
 ## Divergent blocked-ledger continuation
 
-Divergent: `DeliveryPhaseMachine.rehydrate_continuation`, not serial replay; caller-derived
-`ContinuationResumeScope` (tuple/roots/bound/cards/findings) + fresh `O(0)`: cost-only; no head/outcomes/IVs/checks.
-Cycle A's 19-card `docs/impl-guides/session-learnings-impl-guide-20260819-1620.md` is attempt 7/12;
-manual/direct BLOCKED; serial replay; scope/Goal unchanged.
+A divergent ledger is never replayed as one serial chain. It carries cost only:
+`round_close.py replay` before a guide has any report, `ledger-init --cost-predecessor` for a
+metadata successor, and `resume` once reports exist. No head, outcome, IV or check is copied onto a
+bootstrap; scope and Goal stay unchanged.
 
 ## Legacy unattempted-package migration
 

@@ -27,15 +27,17 @@ cycle has not admitted.
 
 ## Step 2 — derive legality by calling the contract
 
-Call the phase contract; do not restate its rules. Evaluate each candidate on its own disposable
-replay or deep copy of the current machine. In particular, `enter_outcome`
+Call the tools and the phase contract; do not restate their rules. For a guide with committed
+reports, `round_close.py resume` reads what may run next (`phase`, `next_attempt`,
+`repair_invocation`, `next_action`, and its open target refs), and `round_close.py repair-preflight`
+admits or refuses a repair attempt. `/impl-verify` is legal on the newest implementation report when
+`phase` reads `verify`. Where you call the contract directly, evaluate each candidate on its own
+disposable replay or deep copy of the current machine. In particular, `enter_outcome`
 and `begin_next_outcome` mutate admissions or queues: candidate evaluation must never call them on
 the live machine. Apply the real admission to that machine only when dispatching the chosen action:
 
-- `classify_open_lineage` — which open refs belong to this cycle's target lineage.
 - `select_repair_cards` — the exact dirty card selection a repair attempt may carry.
 - `plan_implementation_invocation` — whether a `/start-impl` is legal, and its exact form.
-- `plan_verification_invocation` — whether an `/impl-verify` is legal, and its exact form.
 - `enter_outcome` and `begin_next_outcome` — cumulative-clean closing admission and complete root
   coverage.
 

@@ -167,50 +167,6 @@ CYCLE_A_TARGET_FINDINGS = frozenset(
 CYCLE_A_CARDS = frozenset(
     f"{CYCLE_A_RESUME_GUIDE}#IMPL-{number:02d}" for number in range(1, 20)
 )
-CYCLE_A_PREDECESSOR_ROWS = (
-    (
-        CYCLE_A_FIRST_GUIDE,
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-impl-report-20260819-0109.md",
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202.md",
-        "143e0e28d91bf33da782fc5c2ea672fec3602e07",
-        None,
-    ),
-    (
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314.md",
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-impl-report-20260819-0402.md",
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-verify-report-20260819-0450.md",
-        "dcc014d56935e993efd04970e7b496a19a20d18e",
-        None,
-    ),
-    (
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314.md",
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-impl-report-20260819-0618.md",
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-verify-report-20260819-0700.md",
-        "10cec824f949e45da98cbeebfb8b89c89c611444",
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-verify-report-20260819-0450.md",
-    ),
-    (
-        "docs/impl-guides/v11-v12-backlog-iv2-impl-guide-20260819-0528.md",
-        "docs/impl-guides/v11-v12-backlog-iv2-impl-guide-20260819-0528-impl-report-20260819-0618.md",
-        "docs/impl-guides/v11-v12-backlog-iv2-impl-guide-20260819-0528-verify-report-20260819-0645.md",
-        "00f06aa66f0ae0b8cb7ea72a8546f2564089b5bd",
-        None,
-    ),
-    (
-        "docs/impl-guides/v11-v12-backlog-iv3-impl-guide-20260819-0723.md",
-        "docs/impl-guides/v11-v12-backlog-iv3-impl-guide-20260819-0723-impl-report-20260819-0840.md",
-        "docs/impl-guides/v11-v12-backlog-iv3-impl-guide-20260819-0723-verify-report-20260819-0902.md",
-        "a02f7c50c875145e6e5e2788f86a2a3006220f5e",
-        None,
-    ),
-    (
-        "docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109.md",
-        "docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109-impl-report-20260819-1630.md",
-        "docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109-verify-report-20260819-1707.md",
-        "179c30b739cf71bffcdbdffd338fdb1695db4ab4",
-        None,
-    ),
-)
 
 
 def terminal_package_context(
@@ -260,40 +216,6 @@ def cycle_a_package_identity(
     )
 
 
-def cycle_a_predecessor_attempts(
-    contract: object,
-    *,
-    package_identity: object | None = None,
-) -> tuple[object, ...]:
-    identity = (
-        package_identity
-        if package_identity is not None
-        else cycle_a_package_identity(contract)
-    )
-    return tuple(
-        contract.FrozenPredecessorAttempt(
-            delivery_round=number,
-            guide=guide,
-            implementation_report=implementation_report,
-            implementation_guide=guide,
-            implementation_order=number,
-            verification_report=verification_report,
-            verification_guide=guide,
-            verification_implementation_order=number,
-            verification_report_commit=verification_commit,
-            previous_verification_report=previous,
-            package_identity=identity,
-        )
-        for number, (
-            guide,
-            implementation_report,
-            verification_report,
-            verification_commit,
-            previous,
-        ) in enumerate(CYCLE_A_PREDECESSOR_ROWS, start=1)
-    )
-
-
 def cycle_a_resume_scope(
     contract: object,
     *,
@@ -316,27 +238,6 @@ def cycle_a_resume_scope(
         active_round_bound=active_round_bound,
         resume_cards=resume_cards,
         target_findings=target_findings,
-    )
-
-
-def cycle_a_continuation_evidence(
-    contract: object,
-    *,
-    resume_scope: object | None = None,
-    predecessor_attempts: tuple[object, ...] | None = None,
-) -> object:
-    scope = resume_scope if resume_scope is not None else cycle_a_resume_scope(contract)
-    attempts = (
-        predecessor_attempts
-        if predecessor_attempts is not None
-        else cycle_a_predecessor_attempts(
-            contract,
-            package_identity=scope.package_identity,
-        )
-    )
-    return contract.ContinuationRehydrationEvidence(
-        resume_scope=scope,
-        predecessor_attempts=attempts,
     )
 
 
@@ -378,25 +279,32 @@ def cycle_a_bootstrap(
     )
 
 
+def committed_cost_evidence(
+    contract: object, scope: object, *, spent: int = 6
+) -> object:
+    return contract.CommittedLedgerCostEvidence(
+        resume_scope=scope,
+        ledger_path="docs/cycle-state/cycle-ledger.md",
+        ledger_commit="a" * 40,
+        ledger_sha256="b" * 64,
+        spent_rounds=spent,
+    )
+
+
 def cycle_a_machine(
     contract: object,
     *,
-    evidence: object | None = None,
     resume_scope: object | None = None,
     bootstrap: object | None = None,
     terminal_context: object | None = None,
 ) -> object:
     scope = resume_scope if resume_scope is not None else cycle_a_resume_scope(contract)
-    return contract.DeliveryPhaseMachine.rehydrate_continuation(
+    return contract.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
         bootstrap_pointers=(
             bootstrap if bootstrap is not None else cycle_a_bootstrap(contract)
         ),
         resume_scope=scope,
-        evidence=(
-            evidence
-            if evidence is not None
-            else cycle_a_continuation_evidence(contract, resume_scope=scope)
-        ),
+        evidence=committed_cost_evidence(contract, scope),
         terminal_context=(
             terminal_context
             if terminal_context is not None
@@ -501,9 +409,6 @@ def target_iv_replan_evidence(
     guide: str,
     source_reports: frozenset[str] | set[str] | tuple[str, ...],
     card_sources: dict[str, frozenset[str] | set[str] | tuple[str, ...]],
-    direct_origin_provenance: object | None = None,
-    carried_provenance: object | None = None,
-    recarried_provenance: object | None = None,
 ) -> object:
     """Build the immutable facts a caller derives from one IV guide's Markdown."""
 
@@ -511,9 +416,6 @@ def target_iv_replan_evidence(
         guide=guide,
         source_reports=source_reports,
         card_sources=card_sources,
-        direct_origin_provenance=direct_origin_provenance,
-        carried_provenance=carried_provenance,
-        recarried_provenance=recarried_provenance,
     )
 
 
@@ -617,369 +519,6 @@ def dirty_target_iv_subject(
     return subject
 
 
-def direct_origin_target_iv_subject(
-    contract: object,
-    *,
-    chain_head: str = ("docs/impl-guides/direct-origin-verify-report-20260809-0300.md"),
-) -> tuple[object, str, str]:
-    """Reach a first direct IV with its original OP still open and targeted."""
-
-    target_iv = f"{chain_head}#IV-01"
-    subject = contract.DeliveryPhaseMachine(
-        pointers=contract.PhasePointers(
-            entry_projection=None,
-            root_sources=(SOURCE,),
-            work_source=SOURCE,
-            effect_source=None,
-            closure_guide=GUIDE,
-            current_guide=GUIDE,
-            outcome_pending=(SOURCE,),
-            invocation_interface_cards=CARDS,
-            target_open_refs=frozenset({SOURCE_OP_01}),
-            global_open_set=frozenset({SOURCE_OP_01}),
-            target_subset=frozenset({SOURCE_OP_01}),
-        ),
-        target_cards=CARDS,
-        target_findings=frozenset({SOURCE_OP_01}),
-        terminal_context=terminal_package_context(contract),
-    )
-    if (
-        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
-        is not None
-    ):
-        raise AssertionError("direct-origin setup unexpectedly hit a terminal gate")
-    subject.accept_implementation(
-        contract.ImplementationEvidence(
-            report=IMPL_1,
-            guide=GUIDE,
-            order=1,
-            attempted_cards=CARDS,
-        )
-    )
-    subject.accept_verification(
-        contract.VerificationEvidence(
-            report=chain_head,
-            guide=GUIDE,
-            implementation_report=IMPL_1,
-            implementation_order=1,
-            previous_verification_report=None,
-            outcomes={CARD_A: "verified", CARD_B: "verified"},
-            target_open_ivs={target_iv: frozenset({CARD_B})},
-            global_checks=contract.GlobalChecks(True, True, True),
-        )
-    )
-    exact_open = frozenset({SOURCE_OP_01, target_iv})
-    handover = subject.record_iteration(
-        contract.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=frozenset({SOURCE_OP_01}),
-            current_open=exact_open,
-            target_subset=exact_open,
-        ),
-        entering_ref_accounting=(
-            contract.EnteringRefAccounting(
-                ref=target_iv,
-                subject="direct target-IV origin closure",
-                prior_cycle_count=1,
-                current_cycle_cost=2,
-            ),
-        ),
-    )
-    if handover is not None:
-        raise AssertionError("direct-origin setup unexpectedly hit a terminal gate")
-    return subject, chain_head, target_iv
-
-
-def carried_target_iv_subject(
-    contract: object,
-    *,
-    predecessor_report: str = (
-        "docs/impl-guides/carried-predecessor-verify-report-20260808-2311.md"
-    ),
-    current_report: str = (
-        "docs/impl-guides/carried-current-verify-report-20260808-2313.md"
-    ),
-) -> tuple[object, str, str, str, str]:
-    """Reach a true current-IV → predecessor-IV chain, not a forged snapshot.
-
-    The first IV replan is the existing direct-only route.  Its fresh dirty
-    verification then emits the current IV while retaining the predecessor as
-    the active target finding and exact work source.  The next guide can prove
-    that relationship only by reading these committed-Markdown-derived facts.
-    """
-
-    predecessor_iv = f"{predecessor_report}#IV-01"
-    intermediate_guide = "docs/impl-guides/carried-predecessor-iv-guide.md"
-    intermediate_card = f"{intermediate_guide}#IMPL-01"
-    intermediate_impl = (
-        "docs/impl-guides/carried-predecessor-iv-impl-report-20260808-2312.md"
-    )
-    current_iv = f"{current_report}#IV-01"
-
-    subject = contract.DeliveryPhaseMachine(
-        pointers=contract.PhasePointers(
-            entry_projection=None,
-            root_sources=(SOURCE,),
-            work_source=SOURCE,
-            effect_source=None,
-            closure_guide=GUIDE,
-            current_guide=GUIDE,
-            outcome_pending=(SOURCE,),
-            invocation_interface_cards=CARDS,
-            target_open_refs=frozenset({SOURCE_OP_01}),
-            global_open_set=frozenset({SOURCE_OP_01}),
-            target_subset=frozenset({SOURCE_OP_01}),
-        ),
-        target_cards=CARDS,
-        target_findings=frozenset({SOURCE_OP_01}),
-        terminal_context=terminal_package_context(contract),
-    )
-    initial = contract.ImplementationEvidence(
-        report=IMPL_1,
-        guide=GUIDE,
-        order=1,
-        attempted_cards=CARDS,
-    )
-    if (
-        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
-        is not None
-    ):
-        raise AssertionError("carried target-IV setup unexpectedly hit a terminal gate")
-    subject.accept_implementation(initial)
-    subject.accept_verification(
-        contract.VerificationEvidence(
-            report=predecessor_report,
-            guide=GUIDE,
-            implementation_report=IMPL_1,
-            implementation_order=1,
-            previous_verification_report=None,
-            outcomes={CARD_A: "verified", CARD_B: "verified"},
-            target_open_ivs={predecessor_iv: frozenset({CARD_A})},
-            global_checks=contract.GlobalChecks(True, True, True),
-        )
-    )
-    if (
-        subject.record_iteration(
-            contract.IterationSnapshot.derive(
-                iteration=1,
-                previous_open=frozenset({SOURCE_OP_01}),
-                current_open=frozenset({predecessor_iv}),
-                target_subset=frozenset({predecessor_iv}),
-            ),
-            entering_ref_accounting=(
-                contract.EnteringRefAccounting(
-                    ref=predecessor_iv,
-                    subject="carried target-IV predecessor",
-                    prior_cycle_count=0,
-                    current_cycle_cost=1,
-                ),
-            ),
-        )
-        is not None
-    ):
-        raise AssertionError("carried predecessor unexpectedly hit a terminal gate")
-    subject.accept_target_iv_guide(
-        evidence=target_iv_replan_evidence(
-            contract,
-            guide=intermediate_guide,
-            source_reports=frozenset({predecessor_report}),
-            card_sources={intermediate_card: frozenset({predecessor_iv})},
-        ),
-        target_cards=frozenset({intermediate_card}),
-        invocation_interface_cards=frozenset(),
-    )
-    if (
-        subject.begin_implementation_attempt(
-            guide=intermediate_guide,
-            attempted_cards=frozenset({intermediate_card}),
-        )
-        is not None
-    ):
-        raise AssertionError("intermediate carried-IV attempt unexpectedly blocked")
-    subject.accept_implementation(
-        contract.ImplementationEvidence(
-            report=intermediate_impl,
-            guide=intermediate_guide,
-            order=1,
-            attempted_cards=frozenset({intermediate_card}),
-        )
-    )
-    subject.accept_verification(
-        contract.VerificationEvidence(
-            report=current_report,
-            guide=intermediate_guide,
-            implementation_report=intermediate_impl,
-            implementation_order=1,
-            previous_verification_report=None,
-            outcomes={intermediate_card: "verified"},
-            target_open_ivs={current_iv: frozenset({intermediate_card})},
-            global_checks=contract.GlobalChecks(True, True, True),
-        )
-    )
-    if (
-        subject.record_iteration(
-            contract.IterationSnapshot.derive(
-                iteration=2,
-                previous_open=frozenset({predecessor_iv}),
-                current_open=frozenset({predecessor_iv, current_iv}),
-                target_subset=frozenset({predecessor_iv, current_iv}),
-            ),
-            entering_ref_accounting=(
-                contract.EnteringRefAccounting(
-                    ref=current_iv,
-                    subject="current carried target-IV",
-                    prior_cycle_count=1,
-                    current_cycle_cost=2,
-                ),
-            ),
-        )
-        is not None
-    ):
-        raise AssertionError("current carried IV unexpectedly hit a terminal gate")
-    return subject, predecessor_report, predecessor_iv, current_report, current_iv
-
-
-def recarried_target_iv_subject(
-    contract: object,
-) -> tuple[object, str, str, str, str, str, str, str, str]:
-    """Reach a true current → immediate → ancestor IV boundary with both OPs open."""
-
-    ancestor_report = (
-        "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
-        "semantics-impl-guide-20260808-2137-verify-report-20260808-2200.md"
-    )
-    immediate_report = (
-        "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
-        "semantics-impl-guide-20260808-2137-verify-report-20260808-2200-impl-guide-"
-        "20260808-2208-verify-report-20260808-2247.md"
-    )
-    (
-        subject,
-        ancestor_report,
-        ancestor_iv,
-        immediate_report,
-        immediate_iv,
-    ) = carried_target_iv_subject(
-        contract,
-        predecessor_report=ancestor_report,
-        current_report=immediate_report,
-    )
-    canonical_op = (
-        "docs/audits/operator-findings-20260808-2310-current-immutable-named-model-"
-        "carry-forward.md#OP-01"
-    )
-    origin_op = (
-        "docs/audits/operator-findings-20260808-2137-delivery-round-attempt-"
-        "semantics.md#OP-02"
-    )
-    intermediate_guide = "docs/impl-guides/recarried-immediate-guide.md"
-    intermediate_card = f"{intermediate_guide}#IMPL-01"
-    intermediate_impl = (
-        "docs/impl-guides/recarried-immediate-impl-report-20260808-2314.md"
-    )
-    current_report = (
-        "docs/impl-guides/operator-findings-20260808-2310-current-immutable-named-"
-        "model-carry-forward-impl-guide-20260808-2310-verify-report-20260809-0000.md"
-    )
-    current_iv = f"{current_report}#IV-01"
-    closed_legacy = "docs/audits/recarried-closed-legacy.md#OP-99"
-
-    subject.accept_target_iv_guide(
-        evidence=target_iv_replan_evidence(
-            contract,
-            guide=intermediate_guide,
-            source_reports=frozenset({immediate_report}),
-            card_sources={
-                intermediate_card: frozenset({immediate_iv, ancestor_iv, canonical_op})
-            },
-            carried_provenance=contract.CarriedTargetIVProvenance(
-                current_head=immediate_report,
-                direct_current_iv=immediate_iv,
-                predecessor_report=ancestor_report,
-                current_head_predecessor_reports=frozenset({ancestor_report}),
-                carried_predecessor_iv=ancestor_iv,
-                canonical_op=canonical_op,
-                canonical_op_parents=frozenset({immediate_iv}),
-            ),
-        ),
-        target_cards=frozenset({intermediate_card}),
-        invocation_interface_cards=frozenset(),
-    )
-    prior_target = frozenset({ancestor_iv, immediate_iv, canonical_op})
-    prior_global = prior_target | frozenset({origin_op, closed_legacy})
-    subject.pointers = contract.replace(
-        subject.pointers,
-        target_open_refs=prior_target,
-        global_open_set=prior_global,
-        target_subset=prior_target,
-    )
-    # This test injects the canonical OP as a still-open target before the
-    # re-carried verification. Keep the in-memory lineage equal to that
-    # persisted target projection rather than relying on stale pointer state.
-    subject.target_findings = prior_target
-    if (
-        subject.begin_implementation_attempt(
-            guide=intermediate_guide,
-            attempted_cards=frozenset({intermediate_card}),
-        )
-        is not None
-    ):
-        raise AssertionError("intermediate re-carry attempt unexpectedly blocked")
-    subject.accept_implementation(
-        contract.ImplementationEvidence(
-            report=intermediate_impl,
-            guide=intermediate_guide,
-            order=1,
-            attempted_cards=frozenset({intermediate_card}),
-        )
-    )
-    subject.accept_verification(
-        contract.VerificationEvidence(
-            report=current_report,
-            guide=intermediate_guide,
-            implementation_report=intermediate_impl,
-            implementation_order=1,
-            previous_verification_report=None,
-            outcomes={intermediate_card: "verified"},
-            target_open_ivs={current_iv: frozenset({intermediate_card})},
-            global_checks=contract.GlobalChecks(True, True, True),
-        )
-    )
-    current_target = prior_target | frozenset({current_iv})
-    if (
-        subject.record_iteration(
-            contract.IterationSnapshot.derive(
-                iteration=3,
-                previous_open=prior_global,
-                current_open=(prior_global - frozenset({closed_legacy}))
-                | frozenset({current_iv}),
-                target_subset=current_target,
-            ),
-            entering_ref_accounting=(
-                contract.EnteringRefAccounting(
-                    ref=current_iv,
-                    subject="fixed re-carried target-IV",
-                    prior_cycle_count=2,
-                    current_cycle_cost=3,
-                ),
-            ),
-        )
-        is not None
-    ):
-        raise AssertionError("current re-carried IV unexpectedly hit a terminal gate")
-    return (
-        subject,
-        ancestor_report,
-        ancestor_iv,
-        immediate_report,
-        immediate_iv,
-        current_report,
-        current_iv,
-        canonical_op,
-        origin_op,
-    )
-
-
 def first_dirty_pass(subject: object) -> None:
     admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
     subject.accept_verification(
@@ -990,98 +529,6 @@ def first_dirty_pass(subject: object) -> None:
             previous=None,
             outcomes={CARD_A: "verified", CARD_B: "partial"},
         )
-    )
-
-
-BLOCKED_REPAIR_VERIFY = "docs/impl-guides/guide-verify-report-20260808-1204.md"
-
-
-def accepted_head_repair_subject(contract: object) -> object:
-    """Reach the exact shape a *repair* round's blocked verifier arrives in.
-
-    One accepted verification leaves `CARD_A` verified and `CARD_B` dirty, and
-    the repair implementation of `CARD_B` is then accepted, so the machine sits
-    in `verify` with an accepted chain head already behind it.  Built from an
-    arbitrary contract module so a mutant oracle replays the same sequence.
-    """
-
-    subject = contract.DeliveryPhaseMachine(
-        pointers=contract.PhasePointers(
-            entry_projection=None,
-            root_sources=(SOURCE,),
-            work_source=SOURCE,
-            effect_source=None,
-            closure_guide=GUIDE,
-            current_guide=GUIDE,
-            outcome_pending=(SOURCE,),
-            invocation_interface_cards=CARDS,
-            target_open_refs=frozenset({SOURCE_OP_01}),
-            global_open_set=frozenset({SOURCE_OP_01}),
-            target_subset=frozenset({SOURCE_OP_01}),
-        ),
-        target_cards=CARDS,
-        target_findings=frozenset({SOURCE_OP_01}),
-        terminal_context=terminal_package_context(contract),
-    )
-    if (
-        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
-        is not None
-    ):
-        raise AssertionError("the first implementation attempt hit a terminal gate")
-    subject.accept_implementation(
-        contract.ImplementationEvidence(
-            report=IMPL_1,
-            guide=GUIDE,
-            order=1,
-            attempted_cards=CARDS,
-        )
-    )
-    subject.accept_verification(
-        contract.VerificationEvidence(
-            report=VERIFY_1,
-            guide=GUIDE,
-            implementation_report=IMPL_1,
-            implementation_order=1,
-            previous_verification_report=None,
-            outcomes={CARD_A: "verified", CARD_B: "partial"},
-            target_open_ivs={},
-            global_checks=contract.GlobalChecks(True, True, True),
-        )
-    )
-    if (
-        subject.begin_implementation_attempt(
-            guide=GUIDE, attempted_cards=frozenset({CARD_B})
-        )
-        is not None
-    ):
-        raise AssertionError("the repair implementation attempt hit a terminal gate")
-    subject.accept_implementation(
-        contract.ImplementationEvidence(
-            report=IMPL_2,
-            guide=GUIDE,
-            order=2,
-            attempted_cards=frozenset({CARD_B}),
-            feedback_verification=VERIFY_1,
-        )
-    )
-    return subject
-
-
-def pre_admission_block(
-    contract: object,
-    *,
-    report: str,
-    implementation_report: str,
-    implementation_order: int,
-    attempted_cards: frozenset[str],
-    guide: str = GUIDE,
-) -> object:
-    return contract.PreAdmissionBlockedEvidence(
-        report=report,
-        guide=guide,
-        implementation_report=implementation_report,
-        implementation_order=implementation_order,
-        attempted_cards=attempted_cards,
     )
 
 
@@ -1239,362 +686,6 @@ class CumulativeClosureTests(unittest.TestCase):
         subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
         self.assertEqual(subject.pointers.delivery_round, 1)
         self.assertIsNone(subject.pointers.pending_implementation_attempt)
-
-    def test_pre_admission_block_routes_exact_feedback_to_same_guide_repair(
-        self,
-    ) -> None:
-        subject = machine()
-        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
-        blocked_report = "docs/impl-guides/guide-verify-report-20260808-1204.md"
-
-        subject.recover_pre_admission_block(
-            CONTRACT.PreAdmissionBlockedEvidence(
-                report=blocked_report,
-                guide=GUIDE,
-                implementation_report=IMPL_1,
-                implementation_order=1,
-                attempted_cards=CARDS,
-            )
-        )
-
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
-        self.assertEqual(subject.pointers.verification_chain_head, blocked_report)
-        self.assertEqual(subject.required_implementation_cards(), CARDS)
-        self.assertIsNone(
-            subject.begin_implementation_attempt(
-                guide=GUIDE,
-                attempted_cards=CARDS,
-            )
-        )
-        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, blocked_report))
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
-
-    def test_repeated_pre_admission_blocks_chain_as_feedback_not_verification(
-        self,
-    ) -> None:
-        subject = machine()
-        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
-        first_block = "docs/impl-guides/guide-verify-report-20260808-1204.md"
-        second_block = "docs/impl-guides/guide-verify-report-20260808-1205.md"
-
-        subject.recover_pre_admission_block(
-            CONTRACT.PreAdmissionBlockedEvidence(
-                report=first_block,
-                guide=GUIDE,
-                implementation_report=IMPL_1,
-                implementation_order=1,
-                attempted_cards=CARDS,
-            )
-        )
-        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
-        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, first_block))
-        subject.recover_pre_admission_block(
-            CONTRACT.PreAdmissionBlockedEvidence(
-                report=second_block,
-                guide=GUIDE,
-                implementation_report=IMPL_2,
-                implementation_order=2,
-                attempted_cards=CARDS,
-            )
-        )
-
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
-        self.assertEqual(subject.pointers.verification_chain_head, second_block)
-        self.assertEqual(subject.required_implementation_cards(), CARDS)
-
-    def test_pre_admission_block_of_a_repair_round_routes_behind_an_accepted_head(
-        self,
-    ) -> None:
-        """The blocked repair the first verification's head used to strand."""
-
-        subject = accepted_head_repair_subject(CONTRACT)
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
-        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
-        self.assertEqual(subject.pointers.delivery_round, 2)
-
-        subject.recover_pre_admission_block(
-            pre_admission_block(
-                CONTRACT,
-                report=BLOCKED_REPAIR_VERIFY,
-                implementation_report=IMPL_2,
-                implementation_order=2,
-                attempted_cards=frozenset({CARD_B}),
-            )
-        )
-
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
-        self.assertEqual(
-            subject.pointers.verification_chain_head, BLOCKED_REPAIR_VERIFY
-        )
-        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
-        self.assertIsNone(
-            subject.begin_implementation_attempt(
-                guide=GUIDE,
-                attempted_cards=frozenset({CARD_B}),
-            )
-        )
-        self.assertEqual(subject.pointers.delivery_round, 3)
-        self.assertEqual(
-            subject.pointers.pending_implementation_attempt.attempted_cards,
-            frozenset({CARD_B}),
-        )
-
-    def test_pre_admission_recovery_refuses_the_accepted_verification_head(
-        self,
-    ) -> None:
-        """The guard's real intent: an accepted verification never re-classifies."""
-
-        subject = accepted_head_repair_subject(CONTRACT)
-
-        with self.assertRaises(CONTRACT.TransitionViolation) as raised:
-            subject.recover_pre_admission_block(
-                pre_admission_block(
-                    CONTRACT,
-                    report=VERIFY_1,
-                    implementation_report=IMPL_2,
-                    implementation_order=2,
-                    attempted_cards=frozenset({CARD_B}),
-                )
-            )
-
-        self.assertIn(
-            "cannot re-classify the accepted verification head", str(raised.exception)
-        )
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
-        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
-        self.assertEqual(subject.pointers.delivery_round, 2)
-        self.assertEqual(
-            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
-        )
-
-    def test_the_accepted_head_refusal_is_the_guard_and_not_a_later_check(
-        self,
-    ) -> None:
-        """Neutralising the guard must lose the named refusal, not merely reorder it."""
-
-        source = CONTRACT_PATH.read_text(encoding="utf-8")
-        guard = (
-            "        if evidence.report == chain_head "
-            "and not head_routed_by_this_recovery:\n"
-        )
-        self.assertEqual(
-            source.count(guard), 1, "the accepted-head guard is not unique"
-        )
-        module_name = "pre_admission_accepted_head_mutant"
-        mutant = types.ModuleType(module_name)
-        mutant.__file__ = str(CONTRACT_PATH)
-        sys.modules[module_name] = mutant
-        try:
-            exec(
-                compile(
-                    source.replace(guard, "        if False:\n", 1),
-                    str(CONTRACT_PATH),
-                    "exec",
-                ),
-                mutant.__dict__,
-            )
-            mutated = accepted_head_repair_subject(mutant)
-            with self.assertRaises(mutant.ContractViolation) as raised:
-                mutated.recover_pre_admission_block(
-                    pre_admission_block(
-                        mutant,
-                        report=VERIFY_1,
-                        implementation_report=IMPL_2,
-                        implementation_order=2,
-                        attempted_cards=frozenset({CARD_B}),
-                    )
-                )
-        finally:
-            sys.modules.pop(module_name, None)
-
-        self.assertNotIsInstance(raised.exception, mutant.TransitionViolation)
-        self.assertNotIn(
-            "cannot re-classify the accepted verification head", str(raised.exception)
-        )
-        self.assertIn("must be fresh", str(raised.exception))
-
-    def test_pre_admission_recovery_keeps_outcomes_outside_the_repair_selection(
-        self,
-    ) -> None:
-        """The route may not quietly reset a guide it did not measure."""
-
-        subject = accepted_head_repair_subject(CONTRACT)
-        self.assertEqual(
-            subject.cumulative_outcomes,
-            {
-                CARD_A: CONTRACT.CardOutcome.VERIFIED,
-                CARD_B: CONTRACT.CardOutcome.PARTIAL,
-            },
-        )
-
-        subject.recover_pre_admission_block(
-            pre_admission_block(
-                CONTRACT,
-                report=BLOCKED_REPAIR_VERIFY,
-                implementation_report=IMPL_2,
-                implementation_order=2,
-                attempted_cards=frozenset({CARD_B}),
-            )
-        )
-
-        self.assertEqual(
-            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
-        )
-        self.assertEqual(
-            subject.latest_measured_outcomes,
-            {CARD_B: CONTRACT.CardOutcome.BLOCKED},
-        )
-        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
-
-    def test_repeating_one_pre_admission_recovery_spends_no_second_round(
-        self,
-    ) -> None:
-        """A head this route carried is refused as stale, not as an accepted head."""
-
-        subject = machine()
-        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
-        first_block = "docs/impl-guides/guide-verify-report-20260808-1204.md"
-        subject.recover_pre_admission_block(
-            pre_admission_block(
-                CONTRACT,
-                report=first_block,
-                implementation_report=IMPL_1,
-                implementation_order=1,
-                attempted_cards=CARDS,
-            )
-        )
-        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
-        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, first_block))
-        self.assertEqual(subject.pointers.delivery_round, 2)
-        self.assertIn(first_block, subject._pre_admission_blocked_heads)
-
-        with self.assertRaises(CONTRACT.EvidenceViolation) as raised:
-            subject.recover_pre_admission_block(
-                pre_admission_block(
-                    CONTRACT,
-                    report=first_block,
-                    implementation_report=IMPL_2,
-                    implementation_order=2,
-                    attempted_cards=CARDS,
-                )
-            )
-
-        self.assertIn("must be fresh", str(raised.exception))
-        self.assertNotIn(
-            "cannot re-classify the accepted verification head", str(raised.exception)
-        )
-        self.assertEqual(subject.pointers.delivery_round, 2)
-        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
-        self.assertEqual(subject._pre_admission_blocked_heads, {first_block})
-
-    def test_the_pre_admission_recovery_refusal_ladder_keeps_every_precondition(
-        self,
-    ) -> None:
-        """A widening that admitted everything would pass the two routing tests."""
-
-        tree = ast.parse(CONTRACT_PATH.read_text(encoding="utf-8"))
-        function = next(
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef)
-            and node.name == "recover_pre_admission_block"
-        )
-        ladder = [
-            (
-                raised.exc.func.id,
-                raised.exc.args[0].value,
-            )
-            for raised in ast.walk(function)
-            if isinstance(raised, ast.Raise)
-            and isinstance(raised.exc, ast.Call)
-            and isinstance(raised.exc.func, ast.Name)
-            and isinstance(raised.exc.args[0], ast.Constant)
-        ]
-
-        self.assertEqual(
-            ladder,
-            [
-                (
-                    "TransitionViolation",
-                    "pre-admission recovery requires the current implementation VERIFY phase",
-                ),
-                (
-                    "TransitionViolation",
-                    "pre-admission recovery cannot re-classify the accepted verification head",
-                ),
-                (
-                    "EvidenceViolation",
-                    "pre-admission blocked report belongs to another guide",
-                ),
-                (
-                    "EvidenceViolation",
-                    "pre-admission blocked report must name the exact latest implementation report",
-                ),
-                (
-                    "ScopeViolation",
-                    "pre-admission blocked repair must retain the exact attempted-card selection",
-                ),
-            ],
-        )
-        called = {
-            node.func.attr
-            for node in ast.walk(function)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        }
-        self.assertIn("_require_fresh_artifact_path", called)
-        self.assertIn("add", called)
-
-    def test_pre_admission_recovery_still_refuses_foreign_stale_and_rescoped_blocks(
-        self,
-    ) -> None:
-        """The narrower head test is only sufficient while these still refuse."""
-
-        cases = (
-            (
-                "another guide",
-                CONTRACT.EvidenceViolation,
-                "pre-admission blocked report belongs to another guide",
-                {
-                    "guide": "docs/impl-guides/other-guide.md",
-                    "report": "docs/impl-guides/other-guide-verify-report-20260808-1205.md",
-                    "implementation_report": IMPL_2,
-                    "implementation_order": 2,
-                    "attempted_cards": frozenset({CARD_B}),
-                },
-            ),
-            (
-                "stale implementation",
-                CONTRACT.EvidenceViolation,
-                "pre-admission blocked report must name the exact latest implementation report",
-                {
-                    "report": "docs/impl-guides/guide-verify-report-20260808-1206.md",
-                    "implementation_report": IMPL_1,
-                    "implementation_order": 1,
-                    "attempted_cards": frozenset({CARD_B}),
-                },
-            ),
-            (
-                "rescoped selection",
-                CONTRACT.ScopeViolation,
-                "pre-admission blocked repair must retain the exact attempted-card selection",
-                {
-                    "report": "docs/impl-guides/guide-verify-report-20260808-1207.md",
-                    "implementation_report": IMPL_2,
-                    "implementation_order": 2,
-                    "attempted_cards": CARDS,
-                },
-            ),
-        )
-        for label, violation, message, fields in cases:
-            with self.subTest(refusal=label):
-                subject = accepted_head_repair_subject(CONTRACT)
-                with self.assertRaises(violation) as raised:
-                    subject.recover_pre_admission_block(
-                        pre_admission_block(CONTRACT, **fields)
-                    )
-                self.assertIn(message, str(raised.exception))
-                self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
-                self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
 
     def test_prior_verified_survives_later_not_checked_and_chain_reaches_outcome(
         self,
@@ -2227,38 +1318,7 @@ class DirtyMeasurementRepairTests(unittest.TestCase):
 
 
 class CycleAContinuationTests(unittest.TestCase):
-    """The blocked Cycle A ledger may resume only through typed adoption."""
-
-    def test_six_immutable_attempts_rehydrate_and_admit_attempt_seven(self) -> None:
-        subject = cycle_a_machine(CONTRACT)
-
-        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
-        self.assertEqual(subject.pointers.delivery_round, 6)
-        self.assertEqual(subject.pointers.round_bound, 12)
-        self.assertIn("delivery_round: 6/12", subject.pointers.render())
-        self.assertIsNone(subject.pointers.pending_implementation_attempt)
-        self.assertIsNone(subject.pointers.latest_implementation_report)
-        self.assertIsNone(subject.pointers.verification_chain_head)
-        self.assertFalse(subject.latest_measured_outcomes)
-        self.assertFalse(subject.cumulative_outcomes)
-        self.assertFalse(subject.open_target_ivs)
-        self.assertFalse(subject.pointers.effect_queue)
-        self.assertEqual(subject.pointers.outcome_pending, CYCLE_A_ROOTS)
-        self.assertEqual(subject.outcomes.root_pending, list(CYCLE_A_ROOTS))
-
-        self.assertIsNone(
-            subject.begin_implementation_attempt(
-                guide=CYCLE_A_RESUME_GUIDE,
-                attempted_cards=CYCLE_A_CARDS,
-            )
-        )
-        pending = subject.pointers.pending_implementation_attempt
-        self.assertIsNotNone(pending)
-        assert pending is not None
-        self.assertEqual(pending.delivery_round, 7)
-        self.assertEqual(pending.round_bound, 12)
-        self.assertEqual(pending.attempted_cards, CYCLE_A_CARDS)
-        self.assertIsNone(pending.verification_feedback)
+    """The blocked Cycle A ledger resumes its committed cost, never a verdict."""
 
     def test_terminal_context_is_exact_and_privately_copied_on_continuation(
         self,
@@ -2297,7 +1357,7 @@ class CycleAContinuationTests(unittest.TestCase):
                 self.subTest(mutation=label),
                 self.assertRaisesRegex(
                     CONTRACT.EvidenceViolation,
-                    "exact resume package and guide",
+                    "current package and guide",
                 ),
             ):
                 cycle_a_machine(CONTRACT, terminal_context=foreign)
@@ -2305,26 +1365,22 @@ class CycleAContinuationTests(unittest.TestCase):
     def test_continuation_report_inventory_uses_roles_not_filename_fragments(
         self,
     ) -> None:
-        subject = cycle_a_machine(CONTRACT)
-        predecessor_attempts = cycle_a_predecessor_attempts(CONTRACT)
-        inherited_reports = frozenset(
-            {
-                *CYCLE_A_ROOTS,
-                *(attempt.implementation_report for attempt in predecessor_attempts),
-                *(attempt.verification_report for attempt in predecessor_attempts),
-            }
+        misleading_guide = (
+            "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
+            "verify-report-20260822-1200-impl-guide-20260822-1210.md"
         )
-        misleading_guide = predecessor_attempts[1].guide
-        self.assertIn("-verify-report-", misleading_guide)
-        self.assertIn("-impl-guide-", misleading_guide)
+        cards = frozenset({f"{misleading_guide}#IMPL-01"})
+        subject = cycle_a_machine(
+            CONTRACT,
+            resume_scope=cycle_a_resume_scope(
+                CONTRACT, resume_guide=misleading_guide, resume_cards=cards
+            ),
+            bootstrap=replace(
+                cycle_a_bootstrap(CONTRACT), current_guide=misleading_guide
+            ),
+        )
+        inherited_reports = frozenset(CYCLE_A_ROOTS)
         self.assertEqual(subject.terminal_report_inventory, inherited_reports)
-        self.assertNotIn(misleading_guide, subject.terminal_report_inventory)
-        self.assertTrue(
-            all(
-                attempt.guide not in subject.terminal_report_inventory
-                for attempt in predecessor_attempts
-            )
-        )
 
         current_impl = (
             "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
@@ -2336,26 +1392,26 @@ class CycleAContinuationTests(unittest.TestCase):
         )
         self.assertIsNone(
             subject.begin_implementation_attempt(
-                guide=CYCLE_A_RESUME_GUIDE,
-                attempted_cards=CYCLE_A_CARDS,
+                guide=misleading_guide,
+                attempted_cards=cards,
             )
         )
         subject.accept_implementation(
             CONTRACT.ImplementationEvidence(
                 report=current_impl,
-                guide=CYCLE_A_RESUME_GUIDE,
+                guide=misleading_guide,
                 order=7,
-                attempted_cards=CYCLE_A_CARDS,
+                attempted_cards=cards,
             )
         )
         subject.accept_verification(
             CONTRACT.VerificationEvidence(
                 report=current_verify,
-                guide=CYCLE_A_RESUME_GUIDE,
+                guide=misleading_guide,
                 implementation_report=current_impl,
                 implementation_order=7,
                 previous_verification_report=None,
-                outcomes=dict.fromkeys(CYCLE_A_CARDS, "verified"),
+                outcomes=dict.fromkeys(cards, "verified"),
                 target_open_ivs={},
                 global_checks=CONTRACT.GlobalChecks(True, True, True),
             )
@@ -2364,7 +1420,7 @@ class CycleAContinuationTests(unittest.TestCase):
             subject.terminal_report_inventory,
             inherited_reports | {current_impl, current_verify},
         )
-        self.assertNotIn(CYCLE_A_RESUME_GUIDE, subject.terminal_report_inventory)
+        self.assertNotIn(misleading_guide, subject.terminal_report_inventory)
 
     def test_continuation_terminal_mint_requires_reports_but_never_guides(
         self,
@@ -2390,21 +1446,18 @@ class CycleAContinuationTests(unittest.TestCase):
             "gate_results": (False, False, False),
             "ledger_path": ledger_path,
         }
-        required_implementation = cycle_a_predecessor_attempts(CONTRACT)[
-            0
-        ].implementation_report
-        without_implementation = dict(digests)
-        without_implementation.pop(required_implementation)
+        without_root = dict(digests)
+        without_root.pop(CYCLE_A_ROOTS[1])
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "missing="):
             subject.mint_terminal_attestation(
                 helper.evidence(
                     subject,
-                    report_digests=without_implementation,
+                    report_digests=without_root,
                     **common,
                 )
             )
 
-        misleading_guide = cycle_a_predecessor_attempts(CONTRACT)[1].guide
+        misleading_guide = CYCLE_A_RESUME_GUIDE
         with_guide = dict(digests)
         with_guide[misleading_guide] = "f" * 64
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "extra="):
@@ -2439,21 +1492,12 @@ class CycleAContinuationTests(unittest.TestCase):
                 ),
             )
 
-    def committed_cost_evidence(self, scope: object, *, spent: int = 6) -> object:
-        return CONTRACT.CommittedLedgerCostEvidence(
-            resume_scope=scope,
-            ledger_path="docs/cycle-state/cycle-ledger.md",
-            ledger_commit="a" * 40,
-            ledger_sha256="b" * 64,
-            spent_rounds=spent,
-        )
-
     def test_committed_ledger_cost_resumes_without_a_prior_verdict(self) -> None:
         scope = cycle_a_resume_scope(CONTRACT)
         subject = CONTRACT.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
             bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
             resume_scope=scope,
-            evidence=self.committed_cost_evidence(scope),
+            evidence=committed_cost_evidence(CONTRACT, scope),
             terminal_context=continuation_terminal_context(CONTRACT, scope),
         )
         self.assertEqual(subject.pointers.delivery_round, 6)
@@ -2480,7 +1524,7 @@ class CycleAContinuationTests(unittest.TestCase):
             CONTRACT.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
                 bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
                 resume_scope=scope,
-                evidence=self.committed_cost_evidence(foreign),
+                evidence=committed_cost_evidence(CONTRACT, foreign),
                 terminal_context=continuation_terminal_context(CONTRACT, scope),
             )
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "digest"):
@@ -2497,7 +1541,7 @@ class CycleAContinuationTests(unittest.TestCase):
         subject = CONTRACT.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
             bootstrap_pointers=cycle_a_bootstrap(CONTRACT, round_bound=6),
             resume_scope=scope,
-            evidence=self.committed_cost_evidence(scope),
+            evidence=committed_cost_evidence(CONTRACT, scope),
             terminal_context=continuation_terminal_context(CONTRACT, scope),
         )
         blocked = subject.begin_implementation_attempt(
@@ -2508,219 +1552,22 @@ class CycleAContinuationTests(unittest.TestCase):
         self.assertEqual(blocked.stop_reason, CONTRACT.StopReason.BOUND)
         self.assertIsNone(subject.pointers.pending_implementation_attempt)
 
-    def test_rehydration_rejects_gaps_duplicate_numbers_and_reordering(self) -> None:
-        attempts = cycle_a_predecessor_attempts(CONTRACT)
-        cases = {
-            "gap": attempts[:2] + attempts[3:],
-            "duplicate": attempts[:2]
-            + (
-                replace(
-                    attempts[2],
-                    delivery_round=2,
-                    implementation_order=2,
-                    verification_implementation_order=2,
-                ),
-            )
-            + attempts[3:],
-            "reordered": tuple(reversed(attempts)),
-        }
-        for label, mutated_attempts in cases.items():
-            with (
-                self.subTest(label=label),
-                self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation, "continuous 1..n order"
-                ),
-            ):
-                cycle_a_continuation_evidence(
-                    CONTRACT,
-                    predecessor_attempts=mutated_attempts,
-                )
-
-    def test_rehydration_rejects_bad_sha_and_mismatched_package_tuple(self) -> None:
-        attempts = cycle_a_predecessor_attempts(CONTRACT)
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "canonical lowercase"):
-            replace(attempts[0], verification_report_commit="F" * 40)
-
-        foreign_identity = CONTRACT.ContinuationPackageIdentity(
-            goal_doc="docs/impl-guides/foreign-goal.md",
-            goal_sha256=TERMINAL_GOAL_DIGEST,
-            first_guide=CYCLE_A_FIRST_GUIDE,
-            parent_cycle=CYCLE_A_PARENT,
-            severity_floor=CONTRACT.SeverityFloor.MEDIUM,
-            start_profile="default",
-            business_criterion_ids=TERMINAL_BUSINESS_CRITERIA,
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "one continuation package"
-        ):
-            cycle_a_continuation_evidence(
-                CONTRACT,
-                predecessor_attempts=(
-                    replace(attempts[0], package_identity=foreign_identity),
-                    *attempts[1:],
-                ),
-            )
-
-    def test_rehydration_rejects_exhausted_bound_and_resume_mismatch(self) -> None:
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exhaust"):
-            cycle_a_continuation_evidence(
-                CONTRACT,
-                resume_scope=cycle_a_resume_scope(CONTRACT, active_round_bound=6),
-            )
-
-        mismatched_scope = cycle_a_resume_scope(
-            CONTRACT,
-            resume_guide=CYCLE_A_FIRST_GUIDE,
-            resume_cards=frozenset({f"{CYCLE_A_FIRST_GUIDE}#IMPL-01"}),
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "resume guide"):
-            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
-                bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
-                resume_scope=mismatched_scope,
-                evidence=cycle_a_continuation_evidence(
-                    CONTRACT,
-                    resume_scope=mismatched_scope,
-                ),
-                terminal_context=continuation_terminal_context(
-                    CONTRACT, mismatched_scope
-                ),
-            )
-
-    def test_rehydration_rejects_foreign_future_and_self_predecessor_heads(
-        self,
-    ) -> None:
-        attempts = cycle_a_predecessor_attempts(CONTRACT)
-        foreign = "docs/impl-guides/foreign-verify-report-20260821-0200.md"
-        cases = {
-            "foreign": replace(attempts[2], previous_verification_report=foreign),
-            "future": replace(
-                attempts[2],
-                previous_verification_report=attempts[5].verification_report,
-            ),
-            "self": replace(
-                attempts[2],
-                previous_verification_report=attempts[2].verification_report,
-            ),
-        }
-        for label, replacement in cases.items():
-            with (
-                self.subTest(label=label),
-                self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation, "earlier predecessor"
-                ),
-            ):
-                cycle_a_continuation_evidence(
-                    CONTRACT,
-                    predecessor_attempts=(
-                        *attempts[:2],
-                        replacement,
-                        *attempts[3:],
-                    ),
-                )
-
-    def test_rehydration_rejects_reused_report_and_cross_role_artifacts(self) -> None:
-        attempts = cycle_a_predecessor_attempts(CONTRACT)
-        duplicate_report = replace(
-            attempts[3], implementation_report=attempts[2].implementation_report
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "artifacts must be unique"
-        ):
-            cycle_a_continuation_evidence(
-                CONTRACT,
-                predecessor_attempts=(*attempts[:3], duplicate_report, *attempts[4:]),
-            )
-
-        cross_role = replace(
-            attempts[3],
-            guide=attempts[0].implementation_report,
-            implementation_guide=attempts[0].implementation_report,
-            verification_guide=attempts[0].implementation_report,
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "roles must not collide"
-        ):
-            cycle_a_continuation_evidence(
-                CONTRACT,
-                predecessor_attempts=(*attempts[:3], cross_role, *attempts[4:]),
-            )
-
-    def test_rehydration_requires_clean_bootstrap_and_fresh_target_observation(
+    def test_committed_ledger_cost_requires_clean_bootstrap_and_fresh_targets(
         self,
     ) -> None:
         dirty_bootstrap = replace(
             cycle_a_bootstrap(CONTRACT),
             latest_implementation_report="docs/impl-guides/resume-impl-report-20260821-0200.md",
         )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "no inherited"):
-            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
-                bootstrap_pointers=dirty_bootstrap,
-                resume_scope=cycle_a_resume_scope(CONTRACT),
-                evidence=cycle_a_continuation_evidence(CONTRACT),
-                terminal_context=continuation_terminal_context(
-                    CONTRACT, cycle_a_resume_scope(CONTRACT)
-                ),
-            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "cannot import"):
+            cycle_a_machine(CONTRACT, bootstrap=dirty_bootstrap)
 
         narrowed_scope = cycle_a_resume_scope(
             CONTRACT,
             target_findings=frozenset({next(iter(CYCLE_A_TARGET_FINDINGS))}),
         )
         with self.assertRaisesRegex(CONTRACT.ScopeViolation, "target refs must equal"):
-            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
-                bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
-                resume_scope=narrowed_scope,
-                evidence=cycle_a_continuation_evidence(
-                    CONTRACT,
-                    resume_scope=narrowed_scope,
-                ),
-                terminal_context=continuation_terminal_context(
-                    CONTRACT, narrowed_scope
-                ),
-            )
-
-    def test_rehydration_requires_the_full_caller_derived_resume_scope(self) -> None:
-        canonical_scope = cycle_a_resume_scope(CONTRACT)
-        foreign_identity = CONTRACT.ContinuationPackageIdentity(
-            goal_doc="docs/impl-guides/foreign-goal.md",
-            goal_sha256=TERMINAL_GOAL_DIGEST,
-            first_guide="docs/impl-guides/foreign-first-guide.md",
-            parent_cycle="docs/impl-guides/foreign-parent-cycle.md",
-            severity_floor=CONTRACT.SeverityFloor.MEDIUM,
-            start_profile="default",
-            business_criterion_ids=TERMINAL_BUSINESS_CRITERIA,
-        )
-        cases = {
-            "foreign package": cycle_a_resume_scope(
-                CONTRACT,
-                package_identity=foreign_identity,
-            ),
-            "foreign bound": cycle_a_resume_scope(CONTRACT, active_round_bound=99),
-            "singleton scope": cycle_a_resume_scope(
-                CONTRACT,
-                resume_cards=frozenset({next(iter(CYCLE_A_CARDS))}),
-                target_findings=frozenset({next(iter(CYCLE_A_TARGET_FINDINGS))}),
-            ),
-        }
-        for label, foreign_scope in cases.items():
-            with (
-                self.subTest(scope=label),
-                self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation,
-                    "caller-derived resume scope",
-                ),
-            ):
-                CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
-                    bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
-                    resume_scope=canonical_scope,
-                    evidence=cycle_a_continuation_evidence(
-                        CONTRACT,
-                        resume_scope=foreign_scope,
-                    ),
-                    terminal_context=continuation_terminal_context(
-                        CONTRACT, canonical_scope
-                    ),
-                )
+            cycle_a_machine(CONTRACT, resume_scope=narrowed_scope)
 
     def test_resume_scope_rejects_malformed_local_authority(self) -> None:
         identity = cycle_a_package_identity(CONTRACT)
@@ -2762,75 +1609,6 @@ class CycleAContinuationTests(unittest.TestCase):
                 self.assertRaisesRegex(CONTRACT.ContractViolation, message),
             ):
                 CONTRACT.ContinuationResumeScope(**values)
-
-    def test_rehydration_rejects_historical_collisions_at_entry(self) -> None:
-        evidence = cycle_a_continuation_evidence(CONTRACT)
-        predecessor = evidence.predecessor_attempts[0]
-        historical_resume_scope = cycle_a_resume_scope(
-            CONTRACT,
-            resume_guide=predecessor.guide,
-            resume_cards=frozenset({f"{predecessor.guide}#IMPL-01"}),
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation,
-            "resume guide must not reuse",
-        ):
-            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
-                bootstrap_pointers=replace(
-                    cycle_a_bootstrap(CONTRACT),
-                    current_guide=predecessor.guide,
-                ),
-                resume_scope=historical_resume_scope,
-                evidence=cycle_a_continuation_evidence(
-                    CONTRACT,
-                    resume_scope=historical_resume_scope,
-                ),
-                terminal_context=continuation_terminal_context(
-                    CONTRACT, historical_resume_scope
-                ),
-            )
-
-        for label, path in (
-            ("implementation report", predecessor.implementation_report),
-            ("verification report", predecessor.verification_report),
-        ):
-            with (
-                self.subTest(source_role=label),
-                self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation,
-                    "source/report roles must not reuse",
-                ),
-            ):
-                cycle_a_machine(
-                    CONTRACT,
-                    bootstrap=replace(
-                        cycle_a_bootstrap(CONTRACT),
-                        entry_projection=path,
-                    ),
-                )
-
-    def test_rehydration_retains_history_as_unreusable_artifacts(self) -> None:
-        subject = cycle_a_machine(CONTRACT)
-        self.assertIsNone(
-            subject.begin_implementation_attempt(
-                guide=CYCLE_A_RESUME_GUIDE,
-                attempted_cards=CYCLE_A_CARDS,
-            )
-        )
-        predecessor_report = (
-            cycle_a_continuation_evidence(CONTRACT)
-            .predecessor_attempts[0]
-            .implementation_report
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be fresh"):
-            subject.accept_implementation(
-                CONTRACT.ImplementationEvidence(
-                    report=predecessor_report,
-                    guide=CYCLE_A_RESUME_GUIDE,
-                    order=7,
-                    attempted_cards=CYCLE_A_CARDS,
-                )
-            )
 
     def test_pointer_delivery_round_mutations_cannot_fabricate_or_reset_authority(
         self,
@@ -2892,54 +1670,6 @@ class CycleAContinuationTests(unittest.TestCase):
         ):
             subject.pointers = replace(subject.pointers, delivery_round=6)
 
-    def test_rehydration_rejects_a_serial_predecessor_chain(self) -> None:
-        attempts = cycle_a_predecessor_attempts(CONTRACT)
-        serial_attempts = tuple(
-            replace(
-                attempt,
-                previous_verification_report=(
-                    None if index == 0 else attempts[index - 1].verification_report
-                ),
-            )
-            for index, attempt in enumerate(attempts)
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "requires divergent predecessor evidence"
-        ):
-            cycle_a_continuation_evidence(
-                CONTRACT,
-                predecessor_attempts=serial_attempts,
-            )
-
-    def test_rehydration_accepts_singleton_predecessor_as_divergent_cost_only(
-        self,
-    ) -> None:
-        attempts = cycle_a_predecessor_attempts(CONTRACT)[:1]
-        subject = cycle_a_machine(
-            CONTRACT,
-            evidence=cycle_a_continuation_evidence(
-                CONTRACT,
-                predecessor_attempts=attempts,
-            ),
-        )
-
-        self.assertEqual(subject.pointers.delivery_round, 1)
-        self.assertEqual(subject.pointers.round_bound, 12)
-        self.assertIsNone(subject.pointers.pending_implementation_attempt)
-        self.assertIsNone(subject.pointers.latest_implementation_report)
-        self.assertIsNone(subject.pointers.verification_chain_head)
-        self.assertEqual(subject.pointers.current_guide, CYCLE_A_RESUME_GUIDE)
-        self.assertEqual(
-            subject._continuation_predecessor_artifact_paths,
-            frozenset(
-                {
-                    attempts[0].guide,
-                    attempts[0].implementation_report,
-                    attempts[0].verification_report,
-                }
-            ),
-        )
-
     def test_serial_constructor_and_resumed_new_verification_keep_head_rules(
         self,
     ) -> None:
@@ -2982,9 +1712,8 @@ class CycleAContinuationTests(unittest.TestCase):
             )
         )
         predecessor_head = (
-            cycle_a_continuation_evidence(CONTRACT)
-            .predecessor_attempts[-1]
-            .verification_report
+            "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
+            "verify-report-20260820-0200.md"
         )
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact previous"):
             subject.accept_verification(
@@ -3004,7 +1733,7 @@ class CycleAContinuationTests(unittest.TestCase):
             )
 
     def test_standalone_and_parented_packages_rehydrate_alike(self) -> None:
-        """The sole nonzero entry must admit a Goal package with no parent cycle."""
+        """The cost-only entry must admit a Goal package with no parent cycle."""
 
         def rehydrated(parent_cycle: str) -> object:
             scope = cycle_a_resume_scope(
@@ -3129,7 +1858,7 @@ class CycleAContinuationTests(unittest.TestCase):
                 self.subTest(label=label),
                 self.assertRaisesRegex(
                     CONTRACT.EvidenceViolation,
-                    "must equal the exact resume package",
+                    "must equal the current package",
                 ),
             ):
                 cycle_a_machine(
@@ -3145,83 +1874,6 @@ class CycleAContinuationTests(unittest.TestCase):
 class CycleAContinuationDocumentationTests(unittest.TestCase):
     """The divergent-ledger route must be visible where dispatch actually occurs."""
 
-    SURFACES = {
-        "phase reference": (
-            REFERENCE,
-            "## Divergent continuation rehydration",
-            (
-                "DeliveryPhaseMachine.rehydrate_continuation",
-                "Markdown/Git facts",
-                "caller-derived `ContinuationResumeScope`",
-                "package tuple/roots/bound/cards/findings",
-                "fresh `O(0)`",
-                "Divergent ledger: cost-only",
-                "`ContinuationRehydrationEvidence`",
-                "Scope/evidence match",
-                "continuous records",
-                "derive count",
-                "`delivery_round: 0/N`",
-                "no admission/head/outcomes/IVs/effect/checks",
-                "Cycle A `6/12` admits 19 cards as attempt 7/12",
-                "Ordinary constructor",
-                "`delivery_round = 6`",
-                "direct `/start-impl` are refused",
-                "serial paths replay",
-            ),
-        ),
-        "Goal loop": (
-            GOAL_LOOP_REFERENCE,
-            "## Divergent blocked-ledger continuation",
-            (
-                "DeliveryPhaseMachine.rehydrate_continuation",
-                "fresh `O(0)`",
-                "not serial replay",
-                "caller-derived `ContinuationResumeScope` (tuple/roots/bound/cards/findings)",
-                "cost-only",
-                "no head/outcomes/IVs/checks",
-                "19-card",
-                "session-learnings-impl-guide-20260819-1620.md",
-                "attempt 7/12",
-                "manual/direct BLOCKED",
-                "serial replay",
-                "scope/Goal unchanged",
-            ),
-        ),
-        "Review Cycle": (
-            DIVERGENT_LEDGER_DISPATCH,
-            "## Divergent blocked ledger",
-            (
-                "DeliveryPhaseMachine.rehydrate_continuation",
-                "before `/start-impl`",
-                "fresh `O(0)`",
-                "caller-derived `ContinuationResumeScope` (package tuple/roots/bound/cards/findings)",
-                "cost-only",
-                "no head/outcomes/IVs/checks",
-                "19-card",
-                "session-learnings-impl-guide-20260819-1620.md",
-                "attempt 7/12",
-                "manual/direct refused",
-                "serial paths replay",
-                "scope/Goal unchanged",
-            ),
-        ),
-        "start-impl": (
-            START_IMPL_SKILL,
-            "### Restore before admission",
-            (
-                "round_close.py replay",
-                "bootstraps carried historical cost",
-                "ContinuationResumeScope",
-                "DeliveryPhaseMachine.rehydrate_continuation",
-                "imports no verification-chain head or outcomes",
-                "round_close.py resume",
-                "--verification <exact head> --ledger <ledger>",
-                "reconstruct its rounds and dirty subset first",
-                "Never reset cost or copy a head onto a bootstrap",
-            ),
-        ),
-    }
-
     @staticmethod
     def _section(text: str, heading: str) -> str:
         start = text.index(heading)
@@ -3232,73 +1884,6 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
         )
         end = min(candidates, default=len(text))
         return text[start:end]
-
-    @classmethod
-    def _surface_has_required_clauses(
-        cls,
-        *,
-        text: str,
-        heading: str,
-        clauses: tuple[str, ...],
-    ) -> bool:
-        section = " ".join(cls._section(text, heading).split())
-        return all(" ".join(clause.split()) in section for clause in clauses)
-
-    def test_all_dispatchers_require_typed_rehydration_for_a_divergent_ledger(
-        self,
-    ) -> None:
-        for label, (path, heading, clauses) in self.SURFACES.items():
-            with self.subTest(surface=label):
-                text = path.read_text(encoding="utf-8")
-                self.assertTrue(
-                    self._surface_has_required_clauses(
-                        text=text,
-                        heading=heading,
-                        clauses=clauses,
-                    ),
-                    f"{label} omits a required typed-continuation clause",
-                )
-
-    def test_each_dispatcher_clause_is_local_and_cannot_be_satisfied_elsewhere(
-        self,
-    ) -> None:
-        for label, (path, heading, clauses) in self.SURFACES.items():
-            with self.subTest(surface=label):
-                text = path.read_text(encoding="utf-8")
-                section = self._section(text, heading)
-                clause = next(
-                    clause for clause in reversed(clauses) if section.count(clause) == 1
-                )
-                self.assertIn(clause, section)
-                mutated = (
-                    text.replace(
-                        section, section.replace(clause, "removed clause", 1), 1
-                    )
-                    + f"\n## Superficial mention\n{clause}\n"
-                )
-                self.assertFalse(
-                    self._surface_has_required_clauses(
-                        text=mutated,
-                        heading=heading,
-                        clauses=clauses,
-                    ),
-                    f"{label} accepted a continuation clause outside its dispatch section",
-                )
-                for other_label, (
-                    other_path,
-                    other_heading,
-                    other_clauses,
-                ) in self.SURFACES.items():
-                    if other_label == label:
-                        continue
-                    self.assertTrue(
-                        self._surface_has_required_clauses(
-                            text=other_path.read_text(encoding="utf-8"),
-                            heading=other_heading,
-                            clauses=other_clauses,
-                        ),
-                        f"mutating {label} changed {other_label}'s independent route",
-                    )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_review_cycle_cites_the_moved_reference_conditionally_in_its_section(
@@ -3331,49 +1916,6 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
         without_citation = skill.replace(citation, "", 1)
         self.assertFalse(conditional_citations(without_citation))
 
-    def test_phase_reference_keeps_the_ordinary_constructor_as_the_prohibited_shortcut(
-        self,
-    ) -> None:
-        path, heading, clauses = self.SURFACES["phase reference"]
-        section = self._section(path.read_text(encoding="utf-8"), heading)
-        self.assertIn("Ordinary constructor", section)
-        self.assertIn("`delivery_round = 6`", section)
-        self.assertIn("direct `/start-impl` are refused", section)
-        self.assertTrue(
-            self._surface_has_required_clauses(
-                text=path.read_text(encoding="utf-8"),
-                heading=heading,
-                clauses=clauses,
-            )
-        )
-
-    def test_cost_only_dispatch_mutation_is_not_a_serial_replay(self) -> None:
-        for label, (path, heading, clauses) in self.SURFACES.items():
-            with self.subTest(surface=label):
-                text = path.read_text(encoding="utf-8")
-                section = self._section(text, heading)
-                cost_clause = (
-                    "cost-only"
-                    if "cost-only" in section
-                    else "bootstraps carried historical cost"
-                    if label == "start-impl"
-                    else "cost/provenance only"
-                )
-                self.assertIn(cost_clause, section)
-                mutated = text.replace(
-                    section,
-                    section.replace(cost_clause, "serialized predecessor state", 1),
-                    1,
-                )
-                self.assertFalse(
-                    self._surface_has_required_clauses(
-                        text=mutated,
-                        heading=heading,
-                        clauses=clauses,
-                    ),
-                    f"{label} accepted a serialized-adoption mutation",
-                )
-
 
 class ContractShapeTests(unittest.TestCase):
     def test_reference_dispatches_to_the_executable_oracle_and_global_checks(
@@ -3399,10 +1941,6 @@ class ContractShapeTests(unittest.TestCase):
         start_impl = " ".join(START_IMPL_SKILL.read_text(encoding="utf-8").split())
 
         self.assertEqual(CONTRACT.DEFAULT_ROUND_BOUND, 5)
-        self.assertEqual(
-            CONTRACT.DeliveryPhaseMachine.MAX_DELIVERY_ROUNDS,
-            CONTRACT.DEFAULT_ROUND_BOUND,
-        )
         self.assertIn("## Delivery-round boundary", phase_reference)
         self.assertIn(
             "counts one executable `/start-impl` attempt ending in its fresh independent",
@@ -3732,7 +2270,7 @@ class ContractShapeTests(unittest.TestCase):
             gate,
         )
 
-    def test_an_open_gate_emits_no_prelude_on_either_route(self) -> None:
+    def test_an_open_gate_emits_no_repair_prelude(self) -> None:
         """The machine half of the retirement: an argument replaces the announcement.
 
         The closed branch keeps its prelude — there the path reaches the callee by
@@ -3764,99 +2302,6 @@ class ContractShapeTests(unittest.TestCase):
             interface_gate_open=False,
         )
         self.assertEqual(repair_closed.prelude, f"Verification feedback: {VERIFY_1}")
-
-        verify_open = CONTRACT.plan_verification_invocation(
-            route=CONTRACT.VerificationRoute.INITIAL,
-            guide=GUIDE,
-            implementation_report=IMPL_1,
-            implementation_order=1,
-            chain_head_implementation_order=0,
-            interface_gate_open=True,
-        )
-        self.assertIsNone(verify_open.prelude)
-        self.assertIn(IMPL_1, verify_open.command)
-
-        verify_closed = CONTRACT.plan_verification_invocation(
-            route=CONTRACT.VerificationRoute.INITIAL,
-            guide=GUIDE,
-            implementation_report=IMPL_1,
-            implementation_order=1,
-            chain_head_implementation_order=0,
-            interface_gate_open=False,
-        )
-        self.assertEqual(
-            verify_closed.prelude, f"Implementation report under test: {IMPL_1}"
-        )
-
-    def test_all_verification_routes_require_exact_newer_implementation_evidence(
-        self,
-    ) -> None:
-        self.assertFalse(
-            invocation_interface_gate_open(
-                interface_cards=CARDS,
-                independently_verified_cards=frozenset({CARD_A}),
-                phase_contract_tests_green=True,
-            )
-        )
-        self.assertFalse(
-            invocation_interface_gate_open(
-                interface_cards=CARDS,
-                independently_verified_cards=CARDS,
-                phase_contract_tests_green=False,
-            )
-        )
-        gate_open = invocation_interface_gate_open(
-            interface_cards=CARDS,
-            independently_verified_cards=CARDS,
-            phase_contract_tests_green=True,
-        )
-        self.assertTrue(gate_open)
-        for route in CONTRACT.VerificationRoute:
-            with self.subTest(route=route, interface="bootstrap"):
-                invocation = CONTRACT.plan_verification_invocation(
-                    route=route,
-                    guide=GUIDE,
-                    implementation_report=IMPL_1,
-                    implementation_order=1,
-                    chain_head_implementation_order=0,
-                    interface_gate_open=False,
-                )
-                self.assertEqual(
-                    invocation.prelude,
-                    f"Implementation report under test: {IMPL_1}",
-                )
-                self.assertEqual(invocation.command, f"/impl-verify {GUIDE}")
-                self.assertNotIn(IMPL_1, invocation.command)
-            with self.subTest(route=route, interface="gated"):
-                invocation = CONTRACT.plan_verification_invocation(
-                    route=route,
-                    guide=GUIDE,
-                    implementation_report=IMPL_1,
-                    implementation_order=1,
-                    chain_head_implementation_order=0,
-                    interface_gate_open=gate_open,
-                )
-                self.assertEqual(invocation.command, f"/impl-verify {GUIDE} {IMPL_1}")
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "implementation report"
-        ):
-            CONTRACT.plan_verification_invocation(
-                route=CONTRACT.VerificationRoute.PARTIAL_REPAIR,
-                guide=GUIDE,
-                implementation_report="",
-                implementation_order=1,
-                chain_head_implementation_order=0,
-                interface_gate_open=False,
-            )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "newer"):
-            CONTRACT.plan_verification_invocation(
-                route=CONTRACT.VerificationRoute.PARTIAL_REPAIR,
-                guide=GUIDE,
-                implementation_report=IMPL_1,
-                implementation_order=2,
-                chain_head_implementation_order=2,
-                interface_gate_open=True,
-            )
 
     def test_implementation_phase_matrix_covers_initial_and_both_repair_forms(
         self,
@@ -5146,6 +3591,58 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 card_sources={iv_card: frozenset({foreign_iv})},
             )
 
+    def test_target_iv_replan_refuses_an_iv_beside_another_open_finding(self) -> None:
+        """A still-open original finding blocks the direct-only replan."""
+
+        chain_head = "docs/impl-guides/beside-verify-report-20260809-0300.md"
+        target_iv = f"{chain_head}#IV-01"
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=chain_head,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                target_ivs={target_iv: frozenset({CARD_B})},
+            )
+        )
+        both = frozenset({SOURCE_OP_01, target_iv})
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=both,
+                    target_subset=both,
+                ),
+                entering_ref_accounting=entering_accounting(target_iv),
+            )
+        )
+        guide = "docs/impl-guides/beside-replan-guide.md"
+        card = f"{guide}#IMPL-01"
+        state_before = copy.deepcopy(subject.__dict__)
+        for sources, message in (
+            (frozenset({target_iv}), "only remaining target-open refs"),
+            (both, "provenance reports"),
+        ):
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(CONTRACT.ContractViolation, message),
+            ):
+                subject.accept_target_iv_guide(
+                    evidence=target_iv_replan_evidence(
+                        CONTRACT,
+                        guide=guide,
+                        source_reports=frozenset({chain_head}),
+                        card_sources={card: sources},
+                    ),
+                    target_cards=frozenset({card}),
+                    invocation_interface_cards=frozenset(),
+                )
+            self.assertEqual(subject.__dict__, state_before)
+
     def test_target_iv_replan_association_mutations_redden(self) -> None:
         """Each association guard is necessary for the matching refusal above."""
 
@@ -5169,9 +3666,6 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     guide=iv_guide,
                     source_reports=frozenset({chain_head}),
                     card_sources={iv_card: frozenset({target_iv})},
-                    direct_origin_provenance=None,
-                    carried_provenance=None,
-                    recarried_provenance=None,
                     carried_target_ivs=frozenset(),
                     historical_target_ivs=(),
                 ),
@@ -5220,7 +3714,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             ),
             (
                 "target-source-restriction",
-                "            if any(sources - retained for sources in card_sources.values()):",
+                "        if any(sources - retained for sources in card_sources.values()):",
                 {target_iv: frozenset({CARD_A})},
                 frozenset({iv_card}),
                 frozenset({f"{iv_guide}#IMPL-02"}),
@@ -5236,7 +3730,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             ),
             (
                 "all-target-iv-coverage",
-                "            if target_iv_sources != retained:",
+                "        if target_iv_sources != retained:",
                 {
                     target_iv: frozenset({CARD_A}),
                     second_iv: frozenset({CARD_B}),
@@ -5294,2126 +3788,6 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                         )
                 finally:
                     sys.modules.pop(module_name, None)
-
-    def test_direct_origin_target_iv_requires_the_exact_two_ref_chain(self) -> None:
-        """One current IV may retain only its active card's sole origin OP."""
-
-        repair_guide = "docs/impl-guides/direct-origin-repair-guide.md"
-        repair_card = f"{repair_guide}#IMPL-01"
-        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
-        mutable_iv_cards = {CARD_B}
-        mutable_origin_sources = {SOURCE_OP_01}
-        provenance = CONTRACT.DirectTargetIVOriginProvenance(
-            current_head=chain_head,
-            direct_current_iv=target_iv,
-            origin_card=CARD_B,
-            direct_current_iv_cards=mutable_iv_cards,
-            origin_op=SOURCE_OP_01,
-            origin_card_sources=mutable_origin_sources,
-        )
-        mutable_iv_cards.add(CARD_A)
-        mutable_origin_sources.clear()
-        self.assertEqual(provenance.direct_current_iv_cards, frozenset({CARD_B}))
-        self.assertEqual(provenance.origin_card_sources, frozenset({SOURCE_OP_01}))
-        evidence = target_iv_replan_evidence(
-            CONTRACT,
-            guide=repair_guide,
-            source_reports=frozenset({chain_head}),
-            card_sources={repair_card: frozenset({target_iv, SOURCE_OP_01})},
-            direct_origin_provenance=provenance,
-        )
-        global_before = subject.pointers.global_open_set
-
-        subject.accept_target_iv_guide(
-            evidence=evidence,
-            target_cards=frozenset({repair_card}),
-            invocation_interface_cards=frozenset(),
-        )
-
-        exact_two = frozenset({target_iv, SOURCE_OP_01})
-        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
-        self.assertEqual(subject.pointers.current_guide, repair_guide)
-        self.assertEqual(subject.pointers.work_source, chain_head)
-        self.assertEqual(subject.pointers.delivery_round, 1)
-        self.assertIsNone(subject.pointers.pending_implementation_attempt)
-        self.assertIsNone(subject.pointers.verification_chain_head)
-        self.assertEqual(subject.target_cards, frozenset({repair_card}))
-        self.assertEqual(subject.target_findings, exact_two)
-        self.assertEqual(subject.pointers.target_open_refs, exact_two)
-        self.assertEqual(subject.pointers.target_subset, exact_two)
-        self.assertEqual(subject.pointers.global_open_set, global_before)
-        self.assertIsNone(
-            subject.begin_implementation_attempt(
-                guide=repair_guide,
-                attempted_cards=frozenset({repair_card}),
-            )
-        )
-        self.assertEqual(subject.pointers.delivery_round, 2)
-        self.assertEqual(
-            subject.pointers.pending_implementation_attempt.attempted_cards,
-            frozenset({repair_card}),
-        )
-
-    def test_direct_origin_target_iv_refuses_an_unrelated_still_open_target_op(
-        self,
-    ) -> None:
-        """A planned OP this route cannot retain blocks the replan, never vanishes."""
-
-        repair_guide = "docs/impl-guides/direct-origin-subset-guide.md"
-        repair_card = f"{repair_guide}#IMPL-01"
-
-        def evidence_for(chain_head: str, target_iv: str) -> object:
-            return target_iv_replan_evidence(
-                CONTRACT,
-                guide=repair_guide,
-                source_reports=frozenset({chain_head}),
-                card_sources={repair_card: frozenset({target_iv, SOURCE_OP_01})},
-                direct_origin_provenance=CONTRACT.DirectTargetIVOriginProvenance(
-                    current_head=chain_head,
-                    direct_current_iv=target_iv,
-                    origin_card=CARD_B,
-                    direct_current_iv_cards=frozenset({CARD_B}),
-                    origin_op=SOURCE_OP_01,
-                    origin_card_sources=frozenset({SOURCE_OP_01}),
-                ),
-            )
-
-        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
-        widened = subject.pointers.target_open_refs | frozenset({SECOND_SOURCE_OP_01})
-        subject.pointers = CONTRACT.replace(
-            subject.pointers,
-            target_open_refs=widened,
-            global_open_set=subject.pointers.global_open_set
-            | frozenset({SECOND_SOURCE_OP_01}),
-            target_subset=widened,
-        )
-        subject.target_findings = subject.target_findings | frozenset(
-            {SECOND_SOURCE_OP_01}
-        )
-        before = (
-            subject.pointers,
-            subject.target_cards,
-            subject.target_findings,
-            dict(subject.open_target_ivs),
-            subject.phase,
-        )
-
-        with self.assertRaisesRegex(
-            CONTRACT.ScopeViolation, "only remaining target-open refs"
-        ):
-            subject.accept_target_iv_guide(
-                evidence=evidence_for(chain_head, target_iv),
-                target_cards=frozenset({repair_card}),
-                invocation_interface_cards=frozenset(),
-            )
-
-        self.assertEqual(
-            (
-                subject.pointers,
-                subject.target_cards,
-                subject.target_findings,
-                dict(subject.open_target_ivs),
-                subject.phase,
-            ),
-            before,
-        )
-
-        exact_subject, exact_head, exact_iv = direct_origin_target_iv_subject(CONTRACT)
-        exact_subject.accept_target_iv_guide(
-            evidence=evidence_for(exact_head, exact_iv),
-            target_cards=frozenset({repair_card}),
-            invocation_interface_cards=frozenset(),
-        )
-        exact_two = frozenset({exact_iv, SOURCE_OP_01})
-        self.assertEqual(exact_subject.pointers.target_open_refs, exact_two)
-        self.assertEqual(exact_subject.pointers.target_subset, exact_two)
-        self.assertEqual(exact_subject.target_findings, exact_two)
-
-    def test_direct_origin_target_iv_refusals_are_atomic(self) -> None:
-        """Malformed roots, relations, and card sources never reset the branch."""
-
-        repair_guide = "docs/impl-guides/direct-origin-refusal-guide.md"
-        repair_card = f"{repair_guide}#IMPL-01"
-        foreign_head = (
-            "docs/impl-guides/direct-origin-foreign-verify-report-20260809-0301.md"
-        )
-        foreign_iv = f"{foreign_head}#IV-01"
-        same_head_extra_iv = (
-            "docs/impl-guides/direct-origin-verify-report-20260809-0300.md#IV-02"
-        )
-        foreign_op = "docs/audits/direct-origin-foreign.md#OP-09"
-        same_guide_foreign_card = f"{GUIDE}#IMPL-99"
-        cross_guide_card = "docs/impl-guides/foreign-origin-guide.md#IMPL-01"
-
-        def provenance_for(
-            contract: object,
-            *,
-            current_head: str,
-            current_iv: str,
-            origin_card: str = CARD_B,
-            iv_cards: frozenset[str] | None = None,
-            origin_op: str = SOURCE_OP_01,
-            origin_sources: frozenset[str] | None = None,
-        ) -> object:
-            return contract.DirectTargetIVOriginProvenance(
-                current_head=current_head,
-                direct_current_iv=current_iv,
-                origin_card=origin_card,
-                direct_current_iv_cards=(
-                    iv_cards if iv_cards is not None else frozenset({origin_card})
-                ),
-                origin_op=origin_op,
-                origin_card_sources=(
-                    origin_sources
-                    if origin_sources is not None
-                    else frozenset({origin_op})
-                ),
-            )
-
-        def evidence_for(
-            contract: object,
-            *,
-            chain_head: str,
-            target_iv: str,
-            source_reports: frozenset[str] | None = None,
-            card_sources: frozenset[str] | None = None,
-            provenance: object | None = None,
-        ) -> object:
-            return target_iv_replan_evidence(
-                contract,
-                guide=repair_guide,
-                source_reports=(
-                    source_reports
-                    if source_reports is not None
-                    else frozenset({chain_head})
-                ),
-                card_sources={
-                    repair_card: (
-                        card_sources
-                        if card_sources is not None
-                        else frozenset({target_iv, SOURCE_OP_01})
-                    )
-                },
-                direct_origin_provenance=(
-                    provenance
-                    if provenance is not None
-                    else provenance_for(
-                        contract,
-                        current_head=chain_head,
-                        current_iv=target_iv,
-                    )
-                ),
-            )
-
-        def assert_refused(
-            build: object,
-            *,
-            prepare: object | None = None,
-        ) -> None:
-            subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
-            if prepare is not None:
-                prepare(subject, chain_head, target_iv)
-            before = (
-                subject.pointers,
-                subject.target_cards,
-                subject.target_findings,
-                dict(subject.open_target_ivs),
-                subject.phase,
-            )
-            evidence = build(chain_head, target_iv)
-            with self.assertRaises(
-                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
-            ):
-                subject.accept_target_iv_guide(
-                    evidence=evidence,
-                    target_cards=frozenset({repair_card}),
-                    invocation_interface_cards=frozenset(),
-                )
-            self.assertEqual(
-                (
-                    subject.pointers,
-                    subject.target_cards,
-                    subject.target_findings,
-                    dict(subject.open_target_ivs),
-                    subject.phase,
-                ),
-                before,
-            )
-
-        refusal_cases = {
-            "multiple direct roots": lambda head, iv: evidence_for(
-                CONTRACT,
-                chain_head=head,
-                target_iv=iv,
-                source_reports=frozenset({head, foreign_head}),
-            ),
-            "stale current head and IV": lambda _head, _iv: evidence_for(
-                CONTRACT,
-                chain_head=foreign_head,
-                target_iv=foreign_iv,
-                card_sources=frozenset({foreign_iv, SOURCE_OP_01}),
-            ),
-            "omitted origin source": lambda head, iv: evidence_for(
-                CONTRACT,
-                chain_head=head,
-                target_iv=iv,
-                card_sources=frozenset({iv}),
-            ),
-            "extra current-head source": lambda head, iv: evidence_for(
-                CONTRACT,
-                chain_head=head,
-                target_iv=iv,
-                card_sources=frozenset({iv, SOURCE_OP_01, same_head_extra_iv}),
-            ),
-            "foreign active-source claim": lambda head, iv: evidence_for(
-                CONTRACT,
-                chain_head=head,
-                target_iv=iv,
-                card_sources=frozenset({iv, foreign_op}),
-                provenance=provenance_for(
-                    CONTRACT,
-                    current_head=head,
-                    current_iv=iv,
-                    origin_op=foreign_op,
-                ),
-            ),
-        }
-        for name, build in refusal_cases.items():
-            with self.subTest(case=name):
-                if name == "foreign active-source claim":
-                    assert_refused(
-                        build,
-                        prepare=lambda subject, _head, iv: setattr(
-                            subject,
-                            "pointers",
-                            CONTRACT.replace(
-                                subject.pointers,
-                                target_open_refs=frozenset({iv, foreign_op}),
-                                global_open_set=frozenset({iv, foreign_op}),
-                                target_subset=frozenset({iv, foreign_op}),
-                            ),
-                        ),
-                    )
-                else:
-                    assert_refused(build)
-
-        def card_prepare(card: str) -> object:
-            def prepare(subject: object, _head: str, target_iv: str) -> None:
-                subject.open_target_ivs = {target_iv: frozenset({card})}
-
-            return prepare
-
-        assert_refused(
-            lambda head, iv: evidence_for(
-                CONTRACT,
-                chain_head=head,
-                target_iv=iv,
-                provenance=provenance_for(
-                    CONTRACT,
-                    current_head=head,
-                    current_iv=iv,
-                    origin_card=same_guide_foreign_card,
-                ),
-            ),
-            prepare=card_prepare(same_guide_foreign_card),
-        )
-
-        def cross_guide_prepare(subject: object, _head: str, target_iv: str) -> None:
-            subject.target_cards = frozenset({cross_guide_card})
-            subject.open_target_ivs = {target_iv: frozenset({cross_guide_card})}
-
-        assert_refused(
-            lambda head, iv: evidence_for(
-                CONTRACT,
-                chain_head=head,
-                target_iv=iv,
-                provenance=provenance_for(
-                    CONTRACT,
-                    current_head=head,
-                    current_iv=iv,
-                    origin_card=cross_guide_card,
-                ),
-            ),
-            prepare=cross_guide_prepare,
-        )
-        assert_refused(
-            lambda head, iv: evidence_for(CONTRACT, chain_head=head, target_iv=iv),
-            prepare=lambda subject, _head, iv: setattr(
-                subject,
-                "open_target_ivs",
-                {iv: frozenset({CARD_A})},
-            ),
-        )
-        assert_refused(
-            lambda head, iv: evidence_for(CONTRACT, chain_head=head, target_iv=iv),
-            prepare=lambda subject, _head, iv: setattr(
-                subject,
-                "pointers",
-                CONTRACT.replace(
-                    subject.pointers,
-                    target_open_refs=frozenset({iv}),
-                    target_subset=frozenset({iv}),
-                ),
-            ),
-        )
-
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "name only"):
-            provenance_for(
-                CONTRACT,
-                current_head=foreign_head,
-                current_iv=foreign_iv,
-                iv_cards=frozenset({CARD_A, CARD_B}),
-            )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
-            provenance_for(
-                CONTRACT,
-                current_head=foreign_head,
-                current_iv=foreign_iv,
-                origin_sources=frozenset(),
-            )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
-            provenance_for(
-                CONTRACT,
-                current_head=foreign_head,
-                current_iv=foreign_iv,
-                origin_sources=frozenset({SOURCE_OP_01, foreign_op}),
-            )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "docs/audits"):
-            provenance_for(
-                CONTRACT,
-                current_head=foreign_head,
-                current_iv=foreign_iv,
-                origin_op="docs/impl-guides/not-an-origin.md#OP-01",
-            )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "exact DirectTargetIVOriginProvenance"
-        ):
-            target_iv_replan_evidence(
-                CONTRACT,
-                guide=repair_guide,
-                source_reports=frozenset({foreign_head}),
-                card_sources={repair_card: frozenset({foreign_iv, SOURCE_OP_01})},
-                direct_origin_provenance=types.SimpleNamespace(),
-            )
-
-        valid_direct = provenance_for(
-            CONTRACT,
-            current_head=foreign_head,
-            current_iv=foreign_iv,
-        )
-        valid_carried = CONTRACT.CarriedTargetIVProvenance(
-            current_head=foreign_head,
-            direct_current_iv=foreign_iv,
-            predecessor_report=(
-                "docs/impl-guides/direct-origin-predecessor-verify-report-"
-                "20260809-0259.md"
-            ),
-            current_head_predecessor_reports=frozenset(
-                {
-                    "docs/impl-guides/direct-origin-predecessor-verify-report-"
-                    "20260809-0259.md"
-                }
-            ),
-            carried_predecessor_iv=(
-                "docs/impl-guides/direct-origin-predecessor-verify-report-"
-                "20260809-0259.md#IV-01"
-            ),
-            canonical_op=foreign_op,
-            canonical_op_parents=frozenset({foreign_iv}),
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "either one"):
-            target_iv_replan_evidence(
-                CONTRACT,
-                guide=repair_guide,
-                source_reports=frozenset({foreign_head}),
-                card_sources={repair_card: frozenset({foreign_iv, SOURCE_OP_01})},
-                direct_origin_provenance=valid_direct,
-                carried_provenance=valid_carried,
-            )
-
-        pending_subject, pending_head, pending_iv = direct_origin_target_iv_subject(
-            CONTRACT
-        )
-        pending = CONTRACT.ImplementationAttemptAdmission(
-            guide=GUIDE,
-            delivery_round=2,
-            attempted_cards=frozenset({CARD_B}),
-            verification_feedback=pending_head,
-        )
-        pending_subject._install_delivery_round(
-            2,
-            pending_implementation_attempt=pending,
-        )
-        pending_before = (
-            pending_subject.pointers,
-            pending_subject.target_cards,
-            pending_subject.target_findings,
-            dict(pending_subject.open_target_ivs),
-            pending_subject.phase,
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.TransitionViolation,
-            "cannot replace an admitted implementation attempt",
-        ):
-            pending_subject.accept_target_iv_guide(
-                evidence=evidence_for(
-                    CONTRACT,
-                    chain_head=pending_head,
-                    target_iv=pending_iv,
-                ),
-                target_cards=frozenset({repair_card}),
-                invocation_interface_cards=frozenset(),
-            )
-        self.assertEqual(
-            (
-                pending_subject.pointers,
-                pending_subject.target_cards,
-                pending_subject.target_findings,
-                dict(pending_subject.open_target_ivs),
-                pending_subject.phase,
-            ),
-            pending_before,
-        )
-
-    def test_direct_origin_target_iv_guards_have_failure_oriented_mutations(
-        self,
-    ) -> None:
-        """Every finite provenance and admission relation can redden its test."""
-
-        source = CONTRACT_PATH.read_text(encoding="utf-8")
-        chain_head = "docs/impl-guides/direct-origin-verify-report-20260809-0300.md"
-        target_iv = f"{chain_head}#IV-01"
-        repair_guide = "docs/impl-guides/direct-origin-mutation-guide.md"
-        repair_card = f"{repair_guide}#IMPL-01"
-        foreign_head = (
-            "docs/impl-guides/direct-origin-foreign-verify-report-20260809-0302.md"
-        )
-        foreign_iv = f"{foreign_head}#IV-01"
-        foreign_op = "docs/audits/direct-origin-mutation-foreign.md#OP-09"
-        foreign_card = f"{GUIDE}#IMPL-99"
-        cross_guide_card = "docs/impl-guides/direct-origin-cross-guide.md#IMPL-01"
-
-        def load_mutant(label: str, guards: tuple[str, ...]) -> tuple[object, str]:
-            mutated = source
-            for guard in guards:
-                self.assertEqual(
-                    mutated.count(guard), 1, f"guard is not unique: {label}"
-                )
-                first_line = guard.splitlines()[0]
-                indent = first_line[: len(first_line) - len(first_line.lstrip())]
-                mutated = mutated.replace(guard, f"{indent}if False:", 1)
-            module_name = f"direct_origin_target_iv_mutant_{label}"
-            mutant = types.ModuleType(module_name)
-            mutant.__file__ = str(CONTRACT_PATH)
-            sys.modules[module_name] = mutant
-            exec(compile(mutated, str(CONTRACT_PATH), "exec"), mutant.__dict__)
-            return mutant, module_name
-
-        def provenance_for(
-            contract: object,
-            *,
-            current_head: str = chain_head,
-            current_iv: str = target_iv,
-            origin_card: str = CARD_B,
-            iv_cards: frozenset[str] | None = None,
-            origin_op: str = SOURCE_OP_01,
-            origin_sources: frozenset[str] | None = None,
-        ) -> object:
-            return contract.DirectTargetIVOriginProvenance(
-                current_head=current_head,
-                direct_current_iv=current_iv,
-                origin_card=origin_card,
-                direct_current_iv_cards=(
-                    iv_cards if iv_cards is not None else frozenset({origin_card})
-                ),
-                origin_op=origin_op,
-                origin_card_sources=(
-                    origin_sources
-                    if origin_sources is not None
-                    else frozenset({origin_op})
-                ),
-            )
-
-        def evidence_for(
-            contract: object,
-            *,
-            provenance: object | None = None,
-            source_reports: frozenset[str] | None = None,
-            card_sources: frozenset[str] | None = None,
-        ) -> object:
-            return target_iv_replan_evidence(
-                contract,
-                guide=repair_guide,
-                source_reports=(
-                    source_reports
-                    if source_reports is not None
-                    else frozenset({chain_head})
-                ),
-                card_sources={
-                    repair_card: (
-                        card_sources
-                        if card_sources is not None
-                        else frozenset({target_iv, SOURCE_OP_01})
-                    )
-                },
-                direct_origin_provenance=(
-                    provenance if provenance is not None else provenance_for(contract)
-                ),
-            )
-
-        construction_mutations = (
-            (
-                "iv_report",
-                "        if direct_origin_iv_report != self.current_head:",
-                {
-                    "current_head": chain_head,
-                    "current_iv": foreign_iv,
-                },
-            ),
-            (
-                "iv_card",
-                "        if exact_direct_cards != frozenset({self.origin_card}):",
-                {"iv_cards": frozenset()},
-            ),
-            (
-                "origin_source",
-                "        if exact_direct_origin_sources != frozenset({self.origin_op}):",
-                {"origin_sources": frozenset({foreign_op})},
-            ),
-            (
-                "origin_report",
-                '        if not self.origin_op.rpartition("#")[0].startswith("docs/audits/"): ',
-                {"origin_op": "docs/impl-guides/not-an-origin.md#OP-01"},
-            ),
-        )
-        for label, guard, overrides in construction_mutations:
-            with self.subTest(mutation=label):
-                exact_guard = guard.rstrip()
-                mutant, module_name = load_mutant(label, (exact_guard,))
-                try:
-                    with (
-                        self.assertRaises(AssertionError),
-                        self.assertRaises(mutant.EvidenceViolation),
-                    ):
-                        provenance_for(mutant, **overrides)
-                finally:
-                    sys.modules.pop(module_name, None)
-
-        exclusivity_guard = "        if len(provenance_forms) > 1:"
-        exclusivity_mutant, exclusivity_name = load_mutant(
-            "exclusive_shape", (exclusivity_guard,)
-        )
-        try:
-            predecessor_report = (
-                "docs/impl-guides/direct-origin-predecessor-verify-report-"
-                "20260809-0259.md"
-            )
-            carried = exclusivity_mutant.CarriedTargetIVProvenance(
-                current_head=chain_head,
-                direct_current_iv=target_iv,
-                predecessor_report=predecessor_report,
-                current_head_predecessor_reports=frozenset({predecessor_report}),
-                carried_predecessor_iv=f"{predecessor_report}#IV-01",
-                canonical_op=foreign_op,
-                canonical_op_parents=frozenset({target_iv}),
-            )
-            with (
-                self.assertRaises(AssertionError),
-                self.assertRaises(exclusivity_mutant.EvidenceViolation),
-            ):
-                target_iv_replan_evidence(
-                    exclusivity_mutant,
-                    guide=repair_guide,
-                    source_reports=frozenset({chain_head}),
-                    card_sources={repair_card: frozenset({target_iv, SOURCE_OP_01})},
-                    direct_origin_provenance=provenance_for(exclusivity_mutant),
-                    carried_provenance=carried,
-                )
-        finally:
-            sys.modules.pop(exclusivity_name, None)
-
-        # The inherited-subset guard co-guards every state that leaves a target
-        # ref this route cannot retain, so a case whose own guard also protects
-        # such a state disables both, exactly as the global-open case below does.
-        subset_guard = "            if typed_open_refs != exact_direct_origin_refs:"
-        acceptance_mutations = (
-            (
-                "current_head",
-                ("            if direct_origin.current_head != chain_head:",),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "pointers",
-                        contract.replace(
-                            subject.pointers, verification_chain_head=foreign_head
-                        ),
-                    ),
-                    evidence_for(contract),
-                )[1],
-                lambda evidence: object.__setattr__(
-                    evidence, "source_reports", frozenset({foreign_head})
-                ),
-            ),
-            (
-                "one_current_iv",
-                (
-                    "            if target_ivs != frozenset({direct_origin.direct_current_iv}):",
-                    subset_guard,
-                ),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "open_target_ivs",
-                        {
-                            target_iv: frozenset({CARD_B}),
-                            f"{chain_head}#IV-02": frozenset({CARD_A}),
-                        },
-                    ),
-                    setattr(
-                        subject,
-                        "pointers",
-                        contract.replace(
-                            subject.pointers,
-                            target_open_refs=subject.pointers.target_open_refs
-                            | frozenset({f"{chain_head}#IV-02"}),
-                            global_open_set=subject.pointers.global_open_set
-                            | frozenset({f"{chain_head}#IV-02"}),
-                            target_subset=subject.pointers.target_subset
-                            | frozenset({f"{chain_head}#IV-02"}),
-                        ),
-                    ),
-                    evidence_for(contract),
-                )[2],
-                lambda _evidence: None,
-            ),
-            (
-                "iv_names_origin_card",
-                (
-                    "            if (\n"
-                    "                self.open_target_ivs[direct_origin.direct_current_iv]\n"
-                    "                != direct_origin.direct_current_iv_cards\n"
-                    "            ):",
-                ),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "open_target_ivs",
-                        {target_iv: frozenset({CARD_A})},
-                    ),
-                    evidence_for(contract),
-                )[1],
-                lambda _evidence: None,
-            ),
-            (
-                "origin_card_active",
-                ("            if direct_origin.origin_card not in self.target_cards:",),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "open_target_ivs",
-                        {target_iv: frozenset({foreign_card})},
-                    ),
-                    evidence_for(
-                        contract,
-                        provenance=provenance_for(
-                            contract,
-                            origin_card=foreign_card,
-                        ),
-                    ),
-                )[1],
-                lambda _evidence: None,
-            ),
-            (
-                "origin_card_guide",
-                (
-                    "            if (\n"
-                    '                direct_origin.origin_card.rpartition("#")[0]\n'
-                    "                != self.pointers.current_guide\n"
-                    "            ):",
-                ),
-                lambda contract, subject: (
-                    setattr(subject, "target_cards", frozenset({cross_guide_card})),
-                    setattr(
-                        subject,
-                        "open_target_ivs",
-                        {target_iv: frozenset({cross_guide_card})},
-                    ),
-                    evidence_for(
-                        contract,
-                        provenance=provenance_for(
-                            contract,
-                            origin_card=cross_guide_card,
-                        ),
-                    ),
-                )[2],
-                lambda _evidence: None,
-            ),
-            (
-                "origin_target_finding",
-                (
-                    "            if direct_origin.origin_op not in self.target_findings:",
-                ),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "pointers",
-                        contract.replace(
-                            subject.pointers,
-                            target_open_refs=frozenset({target_iv, foreign_op}),
-                            global_open_set=frozenset({target_iv, foreign_op}),
-                            target_subset=frozenset({target_iv, foreign_op}),
-                        ),
-                    ),
-                    evidence_for(
-                        contract,
-                        provenance=provenance_for(contract, origin_op=foreign_op),
-                        card_sources=frozenset({target_iv, foreign_op}),
-                    ),
-                )[1],
-                lambda _evidence: None,
-            ),
-            (
-                "origin_target_open",
-                (
-                    "            if direct_origin.origin_op not in typed_open_refs:",
-                    subset_guard,
-                ),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "pointers",
-                        contract.replace(
-                            subject.pointers,
-                            target_open_refs=frozenset({target_iv}),
-                            target_subset=frozenset({target_iv}),
-                        ),
-                    ),
-                    evidence_for(contract),
-                )[1],
-                lambda _evidence: None,
-            ),
-            (
-                "exact_inherited_subset",
-                (subset_guard,),
-                lambda contract, subject: (
-                    setattr(
-                        subject,
-                        "target_findings",
-                        subject.target_findings | frozenset({SECOND_SOURCE_OP_01}),
-                    ),
-                    setattr(
-                        subject,
-                        "pointers",
-                        contract.replace(
-                            subject.pointers,
-                            target_open_refs=subject.pointers.target_open_refs
-                            | frozenset({SECOND_SOURCE_OP_01}),
-                            global_open_set=subject.pointers.global_open_set
-                            | frozenset({SECOND_SOURCE_OP_01}),
-                            target_subset=subject.pointers.target_subset
-                            | frozenset({SECOND_SOURCE_OP_01}),
-                        ),
-                    ),
-                    evidence_for(contract),
-                )[2],
-                lambda _evidence: None,
-            ),
-            (
-                "singleton_root",
-                (
-                    "            if evidence.source_reports != direct_origin_source_reports:",
-                ),
-                lambda contract, _subject: evidence_for(contract),
-                lambda evidence: object.__setattr__(
-                    evidence,
-                    "source_reports",
-                    frozenset({chain_head, foreign_head}),
-                ),
-            ),
-            (
-                "exact_repair_sources",
-                (
-                    "            if any(\n"
-                    "                card_sources[card] != exact_direct_origin_refs\n"
-                    "                for card in admitted_cards\n"
-                    "            ):",
-                ),
-                lambda contract, _subject: evidence_for(
-                    contract, card_sources=frozenset({target_iv})
-                ),
-                lambda _evidence: None,
-            ),
-        )
-        for label, guards, prepare, mutate_evidence in acceptance_mutations:
-            with self.subTest(mutation=label):
-                mutant, module_name = load_mutant(label, guards)
-                try:
-                    subject, _, _ = direct_origin_target_iv_subject(mutant)
-                    evidence = prepare(mutant, subject)
-                    mutate_evidence(evidence)
-                    if label == "current_head":
-                        # The typed proof is independently rehydrated at the
-                        # public boundary, so removing one later equality
-                        # check must still fail closed.
-                        with self.assertRaises(
-                            (mutant.EvidenceViolation, mutant.ScopeViolation)
-                        ):
-                            subject.accept_target_iv_guide(
-                                evidence=evidence,
-                                target_cards=frozenset({repair_card}),
-                                invocation_interface_cards=frozenset(),
-                            )
-                    else:
-                        with (
-                            self.assertRaises(AssertionError),
-                            self.assertRaises(
-                                (mutant.EvidenceViolation, mutant.ScopeViolation)
-                            ),
-                        ):
-                            subject.accept_target_iv_guide(
-                                evidence=evidence,
-                                target_cards=frozenset({repair_card}),
-                                invocation_interface_cards=frozenset(),
-                            )
-                finally:
-                    sys.modules.pop(module_name, None)
-
-        global_guards = (
-            "            if not exact_direct_origin_refs <= self.pointers.global_open_set:",
-            "        if not self.target_subset <= self.global_open_set:",
-        )
-        global_mutant, global_name = load_mutant("global_open", global_guards)
-        try:
-            subject, _, _ = direct_origin_target_iv_subject(global_mutant)
-            object.__setattr__(
-                subject.pointers,
-                "global_open_set",
-                frozenset({target_iv}),
-            )
-            with (
-                self.assertRaises(AssertionError),
-                self.assertRaises(
-                    (global_mutant.EvidenceViolation, global_mutant.ScopeViolation)
-                ),
-            ):
-                subject.accept_target_iv_guide(
-                    evidence=evidence_for(global_mutant),
-                    target_cards=frozenset({repair_card}),
-                    invocation_interface_cards=frozenset(),
-                )
-        finally:
-            sys.modules.pop(global_name, None)
-
-        state_mutations = (
-            (
-                "target_findings_state",
-                "            next_target_findings = exact_direct_origin_refs",
-                "            next_target_findings = target_ivs",
-            ),
-            (
-                "target_open_state",
-                "            next_target_open_refs = exact_direct_origin_refs",
-                "            next_target_open_refs = target_ivs",
-            ),
-            (
-                "target_findings_state_missing_current_iv",
-                "            next_target_findings = exact_direct_origin_refs",
-                "            next_target_findings = frozenset({direct_origin.origin_op})",
-            ),
-            (
-                "target_open_state_missing_current_iv",
-                "            next_target_open_refs = exact_direct_origin_refs",
-                "            next_target_open_refs = frozenset({direct_origin.origin_op})",
-            ),
-        )
-        for label, guard, replacement in state_mutations:
-            with self.subTest(mutation=label):
-                self.assertEqual(source.count(guard), 1)
-                mutated_source = source.replace(guard, replacement, 1)
-                module_name = f"direct_origin_target_iv_mutant_{label}"
-                mutant = types.ModuleType(module_name)
-                mutant.__file__ = str(CONTRACT_PATH)
-                sys.modules[module_name] = mutant
-                try:
-                    exec(
-                        compile(mutated_source, str(CONTRACT_PATH), "exec"),
-                        mutant.__dict__,
-                    )
-                    subject, _, _ = direct_origin_target_iv_subject(mutant)
-                    subject.accept_target_iv_guide(
-                        evidence=evidence_for(mutant),
-                        target_cards=frozenset({repair_card}),
-                        invocation_interface_cards=frozenset(),
-                    )
-                    exact_two = frozenset({target_iv, SOURCE_OP_01})
-                    with self.assertRaises(AssertionError):
-                        self.assertEqual(subject.target_findings, exact_two)
-                        self.assertEqual(subject.pointers.target_open_refs, exact_two)
-                finally:
-                    sys.modules.pop(module_name, None)
-
-    def test_carried_target_iv_replan_requires_one_direct_chain_and_parented_op(
-        self,
-    ) -> None:
-        """The sole carried route closes current + predecessor IVs, nothing else."""
-
-        canonical_op_report = "docs/audits/carried-canonical-op.md"
-        canonical_op = f"{canonical_op_report}#OP-01"
-        carried_guide = "docs/impl-guides/carried-current-iv-guide.md"
-        carried_card = f"{carried_guide}#IMPL-01"
-        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2314.md"
-        foreign_iv = f"{foreign_report}#IV-01"
-
-        (
-            subject,
-            predecessor_report,
-            predecessor_iv,
-            current_report,
-            current_iv,
-        ) = carried_target_iv_subject(CONTRACT)
-
-        def evidence_for(
-            contract: object,
-            *,
-            source_reports: frozenset[str] | None = None,
-            current_predecessors: frozenset[str] | None = None,
-            predecessor: str | None = None,
-            carried_iv: str | None = None,
-            op_parents: frozenset[str] | None = None,
-            card_sources: frozenset[str] | None = None,
-        ) -> object:
-            exact_predecessor = predecessor or predecessor_report
-            exact_carried_iv = carried_iv or predecessor_iv
-            provenance = contract.CarriedTargetIVProvenance(
-                current_head=current_report,
-                direct_current_iv=current_iv,
-                predecessor_report=exact_predecessor,
-                current_head_predecessor_reports=(
-                    current_predecessors
-                    if current_predecessors is not None
-                    else frozenset({exact_predecessor})
-                ),
-                carried_predecessor_iv=exact_carried_iv,
-                canonical_op=canonical_op,
-                canonical_op_parents=(
-                    op_parents if op_parents is not None else frozenset({current_iv})
-                ),
-            )
-            return target_iv_replan_evidence(
-                contract,
-                guide=carried_guide,
-                source_reports=(
-                    source_reports
-                    if source_reports is not None
-                    else frozenset({current_report})
-                ),
-                card_sources={
-                    carried_card: (
-                        card_sources
-                        if card_sources is not None
-                        else frozenset({current_iv, predecessor_iv, canonical_op})
-                    )
-                },
-                carried_provenance=provenance,
-            )
-
-        subject.accept_target_iv_guide(
-            evidence=evidence_for(CONTRACT),
-            target_cards=frozenset({carried_card}),
-            invocation_interface_cards=frozenset(),
-        )
-        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
-        self.assertEqual(subject.pointers.current_guide, carried_guide)
-        self.assertEqual(subject.pointers.work_source, current_report)
-        self.assertEqual(subject.pointers.delivery_round, 2)
-        self.assertEqual(
-            subject.target_findings, frozenset({current_iv, predecessor_iv})
-        )
-        self.assertEqual(
-            subject.pointers.target_open_refs, frozenset({current_iv, predecessor_iv})
-        )
-
-        def assert_refused(build_evidence: object) -> None:
-            (
-                fresh,
-                fresh_predecessor_report,
-                fresh_predecessor_iv,
-                fresh_current_report,
-                fresh_current_iv,
-            ) = carried_target_iv_subject(CONTRACT)
-            self.assertEqual(fresh_predecessor_report, predecessor_report)
-            self.assertEqual(fresh_predecessor_iv, predecessor_iv)
-            self.assertEqual(fresh_current_report, current_report)
-            self.assertEqual(fresh_current_iv, current_iv)
-            before = (
-                fresh.pointers,
-                fresh.target_cards,
-                fresh.target_findings,
-                dict(fresh.open_target_ivs),
-                fresh.phase,
-            )
-            with self.assertRaises(
-                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
-            ):
-                fresh.accept_target_iv_guide(
-                    evidence=build_evidence,
-                    target_cards=frozenset({carried_card}),
-                    invocation_interface_cards=frozenset(),
-                )
-            self.assertEqual(
-                (
-                    fresh.pointers,
-                    fresh.target_cards,
-                    fresh.target_findings,
-                    dict(fresh.open_target_ivs),
-                    fresh.phase,
-                ),
-                before,
-            )
-
-        assert_refused(
-            evidence_for(
-                CONTRACT,
-                source_reports=frozenset({current_report, foreign_report}),
-            )
-        )
-        for parents in (
-            frozenset(),
-            frozenset({foreign_report}),
-            frozenset({predecessor_report, foreign_report}),
-        ):
-            with (
-                self.subTest(current_head_parents=parents),
-                self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation, "current dirty verification parent set"
-                ),
-            ):
-                evidence_for(CONTRACT, current_predecessors=parents)
-        for parents in (
-            frozenset({current_iv, predecessor_iv}),
-            frozenset({foreign_iv}),
-        ):
-            with (
-                self.subTest(op_parents=parents),
-                self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation, "canonical OP parent set"
-                ),
-            ):
-                evidence_for(CONTRACT, op_parents=parents)
-        assert_refused(
-            evidence_for(
-                CONTRACT,
-                card_sources=frozenset({current_iv, predecessor_iv}),
-            )
-        )
-        forged_current_head = evidence_for(CONTRACT)
-        assert forged_current_head.carried_provenance is not None
-        object.__setattr__(
-            forged_current_head.carried_provenance, "current_head", foreign_report
-        )
-        # The phase pointer still names the true predecessor.  This must refuse
-        # the forged typed snapshot because its current head is not the dirty
-        # verification chain head; ``work_source`` is only a consistency check.
-        assert_refused(forged_current_head)
-        foreign_predecessor = f"{foreign_report}#IV-02"
-        assert_refused(
-            evidence_for(
-                CONTRACT,
-                predecessor=foreign_report,
-                carried_iv=foreign_predecessor,
-                current_predecessors=frozenset({foreign_report}),
-                card_sources=frozenset({current_iv, foreign_predecessor, canonical_op}),
-            )
-        )
-
-    def test_carried_target_iv_guards_have_failure_oriented_mutations(self) -> None:
-        """Every carried-link guard must be capable of admitting its bad mutation."""
-
-        source = CONTRACT_PATH.read_text(encoding="utf-8")
-        canonical_op = "docs/audits/carried-canonical-op.md#OP-01"
-        carried_guide = "docs/impl-guides/carried-current-mutation-guide.md"
-        carried_card = f"{carried_guide}#IMPL-01"
-        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2315.md"
-        foreign_iv = f"{foreign_report}#IV-01"
-
-        def valid_evidence(
-            contract: object,
-            *,
-            predecessor_report: str,
-            predecessor_iv: str,
-            current_report: str,
-            current_iv: str,
-            current_predecessors: frozenset[str] | None = None,
-            op_parents: frozenset[str] | None = None,
-            source_reports: frozenset[str] | None = None,
-            card_sources: frozenset[str] | None = None,
-        ) -> object:
-            return target_iv_replan_evidence(
-                contract,
-                guide=carried_guide,
-                source_reports=(
-                    source_reports
-                    if source_reports is not None
-                    else frozenset({current_report})
-                ),
-                card_sources={
-                    carried_card: (
-                        card_sources
-                        if card_sources is not None
-                        else frozenset({current_iv, predecessor_iv, canonical_op})
-                    )
-                },
-                carried_provenance=contract.CarriedTargetIVProvenance(
-                    current_head=current_report,
-                    direct_current_iv=current_iv,
-                    predecessor_report=predecessor_report,
-                    current_head_predecessor_reports=(
-                        current_predecessors
-                        if current_predecessors is not None
-                        else frozenset({predecessor_report})
-                    ),
-                    carried_predecessor_iv=predecessor_iv,
-                    canonical_op=canonical_op,
-                    canonical_op_parents=(
-                        op_parents
-                        if op_parents is not None
-                        else frozenset({current_iv})
-                    ),
-                ),
-            )
-
-        def current_subject(contract: object) -> tuple[object, str, str, str, str]:
-            return carried_target_iv_subject(contract)
-
-        def forged_current_head_evidence(
-            contract: object, values: tuple[object, str, str, str, str]
-        ) -> object:
-            evidence = valid_evidence(
-                contract,
-                predecessor_report=values[1],
-                predecessor_iv=values[2],
-                current_report=values[3],
-                current_iv=values[4],
-            )
-            assert evidence.carried_provenance is not None
-            object.__setattr__(
-                evidence.carried_provenance, "current_head", foreign_report
-            )
-            return evidence
-
-        mutations = (
-            (
-                "current-head-parent-set",
-                "        if exact_current_predecessors != frozenset({self.predecessor_report}):",
-                lambda contract, values: valid_evidence(
-                    contract,
-                    predecessor_report=values[1],
-                    predecessor_iv=values[2],
-                    current_report=values[3],
-                    current_iv=values[4],
-                    current_predecessors=frozenset(),
-                ),
-                lambda _subject, _values: None,
-            ),
-            (
-                "canonical-op-parent-set",
-                "        if exact_parents != frozenset({self.direct_current_iv}):",
-                lambda contract, values: valid_evidence(
-                    contract,
-                    predecessor_report=values[1],
-                    predecessor_iv=values[2],
-                    current_report=values[3],
-                    current_iv=values[4],
-                    op_parents=frozenset({values[4], values[2]}),
-                ),
-                lambda _subject, _values: None,
-            ),
-            (
-                "current-head-equality",
-                "            if carried.current_head != chain_head:",
-                forged_current_head_evidence,
-                lambda _subject, _values: None,
-            ),
-            (
-                "one-direct-source",
-                "            if evidence.source_reports != current_direct_sources:",
-                lambda contract, values: valid_evidence(
-                    contract,
-                    predecessor_report=values[1],
-                    predecessor_iv=values[2],
-                    current_report=values[3],
-                    current_iv=values[4],
-                    source_reports=frozenset({values[3], foreign_report}),
-                ),
-                lambda _subject, _values: None,
-            ),
-            (
-                "one-direct-current-iv",
-                "            if target_ivs != frozenset({carried.direct_current_iv}):",
-                lambda contract, values: valid_evidence(
-                    contract,
-                    predecessor_report=values[1],
-                    predecessor_iv=values[2],
-                    current_report=values[3],
-                    current_iv=values[4],
-                ),
-                lambda subject, values: (
-                    setattr(
-                        subject,
-                        "open_target_ivs",
-                        {
-                            values[4]: frozenset({carried_card}),
-                            f"{values[3]}#IV-02": frozenset({carried_card}),
-                        },
-                    ),
-                    setattr(
-                        subject,
-                        "pointers",
-                        CONTRACT.replace(
-                            subject.pointers,
-                            target_open_refs=frozenset(
-                                {values[2], values[4], f"{values[3]}#IV-02"}
-                            ),
-                            global_open_set=frozenset(
-                                {values[2], values[4], f"{values[3]}#IV-02"}
-                            ),
-                            target_subset=frozenset(
-                                {values[2], values[4], f"{values[3]}#IV-02"}
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            (
-                "predecessor-chain-consistency",
-                "            if carried.predecessor_report != self.pointers.work_source:",
-                lambda contract, values: valid_evidence(
-                    contract,
-                    predecessor_report=foreign_report,
-                    predecessor_iv=foreign_iv,
-                    current_report=values[3],
-                    current_iv=values[4],
-                    current_predecessors=frozenset({foreign_report}),
-                    card_sources=frozenset({values[4], foreign_iv, canonical_op}),
-                ),
-                lambda subject, values: (
-                    setattr(subject, "target_findings", frozenset({foreign_iv})),
-                    setattr(
-                        subject,
-                        "pointers",
-                        CONTRACT.replace(
-                            subject.pointers,
-                            target_open_refs=frozenset({values[4], foreign_iv}),
-                            global_open_set=frozenset({values[4], foreign_iv}),
-                            target_subset=frozenset({values[4], foreign_iv}),
-                        ),
-                    ),
-                ),
-            ),
-            (
-                "complete-card-provenance",
-                "            if any(card_sources[card] != carried_card_sources for card in target_cards):",
-                lambda contract, values: valid_evidence(
-                    contract,
-                    predecessor_report=values[1],
-                    predecessor_iv=values[2],
-                    current_report=values[3],
-                    current_iv=values[4],
-                    card_sources=frozenset({values[4], values[2]}),
-                ),
-                lambda _subject, _values: None,
-            ),
-        )
-
-        for index, (label, guard, build_evidence, prepare) in enumerate(
-            mutations, start=1
-        ):
-            with self.subTest(mutation=label):
-                self.assertEqual(source.count(guard), 1, guard)
-                first_guard_line = guard.splitlines()[0]
-                indent = first_guard_line[
-                    : len(first_guard_line) - len(first_guard_line.lstrip())
-                ]
-                mutated_source = source.replace(guard, f"{indent}if False:", 1)
-                module_name = f"carried_target_iv_mutant_{index}"
-                mutant = types.ModuleType(module_name)
-                mutant.__file__ = str(CONTRACT_PATH)
-                sys.modules[module_name] = mutant
-                try:
-                    exec(
-                        compile(mutated_source, str(CONTRACT_PATH), "exec"),
-                        mutant.__dict__,
-                    )
-                    values = current_subject(mutant)
-                    subject = values[0]
-                    prepare(subject, values)
-                    evidence = build_evidence(mutant, values)
-                    if label == "current-head-equality":
-                        # Rehydrating the carried proof keeps the earlier
-                        # constructor invariant live even if this redundant
-                        # admission equality is removed.
-                        with self.assertRaises(
-                            (mutant.EvidenceViolation, mutant.ScopeViolation)
-                        ):
-                            subject.accept_target_iv_guide(
-                                evidence=evidence,
-                                target_cards=frozenset({carried_card}),
-                                invocation_interface_cards=frozenset(),
-                            )
-                    else:
-                        with (
-                            self.assertRaises(AssertionError),
-                            self.assertRaises(
-                                (mutant.EvidenceViolation, mutant.ScopeViolation)
-                            ),
-                        ):
-                            subject.accept_target_iv_guide(
-                                evidence=evidence,
-                                target_cards=frozenset({carried_card}),
-                                invocation_interface_cards=frozenset(),
-                            )
-                finally:
-                    sys.modules.pop(module_name, None)
-
-    def test_recarried_target_iv_requires_exact_five_ref_provenance(self) -> None:
-        """The fixed re-carry route admits five refs and refuses every expansion."""
-
-        recarried_guide = "docs/impl-guides/fixed-recarried-guide.md"
-        recarried_card = f"{recarried_guide}#IMPL-01"
-        origin_card = ORIGIN_GUIDE_CARD
-        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2316.md"
-        foreign_iv = f"{foreign_report}#IV-01"
-        foreign_op = "docs/audits/foreign-origin.md#OP-09"
-
-        def evidence_for(
-            contract: object,
-            values: tuple[object, str, str, str, str, str, str, str, str],
-            *,
-            source_reports: frozenset[str] | None = None,
-            current_parents: frozenset[str] | None = None,
-            immediate_parents: frozenset[str] | None = None,
-            canonical_parents: frozenset[str] | None = None,
-            ancestor_cards: frozenset[str] | None = None,
-            origin_sources: frozenset[str] | None = None,
-            card_sources: frozenset[str] | None = None,
-            carried_provenance: object | None = None,
-        ) -> object:
-            (
-                _,
-                ancestor_report,
-                ancestor_iv,
-                immediate_report,
-                immediate_iv,
-                current_report,
-                current_iv,
-                canonical_op,
-                origin_op,
-            ) = values
-            exact_five = frozenset(
-                {current_iv, immediate_iv, ancestor_iv, canonical_op, origin_op}
-            )
-            provenance = contract.RecarriedTargetIVProvenance(
-                current_head=current_report,
-                direct_current_iv=current_iv,
-                immediate_predecessor_report=immediate_report,
-                current_head_parent_reports=(
-                    current_parents
-                    if current_parents is not None
-                    else frozenset({immediate_report})
-                ),
-                immediate_predecessor_iv=immediate_iv,
-                ancestor_report=ancestor_report,
-                immediate_predecessor_parent_reports=(
-                    immediate_parents
-                    if immediate_parents is not None
-                    else frozenset({ancestor_report})
-                ),
-                ancestor_iv=ancestor_iv,
-                canonical_op=canonical_op,
-                canonical_op_parents=(
-                    canonical_parents
-                    if canonical_parents is not None
-                    else frozenset({immediate_iv})
-                ),
-                origin_card=origin_card,
-                ancestor_iv_cards=(
-                    ancestor_cards
-                    if ancestor_cards is not None
-                    else frozenset({origin_card})
-                ),
-                origin_op=origin_op,
-                origin_card_sources=(
-                    origin_sources
-                    if origin_sources is not None
-                    else frozenset({origin_op})
-                ),
-            )
-            return target_iv_replan_evidence(
-                contract,
-                guide=recarried_guide,
-                source_reports=(
-                    source_reports
-                    if source_reports is not None
-                    else frozenset({current_report})
-                ),
-                card_sources={
-                    recarried_card: (
-                        card_sources if card_sources is not None else exact_five
-                    )
-                },
-                carried_provenance=carried_provenance,
-                recarried_provenance=provenance,
-            )
-
-        values = recarried_target_iv_subject(CONTRACT)
-        subject = values[0]
-        mutable_current_parents = {values[3]}
-        mutable_ancestor_cards = {origin_card}
-        evidence = evidence_for(
-            CONTRACT,
-            values,
-            current_parents=mutable_current_parents,
-            ancestor_cards=mutable_ancestor_cards,
-        )
-        mutable_current_parents.add(foreign_report)
-        mutable_ancestor_cards.add(f"{origin_card.rpartition('#')[0]}#IMPL-09")
-        provenance = evidence.recarried_provenance
-        assert provenance is not None
-        self.assertEqual(provenance.current_head_parent_reports, frozenset({values[3]}))
-        self.assertEqual(provenance.ancestor_iv_cards, frozenset({origin_card}))
-
-        subject.accept_target_iv_guide(
-            evidence=evidence,
-            target_cards=frozenset({recarried_card}),
-            invocation_interface_cards=frozenset(),
-        )
-        exact_five = frozenset({values[2], values[4], values[6], values[7], values[8]})
-        self.assertEqual(evidence.source_reports, frozenset({values[5]}))
-        self.assertEqual(evidence.card_sources[recarried_card], exact_five)
-        self.assertEqual(subject.target_findings, exact_five)
-        self.assertEqual(subject.pointers.target_open_refs, exact_five)
-        self.assertEqual(subject.pointers.target_subset, exact_five)
-        self.assertIsNone(
-            subject.begin_implementation_attempt(
-                guide=recarried_guide,
-                attempted_cards=frozenset({recarried_card}),
-            )
-        )
-        self.assertEqual(subject.pointers.delivery_round, 4)
-        self.assertIsNotNone(subject.pointers.pending_implementation_attempt)
-
-        def assert_admission_refused(
-            build: object,
-            *,
-            prepare: object | None = None,
-        ) -> None:
-            fresh_values = recarried_target_iv_subject(CONTRACT)
-            fresh = fresh_values[0]
-            if prepare is not None:
-                prepare(fresh, fresh_values)
-            before = (
-                fresh.pointers,
-                fresh.target_cards,
-                fresh.target_findings,
-                dict(fresh.open_target_ivs),
-                fresh.phase,
-            )
-            with self.assertRaises(
-                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
-            ):
-                fresh.accept_target_iv_guide(
-                    evidence=build(fresh_values),
-                    target_cards=frozenset({recarried_card}),
-                    invocation_interface_cards=frozenset(),
-                )
-            self.assertEqual(
-                (
-                    fresh.pointers,
-                    fresh.target_cards,
-                    fresh.target_findings,
-                    dict(fresh.open_target_ivs),
-                    fresh.phase,
-                ),
-                before,
-            )
-
-        assert_admission_refused(
-            lambda fresh_values: evidence_for(
-                CONTRACT,
-                fresh_values,
-                source_reports=frozenset({fresh_values[5], foreign_report}),
-            )
-        )
-        for missing_ref in exact_five:
-            with self.subTest(missing_card_source=missing_ref):
-                assert_admission_refused(
-                    lambda fresh_values, missing_ref=missing_ref: evidence_for(
-                        CONTRACT,
-                        fresh_values,
-                        card_sources=frozenset(
-                            {
-                                fresh_values[2],
-                                fresh_values[4],
-                                fresh_values[6],
-                                fresh_values[7],
-                                fresh_values[8],
-                            }
-                            - {missing_ref}
-                        ),
-                    )
-                )
-        assert_admission_refused(
-            lambda fresh_values: evidence_for(
-                CONTRACT,
-                fresh_values,
-                card_sources=frozenset(
-                    {
-                        fresh_values[2],
-                        fresh_values[4],
-                        fresh_values[6],
-                        fresh_values[7],
-                        fresh_values[8],
-                        foreign_iv,
-                    }
-                ),
-            )
-        )
-        assert_admission_refused(
-            lambda fresh_values: evidence_for(CONTRACT, fresh_values),
-            prepare=lambda fresh, fresh_values: setattr(
-                fresh,
-                "pointers",
-                CONTRACT.replace(
-                    fresh.pointers,
-                    global_open_set=fresh.pointers.global_open_set
-                    - frozenset({fresh_values[8]}),
-                ),
-            ),
-        )
-        assert_admission_refused(
-            lambda fresh_values: evidence_for(CONTRACT, fresh_values),
-            prepare=lambda fresh, fresh_values: setattr(
-                fresh,
-                "pointers",
-                CONTRACT.replace(
-                    fresh.pointers,
-                    target_open_refs=fresh.pointers.target_open_refs
-                    - frozenset({fresh_values[7]}),
-                    target_subset=fresh.pointers.target_subset
-                    - frozenset({fresh_values[7]}),
-                ),
-            ),
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "current dirty verification parent set"
-        ):
-            evidence_for(CONTRACT, values, current_parents=frozenset())
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "current dirty verification parent set"
-        ):
-            evidence_for(
-                CONTRACT,
-                values,
-                current_parents=frozenset({values[3], foreign_report}),
-            )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "immediate predecessor parent set"
-        ):
-            evidence_for(CONTRACT, values, immediate_parents=frozenset())
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "canonical OP parent"):
-            evidence_for(CONTRACT, values, canonical_parents=frozenset())
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "ancestor IV"):
-            evidence_for(CONTRACT, values, ancestor_cards=frozenset())
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
-            evidence_for(CONTRACT, values, origin_sources=frozenset())
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
-            evidence_for(
-                CONTRACT,
-                values,
-                origin_sources=frozenset({values[8], foreign_op}),
-            )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "either"):
-            carried = CONTRACT.CarriedTargetIVProvenance(
-                current_head=values[5],
-                direct_current_iv=values[6],
-                predecessor_report=values[3],
-                current_head_predecessor_reports=frozenset({values[3]}),
-                carried_predecessor_iv=values[4],
-                canonical_op=values[7],
-                canonical_op_parents=frozenset({values[6]}),
-            )
-            evidence_for(CONTRACT, values, carried_provenance=carried)
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "exact RecarriedTargetIVProvenance"
-        ):
-            target_iv_replan_evidence(
-                CONTRACT,
-                guide=recarried_guide,
-                source_reports=frozenset({values[5]}),
-                card_sources={recarried_card: exact_five},
-                recarried_provenance=types.SimpleNamespace(),
-            )
-
-    def test_recarried_target_iv_keeps_either_op_from_outcome(self) -> None:
-        recarried_guide = "docs/impl-guides/fixed-recarried-outcome-guide.md"
-        recarried_card = f"{recarried_guide}#IMPL-01"
-        origin_card = ORIGIN_GUIDE_CARD
-
-        def close_to(remaining_op_index: int) -> object:
-            values = recarried_target_iv_subject(CONTRACT)
-            (
-                subject,
-                ancestor_report,
-                ancestor_iv,
-                immediate_report,
-                immediate_iv,
-                current_report,
-                current_iv,
-                canonical_op,
-                origin_op,
-            ) = values
-            exact_five = frozenset(
-                {current_iv, immediate_iv, ancestor_iv, canonical_op, origin_op}
-            )
-            subject.accept_target_iv_guide(
-                evidence=target_iv_replan_evidence(
-                    CONTRACT,
-                    guide=recarried_guide,
-                    source_reports=frozenset({current_report}),
-                    card_sources={recarried_card: exact_five},
-                    recarried_provenance=CONTRACT.RecarriedTargetIVProvenance(
-                        current_head=current_report,
-                        direct_current_iv=current_iv,
-                        immediate_predecessor_report=immediate_report,
-                        current_head_parent_reports=frozenset({immediate_report}),
-                        immediate_predecessor_iv=immediate_iv,
-                        ancestor_report=ancestor_report,
-                        immediate_predecessor_parent_reports=frozenset(
-                            {ancestor_report}
-                        ),
-                        ancestor_iv=ancestor_iv,
-                        canonical_op=canonical_op,
-                        canonical_op_parents=frozenset({immediate_iv}),
-                        origin_card=origin_card,
-                        ancestor_iv_cards=frozenset({origin_card}),
-                        origin_op=origin_op,
-                        origin_card_sources=frozenset({origin_op}),
-                    ),
-                ),
-                target_cards=frozenset({recarried_card}),
-                invocation_interface_cards=frozenset(),
-            )
-            impl = "docs/impl-guides/fixed-recarried-impl-report-20260808-2316.md"
-            verify = "docs/impl-guides/fixed-recarried-verify-report-20260808-2317.md"
-            self.assertIsNone(
-                subject.begin_implementation_attempt(
-                    guide=recarried_guide,
-                    attempted_cards=frozenset({recarried_card}),
-                )
-            )
-            subject.accept_implementation(
-                CONTRACT.ImplementationEvidence(
-                    report=impl,
-                    guide=recarried_guide,
-                    order=1,
-                    attempted_cards=frozenset({recarried_card}),
-                )
-            )
-            subject.accept_verification(
-                CONTRACT.VerificationEvidence(
-                    report=verify,
-                    guide=recarried_guide,
-                    implementation_report=impl,
-                    implementation_order=1,
-                    previous_verification_report=None,
-                    outcomes={recarried_card: "verified"},
-                    target_open_ivs={},
-                    global_checks=CHECKS,
-                )
-            )
-            remaining = values[remaining_op_index]
-            self.assertIsNone(
-                subject.record_iteration(
-                    CONTRACT.IterationSnapshot.derive(
-                        iteration=4,
-                        previous_open=subject.pointers.global_open_set,
-                        current_open=frozenset({remaining}),
-                        target_subset=frozenset({remaining}),
-                    )
-                )
-            )
-            with self.assertRaisesRegex(CONTRACT.TransitionViolation, "target-open"):
-                subject.enter_outcome()
-            self.assertIsNone(
-                subject.record_iteration(
-                    CONTRACT.IterationSnapshot.derive(
-                        iteration=5,
-                        previous_open=frozenset({remaining}),
-                        current_open=frozenset(),
-                        target_subset=frozenset(),
-                    )
-                )
-            )
-            subject.enter_outcome()
-            return subject
-
-        canonical_subject = close_to(7)
-        origin_subject = close_to(8)
-        self.assertEqual(canonical_subject.phase, CONTRACT.Phase.OUTCOME)
-        self.assertEqual(origin_subject.phase, CONTRACT.Phase.OUTCOME)
-
-    def test_recarried_target_iv_guards_have_failure_oriented_mutations(self) -> None:
-        """Every fixed ancestry, target-state, and OP outcome guard can redden."""
-
-        source = CONTRACT_PATH.read_text(encoding="utf-8")
-        guide = "docs/impl-guides/recarried-mutation-guide.md"
-        card = f"{guide}#IMPL-01"
-        origin_card = ORIGIN_GUIDE_CARD
-        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2318.md"
-        foreign_op = "docs/audits/foreign-origin.md#OP-09"
-
-        def load_mutant(label: str, guard: str) -> tuple[object, str]:
-            self.assertEqual(source.count(guard), 1, f"guard is not unique: {label}")
-            first_line = guard.splitlines()[0]
-            indent = first_line[: len(first_line) - len(first_line.lstrip())]
-            mutated_source = source.replace(guard, f"{indent}if False:", 1)
-            module_name = f"recarried_target_iv_mutant_{label}"
-            mutant = types.ModuleType(module_name)
-            mutant.__file__ = str(CONTRACT_PATH)
-            sys.modules[module_name] = mutant
-            exec(compile(mutated_source, str(CONTRACT_PATH), "exec"), mutant.__dict__)
-            return mutant, module_name
-
-        def evidence_for(
-            contract: object,
-            values: tuple[object, str, str, str, str, str, str, str, str],
-            *,
-            current_parents: frozenset[str] | None = None,
-            immediate_parents: frozenset[str] | None = None,
-            canonical_parents: frozenset[str] | None = None,
-            ancestor_cards: frozenset[str] | None = None,
-            origin_sources: frozenset[str] | None = None,
-            source_reports: frozenset[str] | None = None,
-            card_sources: frozenset[str] | None = None,
-        ) -> object:
-            (
-                _,
-                ancestor_report,
-                ancestor_iv,
-                immediate_report,
-                immediate_iv,
-                current_report,
-                current_iv,
-                canonical_op,
-                origin_op,
-            ) = values
-            exact_five = frozenset(
-                {current_iv, immediate_iv, ancestor_iv, canonical_op, origin_op}
-            )
-            exact_source_reports = (
-                frozenset({current_report, foreign_report})
-                if source_reports == frozenset({"__SECOND_ROOT__"})
-                else source_reports
-            )
-            exact_card_sources = (
-                exact_five - frozenset({origin_op})
-                if card_sources == frozenset({"__MISSING_ORIGIN__"})
-                else card_sources
-            )
-            return target_iv_replan_evidence(
-                contract,
-                guide=guide,
-                source_reports=(
-                    exact_source_reports
-                    if exact_source_reports is not None
-                    else frozenset({current_report})
-                ),
-                card_sources={
-                    card: (
-                        exact_card_sources
-                        if exact_card_sources is not None
-                        else exact_five
-                    )
-                },
-                recarried_provenance=contract.RecarriedTargetIVProvenance(
-                    current_head=current_report,
-                    direct_current_iv=current_iv,
-                    immediate_predecessor_report=immediate_report,
-                    current_head_parent_reports=(
-                        current_parents
-                        if current_parents is not None
-                        else frozenset({immediate_report})
-                    ),
-                    immediate_predecessor_iv=immediate_iv,
-                    ancestor_report=ancestor_report,
-                    immediate_predecessor_parent_reports=(
-                        immediate_parents
-                        if immediate_parents is not None
-                        else frozenset({ancestor_report})
-                    ),
-                    ancestor_iv=ancestor_iv,
-                    canonical_op=canonical_op,
-                    canonical_op_parents=(
-                        canonical_parents
-                        if canonical_parents is not None
-                        else frozenset({immediate_iv})
-                    ),
-                    origin_card=origin_card,
-                    ancestor_iv_cards=(
-                        ancestor_cards
-                        if ancestor_cards is not None
-                        else frozenset({origin_card})
-                    ),
-                    origin_op=origin_op,
-                    origin_card_sources=(
-                        origin_sources
-                        if origin_sources is not None
-                        else frozenset({origin_op})
-                    ),
-                ),
-            )
-
-        construction_mutations = (
-            (
-                "current_parent",
-                "        if exact_current_parents != frozenset({self.immediate_predecessor_report}):",
-                {"current_parents": frozenset()},
-            ),
-            (
-                "immediate_parent",
-                "        if exact_immediate_parents != frozenset({self.ancestor_report}):",
-                {"immediate_parents": frozenset({foreign_report})},
-            ),
-            (
-                "canonical_parent",
-                "        if exact_canonical_parents != frozenset({self.immediate_predecessor_iv}):",
-                {"canonical_parents": frozenset()},
-            ),
-            (
-                "ancestor_card",
-                "        if exact_ancestor_cards != frozenset({self.origin_card}):",
-                {"ancestor_cards": frozenset()},
-            ),
-            (
-                "origin_source",
-                "        if exact_origin_sources != frozenset({self.origin_op}):",
-                {"origin_sources": frozenset({foreign_op})},
-            ),
-        )
-        for label, guard, overrides in construction_mutations:
-            with self.subTest(mutation=label):
-                mutant, module_name = load_mutant(label, guard)
-                try:
-                    values = recarried_target_iv_subject(mutant)
-                    with (
-                        self.assertRaises(AssertionError),
-                        self.assertRaises(mutant.EvidenceViolation),
-                    ):
-                        evidence_for(mutant, values, **overrides)
-                finally:
-                    sys.modules.pop(module_name, None)
-
-        acceptance_mutations = (
-            (
-                "work_source",
-                "            if recarried.immediate_predecessor_report != self.pointers.work_source:",
-                {},
-                lambda subject, _values: setattr(
-                    subject,
-                    "pointers",
-                    CONTRACT.replace(subject.pointers, work_source=foreign_report),
-                ),
-            ),
-            (
-                "active_ancestry",
-                "            if not carried_history <= self.target_findings:",
-                {},
-                lambda subject, values: setattr(
-                    subject,
-                    "target_findings",
-                    subject.target_findings - frozenset({values[2]}),
-                ),
-            ),
-            (
-                "target_state",
-                "            if typed_open_refs not in {\n"
-                "                current_four_refs,\n"
-                "                exact_five_refs,\n"
-                "            }:",
-                {},
-                lambda subject, values: setattr(
-                    subject,
-                    "pointers",
-                    CONTRACT.replace(
-                        subject.pointers,
-                        target_open_refs=subject.pointers.target_open_refs
-                        - frozenset({values[7]}),
-                        target_subset=subject.pointers.target_subset
-                        - frozenset({values[7]}),
-                    ),
-                ),
-            ),
-            (
-                "direct_root",
-                "            if evidence.source_reports != recarried_direct_sources:",
-                {"source_reports": frozenset({"__SECOND_ROOT__"})},
-                lambda _subject, values: None,
-            ),
-            (
-                "exact_card_refs",
-                "            if any(card_sources[card] != exact_five_refs for card in target_cards):",
-                {"card_sources": frozenset({"__MISSING_ORIGIN__"})},
-                lambda _subject, _values: None,
-            ),
-        )
-        for label, guard, overrides, prepare in acceptance_mutations:
-            with self.subTest(mutation=label):
-                mutant, module_name = load_mutant(label, guard)
-                try:
-                    values = recarried_target_iv_subject(mutant)
-                    subject = values[0]
-                    prepare(subject, values)
-                    evidence = evidence_for(mutant, values, **overrides)
-                    with (
-                        self.assertRaises(AssertionError),
-                        self.assertRaises(
-                            (mutant.EvidenceViolation, mutant.ScopeViolation)
-                        ),
-                    ):
-                        subject.accept_target_iv_guide(
-                            evidence=evidence,
-                            target_cards=frozenset({card}),
-                            invocation_interface_cards=frozenset(),
-                        )
-                finally:
-                    sys.modules.pop(module_name, None)
-
-        origin_guard = (
-            "            if not exact_five_refs <= self.pointers.global_open_set:"
-        )
-        global_guard = "        if not self.target_subset <= self.global_open_set:"
-        self.assertEqual(source.count(origin_guard), 1)
-        self.assertEqual(source.count(global_guard), 1)
-        origin_source = source.replace(origin_guard, "            if False:", 1)
-        origin_source = origin_source.replace(global_guard, "        if False:", 1)
-        origin_name = "recarried_target_iv_mutant_origin_global"
-        origin_mutant = types.ModuleType(origin_name)
-        origin_mutant.__file__ = str(CONTRACT_PATH)
-        sys.modules[origin_name] = origin_mutant
-        try:
-            exec(
-                compile(origin_source, str(CONTRACT_PATH), "exec"),
-                origin_mutant.__dict__,
-            )
-            values = recarried_target_iv_subject(origin_mutant)
-            subject = values[0]
-            subject.pointers = origin_mutant.replace(
-                subject.pointers,
-                global_open_set=subject.pointers.global_open_set
-                - frozenset({values[8]}),
-            )
-            with (
-                self.assertRaises(AssertionError),
-                self.assertRaises(
-                    (origin_mutant.EvidenceViolation, origin_mutant.ScopeViolation)
-                ),
-            ):
-                subject.accept_target_iv_guide(
-                    evidence=evidence_for(origin_mutant, values),
-                    target_cards=frozenset({card}),
-                    invocation_interface_cards=frozenset(),
-                )
-        finally:
-            sys.modules.pop(origin_name, None)
-
-        state_guard = "            next_target_findings = exact_five_refs"
-        self.assertEqual(source.count(state_guard), 1)
-        state_source = source.replace(
-            state_guard,
-            "            next_target_findings = carried_history",
-            1,
-        )
-        state_name = "recarried_target_iv_mutant_target_findings"
-        state_mutant = types.ModuleType(state_name)
-        state_mutant.__file__ = str(CONTRACT_PATH)
-        sys.modules[state_name] = state_mutant
-        try:
-            exec(
-                compile(state_source, str(CONTRACT_PATH), "exec"),
-                state_mutant.__dict__,
-            )
-            values = recarried_target_iv_subject(state_mutant)
-            subject = values[0]
-            subject.accept_target_iv_guide(
-                evidence=evidence_for(state_mutant, values),
-                target_cards=frozenset({card}),
-                invocation_interface_cards=frozenset(),
-            )
-            exact_five = frozenset(
-                {values[2], values[4], values[6], values[7], values[8]}
-            )
-            with self.assertRaises(AssertionError):
-                self.assertEqual(subject.target_findings, exact_five)
-        finally:
-            sys.modules.pop(state_name, None)
-
-        outcome_guard = "        current_branch_open = self.pointers.target_open_refs & self.target_findings"
-        self.assertEqual(source.count(outcome_guard), 1)
-        outcome_source = source.replace(
-            outcome_guard,
-            "        current_branch_open = frozenset()",
-            1,
-        )
-        outcome_name = "recarried_target_iv_mutant_outcome"
-        outcome_mutant = types.ModuleType(outcome_name)
-        outcome_mutant.__file__ = str(CONTRACT_PATH)
-        sys.modules[outcome_name] = outcome_mutant
-        try:
-            exec(
-                compile(outcome_source, str(CONTRACT_PATH), "exec"),
-                outcome_mutant.__dict__,
-            )
-            values = recarried_target_iv_subject(outcome_mutant)
-            subject = values[0]
-            subject.accept_target_iv_guide(
-                evidence=evidence_for(outcome_mutant, values),
-                target_cards=frozenset({card}),
-                invocation_interface_cards=frozenset(),
-            )
-            impl = "docs/impl-guides/recarried-mutation-impl-report-20260808-2319.md"
-            verify = (
-                "docs/impl-guides/recarried-mutation-verify-report-20260808-2320.md"
-            )
-            subject.begin_implementation_attempt(
-                guide=guide, attempted_cards=frozenset({card})
-            )
-            subject.accept_implementation(
-                outcome_mutant.ImplementationEvidence(
-                    report=impl,
-                    guide=guide,
-                    order=1,
-                    attempted_cards=frozenset({card}),
-                )
-            )
-            subject.accept_verification(
-                outcome_mutant.VerificationEvidence(
-                    report=verify,
-                    guide=guide,
-                    implementation_report=impl,
-                    implementation_order=1,
-                    previous_verification_report=None,
-                    outcomes={card: "verified"},
-                    target_open_ivs={},
-                    global_checks=outcome_mutant.GlobalChecks(True, True, True),
-                )
-            )
-            with (
-                self.assertRaises(AssertionError),
-                self.assertRaises(outcome_mutant.TransitionViolation),
-            ):
-                subject.enter_outcome()
-        finally:
-            sys.modules.pop(outcome_name, None)
 
     def test_target_iv_guide_after_five_attempts_blocks_its_first_implementation(
         self,
@@ -7592,35 +3966,33 @@ class EvidenceAndTransitionTests(unittest.TestCase):
     def test_target_iv_replan_rehydrates_proof_maps_and_target_cards(self) -> None:
         """IV planning copies all caller-owned proof and card inputs atomically."""
 
-        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
-        replan_guide = "docs/impl-guides/direct-origin-boundary-replan-guide.md"
+        chain_head = "docs/impl-guides/boundary-verify-report-20260809-0300.md"
+        target_iv = f"{chain_head}#IV-01"
+        subject = dirty_target_iv_subject(
+            CONTRACT,
+            chain_head=chain_head,
+            target_ivs={target_iv: frozenset({CARD_B})},
+        )
+        replan_guide = "docs/impl-guides/boundary-replan-guide.md"
         replan_card_a = f"{replan_guide}#IMPL-01"
         replan_card_b = f"{replan_guide}#IMPL-02"
-        proof = CONTRACT.DirectTargetIVOriginProvenance(
-            current_head=chain_head,
-            direct_current_iv=target_iv,
-            origin_card=CARD_B,
-            direct_current_iv_cards=frozenset({CARD_B}),
-            origin_op=SOURCE_OP_01,
-            origin_card_sources=frozenset({SOURCE_OP_01}),
-        )
+        card_sources = {
+            replan_card_a: frozenset({target_iv}),
+            replan_card_b: frozenset({target_iv}),
+        }
         evidence = target_iv_replan_evidence(
             CONTRACT,
             guide=replan_guide,
             source_reports=frozenset({chain_head}),
-            card_sources={
-                replan_card_a: frozenset({target_iv, SOURCE_OP_01}),
-                replan_card_b: frozenset({target_iv, SOURCE_OP_01}),
-            },
-            direct_origin_provenance=proof,
+            card_sources=card_sources,
         )
         object.__setattr__(
-            evidence.direct_origin_provenance,
-            "origin_card_sources",
-            frozenset({"docs/audits/foreign.md#OP-01"}),
+            evidence,
+            "card_sources",
+            dict.fromkeys(card_sources, frozenset({"docs/audits/foreign.md#OP-01"})),
         )
         state_before = copy.deepcopy(subject.__dict__)
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "provenance reports"):
             subject.accept_target_iv_guide(
                 evidence=evidence,
                 target_cards=frozenset({replan_card_a, replan_card_b}),
@@ -7628,27 +4000,14 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             )
         self.assertEqual(subject.__dict__, state_before)
 
-        valid_proof = CONTRACT.DirectTargetIVOriginProvenance(
-            current_head=chain_head,
-            direct_current_iv=target_iv,
-            origin_card=CARD_B,
-            direct_current_iv_cards=frozenset({CARD_B}),
-            origin_op=SOURCE_OP_01,
-            origin_card_sources=frozenset({SOURCE_OP_01}),
-        )
-        valid_evidence = target_iv_replan_evidence(
-            CONTRACT,
-            guide=replan_guide,
-            source_reports=frozenset({chain_head}),
-            card_sources={
-                replan_card_a: frozenset({target_iv, SOURCE_OP_01}),
-                replan_card_b: frozenset({target_iv, SOURCE_OP_01}),
-            },
-            direct_origin_provenance=valid_proof,
-        )
         mutable_cards = {replan_card_a, replan_card_b}
         subject.accept_target_iv_guide(
-            evidence=valid_evidence,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=replan_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources=card_sources,
+            ),
             target_cards=mutable_cards,
             invocation_interface_cards=set(),
         )
@@ -7739,36 +4098,6 @@ class EvidenceAndTransitionTests(unittest.TestCase):
 
 
 class OpenSetAndLineageTests(unittest.TestCase):
-    def test_explicit_holistic_iv_is_target_open_without_claiming_any_card(
-        self,
-    ) -> None:
-        ref = f"{VERIFY_1}#IV-01"
-        result = CONTRACT.classify_open_lineage(
-            open_refs=frozenset({ref}),
-            target_sources=frozenset(),
-            card_sources={},
-            iv_cards={ref: frozenset()},
-            holistic_ivs=frozenset({ref}),
-        )
-        self.assertEqual(result.target_open, frozenset({ref}))
-        self.assertFalse(result.target_cards)
-        self.assertFalse(result.legacy_open)
-
-    def test_target_iv_is_derived_while_unrelated_open_work_stays_legacy(self) -> None:
-        target_iv = "docs/impl-guides/verify-report-20260808-1200.md#IV-01"
-        legacy = "docs/audits/legacy.md#CR-09"
-        classification = CONTRACT.classify_open_lineage(
-            open_refs=frozenset({SOURCE_OP_01, target_iv, legacy}),
-            target_sources=frozenset({SOURCE_OP_01}),
-            card_sources={CARD_A: frozenset({SOURCE_OP_01})},
-            iv_cards={target_iv: frozenset({CARD_A})},
-        )
-        self.assertEqual(
-            classification.target_open, frozenset({SOURCE_OP_01, target_iv})
-        )
-        self.assertEqual(classification.target_cards, frozenset({CARD_A}))
-        self.assertEqual(classification.legacy_open, frozenset({legacy}))
-
     def test_iteration_snapshot_reports_exact_sets(self) -> None:
         closed = "docs/audits/source.md#OP-00"
         entered = "docs/impl-guides/verify-report-20260808-1200.md#IV-01"
@@ -7834,54 +4163,8 @@ class OpenSetAndLineageTests(unittest.TestCase):
                 open_set_digest="0" * 64,
             )
 
-    def test_ledger_rejects_a_hand_edited_open_set_digest(self) -> None:
-        subject = machine()
-        entered = f"{VERIFY_1}#IV-01"
-        current = frozenset({SOURCE_OP_01, entered})
-        snapshot = CONTRACT.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=subject.pointers.global_open_set,
-            current_open=current,
-            target_subset=current,
-        )
-        # The digest of a set carrying one extra ref: the printed deltas stay
-        # correct, so only the reconstruction check can catch this.
-        object.__setattr__(
-            snapshot,
-            "open_set_digest",
-            hashlib.sha256(
-                "\n".join(sorted({*current, "docs/audits/source.md#OP-09"})).encode(
-                    "utf-8"
-                )
-            ).hexdigest(),
-        )
-        state_before = copy.deepcopy(subject.__dict__)
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, r"digest must equal the digest of"
-        ):
-            subject.record_iteration(
-                snapshot,
-                entering_ref_accounting=entering_accounting(entered),
-            )
-        self.assertEqual(subject.__dict__, state_before)
-
-        corrected = CONTRACT.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=subject.pointers.global_open_set,
-            current_open=current,
-            target_subset=current,
-        )
-        self.assertIsNone(
-            subject.record_iteration(
-                corrected,
-                entering_ref_accounting=entering_accounting(entered),
-            )
-        )
-        # record_iteration still stores the whole set forward as the next O(n-1).
-        self.assertEqual(subject.pointers.global_open_set, current)
-
     def test_a_correct_digest_never_rescues_a_wrong_delta(self) -> None:
-        """The two ledger checks are independent, not one subsuming the other."""
+        """A snapshot derived from another O(n-1) is refused on its deltas."""
 
         subject = machine()
         entered = f"{VERIFY_1}#IV-01"
@@ -7903,57 +4186,6 @@ class OpenSetAndLineageTests(unittest.TestCase):
                 forged,
                 entering_ref_accounting=entering_accounting(SOURCE_OP_01, entered),
             )
-
-    def test_the_digest_is_compared_against_a_reconstruction_not_the_open_set(
-        self,
-    ) -> None:
-        """`IV-31`: replacing the reconstruction with `open_set` must redden.
-
-        Downstream of the delta check the two are equal by algebra — once
-        `left` and `entered` are known to derive from O(n-1),
-        `(O(n-1) - left) | entered` *is* `open_set` — so the comparison was a
-        tautology no snapshot could distinguish, and the sibling test above
-        never reached it because the delta check raised first. The digest
-        comparison now runs ahead of the delta check, and this snapshot is what
-        separates the two expressions: its printed deltas do not reconstruct its
-        own open set, so the reconstruction digests `{IV-01}` while the snapshot
-        carries the digest of `{OP-01, IV-01}`. The assertion is on the digest
-        message specifically — with the reconstruction replaced by `open_set`
-        the digest check passes and the delta check raises its own, different
-        message instead.
-        """
-
-        subject = machine()
-        entered = f"{VERIFY_1}#IV-01"
-        current = frozenset({SOURCE_OP_01, entered})
-        snapshot = CONTRACT.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=subject.pointers.global_open_set,
-            current_open=current,
-            target_subset=current,
-        )
-        # Self-consistent as a printed row — a departed ref and an entering one —
-        # while `(O(n-1) - left) | entered` is `{IV-01}`, not `current`.
-        object.__setattr__(snapshot, "left", frozenset({SOURCE_OP_01}))
-        object.__setattr__(snapshot, "entered", frozenset({entered}))
-        self.assertEqual(
-            snapshot.open_set_digest,
-            hashlib.sha256("\n".join(sorted(current)).encode("utf-8")).hexdigest(),
-        )
-        self.assertNotEqual(
-            (subject.pointers.global_open_set - snapshot.left) | snapshot.entered,
-            snapshot.open_set,
-        )
-
-        state_before = copy.deepcopy(subject.__dict__)
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, r"digest must equal the digest of"
-        ):
-            subject.record_iteration(
-                snapshot,
-                entering_ref_accounting=entering_accounting(entered),
-            )
-        self.assertEqual(subject.__dict__, state_before)
 
 
 class OutcomeAndTerminalTests(unittest.TestCase):
@@ -8668,7 +4900,12 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             )
 
     def test_derived_verification_head_survives_the_spent_round_clause(self) -> None:
-        subject, chain_head, _target_iv = direct_origin_target_iv_subject(CONTRACT)
+        chain_head = "docs/impl-guides/derived-verify-report-20260809-0300.md"
+        subject = dirty_target_iv_subject(
+            CONTRACT,
+            chain_head=chain_head,
+            target_ivs={f"{chain_head}#IV-01": frozenset({CARD_B})},
+        )
         self.assertEqual(subject.pointers.verification_chain_head, chain_head)
         self.assertEqual(subject.pointers.delivery_round, 1)
 
@@ -10162,24 +6399,6 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 self.assertEqual(handover.stop_reason, CONTRACT.StopReason.RECURRENCE)
                 self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
 
-    def test_effect_branch_lineage_cannot_adopt_a_sibling_effect(self) -> None:
-        branch_a = "docs/audits/outcome-a.md#EFF-01"
-        branch_b = "docs/audits/outcome-b.md#EFF-01"
-        branch_a_card = "docs/impl-guides/effect-a.md#IMPL-01"
-        branch_b_card = "docs/impl-guides/effect-b.md#IMPL-01"
-        classification = CONTRACT.classify_open_lineage(
-            open_refs=frozenset({branch_a, branch_b}),
-            target_sources=frozenset({branch_a}),
-            card_sources={
-                branch_a_card: frozenset({branch_a}),
-                branch_b_card: frozenset({branch_b}),
-            },
-            iv_cards={},
-        )
-        self.assertEqual(classification.target_open, frozenset({branch_a}))
-        self.assertEqual(classification.target_cards, frozenset({branch_a_card}))
-        self.assertEqual(classification.legacy_open, frozenset({branch_b}))
-
     def test_every_terminal_gate_is_blocked_and_cannot_become_success(self) -> None:
         for reason in CONTRACT.StopReason:
             with self.subTest(reason=reason):
@@ -10661,19 +6880,6 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         self.assertEqual(
             bootstrap_repair.command, f"/start-impl {FORWARD_GUIDE} IMPL-07"
         )
-        bootstrap_verify = CONTRACT.plan_verification_invocation(
-            route=CONTRACT.VerificationRoute.SELECTIVE_REPAIR,
-            guide=FORWARD_GUIDE,
-            implementation_report=FORWARD_REPAIR_IMPL,
-            implementation_order=2,
-            chain_head_implementation_order=1,
-            interface_gate_open=False,
-        )
-        self.assertEqual(
-            bootstrap_verify.prelude,
-            f"Implementation report under test: {FORWARD_REPAIR_IMPL}",
-        )
-        self.assertEqual(bootstrap_verify.command, f"/impl-verify {FORWARD_GUIDE}")
         admit_and_accept_implementation(
             subject,
             CONTRACT.ImplementationEvidence(
@@ -13005,64 +9211,6 @@ class HistoricalTargetIVAndRemeasurementTests(unittest.TestCase):
             self.replan(self.MIXED_CARDS, (self.provenance(), self.provenance()))
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact tuple"):
             self.replan(self.MIXED_CARDS, [self.provenance()])
-
-    def test_historical_iv_is_refused_on_typed_routes(self):
-        direct_origin = CONTRACT.DirectTargetIVOriginProvenance(
-            current_head=VERIFY_2,
-            direct_current_iv=CURRENT_IV,
-            origin_card=CARD_B,
-            direct_current_iv_cards=frozenset({CARD_B}),
-            origin_op=SOURCE_OP_01,
-            origin_card_sources=frozenset({SOURCE_OP_01}),
-        )
-        subject = self.mixed_subject()
-        evidence = self.replan(
-            {IV_CARD_CURRENT: frozenset({CURRENT_IV, SOURCE_OP_01})},
-            (self.provenance(),),
-            carried_target_ivs=frozenset(),
-            direct_origin_provenance=direct_origin,
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.ScopeViolation, "never a typed provenance route"
-        ):
-            self.admit(subject, evidence)
-
-    def test_typed_route_carries_an_uncarded_historical_iv_forward(self):
-        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
-        # The synthetic shape has no leaving ref; the stall window is not under test.
-        subject._empty_left_streak = 0
-        self.assertIsNone(
-            self.observe(
-                subject, 2, frozenset({SOURCE_OP_01, target_iv, HISTORICAL_IV})
-            )
-        )
-        self.assertEqual(frozenset({HISTORICAL_IV}), subject._open_historical_ivs())
-        guide = "docs/impl-guides/direct-origin-historical-guide.md"
-        card = f"{guide}#IMPL-01"
-        subject.accept_target_iv_guide(
-            evidence=target_iv_replan_evidence(
-                CONTRACT,
-                guide=guide,
-                source_reports=frozenset({chain_head}),
-                card_sources={card: frozenset({target_iv, SOURCE_OP_01})},
-                direct_origin_provenance=CONTRACT.DirectTargetIVOriginProvenance(
-                    current_head=chain_head,
-                    direct_current_iv=target_iv,
-                    origin_card=CARD_B,
-                    direct_current_iv_cards=frozenset({CARD_B}),
-                    origin_op=SOURCE_OP_01,
-                    origin_card_sources=frozenset({SOURCE_OP_01}),
-                ),
-            ),
-            target_cards=frozenset({card}),
-            invocation_interface_cards=frozenset(),
-        )
-        # The typed shape is admitted without the historical IV, which stays
-        # target-open and uncarded for the next direct-only replan.
-        self.assertEqual(frozenset({target_iv, SOURCE_OP_01}), subject.target_findings)
-        self.assertIn(HISTORICAL_IV, subject.pointers.target_open_refs)
-        self.assertEqual(frozenset({HISTORICAL_IV}), subject._open_historical_ivs())
-        self.assertIn(HISTORICAL_IV, subject.terminal_target_lineage)
 
     def test_a_bound_stop_hands_over_an_uncarded_historical_iv(self):
         subject = self.first_dirty(machine(round_bound=2))

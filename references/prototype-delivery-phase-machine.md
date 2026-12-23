@@ -63,7 +63,8 @@ delivery_round: {n}/{N}
 literal enumerations: the reconstruction needs the deltas and the round's own work bounds
 them. The oracle's stored `O(n-1)` minus the
 printed `left(n)` plus the printed `entered(n)` re-derives `O(n)` exactly, and the printed digest
-must equal the digest of that reconstruction; a mismatch is an `EvidenceViolation`. Cardinality
+is the one `IterationSnapshot.derive` computes from that set; no caller supplies it.
+`round_close.py resume` checks each ledger row's digest against its retained snapshot. Cardinality
 alone never satisfies the check, because two distinct same-size sets carry different
 digests. The machine still carries the full open set forward as the next `O(n-1)`. Only the
 printed field is bounded, and no cache, registry, sidecar, or second state store holds the digest.
@@ -134,40 +135,24 @@ never an admission authority, and it is not a second lifecycle state store:
 delivery round. An admissible replay proves the sequence is admissible, not that the planned work is
 right and not that the guide will be obeyed.
 
-## Divergent continuation rehydration
+## Carried ledger cost
 
-Divergent ledger: cost-only, never serial replay. Derive Markdown/Git facts,
-caller-derived `ContinuationResumeScope` (package tuple/roots/bound/cards/findings), and fresh `O(0)`;
-call `DeliveryPhaseMachine.rehydrate_continuation` with clean pointers + `ContinuationRehydrationEvidence`.
-Scope/evidence match; continuous records derive count. A committed ledger carrying a nonzero
-spent count and no serial chain rehydrates through
-`DeliveryPhaseMachine.rehydrate_committed_ledger_cost` with `CommittedLedgerCostEvidence`
-(ledger path, commit, digest, spent rounds): cost only, never a verdict, predecessor or head, and
-the next attempt is checked against the existing bound.
-
-Bootstrap: `delivery_round: 0/N`, roots pending, targets in `O(0)`, no admission/head/outcomes/IVs/effect/checks.
-History unavailable. Cycle A `6/12` admits 19 cards as attempt 7/12. Ordinary constructor/manual
-`delivery_round = 6`, copied head, and direct `/start-impl` are refused; serial paths replay.
-
-A predecessor consisting of exactly one completed attempt is valid divergent evidence when the
-bootstrap is clean and the resume guide is new: there is no internal predecessor edge to replay,
-so the factory imports only its cost and derives `delivery_round = 1`. Multi-record serial graphs
-remain invalid for this route and must use ordinary committed-chain replay.
+A divergent or incomplete ledger carries its cost only, never a verdict, predecessor or head.
+Before a guide has any report, `round_close.py replay` bootstraps the spent rounds, and a metadata
+successor keeps them with `round_close.py ledger-init --cost-predecessor <old ledger>@<full sha>`
+(`references/package-intake.md`). Once current-guide reports exist, `round_close.py resume`
+reconstructs the rounds and dirty cards, and `repair-preflight` says whether a repair may run. The
+tools rebuild a committed cost through `DeliveryPhaseMachine.rehydrate_committed_ledger_cost` with
+`CommittedLedgerCostEvidence` (ledger path, commit, digest, spent rounds), and the next attempt is
+checked against the existing bound.
 
 A fresh verifier that is blocked before protected admission has no semantic verification to accept.
-Its immutable `pre-admission-blocked-v1` report is nevertheless the exact feedback head for the
-same-guide repair: `recover_pre_admission_block` moves the current `verify` attempt to `verify dirty`
-without importing outcomes or global checks, so `/start-impl {guide} {repair-IDs} {exact-verify-report}`
-can be admitted. The route serves a **repair round** exactly as it serves a guide's first
-verification: an earlier accepted verification head does not close it, and that head's own outcomes
-survive the recovery, because only the attempted cards are marked `blocked` and the cumulative fold
-is left alone. What it still refuses: a report that **is** the accepted verification-chain head,
-since a recovery may never re-classify a verification that was accepted; a report naming another
-guide, a stale implementation report or order, or a different attempted-card set; and a repeat of a
-report this route already carried, refused as a stale artifact path and therefore spending no second
-delivery round. The repaired writer must then be the terminal producer of the HEAD used for the next
-fresh verifier admission; no report commit may land between that writer's terminal record and the
-protected verifier admission.
+Its immutable `pre-admission-blocked-v1` report is nevertheless the feedback head for the
+same-guide repair: `round_close.py resume` reads it from the guide's committed chain, and
+`repair-preflight` says whether `/start-impl {guide} {repair-IDs} {exact-verify-report}` may run.
+It imports no outcomes and no global checks, so earlier accepted verdicts stay. The repaired writer
+must then be the terminal producer of the HEAD used for the next fresh verifier admission; no
+report commit may land between that writer's terminal record and the protected verifier admission.
 
 ## Conformance phases
 
@@ -247,16 +232,9 @@ verification downgrades. A below-floor IV remains visible as global legacy: it o
 carry and keeps its classification when carried. `observe` refuses a target subset naming it;
 a committed row that names one (G-250) turns it into target work.
 
-One finite direct-origin route lets that first target-IV guide retain the OP needed for direct
-Markdown closure without adding a second guide root. Its frozen evidence names exactly the current
-dirty head and its sole current IV, the one still-targeted card named by that IV, and the one open
-`docs/audits/` OP that is the card's sole source. The current head remains the singleton direct
-`source_reports` value; every admitted repair card cites exactly `{current IV, origin OP}`. Both
-refs must already be in global `O(n)`, and the OP must remain in the active target findings and
-target-open subset. Only then does admission reset `target_findings`, `target_open_refs`, and the
-target subset to exactly those two refs. Missing, multiple, stale, foreign, cross-guide, or expanded
-relations fail before reset or implementation admission. This is a separate typed finite form, not
-a general ancestry collection; the direct-only, carried, and re-carried routes are unchanged.
+A target-IV guide is admitted by one direct-only rule: its sole source is the current dirty head,
+and its cards source only the open target IVs, plus each open historical adjudication IV through
+`HistoricalTargetIVProvenance`. A guide that cites an IV together with another finding is refused.
 
 ### Adjudicated measurement repair on the current guide
 
@@ -607,8 +585,8 @@ refuses; it cannot be replaced by an asserted SUCCESS. The public reconstruction
 chains and committed direct-only target-IV replans (a guide whose Source is exactly one verification report of an
 earlier guide in the same package): it replays the predecessor chain, admits the replan through
 `accept_target_iv_guide` from the committed guide, keeps spent rounds, and binds every guide of the
-chain in the owner's source inventory. Typed direct-origin, carried and re-carried replans, EFF and
-full-audit replans are not reconstructed and refuse.
+chain in the owner's source inventory. A replan guide citing an IV together with another finding,
+EFF replans and full-audit replans are not reconstructed and refuse.
 
 The driver creates the protected prompt/binding in the launch-input directory, resolves the protected
 pair from its runtime's advisory resolution and frozen profile, with read-only tools and approvals disabled. The owner

@@ -135,8 +135,7 @@ the path; the third argument supplies it directly to validation.
 ### Restore before admission
 
 Read `references/package-intake.md` when resuming a cycle. `round_close.py replay` only
-bootstraps carried historical cost through `ContinuationResumeScope` and
-`DeliveryPhaseMachine.rehydrate_continuation`; it imports no verification-chain head or outcomes.
+bootstraps carried historical cost; it imports no verification-chain head or outcomes.
 An active guide with completed reports uses `round_close.py resume --root <repo> --guide <guide>
 --verification <exact head> --ledger <ledger>` to reconstruct its rounds and dirty subset first.
 Never reset cost or copy a head onto a bootstrap to admit another attempt.

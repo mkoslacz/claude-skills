@@ -1401,10 +1401,8 @@ SCHEDULING_REASONS = (
     "deliberately serialised",
 )
 PHASE_CONTRACT_ENTRY_POINTS = (
-    "classify_open_lineage",
     "select_repair_cards",
     "plan_implementation_invocation",
-    "plan_verification_invocation",
 )
 
 
