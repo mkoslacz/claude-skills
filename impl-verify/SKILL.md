@@ -437,8 +437,8 @@ On every repeat, that head is the previous attempt's exact path, never discovere
 **No short form:** the per-card narrative is the audit trail a reader checks without re-running.
 
 Before publication, follow `references/runtime-execution.md` → `### Draft report preflight` to
-render shared mechanical sections and check the editable report. The verifier supplies every
-judgment; a formatting refusal stays with that author and does not launch another semantic review.
+render and check the report. It refuses a missing card row, a dropped open IV, an unnamed
+downgrade or a wrong previous head. Its author repairs a refusal; no new semantic review runs.
 
 ```markdown
 # Implementation Verification Report

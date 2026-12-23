@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.test_round_close import decision_report
 from tests.artifact_layout import identity
 from tests.gate_scope import (
     PROSE_CONTRACT_SUBJECT,
@@ -2369,6 +2370,47 @@ class PreAdmissionPublicationTests(unittest.TestCase):
                 analysis = guard.analyze(root)
                 self.assertEqual([], analysis.errors)
                 self.assertEqual([], guard.open_findings(analysis))
+
+
+class ConfirmedByDraftTests(unittest.TestCase):
+    """A decision draft names who confirmed it; history is never re-read for it."""
+
+    PATH = "docs/audits/operator-decisions-20260101-1200.md"
+
+    def refused(self, cell: str, root: Path | None = None) -> bool:
+        draft = decision_report(
+            "docs/audits/source.md#OP-01", "a" * 40, word="rejected"
+        ).replace("operator, fixture session", cell)
+        errors = subject.draft_errors(
+            draft, artifact_path=self.PATH, role="source", root=root
+        )
+        return any("is confirmed by nobody" in error for error in errors)
+
+    def test_each_supported_spelling_of_nobody_is_refused(self) -> None:
+        for cell in (
+            "-",
+            "\u2013",
+            "\u2014",
+            "TBD",
+            "pending",
+            "n/a",
+            "`N/A`",
+            "'tbd'",
+        ):
+            with self.subTest(cell=cell):
+                self.assertTrue(self.refused(cell))
+
+    def test_every_other_text_passes(self) -> None:
+        for cell in (
+            "operator",
+            "Ann Pending",
+            "pending review by the operator",
+            "n/a-team",
+            "TBD Jones",
+            "--",
+        ):
+            with self.subTest(cell=cell):
+                self.assertFalse(self.refused(cell))
 
 
 class LegacySupersessionDraftTests(unittest.TestCase):

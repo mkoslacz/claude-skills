@@ -1020,7 +1020,10 @@ class EffectBranchResumeTests(unittest.TestCase):
                 )
                 status, out, err = fixture.launch(outcomes=outcomes)
                 self.assertEqual((status, out), (1, ""))
-                self.assertRegex(err, r"^round close blocked: .*outcome")
+                # A root left out stays queued; the machine refuses before the branch.
+                self.assertRegex(
+                    err, r"^round close blocked: .*(outcome|next queued branch)"
+                )
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
 
     def test_admission_requires_original_roots_before_guide_publication(self) -> None:
@@ -1085,7 +1088,14 @@ class EffectBranchResumeTests(unittest.TestCase):
         for outcome in fixture.root_outcomes:
             argv += ["--outcome", outcome]
         status, _, err = drive(*argv)
-        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(
+            (status, err),
+            (
+                0,
+                "round close: --phase verification is not used; the row records "
+                "verify clean\n",
+            ),
+        )
         fixture.commit("publish public observation of actual second attempt")
         fixture.add_effect_outcome()
         status, _, err = fixture.cli()
@@ -1229,7 +1239,14 @@ class EffectBranchResumeTests(unittest.TestCase):
         for outcome in fixture.root_outcomes:
             argv += ["--outcome", outcome]
         status, out, err = drive(*argv)
-        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(
+            (status, err),
+            (
+                0,
+                "round close: --phase verification is not used; the row records "
+                "verify clean\n",
+            ),
+        )
         observed = json.loads(out)
         self.assertEqual(observed["refs"], [])
         fixture.commit("publish public observation of actual second attempt")

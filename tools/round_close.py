@@ -1627,88 +1627,216 @@ def observe(
     round_bound: int | None = None,
 ) -> dict[str, Any]:
     """Write one `O(n)` observation: digest, cardinality, left and entered.
-    Every noninitial observation names this ledger’s previous snapshot, whose refs must equal the preceding observation."""
+    From O(1) on the state gives round, phase, targets and success (`cycle_fold`); a
+    typed value that differs is reported on stderr. `--previous` must name the
+    preceding observation's snapshot."""
 
-    admitted = _phase_contract().LEDGER_TERMINATORS
+    contract = _phase_contract()
+    admitted = contract.LEDGER_TERMINATORS
     if terminator not in admitted:
         raise RoundCloseError(
             f"observe/terminator: {terminator!r} is not one of the closed "
             f"vocabulary {list(admitted)}"
             f"; {next_step(NEXT_OBSERVE.replace('<n>', str(iteration)).replace('<terminator>', '|'.join(admitted)))}"
         )
-    if previous is None and iteration != 0:
+    root = root.resolve()
+    _, _, held_rows = _register_rows(
+        ledger.read_text(encoding="utf-8").splitlines(),
+        LEDGER_HEADER,
+        step="observe/ledger",
+    )
+    rows = [cells for _, cells in held_rows]
+    # O(0) is written before the package is committed: there is no state to read.
+    bootstrap = iteration == 0 and previous is None and len(rows) <= 1
+    if previous is None and not bootstrap:
+        number = max(iteration, len(rows))
         raise RoundCloseError(
-            f"observe/previous: iteration {iteration} has no predecessor snapshot; "
+            f"observe/previous: iteration {number} has no predecessor snapshot; "
             f"round {delivery_round - 1}'s close retained one under "
             f"`{(EVIDENCE_ROOT / f'round-{delivery_round - 1}').as_posix()}/` and "
             "`--previous` must name it. Only iteration 0 may carry "
             "`— (first observation)`, and a movement nobody measured is never it"
             f"; {next_step(NEXT_OBSERVE)}"
         )
-    if iteration:
-        _require_committed_lifecycle_corpus(
-            root.resolve(), boundary="observe: an observation"
-        )
-    refs = open_refs(root.resolve())
-    current = frozenset(canonical_ref(ref) for ref in refs)
-    exact_targets = frozenset(
+    if not bootstrap:
+        _require_committed_lifecycle_corpus(root, boundary="observe: an observation")
+    current = frozenset(canonical_ref(ref) for ref in open_refs(root))
+    typed_targets = frozenset(
         canonical_ref(ref)
-        for ref in _phase_contract()._normalise_ref_set(
+        for ref in contract._normalise_ref_set(
             frozenset(target_subset), boundary="observe", label="target subset"
         )
     )
-    if len(exact_targets) != len(target_subset):
+    if len(typed_targets) != len(target_subset):
         raise RoundCloseError(
             "observe/lineage: target subset must be duplicate-free"
             f"; {next_step(NEXT_OBSERVE)}"
         )
     digest = open_set_digest(current)
-    if previous is None:
+    columns = _table_columns(ledger, LEDGER_HEADER, step="observe/ledger")
+    state = None
+    if bootstrap:
         prior: frozenset[str] | None = None
         left_cell = entered_cell = "— (first observation)"
         left: list[str] = []
         entered: list[str] = []
     else:
-        loaded = json.loads(previous.read_text(encoding="utf-8"))
+        loaded = json.loads(previous.read_text(encoding="utf-8"))  # type: ignore[union-attr]
         prior = frozenset(canonical_ref(str(ref)) for ref in loaded["refs"])
         held = f"`{open_set_digest(prior)}` · {len(prior)}"
-        recorded = _recorded_observation(ledger, iteration - 1)
-        if recorded != held:
-            raise RoundCloseError(
-                f"observe/previous: `{previous}` holds {held}, but this ledger's "
-                f"O({iteration - 1}) is {recorded or 'not recorded'}; pass the "
-                "snapshot that observation retained"
-                f"; {next_step(NEXT_OBSERVE)}"
-            )
         left = sorted(prior - current)
         entered = sorted(current - prior)
         left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
-    cells: tuple[str, ...] = (
-        str(iteration),
-        str(delivery_round),
-        phase,
-        f"`{digest}` · {len(current)}",
-        left_cell,
-        entered_cell,
-        _ref_cell(sorted(exact_targets)),
-        f"`{guide}`",
-        round_cost,
-        progress,
-        gate,
-        terminator,
-    )
-    columns = _table_columns(ledger, LEDGER_HEADER, step="observe/ledger")
-    if columns[12:] == (BOUND_COLUMN,):
+        if global_gate_resumption is not None:
+            from tools import global_gate_resumption as resumption
+
+            resumption.read(root, global_gate_resumption)
+        state = cycle_state(
+            root,
+            guide,
+            ledger=ledger,
+            amendments=budget_amendments,
+            act=global_gate_resumption,
+        )
+        if state.contradictions:
+            raise RoundCloseError(
+                "observe: " + "; ".join(state.contradictions) + f"; {next_step()}"
+            )
+        for outcome in outcomes:
+            _committed_input(state.cycle.facts, outcome, "the outcome")
+
+    def bound_cells(guide_ref: str) -> tuple[str, ...]:
+        if columns[12:] != (BOUND_COLUMN,):
+            return ()
         # The effective bound: the Goal's, raised by the replayed amendments. Only a
         # ledger whose own header carries the column records it.
-        if round_bound is None:
-            _, guide_text = _committed_text(root.resolve(), canonical_ref(guide))
-            round_bound = _resume_budget(
-                root.resolve(), _resume_package_tuple(guide_text), budget_amendments
-            )[2]
-        cells += (str(round_bound),)
+        if state is not None:
+            return (str(state.bound),)
+        if round_bound is not None:
+            return (str(round_bound),)
+        _, guide_text = _committed_text(root, canonical_ref(guide_ref))
+        package = _resume_package_tuple(guide_text)
+        return (str(_resume_budget(root, package, budget_amendments)[2]),)
+
+    number = iteration
+    notices: list[str] = []
+
+    def computed(number: int) -> tuple[tuple[str, ...], str]:
+        """The row of O(number) as the state gives it, and its guide."""
+        assert state is not None
+        baseline = _ledger_spent_rounds(ledger, rows[0])
+        completed = baseline + state.completed
+        if state.running:
+            real_round, real_phase = completed + 1, str(contract.Phase.IMPLEMENT)
+        else:
+            real_round, real_phase = completed, state.phase
+            # A replanned guide without an attempt: the launch check places an
+            # `implement` row only beside an attempt.
+            if real_phase == contract.Phase.IMPLEMENT and completed > baseline:
+                real_phase = str(
+                    contract.Phase.EFFECT_PLAN
+                    if state.chain.segments[-1].effect
+                    else contract.Phase.VERIFY_DIRTY
+                )
+        real_guide = (
+            guide if canonical_ref(guide) == state.guide.ref else str(state.guide.path)
+        )
+        cells = (
+            str(number),
+            str(real_round),
+            real_phase,
+            f"`{digest}` · {len(current)}",
+            left_cell,
+            entered_cell,
+            _ref_cell(sorted(state.open_targets)),
+            f"`{real_guide}`",
+            round_cost,
+            progress,
+            gate,
+            "none" if terminator == "success" and not state.settled else terminator,
+            *bound_cells(real_guide),
+        )
+        if cells[11] == "none":
+            from tools import cycle_fold
+
+            live = tuple(dict(zip(columns, row, strict=False)) for row in rows[:number])
+            quiet = cycle_fold.Ledger(
+                str(ledger), (*live, dict(zip(columns, cells, strict=False)))
+            )
+            if cycle_fold.stop_in_force(quiet, state.window or 2) == "stall":
+                cells = (*cells[:11], "stall", *cells[12:])
+        return cells, real_guide
+
+    if state is None:
+        cells: tuple[str, ...] = (
+            str(number),
+            str(delivery_round),
+            phase,
+            f"`{digest}` · {len(current)}",
+            left_cell,
+            entered_cell,
+            _ref_cell(sorted(typed_targets)),
+            f"`{guide}`",
+            round_cost,
+            progress,
+            gate,
+            terminator,
+            *bound_cells(guide),
+        )
+        _check_first_observation(root, ledger, cells, current, budget_amendments)
+    else:
+
+        def follows(number: int) -> None:
+            recorded = _recorded_observation(ledger, number - 1)
+            if recorded != held:
+                raise RoundCloseError(
+                    f"observe/previous: `{previous}` holds {held}, but this ledger's "
+                    f"O({number - 1}) is {recorded or 'not recorded'}; pass the "
+                    "snapshot that observation retained"
+                    f"; {next_step(NEXT_OBSERVE)}"
+                )
+
+        # A retry names the row it wrote: the same iteration and predecessor.
+        retry = (
+            0 < iteration == len(rows) - 1
+            and _recorded_observation(ledger, iteration - 1) == held
+        )
+        number = iteration if retry else len(rows)
+        if not retry:
+            follows(number)
+        cells, real_guide = computed(number)
+        if retry and list(cells) != rows[number]:
+            number = len(rows)
+            follows(number)
+            cells, real_guide = computed(number)
+        # A row listing a target outside O(n) is one no launch can place.
+        contract.IterationSnapshot.derive(
+            iteration=0,
+            previous_open=None,
+            current_open=current,
+            target_subset=state.open_targets,
+        )
+        targets = sorted(state.open_targets)
+        notices = [
+            f"{option} {typed} is not used; the row records {real}"
+            for option, typed, real in (
+                ("--iter", iteration, number),
+                ("--delivery-round", delivery_round, int(cells[1])),
+                ("--phase", phase, cells[2]),
+                ("--guide", canonical_ref(guide), canonical_ref(real_guide)),
+                ("--target-subset", sorted(typed_targets) or targets, targets),
+            )
+            if typed != real
+        ]
+        if terminator == "success" and not state.settled:
+            notices += [
+                f"success is not written: {entry}"
+                for entry in state.owed or (state.line,)
+            ]
+        iteration, delivery_round = number, int(cells[1])
+        guide, terminator = real_guide, cells[11]
     retained = (
-        root.resolve()
+        root
         / EVIDENCE_ROOT
         / f"round-{delivery_round}"
         / f"{ledger.stem}-open-refs-{iteration}.json"
@@ -1721,16 +1849,6 @@ def observe(
                 f"(`{kept.get('digest')}`); an observation never rewrites one"
                 f"; {next_step(NEXT_OBSERVE)}"
             )
-    _validate_observation_targets(
-        root=root.resolve(),
-        ledger=ledger,
-        cells=cells,
-        current=current,
-        outcomes=outcomes,
-        outcome_accounting=outcome_accounting,
-        global_gate_resumption=global_gate_resumption,
-        budget_amendments=budget_amendments,
-    )
     closing = _closing_stage_row(ledger, guide, terminator)
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
@@ -1766,6 +1884,8 @@ def observe(
                 terminator=terminator,
             )
         )
+    for notice in notices:
+        print(f"round close: {notice}", file=sys.stderr)
     return {
         **snapshot,
         "schema": "round-close-observe-v1",
@@ -1917,63 +2037,17 @@ def _observation_verification_head(
     return None
 
 
-def target_subset_route(
-    *,
-    iteration: int,
-    typed: frozenset[str],
-    open_set: frozenset[str],
-    prior_targets: frozenset[str] = frozenset(),
-    held_target_ivs: frozenset[str] = frozenset(),
-    decision_closed: frozenset[str] = frozenset(),
-    below_floor: frozenset[str] = frozenset(),
-    committed: bool = False,
-    global_gate_resumption: str | None = None,
-    budget_amendments: Sequence[str] = (),
-) -> str | None:
-    """Route pending invalid subsets to observe with lawful refs and any resumption act."""
-
-    act = (
-        ""
-        if global_gate_resumption is None
-        else f" --global-gate-resumption {global_gate_resumption}"
-    )
-    if committed:
-        return None
-    lawful = (
-        ((typed | prior_targets | held_target_ivs) & open_set)
-        - decision_closed
-        - below_floor
-    )
-    return (
-        NEXT_OBSERVE.replace("<n>", str(iteration))
-        + act
-        + _budget_flags(budget_amendments)
-        + "".join(f" --target-subset {ref}" for ref in sorted(lawful))
-    )
-
-
-def _validate_observation_targets(
-    *,
+def _check_first_observation(
     root: Path,
     ledger: Path,
     cells: tuple[str, ...],
     current: frozenset[str],
-    outcomes: Sequence[str] = (),
-    outcome_accounting: Mapping[str, Any] | None = None,
-    global_gate_resumption: str | None = None,
-    budget_amendments: Sequence[str] = (),
+    budget_amendments: Sequence[str],
 ) -> None:
-    """Validate a prospective row through the same oracle before writing either file.
-
-    The first guide owns O(0)'s initial targets. Once verification exists, replay
-    the committed chain with this row held only in memory: this retains earlier
-    guide targets, dirty IV holds, typed decision closures, cost and terminators.
-    """
+    """O(0): the first guide owns the initial targets, before any state exists."""
     contract = _phase_contract()
-    iteration = int(cells[0])
     guide = canonical_ref(cells[7].strip("`"))
-    file = artifact_file(root, guide)
-    text = file.read_text(encoding="utf-8")
+    text = artifact_file(root, guide).read_text(encoding="utf-8")
     artifact, _ = report_preflight._guard()._artifact_from_text(guide, text)
     if artifact.errors or not artifact.cards:
         raise RoundCloseError(
@@ -1989,73 +2063,33 @@ def _validate_observation_targets(
     existing = [row for _, row in rows if row[0] == cells[0]]
     if existing and existing != [list(cells)]:
         raise RoundCloseError(
-            f"observe/ledger: O({iteration}) already exists with different metadata"
+            f"observe/ledger: O({cells[0]}) already exists with different metadata"
             f"; {next_step()}"
         )
-    head = _observation_verification_head(root, guide, text)
-    # A first attempt's pre-verify stop is replayed from no verification.
-    if iteration and (head is not None or global_gate_resumption is not None):
-        resume_machine(
-            root=root,
-            guide=guide,
-            verification=head or "none",
-            ledger=ledger,
-            outcomes=outcomes,
-            outcome_accounting=outcome_accounting,
-            global_gate_resumption=global_gate_resumption,
-            budget_amendments=budget_amendments,
-            _prospective_observation=cells,
-            _prospective_open_set=current,
-        )
-        return
     if budget_amendments:
         _, committed_guide = _committed_text(root, guide)
         package = _resume_package_tuple(committed_guide)
         _resume_budget(root, package, budget_amendments)
         _check_ledger_plan(ledger.read_text(encoding="utf-8"), package["Parent cycle"])
-    # Before a completed verification there are no machine-held IVs. Retain the
-    # initial guide's sources and every target of the preceding observation.
     targets = frozenset(
         canonical_ref(ref) for card in artifact.cards for ref in card.sources
     )
-    if iteration == 0:
-        # Resume seeds bootstrap pointers with every initial guide source. Apply
-        # the oracle's same subset invariant before admitting those pointers.
-        contract.validate_observation_targets(
-            open_set=current, target_subset=targets, prior_targets=targets
-        )
-    if iteration:
-        previous = [row for _, row in rows if row[0] == str(iteration - 1)]
-        if len(previous) != 1 or canonical_ref(previous[0][7].strip("`")) != guide:
-            raise RoundCloseError(
-                "observe/lineage: an unverified guide cannot replace the preceding guide"
-                f"; {next_step(NEXT_IMPL_VERIFY)}"
-            )
-        targets |= frozenset(canonical_ref(ref) for ref in _ledger_refs(previous[0][6]))
-        n = _ledger_spent_rounds(ledger, rows[0][1]) + (cells[2] == "implement")
-        if not n <= int(cells[1]) <= _ledger_spent_rounds(ledger, previous[0]) + 1:
-            raise RoundCloseError(f"observe: use round {n}; {next_step(NEXT_OBSERVE)}")
-    typed = frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6]))
-    try:
-        snapshot = contract.IterationSnapshot.derive(
-            iteration=0, previous_open=None, current_open=current, target_subset=typed
-        )
-        contract.validate_observation_targets(
-            open_set=snapshot.open_set,
-            target_subset=snapshot.target_subset,
-            prior_targets=targets,
-        )
-    except contract.ScopeViolation as error:
-        route = target_subset_route(
-            iteration=iteration,
-            typed=typed,
-            open_set=current,
-            prior_targets=targets,
-            budget_amendments=budget_amendments,
-        )
-        raise RoundCloseError(
-            f"{error}; the replay admits this --target-subset list; {next_step(route)}"
-        ) from None
+    # Resume seeds bootstrap pointers with every initial guide source. Apply the
+    # oracle's same subset invariant before admitting those pointers.
+    contract.validate_observation_targets(
+        open_set=current, target_subset=targets, prior_targets=targets
+    )
+    snapshot = contract.IterationSnapshot.derive(
+        iteration=0,
+        previous_open=None,
+        current_open=current,
+        target_subset=frozenset(map(canonical_ref, _ledger_refs(cells[6]))),
+    )
+    contract.validate_observation_targets(
+        open_set=snapshot.open_set,
+        target_subset=snapshot.target_subset,
+        prior_targets=targets,
+    )
 
 
 def _recorded_observation(ledger: Path, iteration: int) -> str | None:
@@ -3596,13 +3630,8 @@ def _resume_observations(
     opened: frozenset[str],
     aliases: Mapping[str, str] | None = None,
     snapshots: Mapping[int, frozenset[str]] | None = None,
-    prospective: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Invert exact committed deltas from O(n), then validate every prior reading.
-
-    ``prospective`` numbers the typed row `observe` holds in memory: the replay,
-    not this reading, refuses its targets with their lawful route.
-    """
+    """Invert exact committed deltas from O(n), then validate every prior reading."""
     columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
     records = [dict(zip(columns, cells, strict=True)) for _, cells in rows]
     records.sort(key=lambda row: int(row["Iter"]))
@@ -3662,28 +3691,19 @@ def _resume_observations(
                 )
                 route = NEXT_OBSERVE.replace("<n>", str(number + 1))
             raise RoundCloseError(f"{refusal}; {next_step(route)}")
-        typed = number == prospective
-        # A typed row's targets are refused by the replay, which composes their
-        # lawful route from the machine's sets; its deltas are still read here.
         if (
-            (not typed and not target <= current)
+            not target <= current
             or left & current
             or not entered <= current
             or left & entered
         ):
             outside = sorted((target | entered) - current)
             left_but_still_held = sorted(left & (current | entered))
-            # A committed row is mirrored by observe's pre-write replay.
-            route = (
-                target_subset_route(iteration=number, typed=target, open_set=current)
-                if typed
-                else None
-            )
             raise RoundCloseError(
                 f"resume: O({number}) target or deltas contradict the recorded set"
                 f"; outside the set: {outside}; left but still held: "
-                f"{left_but_still_held}; observe checks this --target-subset "
-                f"before it writes a row; {next_step(route)}"
+                f"{left_but_still_held}; observe computes this --target-subset "
+                f"from the state; {next_step()}"
             )
         if number == 0 and (left or entered):
             raise RoundCloseError(
@@ -3986,7 +4006,8 @@ class _ClosingOutcomeReplay:
             )
         self.root = root
         self.pending = list(outcomes)
-        self.named = {canonical_ref(path) for path in outcomes}
+        self.named = tuple(outcomes)
+        self.state: Any = None  # the fold's reading, taken once for the cover rule
         self.typed, self.evidence_paths, self.retained = _outcome_accounting(
             root, accounting, current_cycle_cost=None, ledger=ledger
         )
@@ -4031,7 +4052,7 @@ class _ClosingOutcomeReplay:
                 != machine.pointers.verification_chain_head
             ):
                 break
-            if before_commit is not None and before_commit != AFTER_HEAD:
+            if before_commit is not None:
                 added = _adding_commit(
                     self.root,
                     git(self.root, "resume/head", "rev-parse", "HEAD"),
@@ -4085,38 +4106,6 @@ def _replay_outcome_group(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
             f"; {next_step(NEXT_TERMINAL)}"
         )
-    named = history.named
-    committed_closing = _committed_closing_outcomes(
-        root, machine.pointers.verification_chain_head
-    )
-    closing_sources = {
-        canonical_ref(path): canonical_ref(
-            _unquoted(_field(text, "Source report")) or ""
-        )
-        for path, text in committed_closing.items()
-    }
-    named_sources = {
-        source for path, source in closing_sources.items() if path in named
-    }
-    pending_sources = set(machine.outcomes.root_pending) | {
-        item.source_report for item in machine.outcomes.effect_pending
-    }
-    guard = report_preflight._guard()
-    for path, text in committed_closing.items():
-        path_id = canonical_ref(path)
-        source = closing_sources[path_id]
-        if (
-            source in pending_sources
-            and path_id not in named
-            and (
-                source not in named_sources
-                or guard._artifact_from_text(path, text)[0].findings
-            )
-        ):
-            raise RoundCloseError(
-                f"resume/outcome: committed closing report omitted from explicit replay: {path}"
-                f"; {next_step(NEXT_RESUME_OUTCOME)}"
-            )
     if machine.phase is _phase_contract().Phase.VERIFY_CLEAN:
         machine.enter_outcome()
     elif machine.phase is not _phase_contract().Phase.OUTCOME:
@@ -4124,6 +4113,7 @@ def _replay_outcome_group(
             "resume/outcome: ordinary report has no admitted outcome queue"
             f"; {next_step()}"
         )
+    guard = report_preflight._guard()
     head = git(root, "resume/head", "rev-parse", "HEAD")
     _, verification = _committed_text(root, machine.pointers.verification_chain_head)
     payload, errors = report_preflight.admission_payload(verification)
@@ -4146,7 +4136,7 @@ def _replay_outcome_group(
                 != earlier
             )
             for earlier in (observation_commit, previous_commit)
-            if earlier is not None and earlier != AFTER_HEAD
+            if earlier is not None
         ):
             raise RoundCloseError(
                 "resume/outcome: report precedes its observation or prior outcome"
@@ -4161,11 +4151,9 @@ def _replay_outcome_group(
         history.previous_commit = added
         source = machine.begin_next_outcome(machine.pointers.verification_chain_head)
         artifact, _ = guard._artifact_from_text(physical, text)
-        source_report = closing_sources.get(canonical_ref(physical))
-        if source_report is None:
-            source_report = canonical_ref(
-                _unquoted(_package_field(text, "Source report")) or ""
-            )
+        source_report = canonical_ref(
+            _unquoted(_package_field(text, "Source report")) or ""
+        )
         fields = {
             key: _unquoted(_package_field(text, key))
             for key in ("Closing report", "Mode")
@@ -4209,37 +4197,6 @@ def _replay_outcome_group(
         if measured is None:
             raise RoundCloseError(
                 f"resume/outcome: duplicate measured finding; {next_step()}"
-            )
-        required = {
-            ref
-            for ref in machine.terminal_target_lineage
-            if ref.rpartition("#")[0] == source
-        }
-        trailers = guard._inline_repair_trailers(
-            git(
-                root,
-                "resume/outcome-inline-repair-trailers",
-                "log",
-                "-z",
-                "--fixed-strings",
-                f"--grep={guard.INLINE_REPAIR_TRAILER}:",
-                guard.INLINE_REPAIR_FORMAT,
-                "--end-of-options",
-                added,
-            )
-        )
-        emitted_by = machine.terminal_report_inventory  # this cycle's own reports
-        admitted = required | {
-            ref
-            for refs in trailers.values()
-            for ref in refs
-            if ref.rpartition("#")[0] == source
-            or (ref.rpartition("#")[0] in emitted_by and re.search(r"#(IV|EFF)-", ref))
-        }
-        if not required <= set(measured) <= admitted:
-            raise RoundCloseError(
-                "resume/outcome: measurements must cover exactly the source findings"
-                f"; {next_step()}"
             )
         outstanding = {
             ref
@@ -4318,6 +4275,15 @@ def _replay_outcome_group(
                 f"; {next_step()}"
             )
         used_owners.update(identities.values())
+        from tools import cycle_fold
+
+        history.state = history.state or cycle_state(
+            root, machine.pointers.current_guide
+        )
+        if owed := cycle_fold.owed_at_launch(history.state, source, history.named):
+            raise RoundCloseError(
+                f"resume/outcome: {'; '.join(owed)}; {next_step(NEXT_RESUME_OUTCOME)}"
+            )
         machine.finish_outcome(
             outcome_report=canonical_ref(physical),
             emitted_effect_refs=emitted,
@@ -4617,18 +4583,9 @@ def _adding_commit(root: Path, head: str, path: str) -> str:
     return _first_write(root, head, path)[0][0]
 
 
-AFTER_HEAD = "after-head"
-
-
 def _require_history_order(
     root: Path, earlier: str, later: str, *, where: str, strict: bool = False
 ) -> None:
-    if earlier == AFTER_HEAD:
-        raise RoundCloseError(
-            f"resume: {where} contradicts committed history order; {next_step()}"
-        )
-    if later == AFTER_HEAD:
-        return
     if (strict and earlier == later) or git(
         root, "resume/history-order", "merge-base", earlier, later
     ) != earlier:
@@ -6277,9 +6234,7 @@ def _refuse_replan_forks(
             )
 
 
-def _refuse_successor_guide(
-    root: Path, head: str, *, ledger_text: str | None = None
-) -> None:
+def _refuse_successor_guide(root: Path, head: str) -> None:
     """A head that already starts a committed replan guide is resumed from that guide."""
     head_id = canonical_ref(head)
     for candidate in _tracked(
@@ -6295,8 +6250,6 @@ def _refuse_successor_guide(
             continue
         sources = [canonical_ref(ref) for ref in source_field(visible)]
         if sources == [head_id]:
-            if ledger_text is not None and candidate not in ledger_text:
-                continue
             raise RoundCloseError(
                 f"resume: {head} already starts the replan guide {candidate}; "
                 "resume from that guide"
@@ -6707,36 +6660,6 @@ def _target_iv_replan_route(
     )
 
 
-def _prospective_ledger_text(
-    root: Path, ledger: Path, cells: tuple[str, ...] | None
-) -> str:
-    """Read committed history, permitting only this exact pending appended row.
-
-    This preserves observe's idempotent retry before commit without treating an
-    edited historical row, different metadata or other pending ledger bytes as
-    committed replay evidence.
-    """
-    path = ledger.resolve().relative_to(root).as_posix()
-    if cells is None:
-        return _committed_text(root, path)[1]
-    head = git(root, "observe/ledger", "rev-parse", "HEAD")
-    committed = _committed_blob(
-        root, head, lifecycle_paths.physical_path(root, path), label="observe/ledger"
-    ).decode("utf-8")
-    current = ledger.read_text(encoding="utf-8")
-    if current != committed:
-        lines = committed.splitlines()
-        _, end = _table_bounds(lines, LEDGER_HEADER, step="observe/ledger")
-        lines.insert(end, _row(cells, step="observe/ledger"))
-        if current != "\n".join(lines) + "\n":
-            raise RoundCloseError(
-                "observe/ledger: uncommitted ledger bytes differ from the exact "
-                "prospective observation appended to committed history"
-                f"; {next_step()}"
-            )
-    return committed
-
-
 _LATE_READING: contextvars.ContextVar[list[tuple[RoundCloseError, list[Any]]]] = (
     contextvars.ContextVar("round_close_late_reading")
 )
@@ -6963,8 +6886,6 @@ def resume_machine(
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
     _pending_attempt: attempt_identity.AttemptIdentity | None = None,
-    _prospective_observation: tuple[str, ...] | None = None,
-    _prospective_open_set: frozenset[str] | None = None,
     _effect_pending_only: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
     """Reconstruct a committed Goal-package delivery through the oracle.
@@ -6978,31 +6899,18 @@ def resume_machine(
             f"resume: {ledger} carries a `## Observation metadata correction` block, "
             f"which this toolkit no longer replays; {next_step()}"
         )
-    # A BLOCKED handover's route ends with the caller's own command: `observe`
-    # for its prospective row, which `resume` would refuse as unwritten.
-    caller_command = (
-        NEXT_OBSERVE.replace("<n>", _prospective_observation[0])
-        if _prospective_observation is not None
-        else _own_command(
-            *("resume", "--root", root, "--guide", guide),
-            *("--verification", verification, "--ledger", ledger),
-            *(part for outcome in outcomes for part in ("--outcome", outcome)),
-        )
-        + (
-            ""
-            if outcome_accounting is None
-            else " --outcome-accounting <accounting.json>"
-        )
+    # A BLOCKED handover's route ends with the caller's own command.
+    caller_command = _own_command(
+        *("resume", "--root", root, "--guide", guide),
+        *("--verification", verification, "--ledger", ledger),
+        *(part for outcome in outcomes for part in ("--outcome", outcome)),
+    ) + (
+        "" if outcome_accounting is None else " --outcome-accounting <accounting.json>"
     )
     caller_command += _budget_flags(budget_amendments)
     # The entering-EFF refusal names the route that admits the EFF: the caller's own
     # command carrying the two outcome arguments.
-    effect_route = (
-        NEXT_OBSERVE.replace("<n>", _prospective_observation[0])
-        + NEXT_RESUME_OUTCOME.removeprefix(NEXT_RESUME)
-        if _prospective_observation is not None
-        else NEXT_RESUME_OUTCOME
-    ) + _budget_flags(budget_amendments)
+    effect_route = NEXT_RESUME_OUTCOME + _budget_flags(budget_amendments)
     guard, contract = report_preflight._guard(), _phase_contract()
     guide, guide_text = _committed_text(root, guide)
     guide_id = canonical_ref(guide)
@@ -7112,14 +7020,7 @@ def resume_machine(
             f"; {next_step(NEXT_RESUME.replace('<verification report>', tip))}"
         )
     if segments[-1].links:
-        if _prospective_observation is None:
-            _refuse_successor_guide(root, segments[-1].links[-1][0])
-        else:
-            _refuse_successor_guide(
-                root,
-                segments[-1].links[-1][0],
-                ledger_text=ledger.read_text(encoding="utf-8"),
-            )
+        _refuse_successor_guide(root, segments[-1].links[-1][0])
     first = segments[0]
     artifact, _ = guard._artifact_from_text(first.physical, first.text)
     if artifact.errors:
@@ -7129,7 +7030,7 @@ def resume_machine(
     cards = frozenset(card.key for card in artifact.cards)
     findings = frozenset(ref for card in artifact.cards for ref in card.sources)
     ledger_path = ledger.resolve().relative_to(root).as_posix()
-    ledger_text = _prospective_ledger_text(root, ledger, _prospective_observation)
+    ledger_text = _committed_text(root, ledger_path)[1]
     _check_ledger_plan(ledger_text, parent)
     _, _, rows = _register_rows(
         ledger_text.splitlines(), LEDGER_HEADER, step="resume/ledger"
@@ -7138,18 +7039,6 @@ def resume_machine(
         raise RoundCloseError(
             f"resume: ledger carries no bootstrap observation; {next_step()}"
         )
-    if _prospective_observation is not None:
-        candidate_row = list(_prospective_observation)
-        recorded = [row for _, row in rows if row[0] == candidate_row[0]]
-        if recorded:
-            if recorded != [candidate_row] or rows[-1][1] != candidate_row:
-                raise RoundCloseError(
-                    "observe/ledger: candidate iteration already exists"
-                    f"; {next_step(NEXT_OBSERVE)}"
-                )
-            _prospective_observation = None
-        else:
-            rows = [*rows, (-1, candidate_row)]
     baseline = _ledger_spent_rounds(ledger, rows[0][1])
     spent = _ledger_spent_rounds(ledger, rows[-1][1])
     # Every link's round is its attempt's position after the ledger's baseline;
@@ -7216,11 +7105,7 @@ def resume_machine(
             "resume: ledger Current guide differs from requested guide"
             f"; {next_step(NEXT_RESUME)}"
         )
-    opened = (
-        frozenset(_open_refs_or_empty(root))
-        if _prospective_open_set is None
-        else _prospective_open_set
-    )
+    opened = frozenset(_open_refs_or_empty(root))
     analysis = guard.analyze(root)
     if analysis.errors:
         raise RoundCloseError(
@@ -7235,19 +7120,13 @@ def resume_machine(
     snapshot_history = None
     if outcomes or any(segment.source_outcome is not None for segment in segments):
         _require_committed_lifecycle_corpus(root, boundary="resume: closing history")
-        committed_rows = rows if _prospective_observation is None else rows[:-1]
-        snapshot_history = _historical_outcome_snapshots(root, ledger, committed_rows)
-        if _prospective_observation is not None:
-            snapshot_history[int(_prospective_observation[0])] = (opened, AFTER_HEAD)
+        snapshot_history = _historical_outcome_snapshots(root, ledger, rows)
         historical_opened = snapshot_history[int(rows[-1][1][0])][0]
     # An automatic terminator the oracle returns while replaying the ledger (a
     # stall, a scope gate) is the cycle's own terminal truth, not a replay defect:
     # it is kept with its real reason and nothing may follow it in the history.
     stopped: list[Any] = []
     late_refusal: RoundCloseError | None = None
-    prospective_iteration = (
-        None if _prospective_observation is None else int(_prospective_observation[0])
-    )
     try:
         observations = _resume_observations(
             ledger,
@@ -7257,7 +7136,6 @@ def resume_machine(
             None
             if snapshot_history is None
             else {key: value[0] for key, value in snapshot_history.items()},
-            prospective=prospective_iteration,
         )
     except RoundCloseError as refusal:
         # No O(n+1) may follow a terminal stop, so the newest row is read as recorded:
@@ -7269,9 +7147,8 @@ def resume_machine(
             raise
         retained = None
         # Without a committed snapshot, the decided-target reading below.
-        if _prospective_observation is None:
-            with suppress(RoundCloseError):
-                retained = _historical_outcome_snapshots(root, ledger, rows[-1:])
+        with suppress(RoundCloseError):
+            retained = _historical_outcome_snapshots(root, ledger, rows[-1:])
         if retained is not None:
             stopping_set = retained[int(rows[-1][1][0])][0]
         else:
@@ -7287,9 +7164,7 @@ def resume_machine(
                 raise
             stopping_set = historical_opened | late
         try:
-            observations = _resume_observations(
-                ledger, rows, stopping_set, aliases, prospective=prospective_iteration
-            )
+            observations = _resume_observations(ledger, rows, stopping_set, aliases)
         except RoundCloseError:
             raise refusal from None
         late_refusal = refusal
@@ -7328,7 +7203,6 @@ def resume_machine(
         + list(pre_verify_rounds.values())
     )
     completed = rounds[-1] if rounds else baseline
-    prospective = _prospective_observation is not None
     ledger_spent = spent
     linked_rounds = {
         canonical_ref(report): number
@@ -7344,7 +7218,6 @@ def resume_machine(
     resumable_rounds = max(0, len(act_resumed_rounds) - 1)
     if (
         unobserved_rounds
-        and not prospective
         and rounds == list(range(baseline + 1, completed + 1))
         and observations
         and spent > baseline
@@ -7355,13 +7228,7 @@ def resume_machine(
         # additional distinct blocked report covers one unobserved round. Keep
         # the ledger and its observations byte-identical.
         spent = completed
-    due = completed + (observations[-1]["phase"] == "implement")
-    if prospective and spent not in {due, completed + 1}:
-        raise RoundCloseError(
-            "observe/lineage: observation must name the completed or next delivery round"
-            f"; {next_step(NEXT_OBSERVE.replace('<round>', str(due)))}"
-        )
-    if rounds != list(range(baseline + 1, (completed if prospective else spent) + 1)):
+    if rounds != list(range(baseline + 1, spent + 1)):
         raise RoundCloseError(
             "resume: linked completed attempts do not cover ledger baseline + 1 through current cost"
             f"; {next_step()}"
@@ -7486,10 +7353,6 @@ def resume_machine(
         if observation["phase"] == "implement":
             continue
         iteration = int(observation["iteration"])
-        if _prospective_observation is not None and iteration == int(
-            _prospective_observation[0]
-        ):
-            continue
         verification_report = verification_by_round.get(observation["delivery_round"])
         if verification_report is None:
             continue
@@ -7542,8 +7405,6 @@ def resume_machine(
                 # Taken inside its round, so it replays before its verification;
                 # a committed row naming the baseline replays at the baseline.
                 observation_round = max(baseline, observation_round - 1)
-            elif prospective and observation_round == completed + 1:
-                observation_round = completed
             if observation_round != number or (
                 len(segments) > 1 and index[observation["guide"]] != where
             ):
@@ -7564,63 +7425,6 @@ def resume_machine(
                         before_commit=next_observation_commit,
                     )
                 observation_commit = next_observation_commit
-            row_iteration = int(observation["iteration"])
-            prospective_row = (
-                _prospective_observation is not None
-                and row_iteration == int(_prospective_observation[0])
-            )
-            typed, opened = observation["target_subset"], observation["open_set"]
-            subset_sets: dict[str, Any] = {
-                "iteration": row_iteration,
-                "typed": typed,
-                "open_set": opened,
-                "prior_targets": machine.pointers.target_open_refs,
-                "held_target_ivs": frozenset(machine.open_target_ivs),
-                "decision_closed": frozenset(machine._decision_closures),
-                "below_floor": machine.below_floor_ivs,
-                "global_gate_resumption": global_gate_resumption,
-                "budget_amendments": budget_amendments,
-            }
-            # A typed row's targets are refused here, all at once, with the one
-            # lawful route the replay's own sets admit (pragmatic v165 CR-02).
-            # G-250 promotion stays for committed history only: nothing hands a
-            # verifier or a planner the IV a new row would promote (v117 CR-01).
-            refusals = []
-            if prospective_row:
-                held = (
-                    subset_sets["prior_targets"] | subset_sets["held_target_ivs"]
-                ) & opened
-                required = (
-                    held - subset_sets["decision_closed"] - machine.below_floor_ivs
-                )
-                if departed := sorted(typed - opened):
-                    refusals.append(
-                        f"resume: O({row_iteration}) target or deltas contradict the "
-                        f"recorded set; outside the set: {departed}; left but still "
-                        f"held: {sorted(observation['left'] & opened)}"
-                    )
-                if named := typed & machine.below_floor_ivs:
-                    refusals.append(
-                        "observe: a target subset cannot name an IV held below the "
-                        f"package severity floor ({machine.pointers.severity_floor}): "
-                        + ", ".join(sorted(named))
-                    )
-                if closed := typed & subset_sets["decision_closed"]:
-                    refusals.append(
-                        "observe: a target subset cannot name a ref a committed "
-                        "operator decision closed: " + ", ".join(sorted(closed))
-                    )
-                if required - typed:
-                    refusals.append(
-                        "ledger target subset must retain every still-open target "
-                        f"ref; required {sorted(required)}"
-                    )
-            if refusals:
-                raise RoundCloseError(
-                    "; ".join(refusals)
-                    + "; the replay admits this --target-subset list; "
-                    + next_step(target_subset_route(**subset_sets))
-                )
             snapshot = contract.IterationSnapshot.derive(
                 iteration=observation["iteration"],
                 previous_open=machine.pointers.global_open_set,
@@ -7668,15 +7472,11 @@ def resume_machine(
                 and ref not in outcome_history.consumed
                 and not member(ref)
             )
-            row_anchor: Callable[[str], str] = (
-                (lambda head: head)
-                if prospective_row
-                else partial(
-                    _row_commit,
-                    root,
-                    ledger=ledger_path,
-                    iteration=observation["iteration"],
-                )
+            row_anchor: Callable[[str], str] = partial(
+                _row_commit,
+                root,
+                ledger=ledger_path,
+                iteration=observation["iteration"],
             )
             if where not in segment_sources:
                 guide_cards, _ = guard._artifact_from_text(
@@ -7729,19 +7529,8 @@ def resume_machine(
                     ("target subset must", "ledger target subset must")
                 ):
                     raise
-                # A committed row is mirrored by observe's pre-write replay.
-                route = target_subset_route(
-                    **subset_sets, committed=not prospective_row
-                )
-                raise RoundCloseError(
-                    f"{error}; "
-                    + (
-                        "the replay admits this --target-subset list"
-                        if prospective_row
-                        else "observe refuses such a row before it writes it"
-                    )
-                    + f"; {next_step(route)}"
-                ) from None
+                # A committed row was computed by observe from the state.
+                raise RoundCloseError(f"{error}; {next_step()}") from None
             if handover is not None:
                 stopped.append(handover)
 
@@ -8186,14 +7975,12 @@ def resume_machine(
             f"; {next_step()}"
         )
     if not _effect_pending_only and moved and not closed_after_stop:
-        n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop or in observe
+        n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop
         hint = f"; the open set changed since O({n}); write O({n + 1}) with round_close.py observe first"
-        route = (
-            None if stopped or prospective else NEXT_OBSERVE.replace("<n>", str(n + 1))
-        )
+        route = None if stopped else NEXT_OBSERVE.replace("<n>", str(n + 1))
         raise RoundCloseError(
             "resume/outcome: replay does not reconcile the current canonical open set"
-            + ("" if stopped or prospective else hint)
+            + ("" if stopped else hint)
             + f"; {next_step(route)}"
         )
     verified = sorted(

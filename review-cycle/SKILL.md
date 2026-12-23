@@ -254,11 +254,11 @@ default 5; only an operator budget amendment (`references/package-intake.md`) ch
 `/start-impl` attempt `N + 1`, agents, or a report.
 
 For immutable packages repeat `--budget-amendment` on both commands, one path per committed
-operator decision in approval order. After two increases use
+operator decision in approval order. After two increases (`observe` computes rows)
 
 ```bash
 python3 <resolved-toolkit>/tools/round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger> --budget-amendment <first> --budget-amendment <second>
-python3 <resolved-toolkit>/tools/round_close.py observe --root <repo> --guide <guide> --ledger <ledger> --iter <n> --delivery-round <i> --phase <phase> --previous <snapshot> --target-subset <ref> --round-cost <cost> --progress <status> --gate <gate> --terminator <stop> --budget-amendment <first> --budget-amendment <second>
+python3 <resolved-toolkit>/tools/round_close.py observe --root <repo> --guide <guide> --ledger <ledger> --iter <n> --delivery-round <i> --phase <phase> --previous <snapshot> --round-cost <cost> --progress <status> --gate <gate> --terminator <stop> --budget-amendment <first> --budget-amendment <second>
 ```
 
 `repair-preflight` takes them too. `pre-verify-global-gate-resumption`, a gate stop before

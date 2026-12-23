@@ -2082,35 +2082,6 @@ def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]
     return errors
 
 
-def verification_fork_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
-    """A verification draft that would fork its guide's chain, read as `observe` reads it.
-
-    `observe`, `resume` and this read one tip, `round_close._observation_verification_head`,
-    so a parallel verification of one attempt is refused while it is editable
-    (pragmatic v162 CR-01). A guide that cannot be read is its own readers' refusal.
-    """
-    standalone = standalone_sources(text)
-    try:
-        sources = _tuple(standalone[0]) if len(standalone) == 1 else []
-    except DraftError:
-        return []  # source_errors names the malformed tuple
-    if len(sources) != 3:
-        return []
-    from tools import round_close
-
-    try:
-        guide, guide_text = round_close._committed_text(root, sources[0])
-    except round_close.RoundCloseError:
-        return []
-    try:
-        round_close._observation_verification_head(
-            root, guide, guide_text, where="preflight", draft=(artifact_path, text)
-        )
-    except round_close.RoundCloseError as error:
-        return [str(error)]
-    return []
-
-
 def source_reports_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
     """A delivery report's declared `Source reports` against the set resume accepts.
 
@@ -3253,6 +3224,10 @@ def negative_control_identity_defects(text: str) -> list[str]:
     ]
 
 
+#: `Confirmed by` cells that name nobody (operator findings C-11).
+UNCONFIRMED = frozenset({"-", "\u2013", "\u2014", "tbd", "pending", "n/a"})
+
+
 def draft_errors(
     text: str,
     *,
@@ -3345,9 +3320,18 @@ def draft_errors(
             errors.extend(
                 source_reports_errors(text, root=root, artifact_path=artifact_path)
             )
-            errors.extend(
-                verification_fork_errors(text, root=root, artifact_path=artifact_path)
-            )
+    if (
+        role in {"verification", "outcome"}
+        and root is not None
+        and not pre_admission
+        and _guard()._committed_history(root, artifact_path) is False
+    ):
+        from tools import cycle_fold, round_close
+
+        try:
+            errors.extend(cycle_fold.draft_refusals(root, artifact_path, text))
+        except round_close.RoundCloseError as error:
+            errors.append(str(error))
     if role == "verification" and not pre_admission:
         from tools import round_close
 
@@ -3502,6 +3486,13 @@ def draft_errors(
     # Decisions always own their exact scope, even if another table would win
     # the general lifecycle reader's role-precedence chain.
     if artifact.decisions:
+        if root is None or _guard()._committed_history(root, artifact_path) is not True:
+            errors.extend(
+                f"## Finding decisions: {row.get('finding')} is confirmed by nobody; "
+                "name the operator who decided it, or leave the finding open"
+                for row in _table_records(_section(lines, "## Finding decisions"))
+                if row.get("confirmed by", "").strip("`'\"* ").casefold() in UNCONFIRMED
+            )
         refs = set(_guard()._extract_refs(artifact.handoff.get("Scope", "")))
         if refs != set(artifact.decisions):
             errors.append("decision Handoff Scope must equal its exact decided refs")

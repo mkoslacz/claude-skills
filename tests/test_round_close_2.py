@@ -316,8 +316,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         # The committed row omitted a held target IV: it has no command route.
         self.assertEqual(
             "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])!r}; observe refuses "
-            f"such a row before it writes it{tail()}\n",
+            f"target ref; required {sorted([self.op, self.iv])!r}{tail()}\n",
             self.refused([self.iv]),
         )
 
@@ -1486,14 +1485,10 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         observe = self.sixth_observation(paths)
         before = ledger.read_bytes()
         with patch.object(subject, "validate_record_bytes", return_value=[]):
-            for chain, cause in (
-                ((), "current package bound"),
-                (flags[:2] * 2, flags[1]),
-            ):
-                err = base.refuses(self, *observe, *chain)
-                self.assertIn(cause, err)
-                self.assertEqual(before, ledger.read_bytes())
-                self.assertFalse((self.root / subject.EVIDENCE_ROOT).exists())
+            err = base.refuses(self, *observe, *flags[:2] * 2)
+            self.assertIn(flags[1], err)
+            self.assertEqual(before, ledger.read_bytes())
+            self.assertFalse((self.root / subject.EVIDENCE_ROOT).exists())
             result = succeeds(self, *observe, *flags)
         self.assertTrue(Path(result["snapshot"]).is_file())
         self.helper.commit()
@@ -1898,7 +1893,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                         ledger=helper.ledger,
                     )
 
-    def test_the_replaced_head_s_guide_observes_until_the_ledger_names_the_replan(
+    def test_the_replaced_guide_is_observed_as_the_chains_replan_guide(
         self,
     ) -> None:
         paths = build_replan_history(self.helper, through_round_six=False)
@@ -1927,22 +1922,9 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
 
         admitted = observe_fifth()
         self.assertEqual((5, 5), (admitted["iteration"], admitted["delivery_round"]))
-        self.helper.ledger.write_text(
-            self.helper.ledger.read_text()
-            + "\n## Internal dispatch cost\n\n"
-            + "| Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |\n"
-            + "|---|---|---|---|---|---|---|---|---|\n"
-            + f"| {paths['g1']} | {paths['v5']} | 1 | 0 | planned | 1 | Agent 1 | fixture | fixture |\n"
-        )
-        self.helper.commit()
-        with self.assertRaises(subject.RoundCloseError) as refused:
-            observe_fifth()
-        self.assertEqual(
-            f"resume: {paths['v5']} already starts the replan guide {paths['g1']}; "
-            "resume from that guide"
-            f"{tail(subject.NEXT_RESUME.replace('<guide>', paths['g1']))}",
-            str(refused.exception),
-        )
+        lines = self.helper.ledger.read_text().splitlines()
+        _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
+        self.assertEqual(f"`{paths['g1']}`", rows[-1][1][7])
 
     def test_holistic_original_ref_survives_repair_carry_and_public_replan(
         self,
@@ -2248,6 +2230,10 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         correction = v6.replace("20260101-1600", "20260101-1601")
         subject.correct_source(root=self.root, report=v6, output=self.root / correction)
         restatement = (self.root / correction).read_text()
+        # No new chain link: the draft check asks it for no head, card or IV.
+        self.assertEqual(
+            [], cycle_fold.draft_refusals(self.root, correction, restatement)
+        )
         added = row.replace("IV-01", "IV-02").replace(
             "stale. Class:", "stale. First found by: review — verifier. Class:"
         )
@@ -4833,7 +4819,7 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
     and no later observation or resume could be written.
     """
 
-    def test_observe_refuses_a_target_subset_naming_a_below_floor_iv(self) -> None:
+    def test_observe_never_writes_a_below_floor_iv_into_a_target_subset(self) -> None:
         helper = base.RoundCloseResumeTests()
         helper.setUp()
         self.addCleanup(helper.doCleanups)
@@ -4881,7 +4867,7 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
                 }
             )
         )
-        helper.commit()
+        helper.commit(first=True)
         iv = identity(f"{helper.verification}#IV-01")
         argv = [
             "observe",
@@ -4912,24 +4898,20 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
         ]
         before = ledger.read_bytes()
         with patch.object(subject, "validate_record_bytes", return_value=[]):
-            refused = drive(*argv, "--target-subset", iv)
-            self.assertEqual(
-                (
-                    1,
-                    [
-                        "round close blocked: observe: a target subset cannot name an IV "
-                        f"held below the package severity floor (medium): {iv}; the "
-                        "replay admits this --target-subset list"
-                        + tail(
-                            subject.NEXT_OBSERVE.replace("<n>", "1")
-                            + f" --target-subset {identity(f'{source_ref}#OP-02')}"
-                        )
-                    ],
-                    before,
-                ),
-                (refused[0], refused[2].strip().splitlines()[-1:], ledger.read_bytes()),
-            )
-            self.assertEqual(0, drive(*argv)[0])
+            code, _, err = drive(*argv, "--target-subset", iv)
+        self.assertEqual(0, code, err)
+        op2 = identity(f"{source_ref}#OP-02")
+        self.assertEqual(
+            [
+                f"round close: --target-subset {sorted([op2, iv])} is not used; "
+                f"the row records {[op2]}"
+            ],
+            [line for line in err.splitlines() if "--target-subset" in line],
+        )
+        lines = ledger.read_text().splitlines()
+        _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
+        self.assertNotIn(iv, rows[-1][1][6])
+        self.assertNotEqual(before, ledger.read_bytes())
 
 
 class AttemptRoundsTests(unittest.TestCase):
@@ -4994,7 +4976,7 @@ class RemeasurementResumeTests(unittest.TestCase):
             (1, 4, [self.op2, self.iv1]),
         ):
             self.snapshot(number, delivery, refs)
-        helper.commit()
+        helper.commit(first=True)
 
     def snapshot(self, number: int, delivery: int, refs: list[str]) -> Path:
         path = (
@@ -5378,16 +5360,23 @@ class ResolvedPriorIVResumeTests(unittest.TestCase):
         )
 
     def test_omitting_the_iv_without_the_table_still_refuses(self) -> None:
+        """observe keeps the dropped IV a target; the launch check still refuses."""
         fixture = self.fixture
         fixture.verify()
 
-        code, _out, err = fixture.observe(open_refs=[fixture.iv1])
+        code, _out, err = fixture.observe(open_refs=[])
 
-        self.assertEqual(1, code)
-        self.assertIn("must carry every target IV open on entry", err)
+        self.assertEqual(0, code, err)
+        lines = fixture.helper.ledger.read_text().splitlines()
+        _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
+        self.assertIn(fixture.iv1, rows[-1][1][6])
+        fixture.helper.commit()
         with (
             patch.object(subject, "validate_record_bytes", return_value=[]),
-            self.assertRaises(subject.RoundCloseError),
+            self.assertRaisesRegex(
+                subject._phase_contract().EvidenceViolation,
+                "must carry every target IV open on entry",
+            ),
         ):
             subject.resume_machine(
                 root=fixture.root,
@@ -5640,7 +5629,13 @@ class BudgetAmendmentPreflightTests(unittest.TestCase):
             *("--previous", chain.snapshot0, "--target-subset", chain.ops[1]),
             *flag,
         )
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(
+            (
+                0,
+                "round close: --phase verify is not used; the row records verify dirty\n",
+            ),
+            (code, err),
+        )
         chain.commit()
         common = (*paths, "--guide", gate.GUIDE, "--verification", gate.VERIFY1)
         code, out, err = gate.cli(subject, "resume", *common, *flag)

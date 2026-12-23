@@ -106,20 +106,10 @@ HANDOFF = """
 """
 
 
-def observe_route(iteration: int, refs, act: str) -> str:
-    """The `Next:` tail naming the exact `--target-subset` list the replay admits."""
-    listed = "".join(f" --target-subset {ref}" for ref in sorted(map(identity, refs)))
-    command = round_close.NEXT_OBSERVE.replace("<n>", str(iteration))
-    return next_step(f"{command} --global-gate-resumption {act}{listed}")
-
-
-def routed_targets(refusal: str) -> list[str]:
-    """The `--target-subset` refs a refusal's `Next:` route names, in its order."""
-    route = refusal.rpartition("Next: ")[2].split()
-    return [route[i + 1] for i, part in enumerate(route) if part == "--target-subset"]
-
-
-ADMITS = "the replay admits this --target-subset list"
+def target_cell(ledger: Path) -> str:
+    """The newest row's target subset."""
+    rows = [x for x in ledger.read_text().splitlines() if x[2:3].isdigit()]
+    return rows[-1].split("|")[7]
 
 
 def quiet():
@@ -407,7 +397,7 @@ class GlobalGateResumptionTests(TestCase):
                 *("--root", chain.root, "--ledger", chain.ledger),
                 *("--global-gate-resumption", act),
             )
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         state = json.loads(out)
         self.assertEqual((2, 1), (state["next_attempt"], state["spent_rounds"]))
         self.assertEqual(sorted(chain.cards), state["repair_selection"])
@@ -421,19 +411,20 @@ class GlobalGateResumptionTests(TestCase):
     def test_act_failed_checks_must_equal_the_handover(self) -> None:
         chain = Chain(self)
         chain.dix()
-        before = chain.ledger.read_bytes()
         for stamp, failed in (
             ("1200", "quality gates"),
             ("1201", "full regression, holistic audit"),
         ):
-            with (
-                self.subTest(failed=failed),
-                self.assertRaisesRegex(
+            with self.subTest(failed=failed):
+                act = chain.act(stamp, 1, failed=failed)
+                chain.observe(act)
+                chain.commit()
+                # The launch check judges what the act binds.
+                with self.assertRaisesRegex(
                     ValueError, "differs from the exact blocked attempt"
-                ),
-            ):
-                chain.observe(chain.act(stamp, 1, failed=failed))
-        self.assertEqual(before, chain.ledger.read_bytes())
+                ):
+                    chain.resume(act)
+                git(chain.root, "reset", "-q", "--hard", "HEAD~1")
         with self.assertRaisesRegex(ValueError, "distinct global checks"):
             chain.observe(chain.act("1210", 1, failed="quality gates, smoke"))
 
@@ -442,8 +433,11 @@ class GlobalGateResumptionTests(TestCase):
         chain.dix()
         blocked = git(chain.root, "rev-parse", "HEAD")
         before = chain.ledger.read_bytes()
+        chain.observe(None)
+        chain.commit()
         with self.assertRaises(round_close.RoundCloseError) as refused:
-            chain.observe(None)
+            chain.resume(None)
+        git(chain.root, "reset", "-q", "--hard", blocked)
         handover = str(refused.exception).splitlines()
         self.assertEqual(
             ["stop_reason: global gate", f"next_action: {NEXT_ACTION}"],
@@ -645,11 +639,12 @@ class PlainResumeRouteTests(TestCase):
         self.assertEqual((0, "", "verify dirty"), (code, err, json.loads(out)["phase"]))
 
     def test_no_counted_act_names_the_operator_act_route(self) -> None:
-        with self.assertRaises(round_close.RoundCloseError) as refused:
-            self.chain.observe(None)
-        observe = round_close.NEXT_OBSERVE.replace("<n>", "1")
-        route = round_close.NEXT_GLOBAL_GATE_ACT.format(report=VERIFY1, command=observe)
-        self.assertEqual(f"Next: {route}", str(refused.exception).splitlines()[-1])
+        self.chain.observe(None)
+        self.chain.commit()
+        command = shlex.join(self.resume)
+        route = round_close.NEXT_GLOBAL_GATE_ACT.format(report=VERIFY1, command=command)
+        self.assertEqual(f"Next: {route}", self.plain())
+        git(self.chain.root, "reset", "-q", "--hard", "HEAD~1")
         act = self.chain.act("1200", 1)
         self.chain.observe(act)
         self.chain.commit()
@@ -689,7 +684,7 @@ class ObservedGlobalGateTests(TestCase):
             *[part for ref in targets for part in ("--target-subset", ref)],
             *("--global-gate-resumption", self.act),
         )
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         observed = json.loads(out)
         self.assertEqual((1, 1), (observed["iteration"], observed["delivery_round"]))
         snapshot = Path(observed["snapshot"])
@@ -702,7 +697,9 @@ class ObservedGlobalGateTests(TestCase):
             for line in chain.ledger.read_text().splitlines()
             if line.startswith("| 1 |")
         )
-        self.assertEqual(["1", "1", "verify"], [c.strip() for c in row.split("|")[1:4]])
+        self.assertEqual(
+            ["1", "1", "verify dirty"], [c.strip() for c in row.split("|")[1:4]]
+        )
         chain.commit()
         pre = f"repair-preflight --guide {GUIDE} --verification {VERIFY1} --cards "
         paths = ("--root", chain.root, "--ledger", chain.ledger)
@@ -714,7 +711,7 @@ class ObservedGlobalGateTests(TestCase):
         refusal += f" selection; expected {refs}, got {refs[:-1]}"
         self.assertEqual((1, refusal), (code, err.splitlines()[-1]))
         code, out, err = cli(round_evidence, pre + seven + ",IMPL-8", *paths)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         priced = json.loads(out)
         self.assertEqual(self.act, priced["inputs"]["global_gate_resumption"])
         self.assertEqual(sorted(chain.cards), priced["attempted_cards"])
@@ -731,33 +728,10 @@ class ObservedGlobalGateTests(TestCase):
         self.assertIn(identity(iv), machine.pointers.target_open_refs)
         self.assertEqual([identity(iv)], state["open_target_ivs"])
         git(self.chain.root, "reset", "-q", "--hard", "HEAD~1")
-        # An at-floor IV of the blocked report is target work: a row omitting it
-        # is refused before any write, naming the list the replay admits.
-        before = self.chain.ledger.read_bytes()
-        with self.assertRaises(round_close.RoundCloseError) as refused:
-            self.chain.observe(self.act, targets=self.chain.ops[:-1])
-        required = [*self.chain.ops[:-1], iv]
-        self.assertEqual(
-            "ledger target subset must retain every still-open target ref; "
-            f"required {sorted(map(identity, required))}; {ADMITS}; "
-            + observe_route(1, required, self.act),
-            str(refused.exception),
-        )
-        self.assertEqual(before, self.chain.ledger.read_bytes())
-        self.assertFalse(
-            (self.chain.root / "docs/cycle-state/evidence/round-1").exists()
-        )
-        old, _ = stopped()
-        resumed = old.resume_global_gate(evidence())
-        own = f"{phase.VERIFY_1}#IV-01"
-        snapshot = CONTRACT.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=resumed.pointers.global_open_set,
-            current_open=resumed.pointers.global_open_set | {own},
-            target_subset=resumed.pointers.target_subset,
-        )
-        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "own lineage"):
-            resumed.record_iteration(snapshot, outside_cycle_refs=frozenset({own}))
+        # An at-floor IV of the blocked report is target work: a row typed without
+        # it still carries it.
+        self.chain.observe(self.act, targets=self.chain.ops[:-1])
+        self.assertIn(identity(iv), target_cell(self.chain.ledger))
 
     def test_same_cardinality_open_set_change_observes_cleanly(self) -> None:
         observed = self.chain.observe(self.act)
@@ -829,21 +803,13 @@ class FloorClassifiedResumptionTests(TestCase):
             (state["verified"], state["repair_selection"], machine.cumulative_outcomes),
         )
 
-    def test_a_row_naming_the_below_floor_iv_is_refused_with_its_route(self) -> None:
+    def test_a_row_typed_with_the_below_floor_iv_leaves_it_out(self) -> None:
         chain, act = self.stopped({"IV-01": "low"})
         iv = f"{VERIFY1}#IV-01"
-        before = chain.ledger.read_bytes()
-        with self.assertRaises(round_close.RoundCloseError) as refused:
-            chain.observe(act, targets=[*chain.ops[:-1], iv])
         self.assertEqual(
-            "observe: a target subset cannot name an IV held below the package "
-            f"severity floor (medium): {identity(iv)}; {ADMITS}; "
-            + observe_route(1, chain.ops[:-1], act),
-            str(refused.exception),
+            1, chain.observe(act, targets=[*chain.ops[:-1], iv])["iteration"]
         )
-        self.assertEqual(before, chain.ledger.read_bytes())
-        route = routed_targets(str(refused.exception))
-        self.assertEqual(1, chain.observe(act, targets=route)["iteration"])
+        self.assertNotIn(identity(iv), target_cell(chain.ledger))
 
     def test_floor_splits_the_blocked_reports_ivs(self) -> None:
         chain, act = self.stopped({"IV-01": "low", "IV-02": "medium"})
@@ -1106,7 +1072,7 @@ class PreVerifyResumptionTests(TestCase):
         chain = Chain(self, cards=3, bound=bound)
         chain.round(1, failed=(), outcomes={chain.cards[0]: "verified"})
         code, out, err = observe_round(chain, 1, chain.snapshot0)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         chain.commit()
         chain.pre_verify_stop(chain.cards[1:], **recorded)
         return chain, snapshot(out)
@@ -1264,7 +1230,7 @@ class PreVerifyResumptionTests(TestCase):
         ref = self.act(chain)
         act = ("--global-gate-resumption", ref)
         code, out, err = observe_round(chain, 2, previous, *act)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         previous = snapshot(out)
         chain.commit()
         machine, state = chain.resume(ref)
@@ -1303,7 +1269,7 @@ class PreVerifyResumptionTests(TestCase):
         pre = ("repair-preflight", *common, "--cards", "IMPL-2,IMPL-3")
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
-            self.assertEqual((0, ""), (code, err))
+            self.assertEqual(0, code, err)
             self.assertEqual(ref, json.loads(out)["inputs"]["global_gate_resumption"])
         draft = chain.impl_text(3, VERIFY1, ref, chain.cards[1:])
         self.assertEqual([], global_gate_resumption.report_errors(draft, chain.root))
@@ -1317,15 +1283,10 @@ class PreVerifyResumptionTests(TestCase):
             feedback=VERIFY1,
             cards=chain.cards[1:],
         )
-        code, out, err = observe_round(chain, 3, previous)
-        self.assertEqual((1, ""), (code, out), err)  # every source ref has left
-        code, out, err = cli(
-            round_close,
-            "observe --iter 3 --delivery-round 3 --phase verify --round-cost 1 "
-            f"--guide {GUIDE} --progress clean --gate none --terminator none",
-            *(*paths, "--previous", previous),
-        )
-        self.assertEqual((0, ""), (code, err))
+        # Every source ref has left: the typed targets are reported, not written.
+        code, _, err = observe_round(chain, 3, previous)
+        self.assertEqual(0, code, err)
+        self.assertIn("--target-subset", err)
         chain.commit()
         machine, state = chain.resume(None, VERIFY3)
         self.assertEqual(
@@ -1364,7 +1325,7 @@ class PreVerifyResumptionTests(TestCase):
             chain.resume(None, "none")
         act = ("--global-gate-resumption", ref)
         code, out, err = cli(round_close, observe, *paths, *previous, *targets, *act)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         previous = ("--previous", snapshot(out))
         chain.commit()
         machine, state = chain.resume(ref, "none")
@@ -1385,7 +1346,7 @@ class PreVerifyResumptionTests(TestCase):
         pre = ("repair-preflight", *common, "--cards", "IMPL-1,IMPL-2,IMPL-3")
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
-            self.assertEqual((0, ""), (code, err))
+            self.assertEqual(0, code, err)
             self.assertEqual("none", json.loads(out)["inputs"]["verification"])
         draft = chain.impl_text(2, None, ref)
         self.assertEqual([], global_gate_resumption.report_errors(draft, chain.root))
@@ -1394,7 +1355,7 @@ class PreVerifyResumptionTests(TestCase):
         observe = observe.replace("1 --delivery-round 1", "2 --delivery-round 2")
         observe = observe.replace("stopped", "clean")
         code, _, err = cli(round_close, observe, *paths, *previous)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         chain.commit()
         # A verification now heads the guide, so `none` names a moved-past head.
         with self.assertRaisesRegex(round_close.RoundCloseError, "committed successor"):
@@ -1414,8 +1375,12 @@ class PreVerifyResumptionTests(TestCase):
         code, _, err = observe_round(
             chain, 2, previous, "--global-gate-resumption", spent
         )
-        self.assertEqual(1, code)
-        self.assertIn("the round bound is exhausted", err)
+        self.assertEqual(0, code, err)
+        chain.commit()
+        # The row records the stop; the launch check holds the budget.
+        with self.assertRaisesRegex(ValueError, "the round bound is exhausted"):
+            chain.resume(spent)
+        git(chain.root, "reset", "-q", "--hard", "HEAD~1")
         approval = "docs/audits/operator-decisions-20260101-1345-budget.md"
         chain.write(
             {
@@ -1427,18 +1392,16 @@ class PreVerifyResumptionTests(TestCase):
         chain.commit()
         raised = self.act(chain, "1350", bound=3)
         flags = ("--global-gate-resumption", raised)
-        before = chain.ledger.read_bytes()
-        code, _, err = observe_round(chain, 2, previous, *flags)
-        self.assertEqual((1, before), (code, chain.ledger.read_bytes()))
-        self.assertIn("the round bound is exhausted", err)
         flags += ("--budget-amendment", approval)
         code, _, err = observe_round(chain, 2, previous, *flags)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         chain.commit()
+        with self.assertRaisesRegex(ValueError, "the round bound is exhausted"):
+            chain.resume(raised)
         common = ("--root", chain.root, "--ledger", chain.ledger)
         common += ("--guide", GUIDE, "--verification", VERIFY1)
         code, out, err = cli(round_close, "resume", *common, *flags)
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         state = json.loads(out)
         self.assertEqual(
             (3, 2, 3),
@@ -1554,7 +1517,7 @@ class KeptVerdictResumptionTests(TestCase):
             *("--root", chain.root, "--ledger", chain.ledger),
             *("--global-gate-resumption", act),
         )
-        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(0, code, err)
         return json.loads(out)
 
     def test_an_undeclared_quality_gate_keeps_the_blocked_verdicts(self) -> None:

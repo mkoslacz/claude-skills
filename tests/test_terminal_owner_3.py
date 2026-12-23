@@ -479,43 +479,38 @@ class TerminalOwnerStallTests(unittest.TestCase):
         )
         previous = self.records / "open-refs-3.json"
         previous.write_text(json.dumps({"refs": sorted({op, iv})}))
-        self.assertEqual(
-            (
-                1,
-                "",
-                "round close blocked: resume: O(4) follows the terminal stall stop; "
-                "history after a stop is contradictory; "
-                + next_step(round_close.NEXT_TERMINAL)
-                + "\n",
-            ),
-            round_tests.drive(
-                "observe",
-                "--root",
-                str(self.root),
-                "--ledger",
-                str(self.fixture.ledger),
-                "--iter",
-                "4",
-                "--delivery-round",
-                "4",
-                "--phase",
-                "operator decision after the stall",
-                "--guide",
-                self.fixture.guide,
-                "--target-subset",
-                op,
-                "--round-cost",
-                "no attempt: an operator decision row",
-                "--progress",
-                "fixture",
-                "--gate",
-                "none",
-                "--terminator",
-                "stall",
-                "--previous",
-                str(previous),
-            ),
+        # observe writes a row after a stop; committed, it would end the
+        # attestation, so the history at HEAD keeps the stall.
+        code, out, err = round_tests.drive(
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.fixture.ledger),
+            "--iter",
+            "4",
+            "--delivery-round",
+            "4",
+            "--phase",
+            "operator decision after the stall",
+            "--guide",
+            self.fixture.guide,
+            "--target-subset",
+            op,
+            "--round-cost",
+            "no attempt: an operator decision row",
+            "--progress",
+            "fixture",
+            "--gate",
+            "none",
+            "--terminator",
+            "stall",
+            "--previous",
+            str(previous),
         )
+        self.assertEqual((0, 4), (code, json.loads(out)["iteration"]), err)
+        round_tests.git(self.root, "checkout", "--quiet", "--", ".")
+        round_tests.git(self.root, "clean", "--quiet", "-fd", "--", "docs")
         status, lines, errors = self.public_claude_terminal()
         self.assertEqual(0, status, errors)
         self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")

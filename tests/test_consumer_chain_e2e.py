@@ -27,12 +27,10 @@ from references import finding_guard
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
-from tests.test_round_close import drive
 from tools import (
     evidence_retention,
     global_gate_resumption,
     inner_redispatch,
-    round_close,
 )
 
 CHAIN_STEPS = (
@@ -1408,18 +1406,10 @@ class BaselineInFlightRowCell(base.DeliveryFlowFixture):
         return super()._report_publish(path, report, facts, **options)
 
     def exercise_baseline_in_flight_row(self, path: str) -> None:
-        self.step(
-            path,
-            "observe-in-flight",
-            "round_close.py",
-            *self.in_flight_row(0),
-            refusal=(1, "round close blocked: observe: use round 1; Next: "),
+        # No attempt exists yet, so the state gives the row's round 0 itself.
+        in_flight = self.step(
+            path, "observe-in-flight", "round_close.py", *self.in_flight_row(0)
         )
-        # The row as an earlier toolkit wrote and committed it.
-        with patch.object(round_close, "_validate_observation_targets"):
-            code, out, err = drive(*self.in_flight_row(0))
-        self.assertEqual((0, ""), (code, err))
-        in_flight = json.loads(out)
         self.commit_observation(in_flight)
         _, verification, collections, _, _ = self.first_chain_round(path, observe=False)
         observed = self.step(

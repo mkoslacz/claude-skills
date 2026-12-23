@@ -1138,7 +1138,11 @@ class EffectDecisionResumeTests(CycleTestCase):
                 "write O(3) with round_close.py observe first; "
                 + next_step(subject.NEXT_OBSERVE.replace("<n>", "3")),
                 (0, ""),
-                (0, ""),
+                (
+                    0,
+                    "round close: --phase verify-complete is not used; the row "
+                    "records outcome\n",
+                ),
                 ("outcome", None, True),
                 ("outcome", None, True),
             ],
@@ -1154,25 +1158,23 @@ class EffectDecisionResumeTests(CycleTestCase):
             cycle, outcome, accounting, 4
         )
         # Two quiet rows whose target cell is empty are no stall (R14), and the
-        # decision closes the effect (R5); only the machine keeps its stop.
-        self.assertEqual(
-            [
-                (0, ""),
-                (
-                    1,
-                    "round close blocked: resume: O(4) follows the terminal stall "
-                    "stop; history after a stop is contradictory; "
-                    + next_step(subject.NEXT_TERMINAL)
-                    + "\n",
-                ),
-            ],
-            [resumed, observed],
+        # decision closes the effect (R5): observe writes the row from the state.
+        self.assertEqual([(0, ""), 0], [resumed, observed[0]], observed[1])
+        cycle.commit("O(4) after the decided effect")
+        # Only the machine keeps its stop, and no launch is due here.
+        self.assertIn(
+            "follows the terminal stall stop",
+            machine_refusal(
+                admitted=True,
+                root=cycle.root,
+                guide=GUIDE,
+                verification=cycle.head,
+                ledger=cycle.ledger,
+                outcomes=[outcome],
+                outcome_accounting=accounting,
+            ),
         )
-        _, stopped = cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
-        self.assertEqual(
-            (("outcome", None, True), "stall"),
-            (self.said(*resume), stopped["stop_reason"]),
-        )
+        self.assertEqual(("outcome", None, True), self.said(*resume))
 
 
 class MeasuredClassesTests(unittest.TestCase):

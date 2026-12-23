@@ -229,7 +229,7 @@ empty card binding, exact original ref, still open even when all cards verify (s
 normalised `critical`, `medium`, or `low` classification; the oracle, never the caller, derives the
 target IVs as all rows at or above the stored `SeverityFloor`, plus every IV naming a card the same
 verification downgrades. A below-floor IV remains visible as global legacy: it owes no replan or
-carry and keeps its classification when carried. `observe` refuses a target subset naming it;
+carry and keeps its classification when carried. `observe` never writes it into a target subset;
 a committed row that names one (G-250) turns it into target work.
 
 A target-IV guide is admitted by one direct-only rule: its sole source is the current dirty head,
@@ -310,12 +310,13 @@ Print the exact identities in all four sets; counts never replace them. A legacy
 in `O(n-1)` remains visible and outside target planning. A newly entered legacy ref fires the scope
 gate before carding and ends the run as `blocked` unless the operator explicitly changes scope.
 
-The public `round_close.py observe` writer validates the proposed target subset before changing
-the ledger or retaining a snapshot. It uses the same executable target-retention rule as resume:
-every still-open member of the admitted target lineage remains present, including held target IVs
-until their typed closure evidence releases them. Omitting `--target-subset` is valid only when
-that required set is empty. Neither all globally open findings nor the current guide alone is a
-replacement for the cycle's admitted lineage.
+From O(1) on the public `round_close.py observe` writer computes its row from the state
+(`tools/cycle_fold.py`) and the preceding snapshot: round, phase, `left`, `entered`, and as target
+subset every open target of the cycle. It writes `success` only over a complete state (otherwise
+`none`, with what is owed printed) and `stall` once quiet rows reach the stall window. A typed
+value that differs is reported on stderr and not used; round cost, gate, progress and a stop made
+by hand are written as typed. A contradiction writes nothing. O(0) keeps the first guide's
+source checks.
 
 Observe and resume share one counted `finding_guard.py open` reader. A successful
 `open findings: 0 / N` with `N > 0` and a consistent empty table is a confirmed zero; a command
@@ -360,7 +361,7 @@ The public read-only reconstruction is `round_close.py resume` with ordered repe
 Later EFF enters through `finish_outcome` after the authentic historical observations;
 neither a caller-supplied empty open set nor a new synthetic observation replaces that boundary.
 Committed EFF guide chains replay those outcomes before `accept_effect_guide`, then replay the
-branch's ordinary implementation, verification and fresh outcome in order. Public resume and the
+branch's ordinary implementation, verification and fresh outcome in order. Launch checks and the
 protected terminal owner share that reconstruction, including the original emission cost;
 neither can replace the branch with a success bootstrap.
 

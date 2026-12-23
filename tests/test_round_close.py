@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from collections.abc import Callable
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -1056,11 +1057,29 @@ class RoundCloseObserveTests(GitFixture):
         self.ledger = self.root / "ledger.md"
         self.ledger.write_text(LEDGER, encoding="utf-8")
         # These arithmetic/register fixtures intentionally have no delivery guide.
-        # Public target-lineage admission is exercised with committed histories in
-        # test_observation_targets and test_observation_zero.
-        lineage = patch.object(subject, "_validate_observation_targets")
-        lineage.start()
-        self.addCleanup(lineage.stop)
+        # The row the state computes is exercised with committed histories in
+        # test_observation_targets; here the state is a settled stand-in.
+        guide = "docs/impl-guides/guide.md"
+        state = SimpleNamespace(
+            contradictions=(),
+            running=False,
+            completed=0,
+            window=2,
+            bound=1,
+            phase="verify",
+            guide=SimpleNamespace(ref=identity(guide), path=guide),
+            open_targets=frozenset(),
+            settled=True,
+            owed=(),
+            line="complete",
+        )
+        for name, stand_in in (
+            ("cycle_state", state),
+            ("_check_first_observation", None),
+        ):
+            patcher = patch.object(subject, name, return_value=stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def write_report(self, name: str) -> None:
         (self.root / "docs/audits" / name).write_text(
@@ -1229,7 +1248,8 @@ class RoundCloseObserveTests(GitFixture):
             ],
             "only iteration 0's row may carry the first-observation cells",
         )
-        self.assertEqual(2, rows[1].count(f"`{FIRST_REPORT_REF}`"), rows[1])
+        # Left, and no typed target: the target cell is the state's.
+        self.assertEqual(1, rows[1].count(f"`{FIRST_REPORT_REF}`"), rows[1])
         self.assertTrue(
             self.ledger.read_text(encoding="utf-8").index("| 1 |")
             < self.ledger.read_text(encoding="utf-8").index("## A prose section"),
@@ -8366,35 +8386,35 @@ class LedgerInitTests(GitFixture):
             *(arg for path in amendments for arg in ("--budget-amendment", path)),
         )
 
-    def test_a_row_before_the_first_verification_names_a_round_resume_replays(
+    def test_a_row_before_the_first_verification_takes_its_round_from_the_state(
         self,
     ) -> None:
+        """No attempt exists yet: round 0 and `implement`, whatever is typed."""
         self.assertEqual(0, self.init()[0])
         self.commit("the opened ledger")
         ledger = self.root / self.LEDGER
-        before, state = ledger.read_bytes(), self.cycle_state()
-        for phase, number, lawful in (
-            ("implement", 0, 1),
-            ("implement", 2, 1),
-            ("verify", 2, 0),
-            ("package", -1, 0),
+        for phase, number in (
+            ("implement", 0),
+            ("implement", 2),
+            ("verify", 1),
+            ("package", -1),
         ):
             with self.subTest(phase=phase, delivery_round=number):
-                self.assertEqual(
-                    (
-                        1,
-                        "",
-                        f"round close blocked: observe: use round {lawful}; "
-                        f"{next_step(subject.NEXT_OBSERVE)}\n",
-                    ),
-                    self.observe_one(phase=phase, delivery_round=number),
-                )
-                self.assertEqual(before, ledger.read_bytes())
-                self.assertEqual(state, self.cycle_state())
-        for phase, number in (("package", 0), ("verify", 1), ("implement", 1)):
-            with self.subTest(admitted=phase, delivery_round=number):
                 code, _, err = self.observe_one(phase=phase, delivery_round=number)
-                self.assertEqual((0, ""), (code, err))
+                lines = ledger.read_text(encoding="utf-8").splitlines()
+                _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
+                notices = [
+                    f"round close: {option} {typed} is not used; the row records {real}\n"
+                    for option, typed, real in (
+                        ("--delivery-round", number, 0),
+                        ("--phase", phase, "implement"),
+                    )
+                    if typed != real
+                ]
+                self.assertEqual(
+                    (0, "".join(notices), ["1", "0", "implement"]),
+                    (code, err, rows[-1][1][:3]),
+                )
                 git(self.root, "checkout", "--quiet", "--", ".")
                 git(self.root, "clean", "--quiet", "-fd", "--", str(ledger.parent))
 
@@ -8546,10 +8566,20 @@ class LedgerInitTests(GitFixture):
         self.assertEqual(
             (before, False), (stages.read_bytes(), "stage_row" in json.loads(out))
         )
+        # A committed stage table that HEAD no longer holds is lost content (R11).
+        ledger = (self.root / self.LEDGER).read_bytes()
         stages.unlink()
         self.commit("no stage table")
-        code, out, err = self.observe_one(terminator="stall")
-        self.assertEqual((0, False), (code, (self.root / self.STAGES).exists()), err)
+        code, _, err = self.observe_one(terminator="stall", iteration=2)
+        self.assertEqual(
+            (1, ledger, False),
+            (
+                code,
+                (self.root / self.LEDGER).read_bytes(),
+                (self.root / self.STAGES).exists(),
+            ),
+        )
+        self.assertIn(identity(self.STAGES), err)
 
     def test_a_stage_table_of_another_plan_refuses_before_the_ledger_row(self) -> None:
         self.assertEqual(0, self.init()[0])

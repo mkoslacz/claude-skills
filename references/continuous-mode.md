@@ -76,7 +76,8 @@ verified and dirty cards, open IVs, spent rounds, `owed` and `contradictions`. E
 may be owed; exit 1 means that committed documents disagree, or that a fact, a row or a document an
 earlier commit held is changed or gone at HEAD. A typed value that differs from the state is
 reported on stderr and not used. It launches nothing, and names the next launch only when the check
-below admits it.
+below admits it. From O(1) on, `observe` writes its row from the same state: round, phase, targets
+and `success` are computed there, never taken from the caller.
 
 That check still replays the phases. The first committed ledger observation supplies historical
 cost; each linked pair must name the same Goal package, guide, attempted set, prior head and delivery

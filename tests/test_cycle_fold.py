@@ -1435,7 +1435,14 @@ class ResumeOutputTests(unittest.TestCase):
             *("--previous", chain.snapshot0, "--global-gate-resumption", act),
             *[x for ref in chain.ops[:-1] for x in ("--target-subset", ref)],
         )
-        self.assertEqual((0, ""), (status, err))
+        self.assertEqual(
+            (
+                0,
+                "round close: --phase verify is not used; the row records verify "
+                "dirty\n",
+            ),
+            (status, err),
+        )
 
     def observed(
         self, cycle: Package, number: int, *forms: tuple[str, ...]
@@ -1615,6 +1622,238 @@ class ProgressStateTests(unittest.TestCase):
         row = cycle.rows[-1]
         cycle.rework("ledger.md", row, row.replace("| measured |", f"| {line} |"))
         self.assertEqual(line, subject.read_progress_cell(cycle.ledger))
+
+
+def second_report(cycle: Package) -> str:
+    """A re-measurement of the first round that carries its IV, not yet committed."""
+    head = closures.VERIFY_1
+    text = cycle.text(head)
+    before, _, rest = text.partition("\n## Findings\n")
+    after = "\n## Card verification\n" + rest.partition("\n## Card verification\n")[2]
+    carried = (
+        "\n## Carried target IVs\n| Finding | Card |\n|---|---|\n"
+        f"| `{head}#IV-01` | `{A}` |\n"
+    )
+    return (
+        (before + carried + after)
+        .replace(
+            "verification-chain head:** `none`", f"verification-chain head:** `{head}`"
+        )
+        .replace("`, `none`\n", f"`, `{head}`\n", 1)
+        .replace("**Previous verification", "- **Previous verification")
+        .replace("verifier-1", "verifier-2")
+        .replace("- Scope: IV-01, ", f"- Scope: `{head}#IV-01`, ")
+    )
+
+
+class VerificationDraftTests(unittest.TestCase):
+    """A verification draft answers for its cards, open IVs, downgrades and head."""
+
+    SECOND = closures.VERIFY_1.replace("-1130.md", "-1230.md")
+
+    def dirty(self) -> Package:
+        """`A` verified with an open IV, `B` verified, `C` partial."""
+        cycle = Package(self, {A: (OP_1,), B: (OP_2,), C: (OP_3,)})
+        cycle.verify(
+            "verified",
+            "verified",
+            "partial",
+            ivs=f"| IV-01 | Gap | medium | `{A}` | `src/1.py` | broken | repair |\n",
+        )
+        cycle.row(OP_3, f"{closures.VERIFY_1}#IV-01")
+        return cycle
+
+    def asked(self, cycle: Package, text: str) -> list[str]:
+        return cycle_fold.draft_refusals(cycle.root, self.SECOND, text)
+
+    def test_each_defect_has_one_reason_and_a_committed_copy_leaves_it_open(
+        self,
+    ) -> None:
+        iv = identity(f"{closures.VERIFY_1}#IV-01")
+        good = second_report(self.dirty()).replace(
+            f"| `{C}` | partial |", f"| `{C}` | verified |"
+        )
+        row = f"| `{B}` | verified |"
+        for name, text, subject_ in (
+            ("sound", good, None),
+            (
+                "an open IV is dropped",
+                good.replace(f"| `{closures.VERIFY_1}#IV-01` | `{A}` |\n", ""),
+                iv,
+            ),
+            (
+                "a verified card fails without an IV",
+                good.replace(row, f"| `{B}` | failed |"),
+                identity(B),
+            ),
+            (
+                "another head",
+                good.replace(
+                    f"chain head:** `{closures.VERIFY_1}`", "chain head:** `none`"
+                ),
+                self.SECOND,
+            ),
+        ):
+            with self.subTest(name):
+                cycle = self.dirty()
+                reasons = self.asked(cycle, text)
+                self.assertEqual(
+                    [] if subject_ is None else [identity(subject_)],
+                    [identity(reason.partition(": ")[0]) for reason in reasons],
+                )
+                cycle.put(self.SECOND, text, "the second verification")
+                status, state, _ = cycle.resume_()
+                if subject_ == iv:
+                    self.assertEqual((0, [iv]), (status, state["open_target_ivs"]))
+                elif subject_ == identity(B):
+                    self.assertEqual((0, True), (status, identity(B) in state["dirty"]))
+                elif subject_ is None:
+                    # What the draft check admits, the launch check accepts.
+                    cycle.head = self.SECOND
+                    cycle.row(f"{closures.VERIFY_1}#IV-01")
+                    machine, _ = cycle.resume()
+                    self.assertEqual(
+                        identity(self.SECOND),
+                        machine.pointers.verification_chain_head,
+                    )
+
+    def test_a_card_without_a_row_is_named_and_reads_not_checked(self) -> None:
+        def dropped(path: str, text: str) -> str:
+            if "-verify-report-" not in path:
+                return text
+            return text.replace(f"| `{B}` | verified | independently read |\n", "")
+
+        sound = Package(self)
+        sound.verify("verified", "verified")
+        draft = dropped(closures.VERIFY_1, sound.text(closures.VERIFY_1))
+        git(sound.root, "reset", "--quiet", "--hard", "HEAD~1")
+        self.assertEqual(
+            [identity(B)],
+            [
+                identity(reason.partition(": ")[0])
+                for reason in cycle_fold.draft_refusals(
+                    sound.root, closures.VERIFY_1, draft
+                )
+            ],
+        )
+        sound.write(".git/draft.md", draft)
+        status, out, _ = base.drive(
+            *("preflight", "--root", str(sound.root), "--role", "verification"),
+            *("--artifact-path", closures.VERIFY_1),
+            *("--draft", str(sound.root / ".git/draft.md")),
+        )
+        self.assertEqual(1, status)
+        self.assertTrue(
+            any(identity(B) in identity(error) for error in json.loads(out)["errors"])
+        )
+        cycle = Package(self, edit=dropped)
+        cycle.verify("verified", "verified")
+        status, state, _ = cycle.resume_()
+        self.assertEqual(
+            (0, True),
+            (status, any(entry.startswith(identity(B)) for entry in state["owed"])),
+        )
+
+
+class ComputedRowTests(unittest.TestCase):
+    """`observe` writes what the state gives: the waiting card, and success."""
+
+    def observe(self, cycle: Package, ledger: Path, number: int, *flags: str):
+        name = f"ledger-open-refs-{number - 1}.json"
+        (previous,) = (cycle.root / subject.EVIDENCE_ROOT).glob(f"*/{name}")
+        return base.drive(
+            *("observe", "--root", str(cycle.root), "--ledger", str(ledger)),
+            *("--iter", str(number), "--delivery-round", "1", "--guide", GUIDE),
+            *("--phase", "verify-complete", "--round-cost", "1", "--gate", "none"),
+            *("--progress", "measured", "--previous", str(previous), *flags),
+        )
+
+    def test_the_waiting_cards_row_is_written_and_then_names_no_command(self) -> None:
+        cycle = waiting(self, row=False)
+        status, out, err = self.observe(cycle, cycle.ledger, 1, "--terminator", "none")
+        self.assertEqual((0, 1), (status, json.loads(out)["delivery_round"]), err)
+        cycle.commit("O(1)")
+        status, state, _ = cycle.resume_()
+        self.assertEqual(
+            (0, [identity(B)], None),
+            (status, state["dirty"], state["repair_invocation"]),
+        )
+
+    def test_a_computed_dirty_row_admits_the_repair_launch(self) -> None:
+        cycle = waiting(self, row=False, card=False)
+        status, out, err = self.observe(cycle, cycle.ledger, 1, "--terminator", "none")
+        self.assertEqual((0, "verify dirty"), (status, cycle_phase(cycle.ledger)), err)
+        cycle.commit("O(1)")
+        admitted = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, ["IMPL-2"]
+        )
+        self.assertIs(admitted["launch_admitted"], True)
+
+    def test_a_running_repair_row_is_placeable_once_it_is_verified(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        report = cycle.delivery(
+            2, {A: "not checked", B: "verified"}, touch=("src/2.py",)
+        )
+        stem = GUIDE.removesuffix(".md")
+        impl = f"{stem}-impl-report-20260101-1200.md"
+        texts = {path: cycle.text(path) for path in (impl, report)}
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+        cycle.put(impl, texts[impl])
+        status, out, err = self.observe(cycle, cycle.ledger, 2, "--terminator", "none")
+        self.assertEqual(
+            (0, 2, "implement"),
+            (status, json.loads(out)["delivery_round"], cycle_phase(cycle.ledger)),
+            err,
+        )
+        cycle.commit("O(2) while the repair runs")
+        cycle.put(report, texts[report])
+        status, _, err = self.observe(cycle, cycle.ledger, 3, "--terminator", "none")
+        self.assertEqual(0, status, err)
+        cycle.commit("O(3)")
+        cycle.head = report
+        machine, state = cycle.resume()
+        self.assertEqual(
+            (2, identity(report)),
+            (state["spent_rounds"], machine.pointers.verification_chain_head),
+        )
+
+    def test_success_on_a_complete_cycle_reaches_the_paired_stage_table(self) -> None:
+        cycle = finished(self)
+        ledger = cycle.root / "cycle-ledger-1.md"
+        ledger.write_text(cycle.ledger.read_text())
+        stages = "cycle-stages-1.md"
+        cycle.write(
+            stages,
+            "# Stage table\n\n**Cycle plan:** `none — standalone goal`\n\n"
+            f"{subject.STAGE_TABLE}\n",
+        )
+        subject.stage_row(
+            stages=cycle.root / stages,
+            guide=GUIDE,
+            implementation="**owed**",
+            verification="**owed**",
+            outcome="**owed**",
+        )
+        cycle.commit("the paired registers")
+        status, _, err = self.observe(cycle, ledger, 2, "--terminator", "success")
+        self.assertEqual(0, status, err)
+        self.assertEqual(
+            ("success", True),
+            (
+                ledger.read_text().splitlines()[-1].split("|")[-2].strip(),
+                (cycle.root / stages)
+                .read_text()
+                .splitlines()[-1]
+                .endswith("| success |"),
+            ),
+        )
+
+
+def cycle_phase(ledger: Path) -> str:
+    """The newest row's phase cell."""
+    return ledger.read_text().splitlines()[-1].split("|")[3].strip()
 
 
 if __name__ == "__main__":

@@ -22,24 +22,13 @@ from tests import test_admission_parity_e2e as cells
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
-from tools import global_gate_resumption, round_close
-from tools.refusal_route import next_step
+from tools import global_gate_resumption
 
 CR_01 = identity("docs/audits/pragmatic-review-report-v165.md#CR-01")
 CR_02 = identity("docs/audits/pragmatic-review-report-v165.md#CR-02")
 CR_02_V166 = identity("docs/audits/pragmatic-review-report-v166.md#CR-02")
 CARD_IDS = ("IMPL-1", "IMPL-2")
 FAILED = "full regression, quality gates"
-ADMITS = "the replay admits this --target-subset list"
-
-
-def observe_route(iteration: int, refs: tuple[str, ...], act: str | None) -> str:
-    """The `Next:` tail naming the exact `--target-subset` list the replay admits."""
-    command = round_close.NEXT_OBSERVE.replace("<n>", str(iteration))
-    command += "" if act is None else f" --global-gate-resumption {act}"
-    return next_step(
-        command + "".join(f" --target-subset {ref}" for ref in sorted(refs))
-    )
 
 
 class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
@@ -117,23 +106,6 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             *(("--global-gate-resumption", act) if act else ()),
             *(argument for ref in targets for argument in ("--target-subset", ref)),
         ]
-
-    def refused_observation(self, argv: list[str]) -> str:
-        """Run one observation the replay refuses; the ledger keeps its bytes."""
-        before = (self.root / self.ledger).read_bytes()
-        refused = self.tool("round_close.py", *argv)
-        self.assertEqual(1, refused.returncode, refused.stdout)
-        self.assertEqual(before, (self.root / self.ledger).read_bytes())
-        return self.reason(refused, "round close blocked: ")
-
-    def refused_handover(self, argv: list[str]) -> str:
-        """Run one command the replay refuses with a rendered handover; keep the ledger."""
-        before = (self.root / self.ledger).read_bytes()
-        refused = self.tool("round_close.py", *argv)
-        self.assertEqual(1, refused.returncode, refused.stdout)
-        self.assertEqual(before, (self.root / self.ledger).read_bytes())
-        self.assertTrue(refused.stderr.startswith("round close blocked: "))
-        return refused.stderr.strip()
 
     def plain_resume(self, argv: list[str]) -> tuple[str, str]:
         """The next action and the notes of a resume that names no act; it admits no
@@ -320,35 +292,21 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             f"{source}#OP-01",
             base.alias(self.artifact_root, f"{verification}#IV-01"),
         )
-        # Before the act no O(1) can be written: plain resume asks for it, and the
-        # act-less observation refuses and names the operator act route.
+        # Before the act plain resume asks for O(1).
         action, notes = self.plain_resume(resume_args)
         self.assertEqual(("write O(1)", ""), (action.partition(":")[0], notes))
-        before_act = self.refused_handover(self.observe_one(op_01, act=None))
-        self.assertTrue(
-            before_act.endswith(
-                next_step(
-                    round_close.NEXT_GLOBAL_GATE_ACT.format(
-                        report=verification,
-                        command=round_close.NEXT_OBSERVE.replace("<n>", "1"),
-                    )
-                )
-            ),
-            before_act,
-        )
-        self.assertEqual(1, before_act.count("Next:"))
         self.act = self.write_act(path, verification, implementation)
 
-        # Negative control: naming the below-floor IV promotes nothing; refused.
-        self.assertEqual(
-            "observe: a target subset cannot name an IV held below the package "
-            f"severity floor (medium): {identity(iv)}; {ADMITS}; "
-            + observe_route(1, (identity(op_01),), self.act),
-            self.refused_observation(self.observe_one(op_01, iv, act=self.act)),
-        )
+        # Negative control: naming the below-floor IV promotes nothing; the row
+        # leaves it out.
         observed = self.step(
-            path, "observe", "round_close.py", *self.observe_one(op_01, act=self.act)
+            path,
+            "observe",
+            "round_close.py",
+            *self.observe_one(op_01, iv, act=self.act),
         )
+        row = (self.root / self.ledger).read_text().rsplit("| 1 |", 1)[1]
+        self.assertNotIn(identity(iv), row.split("\n", 1)[0])
         self.commit_observation(observed)
         action, notes = self.plain_resume(resume_args)
         self.assertEqual(
@@ -408,18 +366,6 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
 
         _repair, repaired, collections = self.repair_round(
             path, implementation, verification
-        )
-        # B5: a row still naming the departed OP-01 is refused with its list.
-        b5 = self.refused_observation(
-            self.observe_one(
-                op_01, act=None, iteration=2, previous=observed["snapshot"]
-            )
-        )
-        self.assertEqual(
-            "resume: O(2) target or deltas contradict the recorded set; outside the "
-            f"set: {[identity(op_01)]}; left but still held: []; {ADMITS}; "
-            + observe_route(2, (), None),
-            b5,
         )
         second = chain.LayoutNewChainTests.observe_round(
             self, path, self.guide, 2, observed["snapshot"], delivery_round=2

@@ -47,7 +47,8 @@ from tests.contract_support import (
 from tests.gate_scope import gate_document_subjects
 from tests.support import load_guard
 from tests.test_runtime_execution_contract import artifact_target_root
-from tools import report_preflight, review_evidence, round_evidence
+from tools import cycle_fold, report_preflight, review_evidence, round_evidence
+from tools.pre_admission_report import selects_pre_admission_blocked_form
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -8073,6 +8074,68 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
                     staged_failure_register_errors(root=root),
                     [f"{record} has no stage-0 entry in {root}"],
                 )
+
+
+def staged_draft_refusals(*, root: Path) -> list[str]:
+    """What `cycle_fold.refusals` says about each staged verification or outcome.
+
+    Only a document not active at HEAD is asked; committed history is read as state.
+    """
+    bound = staged_subject_paths()
+    if bound is None:
+        return []
+    errors: list[str] = []
+    for path in sorted(bound):
+        if not path.endswith(".md"):
+            continue
+        if report_preflight._guard()._committed_history(root, path) is True:
+            continue
+        raw = git_bytes("show", f":{path}", root=root)
+        if raw is None:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if not selects_pre_admission_blocked_form(text):
+            errors += cycle_fold.draft_refusals(root, path, text)
+    return errors
+
+
+class StagedDraftRefusalTests(unittest.TestCase):
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_bound_staged_verifications_and_outcomes_owe_nothing(self) -> None:
+        self.assertEqual(staged_draft_refusals(root=artifact_target_root()), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_gate_refuses_a_defective_staged_outcome_of_a_target(self) -> None:
+        from tests.test_round_close_outcome_resume import OutcomeResumeFixture
+
+        entry_point = "test_bound_staged_verifications_and_outcomes_owe_nothing"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            fixture = OutcomeResumeFixture(root, with_closing=False)
+            sound = fixture.closing_outcome_text(achieved=True)
+            row = next(x for x in sound.splitlines() if x.endswith("fixture read |"))
+            outcomes: dict[str, tuple[int, int, str]] = {}
+            for case, text in (
+                ("sound", sound),
+                ("defective", sound.replace(f"{row}\n", "")),
+            ):
+                fixture.write(fixture.outcome, text)
+                _test_git(root, "add", fixture.outcome)
+                environment = {
+                    "LIFECYCLE_GATE_TARGET_ROOT": str(root),
+                    STAGED_SUBJECT_ENVIRONMENT: json.dumps([fixture.outcome]),
+                }
+                result = unittest.TestResult()
+                with patch.dict(os.environ, environment):
+                    type(self)(entry_point).run(result)
+                outcomes[case] = (
+                    len(result.failures),
+                    len(result.errors),
+                    "".join(text for _, text in result.failures + result.errors),
+                )
+        self.assertEqual(outcomes["sound"][:2], (0, 0), outcomes["sound"][2])
+        self.assertEqual(outcomes["defective"][:2], (1, 0), outcomes["defective"][2])
+        self.assertIn(fixture.refs[0], outcomes["defective"][2])
 
 
 class DeviationGuideClaimTests(unittest.TestCase):

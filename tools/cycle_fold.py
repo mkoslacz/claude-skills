@@ -5,6 +5,7 @@ its history holds. `fold` returns the state of one Goal package from them. Both 
 Git and files, store nothing, and never refuse because of what a document says: what
 is missing is named under `owed`, what documents disagree on under `contradictions`.
 Only an input raises: a shallow clone, or a path the caller names and HEAD lacks.
+`refusals` asks the same rules about one document not committed yet.
 
 The rules are R1 to R15 of
 `docs/audits/operator-findings-20261223-1212-closing-path.md` `## Binding rules`.
@@ -461,9 +462,9 @@ def read(
     """
     root = root.resolve()
     guard = report_preflight._guard()
-    head, shallow = round_close.git(
-        root, "state/head", "rev-parse", "HEAD", "--is-shallow-repository"
-    ).split()
+    head, shallow = (
+        _git(root, "rev-parse", "HEAD", "--is-shallow-repository").decode().split()
+    )
     if shallow == "true":
         raise round_close.RoundCloseError(
             "state: a cycle is read from the whole history; this clone is shallow"
@@ -2223,3 +2224,188 @@ def fold(
         gaps=(),
         notes=tuple(notes),
     )
+
+
+# --- the draft -----------------------------------------------------------------------
+
+
+def _owed_by(state: State, source: str) -> list[str]:
+    """R2, R3: what no committed closing outcome of one source measures."""
+    if source in state.cycle.roots:
+        return [ref for root, ref in state.unmeasured if root == source]
+    return [ref for ref in state.unread_effects if ref.rpartition("#")[0] == source]
+
+
+def owed_at_launch(state: State, source: str, named: Iterable[str]) -> list[str]:
+    """What the launch check, replaying the ``named`` outcomes, may not pass over:
+    the source's unmeasured findings (R3) and the open effects of its other
+    outcomes (R15)."""
+    named = set(map(canonical_ref, named))
+    return [_unmeasured(ref, source) for ref in _owed_by(state, source)] + [
+        f"{ref}: an open effect of {source} from an outcome nobody named; name "
+        "it with --outcome"
+        for outcome, refs in state.effects
+        if outcome.record.source_report == source and outcome.ref not in named
+        for ref in refs
+    ]
+
+
+def _unmeasured(ref: str, source: str) -> str:
+    return (
+        f"{ref}: no closing outcome of {source} measures it; give it an `achieved` "
+        "row, or name it in an EFF of one"
+    )
+
+
+def _measured_head(state: State, source: str) -> Document | None:
+    """R3: a root is measured before the first EFF replan, a carded EFF after its own."""
+    cycle = state.cycle
+    if source in cycle.roots:
+        return cycle.heads[0]
+    if source not in {outcome.ref for outcome in cycle.outcomes}:
+        return None
+    stage, found = 0, state.head
+    for part in cycle.chain.segments:
+        stage += part.effect is not None
+        if any(
+            cycle.finding(ref).rpartition("#")[0] == source
+            for refs in part.guide.record.cards.values()
+            for ref in refs
+        ):
+            found = cycle.heads[stage]
+    return found
+
+
+def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
+    """R1, R1a, R3: what a closing outcome still lacks or may not measure."""
+    cycle, record = state.cycle, event.record
+    if record.mode != "closing":
+        return
+    source = record.source_report or ""
+    head = _measured_head(state, source)
+    if head is None:
+        yield (
+            f"{source}: no committed verification of this cycle measures it; name a "
+            "root of the Goal or a reported effect, after its verification"
+        )
+    elif cycle.chain.standing.get(record.closing_report or "") != head.ref:
+        yield (
+            f"{source}: it is measured at {head.path}, not at "
+            f"{record.closing_report}; name that one as the Closing report"
+        )
+    measured = {cycle.finding(ref) for ref in measured_findings(record)}
+    yield from (
+        _unmeasured(ref, source)
+        for ref in _owed_by(state, source)
+        if ref not in measured
+    )
+    rows = [
+        (cycle.finding(ref), row[2] if len(row) > 2 else "", row[1].strip("* `"))
+        for row in _table(
+            report_preflight._visible(event.text),
+            "## Measurements",
+            "| Finding | Class |",
+        )
+        for ref in _refs(row[0])
+    ]
+    if round_close.measured_classes(rows) is None:
+        yield (
+            f"{event.path}: a finding is measured twice by one observable; keep "
+            "one row for each"
+        )
+    effects = {cycle.finding(ref) for refs in record.effects.values() for ref in refs}
+    for ref in sorted({cycle.finding(ref) for ref in record.measured} | effects):
+        if not cycle.owns(ref):
+            yield (
+                f"{ref}: a finding of a report outside this cycle; remove its row "
+                "and its EFF"
+            )
+    for ref, classes in record.measured.items():
+        if classes != {"achieved"} and cycle.finding(ref) not in effects:
+            yield f"{ref}: a row that is not `achieved` needs an EFF that names it"
+
+
+def _head_refusals(chain_: Chain, event: Document) -> Iterator[str]:
+    """R10: a verification follows the one chain end; the first one of a replanned
+    guide may name `none` or the verification it was planned from."""
+    head, part = chain_.head, chain_.segments[-1]
+    allowed: set[str | None] = {None, part.source.ref if part.source else None}
+    if head is not None:
+        retried = head.ref in round_close._retried_blocks(
+            {head.path: head.text, event.path: event.text}
+        )
+        allowed = {head.record.previous if retried else head.ref}
+    previous = event.record.previous
+    stands = chain_.standing.get(previous, previous) if previous else None
+    if (None if stands == "none" else stands) not in allowed or any(
+        fault.startswith("the chain has more than one end") for fault in chain_.faults
+    ):
+        yield (
+            f"{event.path}: the previous verification-chain head it names is "
+            f"{previous or 'none'}; the chain ends at {head.ref if head else 'none'}"
+            + "".join(f"; {fault}" for fault in chain_.faults)
+        )
+
+
+def _verification_refusals(state: State, event: Document) -> Iterator[str]:
+    """R5, R6, R10: the cards, open IVs, downgrades and head of a verification."""
+    cycle, record = state.cycle, event.record
+    yield from _head_refusals(cycle.chain, event)
+    outcomes = {canonical_ref(card): word for card, word in record.outcomes.items()}
+    for ref in (*record.links, *sorted(event.guides)):
+        if guide := cycle.chain.guides.get(ref):
+            for card in sorted(guide.record.cards.keys() - outcomes.keys()):
+                yield f"{card}: no row covers it; add one, `not checked` abstains"
+            break
+    answered = {cycle.finding(ref) for ref in (*record.carried, *record.resolved)}
+    for ref in sorted(state.target_ivs - answered):
+        yield (
+            f"{ref}: an open IV of this chain; carry it, list it as resolved, or "
+            "commit an operator decision first"
+        )
+    was = state.cards.verified - state.cards.failing
+    for card, word in outcomes.items():
+        if (
+            card in was
+            and word not in {"verified", "not checked"}
+            and not naming_ivs(cycle, event, card)
+        ):
+            yield f"{card}: verified before and {word} now; emit an IV that names it"
+
+
+def _restatement(facts: Facts, event: Document) -> bool:
+    """A proven `Source reports` correction restates its report: no new chain link."""
+    old = facts.documents.get(event.record.supersedes or "")
+    return old is not None and event.ref in round_close._source_corrections(
+        {old.path: old.text, event.path: event.text}
+    )
+
+
+def refusals(state: State, event: Document) -> list[str]:
+    """Why ``event`` may not follow ``state``, the state before it; empty when it may."""
+    if _restatement(state.cycle.facts, event):
+        return []
+    rules = {OUTCOME: _outcome_refusals, VERIFICATION: _verification_refusals}
+    rule = rules.get(event.record.role or "")
+    return list(rule(state, event)) if rule else []
+
+
+def draft_refusals(root: Path, path: str, text: str) -> list[str]:
+    """`refusals` for one document not committed yet, against the cycle it names."""
+    facts = read(root, draft={path: text})
+    event = facts.drafts[canonical_ref(path)]
+    closing = facts.documents.get(event.record.closing_report or "")
+    for ref in (
+        *event.record.links,
+        *sorted(event.guides),
+        *sorted(closing.guides if closing else ()),
+    ):
+        guide = facts.documents.get(ref)
+        if guide is None or not guide.artifact.cards:
+            continue
+        if goal := guide.record.package.get("Goal doc"):
+            return refusals(fold(facts, goal), event)
+        if event.record.role == VERIFICATION and not _restatement(facts, event):
+            return list(_head_refusals(guide_chain(facts, ref), event))
+        break
+    return []

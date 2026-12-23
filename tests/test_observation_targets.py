@@ -11,20 +11,10 @@ from tests.artifact_layout import identity
 from tools import round_close as subject
 from tools.refusal_route import next_step
 
-#: What a typed row's routed refusal says before its `Next:` (pragmatic v165 CR-02).
-ADMITS = "the replay admits this --target-subset list"
 
-
-def observe_route(iteration: int, *refs: str) -> str:
-    """The `Next:` tail naming the exact `--target-subset` list the replay admits."""
-    listed = "".join(f" --target-subset {ref}" for ref in sorted(map(identity, refs)))
-    return next_step(subject.NEXT_OBSERVE.replace("<n>", str(iteration)) + listed)
-
-
-def routed_targets(refusal: str) -> list[str]:
-    """The `--target-subset` refs a refusal's `Next:` route names, in its order."""
-    route = refusal.rstrip("\n").rpartition("Next: ")[2].split()
-    return [route[i + 1] for i, part in enumerate(route) if part == "--target-subset"]
+def unused(option: str, typed: object, real: object) -> str:
+    """The stderr line for one typed value the state does not use."""
+    return f"round close: {option} {typed} is not used; the row records {real}\n"
 
 
 class ObservationTargetAdmissionTests(unittest.TestCase):
@@ -86,121 +76,93 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual(snapshots, self.retained())
         return err
 
-    def test_omitted_or_incomplete_subset_refuses_before_any_write(self) -> None:
-        expected = (
-            "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])}; {ADMITS}; "
-            f"{observe_route(2, self.op, self.iv)}\n"
-        )
-        for targets in ((), (self.op,), (self.iv,)):
-            with self.subTest(targets=targets):
-                self.assertEqual(expected, self.refused_without_mutation(*targets))
+    def row(self) -> list[str]:
+        """The newest ledger row's cells."""
+        lines = self.helper.ledger.read_text().splitlines()
+        _, _, rows = subject._register_rows(lines, subject.LEDGER_HEADER, step="test")
+        return rows[-1][1]
 
-    def test_a_refused_delivery_round_names_the_one_that_replays(self) -> None:
-        """Round 4 is verified: an in-flight row runs in round 5, any other may name 4."""
-        ledger, snapshots = self.helper.ledger.read_bytes(), self.retained()
-        for phase, number, lawful in (
-            ("implement", 4, 5),
-            ("implement", 3, 5),
-            ("verify", 3, 4),
+    def observed(self, *argv: str) -> tuple[list[str], str]:
+        """The row one observe writes and its stderr; the ledger is restored."""
+        ledger, held = self.helper.ledger.read_text(), set(self.retained())
+        code, _, err = fixture.drive(*argv)
+        self.assertEqual(0, code, err)
+        row = self.row()
+        self.helper.ledger.write_text(ledger)
+        for path in set(self.retained()) - held:
+            (self.root / path).unlink()
+        return row, err
+
+    def test_no_typed_argument_changes_the_written_row(self) -> None:
+        targets = sorted([self.op, self.iv])
+        right, _ = self.observed(*self.arguments(*targets, phase="verify dirty"))
+        self.assertEqual(
+            ("2", "4", "verify dirty", "none"),
+            (right[0], right[1], right[2], right[11]),
+        )
+        self.assertEqual(subject._ref_cell(targets), right[6])
+        self.assertEqual(("**empty**", "**empty**"), (right[4], right[5]))
+        closed = f"{self.helper.fixture.SOURCE}#OP-01"
+        for option, value, notice in (
+            ("--iter", "7", unused("--iter", 7, 2)),
+            ("--delivery-round", "3", unused("--delivery-round", 3, 4)),
+            ("--delivery-round", "5", unused("--delivery-round", 5, 4)),
+            (
+                "--phase",
+                "implement",
+                unused("--phase", "implement", "verify dirty"),
+            ),
+            (
+                "--terminator",
+                "success",
+                "round close: success is not written: ",
+            ),
         ):
-            with self.subTest(phase=phase, delivery_round=number):
-                route = subject.NEXT_OBSERVE.replace("<round>", str(lawful))
+            with self.subTest(option=option, value=value):
+                argv = list(self.arguments(*targets, phase="verify dirty"))
+                argv[argv.index(option) + 1] = value
+                row, err = self.observed(*argv)
+                self.assertEqual(right, row)
+                self.assertIn(notice, err)
+        for typed in ((), (self.op,), (self.iv,), (*targets, closed)):
+            with self.subTest(targets=typed):
+                row, err = self.observed(*self.arguments(*typed, phase="verify dirty"))
+                self.assertEqual(right, row)
                 self.assertEqual(
-                    (
-                        1,
-                        "",
-                        "round close blocked: observe/lineage: observation must name "
-                        "the completed or next delivery round; "
-                        f"{next_step(route)}\n",
-                    ),
-                    fixture.drive(
-                        *self.arguments(
-                            self.op, self.iv, delivery_round=number, phase=phase
-                        )
-                    ),
+                    unused("--target-subset", sorted(map(identity, typed)), targets)
+                    if typed
+                    else "",
+                    err,
                 )
-                self.assertEqual(ledger, self.helper.ledger.read_bytes())
-                self.assertEqual(snapshots, self.retained())
-        observed = fixture.succeeds(
-            self,
-            *self.arguments(self.op, self.iv, delivery_round=5, phase="implement"),
-        )
-        self.assertEqual((2, 5), (observed["iteration"], observed["delivery_round"]))
 
-    def test_a_departed_target_is_named_in_the_contradiction_refusal(self) -> None:
-        closed = f"{self.helper.fixture.SOURCE}#OP-01"
-        self.assertEqual(
-            "round close blocked: resume: O(2) target or deltas contradict the "
-            f"recorded set; outside the set: ['{closed}']; left but still held: []; "
-            f"{ADMITS}; {observe_route(2, self.op, self.iv)}\n",
-            self.refused_without_mutation(self.op, self.iv, closed),
+    def test_two_uncommitted_rows_and_a_row_after_a_stop_are_written(self) -> None:
+        argv = list(self.arguments(self.op, self.iv, phase="verify dirty"))
+        argv[argv.index("--terminator") + 1] = "operator gate"
+        fixture.succeeds(self, *argv)
+        self.assertEqual("operator gate", self.row()[11])
+        second = list(self.arguments(self.op, self.iv, phase="verify dirty"))
+        second[second.index("--iter") + 1] = "3"
+        second[second.index("--previous") + 1] = str(
+            self.root
+            / subject.EVIDENCE_ROOT
+            / "round-4"
+            / f"{self.helper.ledger.stem}-open-refs-2.json"
         )
+        result = fixture.succeeds(self, *second)
+        self.assertEqual((3, "3"), (result["iteration"], self.row()[0]))
+        self.helper.commit()
+        third = list(second)
+        third[third.index("--iter") + 1] = "4"
+        third[third.index("--previous") + 1] = result["snapshot"]
+        self.assertEqual(4, fixture.succeeds(self, *third)["iteration"])
 
-    def test_each_routed_subset_is_admitted(self) -> None:
-        """B5 and an omitted held IV each name the list the next observe admits."""
-        closed = f"{self.helper.fixture.SOURCE}#OP-01"
-        for refused in ((self.op, self.iv, closed), (self.op,)):
-            with self.subTest(refused=refused):
-                route = routed_targets(self.refused_without_mutation(*refused))
-                self.assertEqual(sorted(map(identity, [self.op, self.iv])), route)
-        result = fixture.succeeds(self, *self.arguments(*route))
+    def test_a_repeated_observation_is_done_and_writes_nothing(self) -> None:
+        argv = self.arguments(self.op, self.iv, phase="verify dirty")
+        fixture.succeeds(self, *argv)
+        before, retained = self.helper.ledger.read_bytes(), self.retained()
+        self.assertEqual("done", fixture.succeeds(self, *argv)["ledger"]["state"])
         self.assertEqual(
-            (2, [], []), (result["iteration"], result["left"], result["entered"])
-        )
-
-    def test_the_composer_lists_open_prior_targets_and_held_ivs(self) -> None:
-        """One departed OP and one omitted held IV: the route keeps the rest."""
-        departed, kept = f"{self.helper.fixture.SOURCE}#OP-01", self.op
-        self.assertEqual(
-            subject.NEXT_OBSERVE.replace("<n>", "3")
-            + f" --target-subset {kept} --target-subset {self.iv}",
-            subject.target_subset_route(
-                iteration=3,
-                typed=frozenset({departed, kept}),
-                open_set=frozenset({kept, self.iv}),
-                prior_targets=frozenset({departed, kept}),
-                held_target_ivs=frozenset({self.iv}),
-            ),
-        )
-
-    def test_four_kinds_at_once_are_refused_with_one_route(self) -> None:
-        """A departed target, an omitted held IV, a below-floor IV, a closed ref."""
-        departed, below, closed = (
-            f"{self.helper.fixture.SOURCE}#OP-01",
-            f"{self.helper.verification}#IV-02",
-            f"{self.helper.fixture.SOURCE}#OP-03",
-        )
-        self.assertEqual(
-            subject.NEXT_OBSERVE.replace("<n>", "2")
-            + f" --target-subset {self.op} --target-subset {self.iv}",
-            subject.target_subset_route(
-                iteration=2,
-                typed=frozenset({departed, self.op, below, closed}),
-                open_set=frozenset({self.op, self.iv, below, closed}),
-                prior_targets=frozenset({departed, self.op}),
-                held_target_ivs=frozenset({self.iv}),
-                decision_closed=frozenset({closed}),
-                below_floor=frozenset({below}),
-            ),
-        )
-        self.assertIsNone(
-            subject.target_subset_route(
-                iteration=2,
-                typed=frozenset({self.op}),
-                open_set=frozenset({self.op, self.iv}),
-                held_target_ivs=frozenset({self.iv}),
-                committed=True,
-            )
-        )
-        self.assertIsNone(
-            subject.target_subset_route(
-                iteration=2,
-                typed=frozenset({self.op, self.iv}),
-                open_set=frozenset({self.op, self.iv}),
-                held_target_ivs=frozenset({self.iv}),
-                committed=True,
-            )
+            (before, retained), (self.helper.ledger.read_bytes(), self.retained())
         )
 
     def test_recorded_deltas_are_named_in_the_contradiction_refusal(self) -> None:
@@ -225,7 +187,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual(
             f"resume: O({len(rows)}) target or deltas contradict the recorded set; "
             f"outside the set: ['{closed}']; left but still held: ['{self.op}']; "
-            f"observe checks this --target-subset before it writes a row; {next_step()}",
+            f"observe computes this --target-subset from the state; {next_step()}",
             str(refused.exception),
         )
 
@@ -247,7 +209,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                 if committed_bad_row:
                     # Fixture of the old writer's exact invalid O(0), preserved
                     # as committed history. An idempotent retry must not bless it.
-                    with patch.object(subject, "_validate_observation_targets"):
+                    with patch.object(subject, "_check_first_observation"):
                         fixture.succeeds(self, *argv)
                     self.helper.commit()
                 before, retained = ledger.read_bytes(), self.retained()
@@ -262,18 +224,23 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                 self.assertEqual(before, ledger.read_bytes())
                 self.assertEqual(retained, self.retained())
 
-    def test_exact_retry_does_not_bless_a_committed_row_with_missing_targets(
+    def test_a_committed_row_with_missing_targets_holds_the_next_launch(
         self,
     ) -> None:
-        with patch.object(subject, "_validate_observation_targets"):
-            fixture.succeeds(self, *self.arguments())
+        fixture.succeeds(self, *self.arguments(self.op, self.iv, phase="verify dirty"))
+        row = self.row()
+        edited = [*row[:6], "**empty**", *row[7:]]
+        ledger = self.helper.ledger
+        ledger.write_text(
+            ledger.read_text().replace(
+                "| " + " | ".join(row) + " |", "| " + " | ".join(edited) + " |"
+            )
+        )
         self.helper.commit()
-        # The committed row is never re-typed and has no command route.
         self.assertEqual(
             "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])}; observe refuses "
-            f"such a row before it writes it; {next_step()}\n",
-            self.refused_without_mutation(),
+            f"target ref; required {sorted([self.op, self.iv])}; {next_step()}",
+            self.launch_refusal(),
         )
 
     def launch_refusal(self) -> str:
@@ -374,7 +341,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.previous.write_text(
             json.dumps({"refs": sorted({self.op, self.iv, legacy})})
         )
-        self.helper.commit()
+        self.helper.commit(first=True)
         result = fixture.succeeds(self, *self.arguments(self.op, self.iv))
         self.assertEqual(3, result["cardinality"])
         self.helper.commit()
@@ -386,42 +353,33 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             frozenset({self.op, self.iv, legacy}), machine.pointers.global_open_set
         )
 
-    def test_observation_during_next_implementation_keeps_previous_verified_lineage(
-        self,
-    ) -> None:
-        result = fixture.succeeds(
-            self, *self.arguments(self.op, self.iv, delivery_round=5)
+    def test_an_attempt_without_a_verification_runs_the_next_round(self) -> None:
+        impl = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+        text = (self.root / self.helper.impl).read_text()
+        text = text.replace(
+            "**Delivery round:** 4 of 50", "**Delivery round:** 5 of 50"
         )
-        self.assertEqual((2, 5), (result["iteration"], result["delivery_round"]))
+        text = text.replace(
+            f"`{self.helper.guide_ref}`, `none`",
+            f"`{self.helper.guide_ref}`, `{self.helper.verification_ref}`",
+        )
+        head, _, tail = text.partition("\n## Superseded report")
+        (self.root / impl).write_text(
+            head + "\n## Handoff" + tail.partition("## Handoff")[2]
+        )
         self.helper.commit()
-        # A pre-verification observation is legal. `resume` counts the round and
-        # holds the next launch until the missing independent verdict is committed.
-        code, out, error = fixture.drive(
-            "resume",
-            "--root",
-            str(self.root),
-            "--guide",
-            self.helper.guide,
-            "--verification",
-            self.helper.verification,
-            "--ledger",
-            str(self.helper.ledger),
-        )
-        state = json.loads(out)
+        argv = self.arguments(self.op, self.iv, delivery_round=4, phase="verify dirty")
+        code, out, err = fixture.drive(*argv)
         self.assertEqual(
-            (0, "", 5, None, None),
             (
-                code,
-                error,
-                state["spent_rounds"],
-                state["next_attempt"],
-                state["repair_invocation"],
+                0,
+                unused("--delivery-round", 4, 5)
+                + unused("--phase", "verify dirty", "implement"),
             ),
+            (code, err),
         )
         self.assertEqual(
-            "round close blocked: resume: linked completed attempts do not cover "
-            f"ledger baseline + 1 through current cost; {next_step()}",
-            self.launch_refusal(),
+            (5, "implement"), (json.loads(out)["delivery_round"], self.row()[2])
         )
 
     def test_uncommitted_decision_cannot_release_a_held_iv(self) -> None:
@@ -493,9 +451,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
     ) -> None:
         with patch.object(subject, "open_refs", return_value=(self.op,)):
             self.assertEqual(
-                "round close blocked: ledger target subset must retain every still-open "
-                f"target ref; required {sorted([self.op, self.iv])}; {ADMITS}; "
-                f"{observe_route(2, self.op)}\n",
+                "round close blocked: target subset must be a subset of O(n)\n",
                 self.refused_without_mutation(self.op),
             )
 

@@ -41,14 +41,13 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
     ),
     ("_resume_observations", "resume: O({number}) target or deltas contradict"): (
         "mirrored",
-        "observe runs _validate_observation_targets, which replays resume_machine "
-        "with the typed row in memory, before it writes the row (pragmatic v165 "
-        "CR-02); a typed row's own refusal names its --target-subset route",
+        "observe computes a row's targets, left and entered from the state and the "
+        "preceding snapshot, so no typed set is written",
     ),
     ("resume_machine.replay_observations", "{error}"): (
         "mirrored",
-        "observe's pre-write replay refuses a typed row's target subset first, "
-        "and a committed row was written past that check (pragmatic v165 CR-02)",
+        "observe takes the target subset from the state, so a committed row that "
+        "omits a held target was written past it (pragmatic v165 CR-02)",
     ),
     ("correct_head", "correct-head: needs one implementation report"): (
         "correctable",

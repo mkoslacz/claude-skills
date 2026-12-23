@@ -12,6 +12,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_round_close import (
@@ -22,7 +23,7 @@ from tests.test_round_close import (
     git,
     machine_refusal,
 )
-from tools import report_preflight
+from tools import cycle_fold, report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
 from tools.refusal_route import next_step, untail
@@ -70,6 +71,15 @@ def iv_report(name: str, goal_doc: str) -> str:
             f"**Goal doc:** `{goal_doc}`\n",
             1,
         )
+    )
+
+
+def owed_refusal(source: str) -> str:
+    """The launch check's refusal of a source finding nothing measures."""
+    return (
+        f"round close blocked: resume/outcome: {source}#OP-01: no closing outcome "
+        f"of {source} measures it; give it an `achieved` row, or name it in an EFF "
+        f"of one; {next_step(subject.NEXT_RESUME_OUTCOME)}\n"
     )
 
 
@@ -433,15 +443,10 @@ class OutcomeResumeFixture:
 
     def resume_with_open_set(self, opened: frozenset[str]):
         """Resume as if the repository's open set were ``opened``."""
-        return subject.resume_machine(
-            root=self.root,
-            guide=self.guide,
-            verification=self.verification,
-            ledger=self.ledger,
-            outcomes=[self.outcome],
-            outcome_accounting=self.accounting,
-            _prospective_open_set=opened,
-        )
+        with patch.object(
+            subject, "_open_refs_or_empty", return_value=tuple(sorted(opened))
+        ):
+            return self.resume()
 
     def launch_refusal(
         self, *, second: bool = False, accounting: bool = True, outcomes=None
@@ -685,7 +690,14 @@ class OutcomeResumeTests(unittest.TestCase):
                 if target == "eff":
                     argv.extend(("--target-subset", fixture.effect))
                 status, _out, error = drive(*argv)
-                self.assertEqual((0, ""), (status, error))
+                self.assertEqual(
+                    (
+                        0,
+                        "round close: --phase verify-complete is not used; the row "
+                        "records outcome\n",
+                    ),
+                    (status, error),
+                )
 
     def test_public_resume_retains_old_empty_observation_then_real_effect_and_roots(
         self,
@@ -866,7 +878,9 @@ class OutcomeResumeTests(unittest.TestCase):
         # A committed outcome counts whether or not it is named.
         status, out, _ = fixture.cli()
         self.assertEqual((0, []), (status, json.loads(out)["outcome_pending"]))
-        self.assertIn("committed closing report omitted", fixture.launch_refusal())
+        # The machine, which the terminal owner asks, keeps an unnamed root queued.
+        _, summary = fixture.resume()
+        self.assertEqual([fixture.sources[1]], summary["outcome_pending"])
 
     def test_historical_digest_rewrite_refuses(self):
         fixture = self.fixture
@@ -1090,8 +1104,8 @@ class ClosingOutcomeCommitOrderTests(unittest.TestCase):
                 self.assertEqual((0, achieved, effects, 0), fixture.said(**options))
                 if not achieved:
                     self.assertIn(
-                        "round close blocked: resume/outcome: committed closing report omitted "
-                        f"from explicit replay: {extra}",
+                        f"resume/outcome: {extra}#EFF-01: an open effect of "
+                        f"{fixture.sources[0]} from an outcome nobody named",
                         fixture.launch_refusal(**options),
                     )
 
@@ -1207,11 +1221,7 @@ class CycleScopedReconcileTests(unittest.TestCase):
         )
         self.assertEqual(untail(err.strip())[1], subject.NEXT_RESUME_OUTCOME)
         self.assertEqual(observed[0], 1)
-        self.assertEqual(
-            untail(observed[2].strip())[1],
-            subject.NEXT_OBSERVE.replace("<n>", "1")
-            + " --outcome <closing report> --outcome-accounting <accounting.json>",
-        )
+        self.assertIn(own, observed[2])
 
     def test_an_entering_non_eff_ref_keeps_the_none_route(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1734,52 +1744,6 @@ class LaunchIdentityReaderTests(unittest.TestCase):
                 )
 
 
-class LandedRowClosingOutcomeTests(unittest.TestCase):
-    """A closing re-read of an inline `landed` row is evidence, not a queued root."""
-
-    def test_only_a_queued_source_must_be_named_in_the_replay(self):
-        from types import SimpleNamespace
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            git(root, "init", "-q")
-            reports = {"landed": "docs/v-report.md", "root": "docs/root.md"}
-            for name, source in reports.items():
-                path = root / f"docs/audits/outcome-review-{name}-20261031-0800.md"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(
-                    "**Mode:** closing\n**Closing report:** `docs/head.md`\n"
-                    f"**Source report:** `{source}`\n"
-                )
-            git(root, "add", "-A")
-            git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "r")
-            phase = subject._phase_contract().Phase
-            lineage = ("docs/v-report.md#IV-01", "docs/root.md#OP-01")
-            history = SimpleNamespace(typed={}, named=set())
-            for pending, reason in (
-                ((), "ordinary report has no admitted outcome queue"),
-                (("docs/root.md",), "committed closing report omitted"),
-            ):
-                machine = SimpleNamespace(
-                    phase=phase.VERIFY,
-                    pointers=SimpleNamespace(verification_chain_head="docs/head.md"),
-                    terminal_target_lineage=lineage,
-                    outcomes=SimpleNamespace(root_pending=pending, effect_pending=()),
-                )
-                with (
-                    self.subTest(pending=pending),
-                    self.assertRaisesRegex(subject.RoundCloseError, reason),
-                ):
-                    subject._replay_outcome_group(
-                        root=root,
-                        machine=machine,
-                        outcomes=(),
-                        current_cycle_cost=0,
-                        observation_commit=None,
-                        history=history,
-                    )
-
-
 class InlineLandedReReadTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -1788,127 +1752,43 @@ class InlineLandedReReadTests(unittest.TestCase):
             Path(self.temporary.name), with_closing=False
         )
 
-    def test_a_roots_outcome_may_re_read_only_its_own_inline_landed_rows(self):
-        refused = (
-            1,
-            "round close blocked: resume/outcome: measurements must cover exactly "
-            f"the source findings; {next_step()}\n",
-        )
-        cases = (
-            ("reachable same-source trailer", "first", False, (0, "")),
-            ("no trailer", None, False, refused),
-            ("other source trailer", "second", False, refused),
-            ("trailer after report", "first", True, refused),
-        )
-        for name, trailer_source, after_first, expected in cases:
-            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
-                fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
-                first_source, second_source = fixture.sources
-                measured_ref = (
-                    f"{first_source}#OP-02"
-                    if trailer_source != "second"
-                    else f"{second_source}#OP-02"
-                )
-                if trailer_source is not None and not after_first:
-                    trailer_source_path = (
-                        first_source if trailer_source == "first" else second_source
-                    )
-                    git(
-                        fixture.root,
-                        "commit",
-                        "--allow-empty",
-                        "-qm",
-                        "inline repair evidence\n\n"
-                        f"Inline-repair: {trailer_source_path}#OP-02",
-                    )
-                first_row = (
-                    f"| `{first_source}#OP-01` | achieved | product marker | absent | "
-                    "present | independent fixture read |"
-                )
-                extra_row = (
-                    f"| `{measured_ref}` | achieved | product marker | absent | "
-                    "present | independent fixture read |"
-                )
-                first_text = fixture.closing_outcome_text(achieved=True).replace(
-                    first_row, f"{first_row}\n{extra_row}", 1
-                )
-                fixture.write(fixture.outcome, first_text)
-                fixture.commit("publish first achieved closing outcome")
-                if trailer_source is not None and after_first:
-                    git(
-                        fixture.root,
-                        "commit",
-                        "--allow-empty",
-                        "-qm",
-                        "inline repair evidence\n\n"
-                        f"Inline-repair: {first_source}#OP-02",
-                    )
-                fixture.write(
-                    fixture.second_outcome,
-                    fixture.closing_outcome_text(second=True),
-                )
-                fixture.commit("publish second achieved closing outcome")
-                # R1a: in history an extra measurement closes nothing and refuses nothing.
-                self.assertEqual(
-                    (0, True, [], 0), fixture.said(second=True, accounting=False)
-                )
-                if expected != (0, ""):
-                    self.assertEqual(
-                        expected[1],
-                        fixture.launch_refusal(second=True, accounting=False),
-                    )
-
-    def test_a_roots_outcome_may_re_read_an_inline_landed_iv_of_its_own_cycle(self):
-        refused = (
-            1,
-            "round close blocked: resume/outcome: measurements must cover exactly "
-            f"the source findings; {next_step()}\n",
-        )
+    def test_an_extra_measurement_is_refused_only_for_a_foreign_report(self):
+        """R1a: a draft may not measure a foreign finding; history ignores it."""
+        first, second = OutcomeResumeFixture.sources
         own = OutcomeResumeFixture.verification
         foreign = "docs/impl-guides/foreign-guide-verify-report-20260101-1100.md"
-        cases = (
-            ("own verification", own, own, (0, "")),
-            ("no trailer", own, None, refused),
-            ("foreign verification", foreign, foreign, refused),
+        row = (
+            "| `{}` | achieved | product marker | absent | present | "
+            "independent fixture read |"
         )
-        for name, measured, trailer, (_, error) in cases:
-            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+        for extra, refused in (
+            (f"{first}#OP-02", False),
+            (f"{second}#OP-02", False),
+            (f"{own}#IV-07", False),
+            (f"{foreign}#IV-07", True),
+        ):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
                 fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
-                if trailer is not None:
-                    git(
-                        fixture.root,
-                        "commit",
-                        "--allow-empty",
-                        "-qm",
-                        f"inline repair evidence\n\nInline-repair: {trailer}#IV-07",
-                    )
-                row = (
-                    "| `{}` | achieved | product marker | absent | present | "
-                    "independent fixture read |"
+                first_row = row.format(f"{first}#OP-01")
+                text = fixture.closing_outcome_text(achieved=True).replace(
+                    first_row, f"{first_row}\n{row.format(extra)}", 1
                 )
-                first_row = row.format(f"{fixture.sources[0]}#OP-01")
-                text = fixture.closing_outcome_text(achieved=True)
-                self.assertEqual(1, text.count(first_row))
-                fixture.write(
-                    fixture.outcome,
-                    text.replace(
-                        first_row, f"{first_row}\n{row.format(f'{measured}#IV-07')}"
-                    ),
+                reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+                self.assertEqual(
+                    [extra] if refused else [],
+                    [reason.partition(": ")[0] for reason in reasons],
                 )
+                fixture.write(fixture.outcome, text)
                 fixture.commit("publish first achieved closing outcome")
                 fixture.write(
                     fixture.second_outcome, fixture.closing_outcome_text(second=True)
                 )
                 fixture.commit("publish second achieved closing outcome")
-                # R1a: in history an extra measurement closes nothing and refuses nothing.
                 self.assertEqual(
                     (0, True, [], 0), fixture.said(second=True, accounting=False)
                 )
-                if error:
-                    self.assertEqual(
-                        error,
-                        fixture.launch_refusal(second=True, accounting=False),
-                    )
+                _, summary = fixture.resume(second=True)
+                self.assertEqual([], summary["outcome_pending"])
 
     def test_a_second_finding_table_is_read_as_measurements_only_when_it_is_one(self):
         """A controls table beside the measurements is another table, in either order."""
@@ -1950,7 +1830,7 @@ class InlineLandedReReadTests(unittest.TestCase):
             (
                 "missing measurement",
                 f"{head}\n### Controls\n\n{controls}",
-                refused(": measurements must cover exactly the source findings"),
+                (1, owed_refusal(source)),
                 False,
             ),
         )
@@ -2039,7 +1919,7 @@ class LandedBeforeCycleFixture(OutcomeResumeFixture):
 class LandedOutsideLineageClosingTests(unittest.TestCase):
     """A `landed` row closed outside the cycle is excluded at closing, not re-read (v103)."""
 
-    def test_a_landed_row_outside_the_target_lineage_is_not_admitted(self):
+    def test_a_landed_row_of_a_root_is_an_extra_measurement(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LandedBeforeCycleFixture(Path(directory), with_closing=False)
             landed = f"{fixture.sources[0]}#OP-02"
@@ -2064,12 +1944,8 @@ class LandedOutsideLineageClosingTests(unittest.TestCase):
             fixture.commit("publish second achieved closing outcome")
             options = {"second": True, "accounting": False}
             self.assertEqual((0, True, [], 0), fixture.said(**options))
-            refusal = fixture.launch_refusal(**options)
-        self.assertEqual(
-            refusal,
-            "round close blocked: resume/outcome: measurements must cover exactly "
-            f"the source findings; {next_step()}\n",
-        )
+            _, summary = fixture.resume(second=True)
+            self.assertEqual([], summary["outcome_pending"])
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_skill_excludes_that_row_at_closing(self):
@@ -2080,9 +1956,265 @@ class LandedOutsideLineageClosingTests(unittest.TestCase):
             if block.startswith("**A finding closed by an operator `rejected`")
         )
         self.assertIn(
-            "exclude any other `landed` row as outside this cycle's lineage.",
+            "refuses a finding of any other report, so exclude its `landed` row.",
             " ".join(bullet.split()),
         )
+
+
+class DecidedInCycleFixture(OutcomeResumeFixture):
+    """The first root also plans OP-02, whose card stays `partial` until a decision.
+
+    ``decisions`` maps each decision report committed with O(1) to the word closing
+    OP-02; ``confirmed`` fills their `Confirmed by` cell. With none, OP-02 stays open.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        decisions: tuple[str, ...],
+        *,
+        confirmed: str = "operator, fixture session",
+    ) -> None:
+        self.decisions = decisions
+        self.confirmed = confirmed
+        super().__init__(root, with_closing=False)
+
+    @property
+    def decided(self) -> str:
+        return f"{self.sources[0]}#OP-02"
+
+    @property
+    def refs(self) -> tuple[str, ...]:
+        return (*super().refs, self.decided)
+
+    def write(self, path: str, text: str) -> None:
+        card = f"`{self.guide}#IMPL-3`"
+        if path == self.sources[0]:
+            finding = "| OP-01 | medium | src/a.py | a defect | fix it |\n"
+            effect = (
+                f'| `{path}#OP-01` | a marker | `python3 -c "print(1)"` | absent |\n'
+            )
+            text = (
+                text.replace(finding, finding + finding.replace("OP-01", "OP-02"))
+                .replace(effect, effect + effect.replace("OP-01", "OP-02"))
+                .replace("- Scope: `OP-01`", "- Scope: `OP-01`, `OP-02`")
+            )
+        elif path == self.guide:
+            text = text.replace(
+                "\n## Handoff",
+                f"\n### IMPL-3: Product 3\n\n**Source:** `{self.decided}`\n"
+                "\n#### Scope\n- Files: `src/third.py`\n\n## Handoff",
+            )
+        elif path in {self.impl, self.verification}:
+            word = "implemented" if path == self.impl else "verified"
+            row = next(
+                line
+                for line in text.splitlines()
+                if line.startswith(f"| `{self.guide}#IMPL-2` | {word}")
+            )
+            third = row.replace("IMPL-2", "IMPL-3").replace("verified", "partial")
+            text = text.replace(row, f"{row}\n{third}")
+            text = text.replace(
+                f"`{self.guide}#IMPL-2`\n- State",
+                f"`{self.guide}#IMPL-2`, {card}\n- State",
+            )
+        super().write(path, text)
+
+    def decision(self, word: str, index: int = 0) -> None:
+        head = git(self.root, "rev-parse", "HEAD")
+        text = decision_report(self.decided, head, word=word).replace(
+            "operator, fixture session", self.confirmed
+        )
+        if word == "discharged":
+            text = (
+                text.replace("Revisit when |", "Revisit when | Convergence evidence |")
+                .replace("|---|---|---|---|---|", "|---|---|---|---|---|---|")
+                .replace("turns again |", f"turns again | `{self.guide}#IMPL-3` |")
+            )
+        self.write(f"docs/audits/operator-decisions-20260101-113{index}.md", text)
+
+    def observation(
+        self, number: int, delivery: int, opened: set[str], left: set[str]
+    ) -> None:
+        if number == 1:
+            for index, word in enumerate(self.decisions):
+                self.decision(word, index)
+            if not self.decisions:
+                opened, left = {self.decided}, left - {self.decided}
+        super().observation(number, delivery, opened, left)
+
+    def measuring(self, measured: tuple[str, ...]) -> str:
+        """The first root's achieved closing outcome, measuring ``measured``."""
+        row = (
+            "| `{}` | achieved | product marker | absent | present | "
+            "independent fixture read |\n"
+        )
+        text = self.closing_outcome_text(achieved=True)
+        only = row.format(self.refs[0])
+        assert text.count(only) == 1
+        return text.replace(only, "".join(map(row.format, measured)))
+
+    def close(self, text: str) -> dict:
+        """The state once ``text`` and the second root's outcome are committed."""
+        self.write(self.outcome, text)
+        self.write(self.second_outcome, self.closing_outcome_text(second=True))
+        self.commit("publish both achieved closing outcomes")
+        status, out, err = self.cli(second=True, accounting=False)
+        assert status == 0, err
+        return json.loads(out)
+
+
+class DecidedInCycleClosingTests(unittest.TestCase):
+    """The decision word says whether a closing outcome owes a finding's measurement."""
+
+    first, decided = (f"{OutcomeResumeFixture.sources[0]}#OP-0{n}" for n in (1, 2))
+
+    def read(self, decisions, measured, **options) -> tuple[list[str], list[str], bool]:
+        """The refs the draft names, the refs the committed copy owes, completeness."""
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = DecidedInCycleFixture(Path(directory), decisions, **options)
+            text = fixture.measuring(measured)
+            reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+            state = fixture.close(text)
+        return (
+            [reason.partition(": ")[0] for reason in reasons],
+            [
+                entry.partition(": ")[0]
+                for entry in state["owed"]
+                if "no closing outcome" in entry
+            ],
+            state["cycle_complete"],
+        )
+
+    def test_only_a_rejected_finding_may_stay_unmeasured(self):
+        """The draft is refused for a missing measurement exactly when the committed
+        copy leaves something owed."""
+        first, decided = self.first, self.decided
+        other = f"{OutcomeResumeFixture.sources[1]}#OP-01"
+        for decisions, measured, missing in (
+            (("rejected",), (first,), []),
+            (("rejected",), (first, decided), []),
+            (("rejected",), (first, other), []),
+            (("rejected",), (decided,), [first]),
+            (("landed",), (first,), [decided]),
+            (("landed",), (first, decided), []),
+            (("discharged",), (first,), [decided]),
+            (("discharged",), (first, decided), []),
+            (("rejected", "landed"), (first,), []),
+        ):
+            with self.subTest(decisions=decisions, measured=measured):
+                self.assertEqual(
+                    (missing, missing, not missing), self.read(decisions, measured)
+                )
+
+    def test_a_repeated_measurement_is_refused_on_the_draft_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = DecidedInCycleFixture(Path(directory), ("rejected",))
+            text = fixture.measuring((self.first, self.first))
+            reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+            state = fixture.close(text)
+        self.assertEqual(
+            ([fixture.outcome], True),
+            (
+                [reason.partition(": ")[0] for reason in reasons],
+                state["cycle_complete"],
+            ),
+        )
+
+    def test_an_undecided_or_unconfirmed_finding_never_closes_unmeasured(self):
+        for decisions, confirmed in (((), "operator"), (("rejected",), " ")):
+            with self.subTest(decisions=decisions):
+                drafted, owed, complete = self.read(
+                    decisions, (self.first,), confirmed=confirmed
+                )
+                self.assertEqual(([self.decided], False), (drafted, complete))
+                self.assertIn(self.decided, owed)
+
+    def test_a_draft_whose_every_finding_an_effect_names_passes(self):
+        """Read as `not read`, named by an EFF: measured, so nothing is missing."""
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+            self.assertEqual(
+                [],
+                cycle_fold.draft_refusals(
+                    fixture.root, fixture.outcome, fixture.closing_outcome_text()
+                ),
+            )
+
+    def test_a_row_read_as_nothing_without_an_effect_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = DecidedInCycleFixture(Path(directory), ("landed",))
+            text = fixture.measuring((self.first, self.decided)).replace(
+                "| achieved |", "| not read |"
+            )
+            reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+            state = fixture.close(text)
+        missing = [self.first, self.decided]
+        self.assertEqual(
+            (missing, missing),
+            tuple(
+                [x.partition(": ")[0] for x in entries if "no closing outcome" in x]
+                for entries in (reasons, state["owed"])
+            ),
+        )
+
+    def test_the_preflight_command_names_the_finding_left_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = DecidedInCycleFixture(Path(directory), ("landed",))
+            draft = fixture.root / ".git/draft.md"
+            draft.write_text(fixture.measuring((self.first,)))
+            status, out, _ = drive(
+                *("preflight", "--role", "outcome", "--root", str(fixture.root)),
+                *("--artifact-path", fixture.outcome, "--draft", str(draft)),
+            )
+        self.assertEqual(1, status)
+        self.assertTrue(
+            any(
+                error.startswith(f"{self.decided}: no closing outcome")
+                for error in json.loads(out)["errors"]
+            )
+        )
+
+    def test_the_waiting_hand_backs_observe_writes_success(self):
+        """A rejected finding with no measurement keeps no cycle from success."""
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = DecidedInCycleFixture(Path(directory), ("rejected",))
+            fixture.close(fixture.measuring((self.first,)))
+            previous = subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-1.json"
+            status, out, err = drive(
+                *("observe", "--root", str(fixture.root)),
+                *("--ledger", str(fixture.ledger), "--guide", fixture.guide),
+                *("--iter", "2", "--delivery-round", "1", "--phase", "outcome"),
+                *("--round-cost", "1", "--progress", "measured", "--gate", "PASS"),
+                *("--terminator", "success"),
+                *("--previous", str(fixture.root / previous)),
+                *("--outcome", fixture.outcome, "--outcome", fixture.second_outcome),
+            )
+            row = fixture.ledger.read_text().partition("| 2 |")[2].split("\n")[0]
+        self.assertEqual(0, status, err)
+        self.assertEqual("success", row.split("|")[-2].strip())
+
+    def test_a_rejection_after_its_outcome_excuses_nothing(self):
+        for same_commit, owed in ((False, [self.decided]), (True, [])):
+            with (
+                self.subTest(same_commit=same_commit),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                fixture = DecidedInCycleFixture(Path(directory), ())
+                fixture.write(fixture.outcome, fixture.measuring((self.first,)))
+                if not same_commit:
+                    fixture.commit("publish the outcome before the decision")
+                fixture.decision("rejected")
+                fixture.commit("an operator rejects OP-02")
+                state = fixture.close((fixture.root / fixture.outcome).read_text())
+                self.assertEqual(
+                    owed,
+                    [
+                        entry.partition(": ")[0]
+                        for entry in state["owed"]
+                        if "no closing outcome" in entry
+                    ],
+                )
 
 
 if __name__ == "__main__":

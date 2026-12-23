@@ -283,11 +283,10 @@ class TerminalEffectBranchTests(unittest.TestCase):
                 if outcome != self.fixture.root_outcomes[6]
             ]
         )
+        # The unnamed root stays queued, so the effect guide cannot replay.
         self.assert_refused(
-            "resume/outcome: committed closing report omitted from explicit replay: "
-            + self.fixture.root_outcomes[6]
-            + "; "
-            + next_step(round_close.NEXT_RESUME_OUTCOME)
+            f"resume: effect replan {self.fixture.effect_guide}: effect guide "
+            f"requires the next queued branch; {next_step()}"
         )
 
     def test_dirty_effect_verification_cannot_become_success(self):
