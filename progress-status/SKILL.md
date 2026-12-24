@@ -175,6 +175,8 @@ Rules the table keeps in every run, so two runs are comparable:
   `unavailable — no card in this guide records a wave`. Where some cards carry it and others do not,
   count the cards that do and say how many were left out. Never infer a wave from an execution-plan
   table, whose shape varies between guides.
+- **`plan`, `taken this round`, `closed this cycle`.** Unavailable for a guide the chain's route does
+  not pass, with every contradiction of the chain as the reason: its cards are not counted, never `0`.
 - **`repair round`.** Unavailable only when the chain has no single head; the reason names the
   reports that disagree. A report's own `Delivery round:` line is not read for it.
 - **`outcome round`.** A guide carrying no `**Goal doc:**`, or `none`, has no outcome queue and no

@@ -1175,6 +1175,14 @@ class EffectDecisionResumeTests(CycleTestCase):
             ),
         )
         self.assertEqual(("outcome", None, True), self.said(*resume))
+        # Two more rows with neither a left cell nor a target end the ledger.
+        for number in (5, 6):
+            _, observed, resume = self.resume_then_observe(
+                cycle, outcome, accounting, number
+            )
+            self.assertEqual(0, observed[0], observed[1])
+            cycle.commit(f"O({number}) after everything closed")
+        self.assertEqual(("outcome", None, True), self.said(*resume))
 
 
 class MeasuredClassesTests(unittest.TestCase):

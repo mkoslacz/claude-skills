@@ -13,8 +13,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -893,6 +894,8 @@ def raised(owner: Any, *, approval: bool = False, plan: bool = False) -> Package
         package = name_plan(parent, cycle.package)
         cycle.put(parent, f"# Cycle plan\n\n{package}**Round bound:** 3\n")
     cycle.finish()
+    if plan:
+        cycle.put("ledger.md", name_plan("ledger.md", cycle.text("ledger.md")))
     if approval:
         approve(cycle, 5)
     if plan:
@@ -1401,6 +1404,366 @@ class LostContentTests(unittest.TestCase):
         self.assertEqual(frozenset(), frozenset(subject.open_refs(shallow)))
 
 
+SECOND = "docs/audits/outcome-review-second-20260101-1700.md"
+ADJUDICATION = "docs/audits/reader-adjudication-20260101-1700.md"
+ROOT_2 = "docs/audits/second-source.md"
+#: Lines a later commit may add; together with the lines a document holds they reach
+#: every field of `Record`.
+ADDED = (
+    "**Mode:** scoped",
+    f"**Closing report:** `{closures.VERIFY_2}`",
+    f"**Previous verification-chain head:** `{SOURCE}`",
+    f"**Implementation report:** `{closures.IMPL_2}`",
+    "**Severity floor:** low",
+    "**Global-gate resumption:** `docs/audits/operator-decisions-1.md#RESUME-01`",
+    f"## Superseded report\n\nThis report supersedes `{closures.IMPL_1}` for the same "
+    "delivery round and attempted card subset.",
+    f"## Carried target IVs\n\n| Finding | Card |\n|---|---|\n| `{ADJUDICATION}#IV-01` | `{A}` |",
+    "## Resolved prior IVs\n\n| Finding | Cards | Evidence |\n|---|---|---|\n"
+    f"| `{ADJUDICATION}#IV-01` | `{A}` | read |",
+    "## Finding decisions\n\n| Finding | Decision | Confirmed by | Reason | Revisit "
+    f"when |\n|---|---|---|---|---|\n| `{OP_1}` | rejected | operator | none | never |",
+    f"## Measurements\n\n| Finding | Class |\n|---|---|\n| `{OP_1}` | achieved |",
+)
+
+
+def two_roots(owner: Any) -> Package:
+    """A cycle whose Goal names two roots, the second with an uncarded finding."""
+
+    def name_both(path: str, text: str) -> str:
+        return text.replace(
+            f"**Source reports:** `{SOURCE}`",
+            f"**Source reports:** `{SOURCE}`, `{ROOT_2}`",
+        )
+
+    cycle = Package(owner, {A: (OP_1,)}, name_both)
+    cycle.put(ROOT_2, base.REPORT.format(name="second-source.md"))
+    return cycle.finish()
+
+
+def unread_effect(owner: Any) -> Package:
+    """An effect replan whose verified effect no outcome has read again."""
+    cycle = Package(owner)
+    cycle.verify("verified", "verified")
+    cycle.row()
+    effect = cycle.measure(OP_2, effect=OP_1) + "#EFF-01"
+    cycle.row(effect)
+    cycle.replan(OUTCOME, effect)
+    cycle.sources = {f"{EFFECT_GUIDE}#IMPL-1": (effect,)}
+    cycle.verify("verified", guide=EFFECT_GUIDE)
+    cycle.row(guide=EFFECT_GUIDE)
+    return cycle
+
+
+class PlacingTests(unittest.TestCase):
+    """R11: the first active version of a document says where it belongs, so no later
+    rewrite of a field the fold reads takes open work out of its cycle."""
+
+    def rewritten(self, cycle: Package, path: str, text: str) -> cycle_fold.State:
+        """The state after one later commit of ``text``, which is then taken back."""
+        cycle.put(path, text)
+        try:
+            return cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
+        finally:
+            git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+
+    def held(self, before: cycle_fold.State, after: cycle_fold.State) -> None:
+        """The rewrite is named, or it changed nothing; it never completes a cycle."""
+        self.assertFalse(after.complete)
+        if not after.contradictions:
+            self.assertEqual(before.summary(), after.summary())
+
+    @staticmethod
+    def edits(text: str) -> Iterator[str]:
+        lines = text.splitlines()
+        for number, line in enumerate(lines):
+            others = (
+                [],
+                [re.sub(r"`[^`]+`", "none", line)],
+                [line.replace(".md", "-x.md")],
+                [re.sub("verified|failed|open|achieved|not read", "partial", line)],
+                [line.replace("| low |", "| medium |").replace("PASS", "FAIL")],
+            )
+            for other in others:
+                yield "\n".join([*lines[:number], *other, *lines[number + 1 :], ""])
+        for line in ADDED:
+            yield text.replace("\n\n", f"\n\n{line}\n\n", 1)
+
+    def test_a_rewritten_field_never_completes_an_open_cycle(self) -> None:
+        low = f"| IV-01 | Gap | low | `{A}` | src/1.py | broken again | repair |\n"
+        effect = finished(self)
+        effect.measure(OP_1, path=SECOND, owner="second", effect=OP_1)
+        judged = finished(self)
+        judged.put(ADJUDICATION, adjudication(GUIDE, ADJUDICATION))
+        failing = turned(finished(self), ivs=low)
+        replan = unread_effect(self)
+        reached = set()
+        for cycle, path in (
+            (effect, SECOND),
+            (judged, ADJUDICATION),
+            (failing, closures.VERIFY_2),
+            (failing, closures.IMPL_2),
+            (replan, GUIDE),
+            (replan, EFFECT_GUIDE),
+        ):
+            text, seen = cycle.text(path), set()
+            before = cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
+            self.assertFalse(before.complete)
+            first = cycle_fold._record(path, text)
+            for other in self.edits(text):
+                record = cycle_fold._record(path, other)
+                moved = {
+                    item.name
+                    for item in fields(cycle_fold.Record)
+                    if getattr(first, item.name) != getattr(record, item.name)
+                }
+                if moved <= seen:
+                    continue
+                seen |= moved
+                with self.subTest(path=path, fields=sorted(moved)):
+                    self.held(before, self.rewritten(cycle, path, other))
+            for name, other in (
+                ("no Handoff", text.replace("## Handoff", "## Notes")),
+                ("a note", "# A note\n"),
+            ):
+                with self.subTest(path=path, rewrite=name):
+                    self.held(before, self.rewritten(cycle, path, other))
+            reached |= seen
+        # A field added to the record needs a rewrite here that reaches it.
+        self.assertEqual({item.name for item in fields(cycle_fold.Record)}, reached)
+
+    def test_a_rewritten_goal_field_never_completes_an_open_cycle(self) -> None:
+        cycle = two_roots(self)
+        text, asked = cycle.text(GOAL), set()
+
+        def recorded(name: str) -> Any:
+            read = getattr(subject, name)
+
+            def reader(said: str, label: str = "Source") -> Any:
+                if said.startswith("# Goal"):
+                    asked.add(label)
+                return read(said, label)
+
+            return patch.object(subject, name, reader)
+
+        with (
+            recorded("_visible_fields"),
+            recorded("_metadata_field"),
+            recorded("source_field"),
+        ):
+            before = cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
+        self.assertEqual(owing(f"{ROOT_2}#OP-01"), verdict(before))
+        self.assertIn("Source reports", asked)
+        for label in sorted(asked):
+            line = next(
+                (x for x in text.splitlines() if x.startswith(f"**{label}:**")), ""
+            )
+            for name, other in (
+                ("no line", text.replace(f"{line}\n", "", 1) if line else text + "x"),
+                (
+                    "another value",
+                    text.replace(line, f"**{label}:** `{SOURCE}`")
+                    if line
+                    else text.replace("# Goal\n", f"# Goal\n\n**{label}:** 9\n"),
+                ),
+                ("a doubled line", text.replace(line, f"{line}\n{line}")),
+            ):
+                if other == text:
+                    continue
+                with self.subTest(label=label, rewrite=name):
+                    self.held(before, self.rewritten(cycle, GOAL, other))
+
+    def test_a_root_added_later_only_adds_work(self) -> None:
+        cycle = finished(self)
+        cycle.put(ROOT_2, base.REPORT.format(name="second-source.md"))
+        named_ = f"**Source reports:** `{SOURCE}`"
+        cycle.rework(GOAL, named_, f"{named_}, `{ROOT_2}`")
+        self.assertEqual(owing(f"{ROOT_2}#OP-01"), verdict(cycle.state()))
+        cycle.rework(GOAL, f"{named_}, `{ROOT_2}`", named_)
+        state = cycle.state()
+        self.assertEqual((1, True), (len(state.contradictions), bool(state.owed)))
+
+    def test_a_ledger_nobody_names_is_the_one_its_first_version_was(self) -> None:
+        cycle = Package(self, {A: (OP_1,)})
+        cycle.verify("verified")
+        cycle.measure(OP_1)
+        cycle.row(terminator="operator gate")
+        before = cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
+        self.assertEqual(
+            (True, "operator gate", ()),
+            (before.settled, before.stop, before.contradictions),
+        )
+        text = cycle.text("ledger.md")
+        plan = "**Cycle plan:** `none — standalone goal`"
+        for name, other in (
+            ("another plan", text.replace("none — standalone goal", GOAL)),
+            ("no plan", text.replace(plan, "")),
+            ("no heading", text.replace("# Iteration ledger", "")),
+            ("another column", text.replace("Terminator", "Ending")),
+        ):
+            with self.subTest(name):
+                self.held(before, self.rewritten(cycle, "ledger.md", other))
+        (cycle.root / "ledger.md").unlink()
+        cycle.commit("lose the ledger")
+        lost = cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
+        self.assertEqual(["ledger.md"], named(lost.contradictions))
+
+    def test_another_cycles_rewritten_report_closes_nothing_here(self) -> None:
+        cycle = uncarded(self, "medium")
+        other = GUIDE.replace("guide.md", "other.md")
+        cycle.closed_elsewhere("verified")
+        cycle.put(
+            other.replace(".md", "-late.md"),
+            cycle.text(other).replace(OP_1, OP_3),
+        )
+        report = closures.VERIFY_1.replace("guide-verify", "late-verify")
+        text = cycle.text(closures.VERIFY_1).replace(
+            GUIDE, other.replace(".md", "-late.md")
+        )
+        cycle.put(report, text.replace("| verified |", "| partial |"))
+        self.assertIn(identity(OP_3), cycle.state().cycle.opened)
+        cycle.put(report, text)
+        state = cycle.state()
+        self.assertEqual(
+            (False, [identity(OP_3)]), (state.complete, named(state.contradictions))
+        )
+
+    def test_a_rewritten_resumption_act_is_named(self) -> None:
+        chain = gates.Chain(self)
+        chain.dix(ivs={})
+        act = chain.act("1200", 1)
+        chain.observe(act, targets=chain.ops[:-1])
+        chain.commit()
+        chain.round(
+            2, failed=(), outcomes=dict.fromkeys(chain.cards, "verified"), act=act
+        )
+        path = chain.root / act.partition("#")[0]
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            facts = cycle_fold.read(chain.root, ledger=chain.ledger)
+            self.assertEqual((), cycle_fold.fold(facts, gates.GOAL).contradictions)
+            path.write_text(path.read_text().replace("## RESUME-01", "## Resume"))
+            chain.commit()
+            facts = cycle_fold.read(chain.root, ledger=chain.ledger)
+            state = cycle_fold.fold(facts, gates.GOAL)
+        self.assertIn(folded(act), named(state.contradictions))
+        self.assertEqual(
+            [folded(act)],
+            [folded(found.decision) for found in state.cycle.acts.values()],
+        )
+
+
+class UnreadableLineTests(unittest.TestCase):
+    """A committed line or row nobody can read is named; it is no crash and no loss."""
+
+    def damaged(self, cycle: Package, path: str, old: str, new: str) -> dict[str, Any]:
+        """What `resume` prints over the damage: exit 1, a state and the document."""
+        cycle.rework(path, old, new)
+        status, state, _ = cycle.resume_()
+        self.assertEqual((1, False), (status, state["cycle_complete"]))
+        self.assertIn(folded(path), folded("; ".join(state["contradictions"])))
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+        return state
+
+    def test_every_unreadable_line_of_a_ledger_or_goal_is_named(self) -> None:
+        for squashed in (False, True):
+            cycle = Package(self)
+            cycle.verify("verified", "partial")
+            cycle.row(OP_2)
+            text, row = cycle.text("ledger.md"), cycle.rows[-1]
+            header = next(x for x in text.splitlines() if x.startswith("| Iter |"))
+            plan = "**Cycle plan:** `none — standalone goal`"
+            bound = "**Round bound:** 3"
+            for name, path, old, new in (
+                ("a doubled bound", GOAL, bound, f"{bound}\n{bound}"),
+                ("a doubled plan", "ledger.md", plan, f"{plan}\n{plan}"),
+                ("no plan", "ledger.md", plan, ""),
+                ("a wider header", "ledger.md", header, f"{header} ?? |"),
+                ("no header", "ledger.md", header, "| ?? |"),
+                ("a wider row", "ledger.md", row, row.replace("| none |", "| a | b |")),
+                ("a shorter row", "ledger.md", row, "| 1 | 1 |"),
+                ("no row", "ledger.md", "\n".join(cycle.rows), ""),
+                ("no number", "ledger.md", row, row.replace("| 1 |", "| x |", 1)),
+            ):
+                with self.subTest(name, squashed=squashed):
+                    if squashed:
+                        kept = git(cycle.root, "rev-parse", "HEAD")
+                        damaged = cycle.text(path).replace(old, new, 1)
+                        closures.Cycle.write(cycle, path, damaged)
+                        git(cycle.root, "update-ref", "-d", "HEAD")
+                        cycle.commit("one squash commit")
+                        status, state, _ = cycle.resume_()
+                        self.assertEqual(1, status)
+                        self.assertIn(folded(path), " ".join(state["contradictions"]))
+                        git(cycle.root, "reset", "--quiet", "--hard", kept)
+                    else:
+                        self.damaged(cycle, path, old, new)
+
+    def test_a_plan_line_below_a_heading_is_still_the_plan(self) -> None:
+        cycle = finished(self)
+        plan = "**Cycle plan:** `none — standalone goal`\n"
+        text = cycle.text("ledger.md").replace(plan, "")
+        cycle.put("ledger.md", f"{text}\n## Package\n\n{plan}")
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_a_stop_in_a_row_nobody_can_read_keeps_the_cycle_open(self) -> None:
+        cycle = Package(self, {A: (OP_1,)})
+        cycle.verify("verified")
+        cycle.measure(OP_1)
+        cycle.row()
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        cycle.row(terminator="operator gate")
+        row = cycle.rows[-1]
+        cycle.rework("ledger.md", row, row.replace("measured", "measured | twice"))
+        state = cycle.state()
+        # The word inside the row is not guessed.
+        self.assertEqual((False, None), (state.complete, state.stop))
+        self.assertIn("operator gate", " ".join(state.contradictions))
+
+    def test_a_row_without_its_class_measures_nothing(self) -> None:
+        cycle = finished(self)
+        text = cycle.text(OUTCOME)
+        line = next(x for x in text.splitlines() if x.startswith(f"| `{OP_1}`"))
+        (cycle.root / OUTCOME).unlink()
+        cycle.commit("take the outcome back")
+        cycle.put(SECOND, text.replace(line, f"| `{OP_1}` |"))
+        self.assertIn(identity(OP_1), named(cycle.state().owed))
+
+    def test_a_finding_the_scope_names_and_no_row_shows_is_named(self) -> None:
+        cycle = finished(self)
+        cycle.measure(OP_1, path=SECOND, owner="second", effect=OP_1)
+        outcome = cycle.text(SECOND)
+        for path, text, row in (
+            (SECOND, outcome, "| EFF-01 |"),
+            (ADJUDICATION, adjudication(GUIDE, ADJUDICATION), "| IV-01 |"),
+        ):
+            with self.subTest(path=path):
+                cycle = finished(self)
+                cycle.put(path, text.replace(row, "| x |"))
+                state = cycle.state()
+                self.assertFalse(state.complete)
+                self.assertIn(folded(path), named(state.contradictions))
+        # A package without its first guide is no whole package.
+        cycle = unread_effect(self)
+        goal = f"**Goal doc:** `{GOAL}`\n"
+        closures.Cycle.write(cycle, GUIDE, cycle.text(GUIDE).replace(goal, ""))
+        git(cycle.root, "update-ref", "-d", "HEAD")
+        cycle.commit("one squash commit")
+        self.assertEqual([identity(GUIDE)], named(cycle.state().contradictions))
+        # A card a verification measured and the guide has no heading for.
+        cycle = finished(self)
+        text = cycle.text(GUIDE).replace("### IMPL-2: Card 2", "IMPL-2: Card 2")
+        closures.Cycle.write(cycle, GUIDE, text)
+        git(cycle.root, "update-ref", "-d", "HEAD")
+        cycle.commit("one squash commit")
+        self.assertEqual(
+            [folded(closures.VERIFY_1)], named(cycle.state().contradictions)
+        )
+        # An outcome of a root whose Closing report leads nowhere keeps its effect.
+        cycle = finished(self)
+        cycle.put(SECOND, outcome.replace(f"`{closures.VERIFY_1}`", "nowhere", 1))
+        self.assertIn(identity(f"{SECOND}#EFF-01"), named(cycle.state().owed))
+
+
 class ResumeOutputTests(unittest.TestCase):
     """What `resume` prints and accepts, and which launch check it asks."""
 
@@ -1665,6 +2028,14 @@ class ResumeOutputTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(count, self.asked(cycle)[0])
 
+    def test_the_first_attempt_of_a_package_asks_no_check(self) -> None:
+        # Nothing of a new package can be replayed: no check guards this launch.
+        count, state = self.asked(Package(self))
+        self.assertEqual(
+            (0, 1, "admitted guide: first attempt of the new guide"),
+            (count, state["next_attempt"], state["next_action"]),
+        )
+
     def test_a_due_repair_prints_the_command_its_check_admits(self) -> None:
         cycle = waiting(self, row=True, card=False)
         _, state = self.asked(cycle)
@@ -1732,6 +2103,38 @@ class ProgressStateTests(unittest.TestCase):
             "contradictions: " + "; ".join(contradictory.state().contradictions),
             self.line(contradictory.root),
         )
+
+    def test_a_guide_off_the_route_has_no_figures_and_never_a_zero(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        effect = cycle.measure(effect=OP_1) + "#EFF-01"
+        cycle.row(effect)
+        ends = [
+            cycle.replan(OUTCOME, effect, guide=path)
+            for path in (EFFECT_GUIDE, EFFECT_GUIDE.replace(".md", "-again.md"))
+        ]
+        cards = ("plan", "taken this round", "closed this cycle")
+        (route,) = [
+            part.guide.path
+            for part in cycle.state().chain.segments
+            if part.guide.path in ends
+        ]
+        for guide in (GUIDE, *ends):
+            with self.subTest(guide=guide):
+                shown = subject.render_progress(cycle.root, guide)
+                rows = {row["level"]: row for row in shown["rows"]}
+                on_route = guide in (GUIDE, route)
+                self.assertEqual(on_route, shown["verified"] is not None)
+                for level in cards:
+                    self.assertEqual(
+                        (on_route, not on_route),
+                        (
+                            rows[level]["done"].isdigit(),
+                            rows[level]["reason"].startswith("unavailable — "),
+                        ),
+                    )
+        self.assertEqual(2, subject.render_progress(cycle.root, GUIDE)["verified"])
 
     def test_a_missing_writer_commit_is_printed_beside_complete(self) -> None:
         cycle = written(self, "head does not exist")

@@ -1310,12 +1310,13 @@ def report_author(
 
 
 def _register_rows(
-    lines: Sequence[str], header: str, *, step: str
+    lines: Sequence[str], header: str, *, step: str, numbered: bool = True
 ) -> tuple[int, int, list[tuple[int, list[str]]]]:
     """Read matching tables plus headerless continuations, excluding other tables.
 
     The first matching header owns the schema. A blank line ends a block, not the
     register. A table sharing only its first column with that schema is another table.
+    A ledger line without an iteration number is no row; ``numbered=False`` returns it.
     """
 
     start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
@@ -1354,7 +1355,7 @@ def _register_rows(
                 )
         offset = 2 if has_header else 0
         for position, row in enumerate(block[offset:], start=index + offset):
-            if columns[0] == "Iter" and not row[0].isdigit():
+            if numbered and columns[0] == "Iter" and not row[0].isdigit():
                 continue
             rows.append((position, row))
         index = end
@@ -7449,6 +7450,8 @@ def _launch_refusal(
 
     root, guide = state.cycle.facts.root, state.guide.path
     source = state.head or state.chain.segments[-1].source
+    if source is None and not state.chain.rounds:
+        return None  # no launch check replays the first attempt of a new package
     head = source.path if source is not None else "none"
     amendments = given["budget_amendments"]
     try:
@@ -7518,20 +7521,9 @@ def cycle_state(
 
     facts = cycle_fold.read(root, ledger=ledger)
     _committed_input(facts, guide, "the guide")
-    goal = facts.documents[canonical_ref(guide)].record.package.get("Goal doc")
+    goal = facts.placing(canonical_ref(guide))[0].record.package.get("Goal doc")
     if goal is None:
         raise RoundCloseError(f"resume: {guide} names no Goal doc; {next_step()}")
-    if ledger is not None:
-        parent = facts.documents[canonical_ref(guide)].record.package.get(
-            "Parent cycle"
-        )
-        text = facts.text(str(facts.ledger)) or ""
-        _check_ledger_plan(text, parent or "none — standalone goal")
-        if not cycle_fold._rows(text, LEDGER_HEADER):
-            raise RoundCloseError(
-                f"resume: the ledger {facts.ledger} holds no observation row"
-                f"; {next_step()}"
-            )
     return cycle_fold.fold(facts, goal, amendments=amendments, act=act)
 
 
@@ -8309,7 +8301,7 @@ def _progress_state(root: Path, guide: str) -> tuple[Any, Any, Any]:
 
     facts = cycle_fold.read(root)
     _committed_input(facts, guide, "the guide")
-    goal = facts.documents[canonical_ref(guide)].record.package.get("Goal doc")
+    goal = facts.placing(canonical_ref(guide))[0].record.package.get("Goal doc")
     if goal is None:
         return facts, cycle_fold.guide_chain(facts, guide), None
     state = cycle_fold.fold(facts, goal)
@@ -8387,6 +8379,13 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             else f"{document.ref}#{card}" in state.cards.verified
         )
     ]
+    # Off the chain's route nothing about this guide's cards is known: never a zero.
+    aside = (
+        None
+        if any(part.guide.ref == document.ref for part in chain.segments)
+        else "unavailable — "
+        + "; ".join(["the route of this chain does not pass this guide", *chain.faults])
+    )
     # The guard's own `Attempted` column: a card an implementation report named,
     # never a verification row that merely abstained on it.
     attempted = {
@@ -8400,10 +8399,14 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     wrong = chain.head_unavailable or ("" if bound else "; ".join(state.contradictions))
     gap = f"unavailable — {wrong}" if wrong else None
 
+    def of_cards(level: str, position: str, done: int, read_from: str) -> ProgressRow:
+        """A count of this guide's cards, which only a guide on the route has."""
+        if aside:
+            return ProgressRow(level, position, None, len(cards), read_from, aside)
+        return ProgressRow(level, position, done, len(cards), read_from)
+
     rows: list[ProgressRow] = [
-        ProgressRow(
-            "plan", chain_root_stem, len(verified), len(cards), "finding_guard.py cards"
-        )
+        of_cards("plan", chain_root_stem, len(verified), "finding_guard.py cards")
     ]
     numbered = {card: wave for card, wave in waves.items() if wave is not None}
     wave_words = ""
@@ -8416,6 +8419,12 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
                 None,
                 "card `**Wave:**` field",
                 "unavailable — no card in this guide records a wave",
+            )
+        )
+    elif aside:
+        rows.append(
+            ProgressRow(
+                "wave / stage", "—", None, None, "card `**Wave:**` field", aside
             )
         )
     else:
@@ -8534,22 +8543,20 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             )
         )
     rows.append(
-        ProgressRow(
+        of_cards(
             "taken this round",
             Path(newest.path).stem if newest else "—",
             sum(ref.startswith(f"{document.ref}#") for ref in newest.record.results)
             if newest
             else 0,
-            len(cards),
             "newest report's own `## Card results`",
         )
     )
     rows.append(
-        ProgressRow(
+        of_cards(
             "closed this cycle",
             Path(head.path).stem if head and not gap else "—",
             len(verified),
-            len(cards),
             "cumulative `verified` union",
         )
     )
@@ -8606,15 +8613,24 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         if ref.startswith(f"{document.ref}#") and outcome != "not checked"
     }
     tallies: dict[str, int] = {}
-    for card in cards:
+    for card in () if aside else cards:
         outcome = measured.get(
             card, "awaiting verification" if card in attempted else "not attempted"
         )
         tallies[outcome] = tallies.get(outcome, 0) + 1
-    tally = ", ".join(f"{name} {count}" for name, count in sorted(tallies.items()))
+    tally = (
+        "unavailable off the chain's route"
+        if aside
+        else ", ".join(f"{name} {count}" for name, count in sorted(tallies.items()))
+    )
     eli5 = (
-        f"**ELI5:** {wave_words}{len(verified)} of {len(cards)} cards independently "
-        f"verified; {len(attempted)} attempted; "
+        (
+            "**ELI5:** verified cards unavailable off the chain's route; "
+            if aside
+            else f"**ELI5:** {wave_words}{len(verified)} of {len(cards)} cards "
+            "independently verified; "
+        )
+        + f"{len(attempted)} attempted; "
         + (
             "round state unavailable"
             if gap
@@ -8680,7 +8696,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         "eli5": eli5,
         "outcomes": tallies,
         "attempted": len(attempted),
-        "verified": len(verified),
+        "verified": None if aside else len(verified),
         "completed_current_rounds": None if gap else done,
         "spent_rounds": spent,
         "round_bound": bound,
