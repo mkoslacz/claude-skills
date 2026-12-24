@@ -245,7 +245,7 @@ Tool-based quality signals, no LLM opinions. Apply proportionally to size (see `
 - Branch coverage measured and reported
 - Diff coverage gate on PR or pre-push; `whole-repo coverage` (bottom ten)
 
-**Tier 3 (mature/production projects — absence = low/informational):**
+**Tier 3 (mature/production projects — absence = low):**
 - Mutation testing available (at least an optional script)
 - Security audit (npm/pip audit, govulncheck)
 - Bundle/binary size tracking

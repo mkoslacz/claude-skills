@@ -33,7 +33,7 @@ When the project has business logic worth regression-testing — not just config
 
 ### Tier 3 — Deep Quality (mature/production projects, optional)
 
-Mutation testing is the strongest signal but expensive to run. Security and size tracking are complementary. Absence = low/informational finding.
+Mutation testing is the strongest signal but expensive to run. Security and size tracking are complementary. Absence = low finding.
 
 | Tool | What it gives you |
 |------|-------------------|
