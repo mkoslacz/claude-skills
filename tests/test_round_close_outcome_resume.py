@@ -1870,6 +1870,7 @@ class InlineLandedReReadTests(unittest.TestCase):
         third_text = fixture.closing_outcome_text(second=True, owner="third").replace(
             fixture.sources[1], "docs/audits/landed.md"
         )
+        fixture.write("docs/audits/landed.md", REPORT.format(name="landed.md"))
         fixture.write(third, third_text)
         fixture.commit("publish unqueued closing outcome")
 

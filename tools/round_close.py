@@ -1362,42 +1362,19 @@ def _register_rows(
     return start, first_end, rows
 
 
-def _table_bounds(lines: Sequence[str], header: str, *, step: str) -> tuple[int, int]:
-    """The canonical header and index just past the register's current row.
-
-    Iteration order is numeric across all matching blocks. Other registers use
-    file order. With no rows the first table remains the insertion point.
-    """
-
-    start, first_end, rows = _register_rows(lines, header, step=step)
-    if not rows:
-        return start, first_end
-    if lines[start].startswith(LEDGER_HEADER):
-        position, _ = max(rows, key=lambda item: int(item[1][0]))
-    else:
-        position, _ = rows[-1]
-    return start, position + 1
-
-
 def _table_columns(register: Path, header: str, *, step: str) -> tuple[str, ...]:
     """Read the column names from the register's own table header."""
 
     lines = register.read_text(encoding="utf-8").splitlines()
-    start, _ = _table_bounds(lines, header, step=step)
+    start, _, _ = _register_rows(lines, header, step=step)
     return tuple(cell.strip() for cell in lines[start].strip().strip("|").split("|"))
 
 
 def read_progress_cell(ledger: Path) -> str:
     """Read the same newest iteration as replay and reject narrative prose."""
 
-    header = _table_columns(ledger, LEDGER_HEADER, step="read-progress")
-    if header.count("Progress") != 1:
-        raise RoundCloseError(
-            "read-progress: the iteration ledger must have one Progress column"
-            f"; {next_step()}"
-        )
-    row = _last_row(ledger, LEDGER_HEADER, step="read-progress")
-    progress = row[header.index("Progress")]
+    read = _checked_ledger(ledger.read_text("utf-8"), "read-progress", "Progress")
+    progress = str(read.rows[-1]["Progress"])
     if PROGRESS_STATUS_LINE.fullmatch(progress) is None:
         raise RoundCloseError(
             "read-progress: the last Progress cell is not the rendered `**ELI5:**` "
@@ -1417,6 +1394,16 @@ def _row(cells: Sequence[str], *, step: str) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def _checked_ledger(text: str, step: str, *needed: str) -> Any:
+    """What `cycle_fold.read_ledger` reads, for a caller that stops at a fault."""
+    from tools import cycle_fold
+
+    ledger = cycle_fold.read_ledger(text, needed=needed or cycle_fold.LEDGER_COLUMNS)
+    if ledger.faults:
+        raise RoundCloseError(f"{step}: {'; '.join(ledger.faults)}; {next_step()}")
+    return ledger
+
+
 def append_row(
     register: Path,
     header: str,
@@ -1429,12 +1416,17 @@ def append_row(
 
     The register's own header decides the row width, so a table that grew a column
     refuses a short row here instead of writing a broken one. ``identity=None``
-    appends unconditionally: the caller has already shown the row is new.
+    appends unconditionally: the caller has already shown the row is new. The row goes
+    below the ledger's highest number, or below another register's last row.
     """
 
     text = register.read_text(encoding="utf-8")
     lines = text.splitlines()
-    start, end = _table_bounds(lines, header, step=step)
+    start, end, rows = _register_rows(lines, header, step=step)
+    if rows and header == LEDGER_HEADER:
+        end = max(rows, key=lambda item: int(item[1][0]))[0] + 1
+    elif rows:
+        end = rows[-1][0] + 1
     width = len(lines[start].strip().strip("|").split("|"))
     if width != len(cells):
         raise RoundCloseError(
@@ -1444,8 +1436,7 @@ def append_row(
         )
     wanted = cells[identity or 0].strip()
     if identity is not None:
-        _, _, existing_rows = _register_rows(lines, header, step=step)
-        for _, existing in existing_rows:
+        for _, existing in rows:
             if len(existing) == width and existing[identity] == wanted:
                 return {"register": str(register), "state": "done", "identity": wanted}
     row = _row(cells, step=step)
@@ -1628,7 +1619,7 @@ def observe(
     def computed(number: int) -> tuple[tuple[str, ...], str]:
         """The row of O(number) as the state gives it, and its guide."""
         assert state is not None
-        baseline = _ledger_spent_rounds(ledger, rows[0])
+        baseline = state.ledger.spent(0)
         completed = baseline + state.completed
         if state.running:
             real_round, real_phase = completed + 1, str(contract.Phase.IMPLEMENT)
@@ -2234,41 +2225,6 @@ def _phase_contract() -> Any:
     return module
 
 
-def _last_row(register: Path, header: str, *, step: str) -> list[str]:
-    lines = register.read_text(encoding="utf-8").splitlines()
-    start, end = _table_bounds(lines, header, step=step)
-    _, _, rows = _register_rows(lines, header, step=step)
-    if not rows:
-        raise RoundCloseError(
-            f"{step}: the register's table carries no row; {next_step()}"
-        )
-    row = [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
-    width = len(lines[start].strip().strip("|").split("|"))
-    if len(row) != width:
-        kind = "iteration-ledger" if header == LEDGER_HEADER else "register"
-        raise RoundCloseError(
-            f"{step}: the last {kind} row does not match its header; {next_step()}"
-        )
-    return row
-
-
-def _ledger_spent_rounds(ledger: Path, row: Sequence[str]) -> int:
-    columns = _table_columns(ledger, LEDGER_HEADER, step="replay/ledger")
-    if columns.count("Delivery round") != 1:
-        raise RoundCloseError(
-            "replay/ledger: the iteration ledger must have one Delivery round column"
-            f"; {next_step()}"
-        )
-    value = row[columns.index("Delivery round")]
-    matched = re.fullmatch(r"(\d+)(?: \(bootstrap\))?", value)
-    if matched is None:
-        raise RoundCloseError(
-            "replay/ledger: latest Delivery round is not a non-negative count"
-            f"; {next_step()}"
-        )
-    return int(matched.group(1))
-
-
 def _committed_blob(root: Path, head: str, path: PhysicalPath, *, label: str) -> bytes:
     candidate = Path(path)
     if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != ".md":
@@ -2588,20 +2544,6 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             )
 
 
-def _blob_spent_rounds(blob: bytes, *, step: str) -> int:
-    """A committed ledger blob's spent rounds, read by the existing register reader.
-
-    The reader owns row shape and the Delivery round column; it reads a file, so
-    the blob is materialized once in a scratch directory and never in the tree.
-    """
-    with tempfile.TemporaryDirectory() as scratch:
-        old_ledger = Path(scratch) / "ledger.md"
-        old_ledger.write_bytes(blob)
-        return _ledger_spent_rounds(
-            old_ledger, _last_row(old_ledger, LEDGER_HEADER, step=step)
-        )
-
-
 def cost_predecessor(
     root: Path, ledger_text: str
 ) -> tuple[str, str, str, bytes, int] | None:
@@ -2637,7 +2579,9 @@ def cost_predecessor(
         commit,
         digest,
         blob,
-        _blob_spent_rounds(blob, step="package/predecessor"),
+        _checked_ledger(
+            blob.decode("utf-8"), "package/predecessor", "Delivery round"
+        ).spent(-1),
     )
 
 
@@ -2660,13 +2604,10 @@ def correction_predecessor(
             )
         return None
     path, commit, digest, blob, old_rounds = proven
-    _, _, successor_rows = _register_rows(
-        text.splitlines(), LEDGER_HEADER, step="package/successor-baseline"
-    )
-    successor_counts = [_ledger_spent_rounds(ledger, row) for _, row in successor_rows]
+    successor = _checked_ledger(text, "package/successor-baseline")
+    successor_counts = [*map(successor.spent, range(len(successor.rows)))]
     if (
-        not successor_counts
-        or successor_counts[0] != old_rounds
+        successor_counts[0] != old_rounds
         or successor_counts[-1] != spent_rounds
         or any(
             current < previous
@@ -2809,14 +2750,19 @@ def replay(
     facts = _package_facts(facts_file)
     pointers = dict(facts["pointers"])
     package = dict(facts["terminal_context"])
-    _last_row(stages, STAGE_HEADER, step="replay/stages")
     # A stage moving forward appends its guide's row again (`OP-33`), so the guide
     # in flight is the newest one the table introduces, not the last row's.
+    columns = _table_columns(stages, STAGE_HEADER, step="replay/stages")
     _, _, stage_rows = _register_rows(
         stages.read_text(encoding="utf-8").splitlines(),
         STAGE_HEADER,
         step="replay/stages",
     )
+    if not stage_rows or len(stage_rows[-1][1]) != len(columns):
+        raise RoundCloseError(
+            f"replay/stages: the stage table has no row or its last row does not match "
+            f"its header; {next_step()}"
+        )
     stage_guide = list(dict.fromkeys(row[0] for _, row in stage_rows))[-1].strip("`")
     if canonical_ref(stage_guide) != canonical_ref(pointers["current_guide"]):
         raise RoundCloseError(
@@ -2824,7 +2770,7 @@ def replay(
             f"facts replay {pointers['current_guide']}"
             f"; {next_step(NEXT_STAGE_ROW)}"
         )
-    previous = _last_row(ledger, LEDGER_HEADER, step="replay/ledger")
+    observed = _checked_ledger(ledger.read_text("utf-8"), "replay/ledger")
     bootstrap, terminal_context = _package_bootstrap(contract, facts)
     floor = bootstrap.severity_floor
     root = draft_root or Path(
@@ -2846,7 +2792,7 @@ def replay(
                 f"; {next_step(NEXT_RESUME)}"
             )
     package_surfaces(root.resolve(), facts)
-    spent_rounds = _ledger_spent_rounds(ledger, previous)
+    spent_rounds = observed.spent(-1)
     predecessor = correction_predecessor(root.resolve(), ledger, facts, spent_rounds)
     committed_cost: dict[str, Any] | None = None
     if spent_rounds:
@@ -2929,7 +2875,7 @@ def replay(
         "metadata_correction_predecessor": predecessor,
         "guide": pointers["current_guide"],
         "phase": str(machine.phase),
-        "previous_observation": previous[:4],
+        "previous_observation": [*observed.rows[-1].values()][:4],
         "committed_ledger_cost": committed_cost,
         "prior_verdict": "unavailable" if committed_cost is not None else "none",
         "inherited_verification_head": machine.pointers.verification_chain_head,
@@ -3067,7 +3013,9 @@ def ledger_init(
             "ledger_path": path,
             "ledger_commit": commit,
             "ledger_sha256": hashlib.sha256(blob).hexdigest(),
-            "spent_rounds": _blob_spent_rounds(blob, step="ledger-init/predecessor"),
+            "spent_rounds": _checked_ledger(
+                blob.decode("utf-8"), "ledger-init/predecessor", "Delivery round"
+            ).spent(-1),
         }
         fields += [
             f"**Cost predecessor:** `{path}` at `{commit}`",
@@ -3497,16 +3445,12 @@ def _ledger_refs(cell: str) -> frozenset[str]:
 
 
 def _resume_observations(
-    ledger: Path,
-    rows: Sequence[tuple[int, list[str]]],
+    records: Sequence[Mapping[str, str]],
     opened: frozenset[str],
     aliases: Mapping[str, str] | None = None,
     snapshots: Mapping[int, frozenset[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Invert exact committed deltas from O(n), then validate every prior reading."""
-    columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
-    records = [dict(zip(columns, cells, strict=True)) for _, cells in rows]
-    records.sort(key=lambda row: int(row["Iter"]))
     if [int(row["Iter"]) for row in records] != list(range(len(records))):
         raise RoundCloseError(
             f"resume: ledger observations must be continuous O(0)..O(n); {next_step()}"
@@ -3619,10 +3563,10 @@ def _resume_observations(
 
 
 def _historical_snapshot(
-    root: Path, ledger: Path, commit: str, row: Sequence[str]
+    root: Path, ledger: Path, commit: str, row: Mapping[str, str]
 ) -> dict[str, Any]:
     """The retained refs snapshot of observation ``row``, bound to its first write."""
-    number, delivery = int(row[0]), int(row[1])
+    number, delivery = int(row["Iter"]), int(row["Delivery round"])
     path = (
         EVIDENCE_ROOT / f"round-{delivery}" / f"{ledger.stem}-open-refs-{number}.json"
     ).as_posix()
@@ -3667,7 +3611,7 @@ def _historical_snapshot(
         or type(data["cardinality"]) is not int
         or data["cardinality"] != len(refs)
         or data["digest"] != open_set_digest(refs)
-        or row[3] != f"`{data['digest']}` · {len(refs)}"
+        or row["O(n) digest + cardinality"] != f"`{data['digest']}` · {len(refs)}"
     ):
         raise RoundCloseError(
             f"resume: snapshot {path} does not bind its original observation"
@@ -3677,29 +3621,29 @@ def _historical_snapshot(
 
 
 def _historical_outcome_snapshots(
-    root: Path, ledger: Path, rows: Sequence[tuple[int, list[str]]]
+    root: Path, ledger: Path, rows: Sequence[Mapping[str, str]]
 ) -> dict[int, tuple[frozenset[str], str]]:
     """Each observation retains its own first-write bytes across EFF emissions."""
+    from tools import cycle_fold
+
     head = git(root, "resume/head", "rev-parse", "HEAD")
     ledger_path = ledger.resolve().relative_to(root).as_posix()
     snapshots: dict[int, tuple[frozenset[str], str]] = {}
-    for _, row in rows:
-        commit = _row_commit(root, head, ledger=ledger_path, iteration=int(row[0]))
+    for row in rows:
+        number = int(row["Iter"])
+        commit = _row_commit(root, head, ledger=ledger_path, iteration=number)
         original = _blob_at(root, commit, ledger_path)
         if original is None:
             raise RoundCloseError(
                 f"resume: observation has no committed ledger provenance; {next_step()}"
             )
-        _, _, original_rows = _register_rows(
-            original.decode().splitlines(), LEDGER_HEADER, step="resume/ledger"
-        )
-        if [cells for _, cells in original_rows if cells[0] == row[0]] != [row]:
+        if row not in cycle_fold.read_ledger(original.decode()).rows:
             raise RoundCloseError(
-                f"resume: O({row[0]}) changed since its committed first write"
+                f"resume: O({number}) changed since its committed first write"
                 f"; {next_step()}"
             )
         snapshot = _historical_snapshot(root, ledger, commit, row)
-        snapshots[int(row[0])] = (
+        snapshots[number] = (
             frozenset(canonical_ref(ref) for ref in snapshot["refs"]),
             commit,
         )
@@ -6067,7 +6011,9 @@ def _budget_text(
         return _committed_text(root, path)
     text = committed(path)
     if text is None:
-        raise RoundCloseError(f"resume: HEAD does not hold {path}; {next_step()}")
+        raise RoundCloseError(
+            f"resume: HEAD does not hold {path}; restore it; {next_step()}"
+        )
     return path, text
 
 
@@ -6353,15 +6299,9 @@ def resume_machine(
     ledger_path = ledger.resolve().relative_to(root).as_posix()
     ledger_text = _committed_text(root, ledger_path)[1]
     _check_ledger_plan(ledger_text, parent)
-    _, _, rows = _register_rows(
-        ledger_text.splitlines(), LEDGER_HEADER, step="resume/ledger"
-    )
-    if not rows:
-        raise RoundCloseError(
-            f"resume: ledger carries no bootstrap observation; {next_step()}"
-        )
-    baseline = _ledger_spent_rounds(ledger, rows[0][1])
-    spent = _ledger_spent_rounds(ledger, rows[-1][1])
+    observed = _checked_ledger(ledger_text, "resume/ledger")
+    rows = observed.rows
+    baseline, spent = observed.spent(0), observed.spent(-1)
     # Every link's round is its attempt's position after the ledger's baseline;
     # a report's `Delivery round` ordinal never places an attempt.
     # A pre-verify stop spent its round without a verification: its attempt is
@@ -6412,14 +6352,7 @@ def resume_machine(
             "resume: verification needs a Delivery round within its recorded bound and the current package bound"
             f"; {next_step()}"
         )
-    latest_row = dict(
-        zip(
-            _table_columns(ledger, LEDGER_HEADER, step="resume/ledger"),
-            rows[-1][1],
-            strict=True,
-        )
-    )
-    latest_guide = canonical_ref(latest_row["Current guide"].strip("`"))
+    latest_guide = canonical_ref(rows[-1]["Current guide"].strip("`"))
     admission_only = not segments[-1].links and len(segments) > 1
     if latest_guide != guide_id and not (
         admission_only and latest_guide == segments[-2].guide_id
@@ -6444,7 +6377,7 @@ def resume_machine(
     if outcomes or any(segment.source_outcome is not None for segment in segments):
         _require_committed_lifecycle_corpus(root, boundary="resume: closing history")
         snapshot_history = _historical_outcome_snapshots(root, ledger, rows)
-        historical_opened = snapshot_history[int(rows[-1][1][0])][0]
+        historical_opened = snapshot_history[int(rows[-1]["Iter"])][0]
     # An automatic terminator the oracle returns while replaying the ledger (a
     # stall, a scope gate) is the cycle's own terminal truth, not a replay defect:
     # it is kept with its real reason and nothing may follow it in the history.
@@ -6452,7 +6385,6 @@ def resume_machine(
     late_refusal: RoundCloseError | None = None
     try:
         observations = _resume_observations(
-            ledger,
             rows,
             historical_opened,
             aliases,
@@ -6473,13 +6405,13 @@ def resume_machine(
         with suppress(RoundCloseError):
             retained = _historical_outcome_snapshots(root, ledger, rows[-1:])
         if retained is not None:
-            stopping_set = retained[int(rows[-1][1][0])][0]
+            stopping_set = retained[int(rows[-1]["Iter"])][0]
         else:
             late = (
                 frozenset(
-                    canonical_ref(ref)
-                    for ref in _ledger_refs(latest_row["exact target subset"])
-                    if decided.get(analysis.canonical_finding(canonical_ref(ref)))
+                    ref
+                    for ref in observed.targets()
+                    if decided.get(analysis.canonical_finding(ref))
                 )
                 - historical_opened
             )
@@ -6487,7 +6419,7 @@ def resume_machine(
                 raise
             stopping_set = historical_opened | late
         try:
-            observations = _resume_observations(ledger, rows, stopping_set, aliases)
+            observations = _resume_observations(rows, stopping_set, aliases)
         except RoundCloseError:
             raise refusal from None
         late_refusal = refusal
@@ -6640,15 +6572,13 @@ def resume_machine(
 
     # R14 has one reader: the machine stops at the row where the stall in force
     # began, and at no other quiet run.
-    columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
-    seen = sorted((cells for _, cells in rows), key=lambda cells: int(cells[0]))
     stalled = [
-        cycle_fold.stop_in_force(_ledger_on_disk(columns, seen[:end]), stall_window)
+        cycle_fold.stop_in_force(observed._replace(rows=rows[:end]), stall_window)
         == "stall"
-        for end in range(1, len(seen) + 1)
+        for end in range(1, len(rows) + 1)
     ]
-    stalled_at = next((n for n in range(len(seen)) if all(stalled[n:])), None)
-    machine.GLOBAL_STALL_WINDOW = len(seen) + 1
+    stalled_at = next((n for n in range(len(rows)) if all(stalled[n:])), None)
+    machine.GLOBAL_STALL_WINDOW = len(rows) + 1
     observation_commit = None
     # Each guide's own card -> Source mapping, read once for the card closures.
     segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}
@@ -7289,7 +7219,7 @@ def resume_machine(
     if late_refusal is not None and not stopped:
         raise late_refusal
     if late_refusal is not None and moved and not closed_after_stop:
-        n = int(rows[-1][1][0])
+        n = int(rows[-1]["Iter"])
         raise RoundCloseError(
             f"resume: this cycle's open set moved after the terminal "
             f"{stopped[0].stop_reason} stop at O({n}): {', '.join(sorted(moved))}; "
@@ -7298,7 +7228,7 @@ def resume_machine(
             f"; {next_step()}"
         )
     if not _effect_pending_only and moved and not closed_after_stop:
-        n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop
+        n = int(rows[-1]["Iter"])  # no O(n+1) after a stop
         hint = f"; the open set changed since O({n}); write O({n + 1}) with round_close.py observe first"
         route = None if stopped else NEXT_OBSERVE.replace("<n>", str(n + 1))
         raise RoundCloseError(
@@ -7383,8 +7313,8 @@ def resume_machine(
         "open_historical_ivs": sorted(machine._open_historical_ivs()),
         "historical_iv_copies": dict(sorted(aliases.items())),
         "ledger_iteration": machine._last_ledger_iteration,
-        "raw_ledger_iteration": max(int(row[0]) for _, row in rows),
-        "next_observation_iteration": max(int(row[0]) for _, row in rows) + 1,
+        "raw_ledger_iteration": int(rows[-1]["Iter"]),
+        "next_observation_iteration": int(rows[-1]["Iter"]) + 1,
         "open_set_digest": open_set_digest(machine.pointers.global_open_set),
         "open_set_cardinality": len(machine.pointers.global_open_set),
         "historical_rounds": baseline,

@@ -21,6 +21,8 @@ from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
+from markdown_it import MarkdownIt
+
 from tools import attempt_identity, lifecycle_paths, report_preflight, round_close
 from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
 from tools.lifecycle_paths import PhysicalPath, canonical_ref
@@ -38,6 +40,14 @@ GUIDE, IMPLEMENTATION, VERIFICATION, OUTCOME, ADJUDICATION = (
 CYCLE_STATE = ("docs/cycle-state", "docs/plumbrule/cycle-state")
 GLOBAL_CHECKS = ("full regression", "quality gates", "holistic audit")
 SEVERITIES = {"critical": 0, "medium": 1, "low": 2}
+#: The fields of a record that name other documents, by path or by finding. What an
+#: outcome measured beyond its own cycle is ignored in history (R1a).
+REFERENCES = (
+    *("links", "sources", "reports", "feedback", "supersedes", "source_report"),
+    *("closing_report", "cards", "carried", "resolved"),
+)
+#: A path where a reader opens a lifecycle document.
+OPENED = re.compile(r"docs/(?:plumbrule/)?(?:audits|impl-guides)/[^\s`|,;()#]+\.md")
 
 
 # --- what one document says ----------------------------------------------------------
@@ -74,11 +84,9 @@ class Record:
     act: str | None
 
 
-def _table(visible: list[str], heading: str, header: str) -> list[list[str]]:
+def _table(lines: Sequence[str], header: str) -> list[list[str]]:
     try:
-        rows = round_close._register_rows(
-            report_preflight._section(visible, heading), header, step="state"
-        )[2]
+        rows = round_close._register_rows(lines, header, step="state")[2]
     except round_close.RoundCloseError:
         return []
     return [row for _, row in rows]
@@ -94,7 +102,9 @@ def _measurements(visible: list[str]) -> list[tuple[str, str, str]]:
     """Every measured ref with its class and observable; a cell a row lacks is empty."""
     return [
         (ref, classification.strip("* `"), observable)
-        for row in _table(visible, "## Measurements", "| Finding | Class |")
+        for row in _table(
+            report_preflight._section(visible, "## Measurements"), "| Finding | Class |"
+        )
         for cell, classification, observable in [[*row, "", ""][:3]]
         for ref in _refs(cell)
     ]
@@ -232,7 +242,9 @@ def _record(path: str, text: str) -> Record:
         measured=measured,
         effects={
             row[0]: _refs(row[3])
-            for row in _table(visible, "## Findings", "| ID |")
+            for row in _table(
+                report_preflight._section(visible, "## Findings"), "| ID |"
+            )
             if row[0].startswith("EFF-") and len(row) > 3
         },
         admission=report_preflight.admission_payload(text)[0]
@@ -299,6 +311,7 @@ class Change(NamedTuple):
     order: int
     before: tuple[str, ...]
     after: str
+    path: str
 
 
 @dataclass(frozen=True, eq=False)
@@ -454,7 +467,7 @@ def _history(
         for ref in changed.keys() - moves.keys() - set(moves.values()):
             before, after = changed[ref]
             found.setdefault(ref, []).append(
-                Change(commit, order, tuple(sorted(before)), next(iter(after), ""))
+                Change(commit, order, tuple(sorted(before)), next(iter(after), ""), ref)
             )
     return {ref: tuple(changes) for ref, changes in found.items()}
 
@@ -569,12 +582,14 @@ def read(
     wanted |= {
         blob
         for path, blob in tree.items()
-        if path.endswith(".md") and not path.startswith(guard.ARTIFACT_ROOTS)
+        if "-open-refs-" in path
+        or path.endswith(".md")
+        and not path.startswith(guard.ARTIFACT_ROOTS)
     }
     for ref, changes in history.items():
         versions = {change.after for change in changes}
         register = ref in own or re.search(r"ledger[^/]*$|-stages-", ref)
-        if ref.endswith(".md") and (
+        if any(change.path.endswith(".md") for change in changes) and (
             register
             or len(versions - {""}) > 1
             or ref not in held
@@ -1451,44 +1466,113 @@ LEDGER_COLUMNS = (
     "Delivery round",
     "exact left(n)",
     "exact target subset",
+    "Current guide",
     "Terminator",
 )
+#: Tables as a reader sees them; the guard's own parser knows none.
+_TABLES = MarkdownIt("commonmark").enable("table")
 
 
 class Ledger(NamedTuple):
-    """The live ledger's rows by column name, oldest iteration first."""
+    """A ledger's rows by column name, sorted by number, and what nobody can read."""
 
     path: str
     rows: tuple[dict[str, str], ...]
     faults: tuple[str, ...] = ()
 
     def spent(self, index: int) -> int:
+        """The rounds one row counts, as its number or as `0 (bootstrap)`."""
         cell = self.rows[index].get("Delivery round", "") if self.rows else ""
-        number = re.match(r"\d+", cell)
-        return int(number[0]) if number else 0
+        return int(cell.split()[0]) if cell else 0
 
-    def targets(self, index: int = -1) -> frozenset[str]:
-        cell = self.rows[index].get("exact target subset", "") if self.rows else ""
-        return frozenset(map(canonical_ref, round_close._ledger_refs(cell)))
+    def targets(self, index: int = -1, *names: str) -> frozenset[str]:
+        """The refs one row lists as its targets, or in the columns ``names``."""
+        row = self.rows[index] if self.rows else {}
+        cells = ",".join(
+            row.get(name, "") for name in names or ("exact target subset",)
+        )
+        return frozenset(map(canonical_ref, round_close._ledger_refs(cells)))
 
 
-def _rows(text: str, header: str) -> list[list[str]]:
+def _shown_rows(lines: Sequence[str], columns: Sequence[str]) -> set[int]:
+    """The lines Markdown shows as rows of a table `_register_rows` takes for this one."""
+    shown: set[int] = set()
+    # The parser runs past the end of a quoted table that no line break closes.
+    for token in _TABLES.parse("\n".join([*lines, ""])):
+        at = token.map[0] if token.map else 0
+        if token.type == "thead_open":
+            head = at
+            words = [cell.strip() for cell in lines[at].strip("| ").split("|")]
+            ours = words[0] == columns[0] and bool({*words[1:]} & {*columns[1:]})
+        elif token.type == "tr_open" and token.level == 2 and ours and at != head:
+            shown.add(at)
+    return shown
+
+
+def read_ledger(
+    text: str, path: str = "the ledger", needed: Sequence[str] = LEDGER_COLUMNS
+) -> Ledger:
+    """The one reader of a ledger's rows; every reader of a ledger asks it.
+
+    It takes a line that starts with a bar and has every column, a number and no
+    white space but spaces. Two things are faults: a number that stands twice, and a
+    line Markdown shows as a row of this table that was not taken. Text a reader does
+    not see is no row, and neither a gap nor another order is a fault.
+    """
+    guard = report_preflight._guard()
+    _, visible, quoted = guard._reader_visible(text)
+    lines = ["" if at in quoted else line for at, line in enumerate(visible)]
     try:
-        return [
-            row
-            for _, row in round_close._register_rows(
-                text.splitlines(), header, step="state"
-            )[2]
-        ]
-    except round_close.RoundCloseError:
-        return []
+        start, _, found = round_close._register_rows(
+            lines, round_close.LEDGER_HEADER, step="state", numbered=False
+        )
+    except round_close.RoundCloseError as error:
+        return Ledger(path, (), (f"{path}: {untail(error)[0]}",))
+    columns = guard._cells(lines[start])
+    faults = [
+        f"{path}: its table has no column {name}"
+        for name in needed
+        if name not in columns
+    ]
+    rows: list[dict[str, str]] = []
+    places = {place for place, _ in found} | _shown_rows(lines, columns)
+    for place in sorted(places - {start}):
+        line = lines[place]
+        cells = guard._cells(line)
+        row = dict(zip(columns, cells, strict=False))
+        if (
+            line.startswith("|")
+            and len(cells) == len(columns)
+            and line.split() == [word for word in line.split(" ") if word]
+            and re.fullmatch(r"[0-9]+", row["Iter"])
+            and re.fullmatch(
+                r"[0-9]+(?: \(bootstrap\))?", row.get("Delivery round", "0")
+            )
+        ):
+            rows.append(row)
+        elif line.strip("| "):
+            faults.append(
+                f"{path}: line {place + 1} is no row of its table; write it as "
+                f"`observe` does: {line}"
+            )
+    if not rows:
+        faults.append(f"{path}: it holds no observation row that can be read")
+    rows.sort(key=lambda row: int(row["Iter"]))
+    numbers = [int(row["Iter"]) for row in rows]
+    faults += [
+        f"{path}: O({number}) stands twice; keep the row that was committed first"
+        for number in sorted({n for n in numbers if numbers.count(n) > 1})
+    ]
+    return Ledger(path, tuple(rows), tuple(faults))
 
 
 def _numbered(text: str, header: str) -> list[tuple[str, tuple[str, ...]]]:
     """A register's rows as (number, other cells); a stage row's number is its place."""
-    rows = _rows(text, header)
     if header == round_close.LEDGER_HEADER:
-        return [(row[0], tuple(row[1:])) for row in rows]
+        return [
+            (row["Iter"], tuple(row.values())[1:]) for row in read_ledger(text).rows
+        ]
+    rows = _table(text.splitlines(), header)
     return [(str(place), tuple(row)) for place, row in enumerate(rows)]
 
 
@@ -1563,36 +1647,95 @@ def _spellings(guides: Mapping[str, Document]) -> set[str]:
     return {*guides, *(guide.path for guide in guides.values())}
 
 
-def lost_content(cycle: Cycle, ledger: Ledger | None) -> list[str]:
-    """R11: active documents of this cycle an earlier commit held and HEAD does not."""
+def lost_content(
+    cycle: Cycle, ledger: Ledger | None, documents: Iterable[Document]
+) -> list[str]:
+    """R11: what one of this cycle's ``documents`` names, or an earlier commit held as an
+    active document of this cycle, and HEAD does not hold where a reader opens it. A
+    register may move wherever HEAD holds it."""
     facts, names = cycle.facts, _spellings(cycle.chain.guides)
     held = set(facts.tree.values())
-    lost = []
+    opened = {facts.tree[document.path] for document in facts.documents.values()}
+    lost: dict[str, str] = {}
     for ref, changes in facts.history.items():
-        last = next((change.after for change in reversed(changes) if change.after), "")
-        if ref in facts.documents or ref in facts.tree or last in held:
+        last = next((change for change in reversed(changes) if change.after), None)
+        if last is None or ref in facts.documents or last.after in opened:
             continue
-        documents = [
+        report = OPENED.fullmatch(last.path) is not None
+        if ref in facts.tree and not report:
+            continue
+        versions = [
             document
             for change in changes
-            if (document := facts.version(ref, change.after)) is not None
+            if (document := facts.version(change.path, change.after)) is not None
         ]
-        if ref == _stage_table(ledger.path if ledger else "") or any(
-            _rows(document.text, round_close.LEDGER_HEADER) for document in documents
-        ):
-            ours = any(
-                name in document.text for document in documents for name in names
-            )
-        else:
-            ours = any(
+        register = ref == _stage_table(ledger.path if ledger else "") or any(
+            _table(document.text.splitlines(), round_close.LEDGER_HEADER)
+            for document in versions
+        )
+        if (
+            register
+            and last.after not in held
+            and any(name in document.text for document in versions for name in names)
+            or report
+            and any(
                 document.artifact.active and concerns(cycle, document)
-                for document in documents
+                for document in versions
             )
-        if ours:
-            lost.append(
-                f"{ref}: an earlier commit holds this document and HEAD does not"
+        ):
+            lost[last.path] = "an earlier commit holds it"
+    for item in documents:
+        named = str([getattr(item.record, name) for name in REFERENCES])
+        for ref in map(canonical_ref, OPENED.findall(named)):
+            if ref not in facts.documents:
+                lost[ref] = f"{item.path} names it"
+    return [
+        f"{ref}: HEAD does not hold this document where a reader opens it, and {why}; "
+        "restore it there"
+        for ref, why in lost.items()
+    ]
+
+
+def lost_observation(cycle: Cycle, ledger: Ledger) -> list[str]:
+    """What the newest row and the newest retained snapshot of the ledger name and HEAD
+    does not show: a finding nobody emits, a guide outside the chain, the row itself."""
+    facts, path, row = cycle.facts, ledger.path, ledger.rows[-1]
+    retained = re.compile(
+        rf".*/{re.escape(PurePosixPath(path).stem)}-open-refs-([0-9]+)\.json"
+    )
+    kept = {
+        int(match[1]): name
+        for name in facts.tree
+        if (match := retained.fullmatch(name))
+    }
+    newest = max(kept, default=0)
+    snapshot = kept.get(newest, "")
+    listed = round_close._ledger_refs(facts.text(snapshot) or "")
+    columns = ("exact left(n)", "exact entered(n)", "exact target subset")
+    named = {str(canonical_ref(ref)): snapshot for ref in listed}
+    named |= dict.fromkeys(ledger.targets(-1, *columns), path)
+    analysis = facts.analysis
+    emitted = {*map(canonical_ref, (*analysis.findings, *analysis.finding_aliases))}
+    lost = [
+        f"{path}: it has no row O({newest}) and HEAD retains {snapshot}; restore it"
+    ]
+    return [
+        *(lost if newest > int(row["Iter"]) else ()),
+        *(
+            f"{ref}: {where} names this finding and no document at HEAD emits it; "
+            "restore the report that does"
+            for ref, where in sorted(named.items())
+            if ref not in emitted
+        ),
+        *(
+            f"{guide}: {path} names it as the Current guide of O({row['Iter']}) and it "
+            "is no guide of this Goal package; restore it with its Goal doc line"
+            for guide in map(
+                canonical_ref, OPENED.findall(row.get("Current guide", ""))
             )
-    return lost
+            if guide not in cycle.chain.guides
+        ),
+    ]
 
 
 def concerns(cycle: Cycle, document: Document) -> bool:
@@ -1771,44 +1914,15 @@ def _ledger(facts: Facts, parent: str, guides: Mapping[str, Document]) -> Ledger
     paths = [facts.ledger] if facts.ledger else sorted(facts.tree)
     for path in sorted(paths, key=lambda path: -facts.order(canonical_ref(path))):
         if facts.ledger or any(map(ours, facts.texts(path))):
-            return _read_ledger(path, facts.text(path) or "", parent)
-    return None
-
-
-def _read_ledger(path: str, text: str, parent: str) -> Ledger:
-    """A ledger's rows by column name; every line or row nobody can read is named."""
-    cells = report_preflight._guard()._cells
-    lines, faults = text.splitlines(), []
-    if (plans := _plans(text)) != [parent]:
-        faults.append(
-            f"{path}: its Cycle plan line must name {parent} once and names "
-            + (" and ".join(plans) or "nothing")
-        )
-    try:
-        start, _, found = round_close._register_rows(
-            lines, round_close.LEDGER_HEADER, step="state", numbered=False
-        )
-    except round_close.RoundCloseError as error:
-        return Ledger(path, (), (*faults, f"{path}: {untail(error)[0]}"))
-    columns = cells(lines[start])
-    faults += [
-        f"{path}: its table has no column {name}"
-        for name in LEDGER_COLUMNS
-        if name not in columns
-    ]
-    rows = []
-    for place, _ in found:
-        row = cells(lines[place])
-        if len(row) == len(columns) and re.fullmatch(r"[0-9]+", row[0]):
-            rows.append(dict(zip(columns, row, strict=True)))
-        elif place != start:
-            faults.append(
-                f"{path}: line {place + 1} is no row of its table: {lines[place]}"
+            text = facts.text(path) or ""
+            found, plans = read_ledger(text, path), _plans(text)
+            if plans == [parent]:
+                return found
+            said = f"{path}: its Cycle plan line must name {parent} once and names " + (
+                " and ".join(plans) or "nothing"
             )
-    if not rows:
-        faults.append(f"{path}: it holds no observation row that can be read")
-    rows.sort(key=lambda row: int(row["Iter"]))
-    return Ledger(path, tuple(rows), tuple(faults))
+            return found._replace(faults=(said, *found.faults))
+    return None
 
 
 def stop_in_force(ledger: Ledger | None, window: int) -> str | None:
@@ -2295,9 +2409,9 @@ def fold(
     asked = [item for item in outcomes if item.record.mode != "scoped"]
     refused, gaps = unadmitted(facts, [*checked, *asked])
     wrong += refused.values()
+    reports = [report for item in links.rounds for report in item.reports]
     named = {item.act for item in links.rounds} | {
-        report.record.act
-        for report in (*checked, *(r for item in links.rounds for r in item.reports))
+        report.record.act for report in (*checked, *reports)
     }
     for ref in sorted(named - {None}):  # type: ignore[type-var]
         path, said = str(ref).rpartition("#")[0], _act(facts, ref)
@@ -2330,24 +2444,28 @@ def fold(
         if ledger is not None
         else frozenset(),
     )
+    chained = (
+        *links.guides.values(),
+        *checked,
+        *links.adjudications,
+        *outcomes,
+    )
     wrong += [
         *changed_facts(cycle),
         *closed_by_rewrite(cycle),
-        *lost_content(cycle, ledger),
+        *lost_content(cycle, ledger, (*chained, *reports)),
         *changed_budget(facts, package),
     ]
     if ledger is not None:
         wrong += [*ledger.faults, *changed_rows(facts, ledger.path)]
+        wrong += lost_observation(cycle, ledger) if ledger.rows else []
     if package["First guide"] not in guides:
         wrong.append(
             f"{package['First guide']}: the First guide of this package does not name "
             f"{goal} as its Goal doc"
         )
     own = (
-        *links.guides.values(),
-        *checked,
-        *links.adjudications,
-        *outcomes,
+        *chained,
         *(facts.documents[root] for root in roots if root in facts.documents),
     )
     wrong += [

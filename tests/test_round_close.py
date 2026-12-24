@@ -1060,6 +1060,16 @@ class RoundCloseIntegrateTests(GitFixture):
         )
 
 
+def last_stage(register: Path) -> list[str]:
+    lines = register.read_text().splitlines()
+    return subject._register_rows(lines, subject.STAGE_HEADER, step="test")[2][-1][1]
+
+
+def newest_row(register: Path) -> dict[str, str]:
+    ledger = subject._checked_ledger(register.read_text(), "test", "Progress")
+    return dict(ledger.rows[-1])
+
+
 class RoundCloseObserveTests(GitFixture):
     """IMPL-1: the ledger row's digest and its left and entered lists are computed."""
 
@@ -1077,6 +1087,7 @@ class RoundCloseObserveTests(GitFixture):
         state = SimpleNamespace(
             contradictions=(),
             running=False,
+            ledger=SimpleNamespace(spent=lambda index: 1),
             completed=0,
             window=2,
             bound=1,
@@ -1689,7 +1700,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
-                    subject._last_row(self.stages, subject.STAGE_HEADER, step="test"),
+                    last_stage(self.stages),
                 )
         text = self.stages.read_text(encoding="utf-8")
         self.assertEqual(
@@ -1744,7 +1755,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
-                    subject._last_row(self.stages, subject.STAGE_HEADER, step="test"),
+                    last_stage(self.stages),
                 )
         rows = [
             line
@@ -1939,7 +1950,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
-                    subject._last_row(self.stages, subject.STAGE_HEADER, step="test"),
+                    last_stage(self.stages),
                 )
         before = self.stages.read_bytes()
         for back in (
@@ -2882,7 +2893,7 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.assertEqual("appended", moved["stages"]["state"])
         self.assertEqual(
             f"`{older}`",
-            subject._last_row(self.stages, subject.STAGE_HEADER, step="test")[0],
+            last_stage(self.stages)[0],
         )
         self.assertEqual(self.GUIDE, self.replay()["admission"]["guide"])
 
@@ -3498,9 +3509,7 @@ class SplitRegisterTests(unittest.TestCase):
                     )
                     self.assertEqual(
                         "25",
-                        subject._last_row(
-                            self.register, subject.LEDGER_HEADER, step="replay"
-                        )[0],
+                        newest_row(self.register)["Iter"],
                     )
                     self.assertEqual(
                         "**ELI5:** iteration 25",
@@ -3536,12 +3545,12 @@ class SplitRegisterTests(unittest.TestCase):
         )
         for reader in (
             subject.read_progress_cell,
-            lambda path: subject._last_row(path, subject.LEDGER_HEADER, step="replay"),
+            newest_row,
         ):
             with (
                 self.subTest(reader=reader),
                 self.assertRaisesRegex(
-                    subject.RoundCloseError, "does not match its header"
+                    subject.RoundCloseError, "is no row of its table"
                 ),
             ):
                 reader(self.register)
@@ -3602,7 +3611,7 @@ class SplitRegisterTests(unittest.TestCase):
         self.register.write_text(before, encoding="utf-8")
         self.assertEqual(
             "`docs/impl-guides/new.md`",
-            subject._last_row(self.register, subject.STAGE_HEADER, step="replay")[0],
+            last_stage(self.register)[0],
         )
         result = subject.append_row(
             self.register,
@@ -8323,7 +8332,7 @@ class LedgerInitTests(GitFixture):
         )
         self.assertEqual(
             [f"`{self.GUIDE}`", "**owed**", "**owed**", "**owed**", "none"],
-            subject._last_row(self.root / self.STAGES, subject.STAGE_HEADER, step="t"),
+            last_stage(self.root / self.STAGES),
         )
 
         self.commit("package: live ledger")

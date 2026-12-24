@@ -1541,7 +1541,8 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             ledger_path.write_text(ledger, encoding="utf-8")
             with self.assertRaisesRegex(
                 round_close.RoundCloseError,
-                r"read-progress: the last iteration-ledger row does not match its header"
+                "read-progress: the ledger: line 6 is no row of its table; "
+                + ".*"
                 + re.escape(f"; {next_step()}")
                 + "$",
             ):
@@ -1565,13 +1566,14 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             ledger_path.write_text(ledger, encoding="utf-8")
             with self.assertRaisesRegex(
                 round_close.RoundCloseError,
-                r"read-progress: the last iteration-ledger row does not match its header"
+                "read-progress: the ledger: line 9 is no row of its table; "
+                + ".*"
                 + re.escape(f"; {next_step()}")
                 + "$",
             ):
                 round_close.read_progress_cell(ledger_path)
 
-    def test_the_reader_ignores_non_iteration_rows_with_the_ledger_shape(self) -> None:
+    def test_the_reader_names_a_row_without_a_number_and_reads_the_others(self) -> None:
         from tools import round_close
 
         newest = "**ELI5:** the newest numeric observation"
@@ -1581,13 +1583,17 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             + "\nA prose section separates the later observations.\n\n"
             + iteration_ledger_row(20, newest)
             + "\n"
-            + iteration_ledger_row("Summary", noise)
-            + "\n"
         )
+        summary = iteration_ledger_row("Summary", noise)
         with tempfile.TemporaryDirectory() as directory:
             ledger_path = Path(directory) / "ledger.md"
-            ledger_path.write_text(ledger, encoding="utf-8")
+            ledger_path.write_text(f"{ledger}\n<!-- {summary} -->\n", encoding="utf-8")
             self.assertEqual(round_close.read_progress_cell(ledger_path), newest)
+            ledger_path.write_text(f"{ledger}{summary}\n", encoding="utf-8")
+            with self.assertRaisesRegex(
+                round_close.RoundCloseError, "line 10 is no row of its table"
+            ):
+                round_close.read_progress_cell(ledger_path)
 
     def test_removing_the_emission_mechanism_reddens(self) -> None:
         mutated = self.review_cycle.replace(
@@ -1643,6 +1649,7 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             state = SimpleNamespace(
                 contradictions=(),
                 running=False,
+                ledger=SimpleNamespace(spent=lambda index: 1),
                 completed=0,
                 window=2,
                 bound=1,

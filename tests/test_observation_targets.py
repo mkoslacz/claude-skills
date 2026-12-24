@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from tests import test_round_close as fixture
 from tests.artifact_layout import identity
+from tools import cycle_fold
 from tools import round_close as subject
 from tools.refusal_route import next_step
 
@@ -182,24 +183,18 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         )
 
     def test_recorded_deltas_are_named_in_the_contradiction_refusal(self) -> None:
-        ledger = self.helper.ledger
-        _, _, rows = subject._register_rows(
-            ledger.read_text().splitlines(), subject.LEDGER_HEADER, step="test"
-        )
-        columns = subject._table_columns(ledger, subject.LEDGER_HEADER, step="test")
+        rows = cycle_fold.read_ledger(self.helper.ledger.read_text()).rows
         opened = frozenset({self.op, self.iv})
         closed = f"{self.helper.fixture.SOURCE}#OP-01"
-        row = list(rows[-1][1])
-        for column, value in (
-            ("Iter", str(len(rows))),
-            ("O(n) digest + cardinality", f"`{subject.open_set_digest(opened)}` · 2"),
-            ("exact target subset", f"`{self.iv}`"),
-            ("exact left(n)", f"`{self.op}`"),
-            ("exact entered(n)", f"`{closed}`"),
-        ):
-            row[columns.index(column)] = value
+        row = rows[-1] | {
+            "Iter": str(len(rows)),
+            "O(n) digest + cardinality": f"`{subject.open_set_digest(opened)}` · 2",
+            "exact target subset": f"`{self.iv}`",
+            "exact left(n)": f"`{self.op}`",
+            "exact entered(n)": f"`{closed}`",
+        }
         with self.assertRaises(subject.RoundCloseError) as refused:
-            subject._resume_observations(ledger, [*rows, (0, row)], opened)
+            subject._resume_observations([*rows, row], opened)
         self.assertEqual(
             f"resume: O({len(rows)}) target or deltas contradict the recorded set; "
             f"outside the set: ['{closed}']; left but still held: ['{self.op}']; "
