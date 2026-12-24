@@ -195,6 +195,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   the calls under a held lock, area 23 asks for an activation test, areas 17 and 20 for the full gate's status and one
   ceiling per agent run; `references/convention-fit.md` keeps toolkit ids out of the target's code and tests; example
   sweeps read the whole repository (`OP-01`..`OP-09`; `OP-03` rejected `G-491`).
+  16.13.15: simpler shared memory (`77c263e1`..`4c6306e3`), an ordinary change without a cycle: `brain-memory/setup/session_quality.py`
+  checks session contracts 3 and 4, the session index and its retrieval are gone, the managed block and the start hooks give
+  each instruction once, rules are read from `AI/Rules/`, and the post-write hook starts the doctor from the installed skill.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

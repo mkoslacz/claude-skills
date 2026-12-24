@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.15] - 2026-12-24
+
+Shared memory gets simpler: a shorter session note, no session index of its own, and session-start instructions less than half as long. An ordinary change without a review cycle, read by independent reviewers before the release.
+
+### Added
+- **Session note format 4.** Eight header fields (`type`, `session_contract`, `occurred_at`, `tool`, `topic`, `outcome`, `delivery_state`, `semantic_summary`) and two sections, `## Cel` and `## Co ustalono`. `tool` may be `antigravity`. A `vault:` reference in `artifacts` or `supersedes` that leads nowhere fails the check of a single note and is a warning in the review of a whole vault. `repo:` references are not read. The vault's own manifest decides which format is in force; nothing changes until it says 4.
+
+### Changed
+- **What every session is told.** The managed block carries the instructions once and the start hook gives only the vault path and the skill: 1,796 characters instead of 4,649 in Claude Code, 1,890 instead of 4,856 in Codex. Nobody is asked to read the whole `AI/Working-Agreement.md` any more: the rules are read from `AI/Rules/`, also by the review and delivery skills.
+- **`memory-curate`** reads the headers of the notes and writes nothing to the vault before you confirm.
+- A cutover with an impossible date or time gives a warning. Before, it switched the check of all notes off in silence. `--since` refuses such a value.
+- The warning about files whose name is not a session name now names them.
+
+### Fixed
+- **The check after writing a note was silent on a host whose configuration has no `skills_root`,** a field no installer writes. The hook now starts the doctor from the installed `brain-memory` skill.
+- A list or a mapping in `tool` or `outcome` is reported as a wrong field. Before, the check crashed.
+
+### Removed
+- The session index and the search over it: `doctor.sh --retrieve`, `--refresh-index` and `--benchmark` with their options. Search goes through the MCP server `brain-vault`, or `rg` over `AI/Sessions/` when that is unavailable.
+- Session note format 2.
+
+### To do on each host
+- Run `brain-memory/setup/setup.sh` again with your present profile: the hooks and the instruction blocks are copies. Codex may ask you to trust its changed hook.
+
+### Known limits
+- `install.sh` (guardian registration), `references/guardian-mode.md` and `session-learnings` still read `skills_root`.
+
+### Verification
+- The check of format 3 notes gives the same output as 16.13.14 on a real vault, except for the one line that now names files.
+- Seven planted defects in format 4 each give one error, and 20 real notes rewritten to it pass.
+
+### Size
+- `session_quality.py` and `doctor.sh` together have 795 lines fewer. No byte changed in `tools/*.py` and `references/*.py`.
+
 ## [16.13.14] - 2026-12-24
 
 Code reviews follow the calls made under a lock, count a defect over the whole repository and ask whether a skill starts at all; writers put no toolkit ids into a project's code and tests ([source](docs/audits/operator-findings-20261223-2215-consumer-quality-q.md) and its [second part](docs/audits/operator-findings-20261223-2255-full-gate-status-q.md), verifications [1](docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0119.md) and [2](docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0203.md), [outcome](docs/audits/outcome-review-operator-findings-20261223-2215-consumer-quality-q-20261224-0215.md), decisions [G-490](docs/audits/operator-decisions-20261223-2255-lane-q-gate-wording.md) and [G-491](docs/audits/operator-decisions-20261224-0025-lane-q-consent-rule-rejected.md)). Lane Q of the source-repair program. Text and tests only.
