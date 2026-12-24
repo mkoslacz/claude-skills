@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import contextlib
 import hashlib
 import io
@@ -21,6 +22,18 @@ ROOT = Path(__file__).resolve().parents[1]
 CALLER = "01a2187c-651e-71f2-96ce-9123e5da8a34"
 GUARDIAN = "01a21881-ce88-7203-a011-28272fb356b0"
 FOREIGN = "00000000-0000-0000-0000-000000000000"
+SECOND = "01a21999-ce88-7203-a011-28272fb356b0"
+# Every format the fake can answer, so a returning directory test would read a value.
+PANE_FIELDS = (
+    "#{session_id}",
+    "#{pane_id}",
+    "#{pane_pid}",
+    "#{pane_dead}",
+    "#{pane_current_command}",
+    "#{pane_current_path}",
+    "#{PLUMBRULE_GUARDIAN}",
+    "#{@plumbrule-thread}",
+)
 SESSION = "plumbrule-guardian"
 TARGET = f"={SESSION}"
 
@@ -511,6 +524,9 @@ class SharedGuardianTests(unittest.TestCase):
             TMUX_PANE="%1",
             PLUMBRULE_GUARDIAN=self.pane[6],
         )
+        self.processes = (0, "1\n2\n")
+        self.interleave: list[dict[str, str]] = []
+        self.lost = self.persist = False
         self.enterContext(
             mock.patch.object(guardian_host.subprocess, "run", side_effect=self.child)
         )
@@ -521,8 +537,21 @@ class SharedGuardianTests(unittest.TestCase):
         self.calls.append(argv)
         self.assertNotIn("shell", kwargs)
         output = ""
-        if argv[0] == "gh":
-            pass
+        if argv[0] == "ps":
+            self.assertEqual(argv, ["ps", "-Ao", "ppid="])
+            status, output = self.processes
+            if self.interleave:
+                self.invoke(self.interleave.pop(), "start")
+            return subprocess.CompletedProcess(argv, status, output, "")
+        elif argv[1] == "if-shell":
+            session, pid = self.pane[0], self.pane[2]
+            self.assertEqual(argv[2:4], ["-F", "-t"])
+            target = argv[4].removesuffix(":")
+            self.assertRegex(target, r"\A\$[0-9]+\Z")
+            self.assertEqual(argv[6], f"kill-session -t '{target}'")
+            condition = argv[5]
+            if target == session and condition == f"#{{==:#{{pane_pid}},{pid}}}":
+                self.sessions.remove(SESSION)
         elif argv[1] == "list-sessions":
             self.assertEqual(argv, ["tmux", "list-sessions", "-F", "#{session_name}"])
             output = "\n".join(self.sessions) + "\n"
@@ -539,7 +568,9 @@ class SharedGuardianTests(unittest.TestCase):
                     guardian_host.PANE,
                 ],
             )
-            output = "\t".join(self.pane) + "\n"
+            values = dict(zip(PANE_FIELDS, self.pane, strict=True))
+            fields = guardian_host.PANE.split("\t")
+            output = "\t".join(values[field] for field in fields) + "\n"
         elif argv[1] == "set-option":
             self.assertEqual(
                 argv[:-1], ["tmux", "set-option", "-o", "-t", "$1", "@plumbrule-thread"]
@@ -551,16 +582,29 @@ class SharedGuardianTests(unittest.TestCase):
                 argv[:7],
                 ["tmux", "new-session", "-d", "-s", SESSION, "-c", str(self.root)],
             )
-            if getattr(self, "lost", False):
+            if self.lost:
                 self.sessions.append(SESSION)
+            if self.lost or (self.persist and SESSION in self.sessions):
                 return subprocess.CompletedProcess(
                     argv, 1, "", f"duplicate session: {SESSION}\n"
                 )
+            if self.persist:
+                # A restarted server hands out the same session ID again.
+                self.sessions.append(SESSION)
+                marker = argv[8].partition("=")[2]
+                pid = str(int(self.pane[2]) + 1)
+                self.pane = ["$1", "%1", pid, "0", "codex", str(self.root), marker, ""]
         else:
             self.fail(f"unexpected child {argv!r}")
         return subprocess.CompletedProcess(argv, 0, output, "")
 
-    def invoke(self, env: dict[str, str], *args: str, refuse: bool = False) -> str:
+    def invoke(
+        self,
+        env: dict[str, str],
+        *args: str,
+        refuse: bool = False,
+        skipped: list[str] | None = None,
+    ) -> str:
         out = io.StringIO()
         err = io.StringIO()
         with (
@@ -576,7 +620,13 @@ class SharedGuardianTests(unittest.TestCase):
             self.assertEqual(out.getvalue(), "")
             self.assertTrue(err.getvalue().startswith("GUARDIAN_HOST_REFUSED: "))
             return err.getvalue()
-        self.assertEqual(err.getvalue(), "")
+        if skipped is None:
+            self.assertEqual(err.getvalue(), "")
+        else:
+            skipped.extend(
+                line.removeprefix("GUARDIAN_HOST_SKIPPED: ")
+                for line in err.getvalue().splitlines()
+            )
         return out.getvalue().strip()
 
     def attach(self) -> str:
@@ -588,6 +638,44 @@ class SharedGuardianTests(unittest.TestCase):
             f"guardian: attached\ncodex {GUARDIAN} {binding}",
         )
         return binding
+
+    def replace_guardian(self, address: str = SECOND, digit: str = "1") -> str:
+        self.pane[6] = "codex-" + digit * 32
+        self.pane[-1] = ""
+        self.guardian = dict(
+            runtime_record(self.home, self.root, "codex", address),
+            TMUX_PANE="%1",
+            PLUMBRULE_GUARDIAN=self.pane[6],
+        )
+        self.invoke(self.guardian, "bind")
+        return hashlib.sha256(self.pane[-1].encode()).hexdigest()
+
+    def receive(self) -> dict[str, str]:
+        return json.loads(self.invoke(self.guardian, "receive"))
+
+    def send(self, binding: str, kind: str = "report", text: str = "x") -> str:
+        return self.invoke(self.client, "send", binding, kind, text)
+
+    def read(self, binding: str, request: str) -> dict[str, str]:
+        return json.loads(self.invoke(self.client, "read", binding, request))
+
+    def elsewhere(self) -> Path:
+        path = self.home / "elsewhere"
+        path.mkdir(exist_ok=True)
+        return path
+
+    @contextlib.contextmanager
+    def deleted(self) -> Iterator[None]:
+        gone = self.home / "gone"
+        gone.mkdir()
+        with contextlib.chdir(gone):
+            gone.rmdir()
+            yield
+
+    def leftover(self, shell: str = "sh") -> None:
+        self.sessions = ["other", SESSION]
+        self.persist = True
+        self.pane = ["$1", "%1", "99", "0", shell, str(self.elsewhere()), "", ""]
 
     def test_spawn_uses_own_observation_and_only_a_proven_narrower_mapping(
         self,
@@ -742,8 +830,14 @@ class SharedGuardianTests(unittest.TestCase):
                 self.invoke(self.client, "start"),
                 f"guardian: attached\ncodex {GUARDIAN} {binding}",
             )
-        for index, bad in enumerate(
-            ("wrong", "%2", "100", "1", "sh", str(self.home), "", "")
+        for index, bad in (
+            (0, "wrong"),
+            (1, "%2"),
+            (2, "100"),
+            (3, "1"),
+            (4, "sh"),
+            (6, ""),
+            (7, ""),
         ):
             item = self.pane[index]
             self.pane[index] = bad
@@ -777,8 +871,16 @@ class SharedGuardianTests(unittest.TestCase):
             ["list-sessions", "new-session", "list-sessions", "list-panes"],
         )
         self.sessions.remove(SESSION)
-        self.pane[5] = str(self.home)
-        self.invoke(self.client, "start", refuse=True)
+        other = self.home / "other-toolkit"
+        (other / "references").mkdir(parents=True)
+        for marker in ("version.txt", "references/finding_guard.py"):
+            (other / marker).touch()
+        (other / "references/guardian-mode.md").touch()
+        self.root = other
+        self.assertIn(
+            "missing or stale guardian binding",
+            self.invoke(self.client, "start", refuse=True),
+        )
         self.assertEqual(self.sessions.count(SESSION), 1)
 
     def test_report_only_denies_other_operations_no_host_no_launch(self) -> None:
@@ -809,8 +911,6 @@ class SharedGuardianTests(unittest.TestCase):
             ["reply", "0" * 16, "notice", "x"],
             ["daemon"],
             ["queue", "--thread", GUARDIAN, "--message", "x"],
-            ["gh-login"],
-            ["gh-owner"],
             ["capture"],
             ["send", binding, "hello", "x"],
             ["send", binding, "question", "x"],
@@ -832,19 +932,20 @@ class SharedGuardianTests(unittest.TestCase):
             all(c[1] in ("list-sessions", "list-panes") for c in self.calls)
         )
 
-    def test_guardian_role_is_bound_and_only_its_identity_checks_run(self) -> None:
+    def test_guardian_role_is_bound_and_the_identity_commands_are_gone(self) -> None:
         self.sessions.append(SESSION)
         self.invoke(self.client, "bind", refuse=True)
         self.invoke(self.guardian, "bind")
         self.invoke(self.guardian, "bind")
         self.assertEqual(sum(cmd[1] == "set-option" for cmd in self.calls), 1)
-        for command, expected in (
-            ("gh-login", ["user", "--jq", ".login"]),
-            ("gh-owner", ["repos/mkoslacz/claude-skills", "--jq", ".owner.login"]),
-        ):
-            self.invoke(self.client, command, refuse=True)
-            self.invoke(self.guardian, command)
-            self.assertEqual(self.calls[-1], ["gh", "api", *expected])
+        self.calls.clear()
+        for who in (self.client, self.guardian):
+            for command in ("gh-login", "gh-owner"):
+                self.assertEqual(
+                    self.invoke(who, command, refuse=True),
+                    "GUARDIAN_HOST_REFUSED: unknown or malformed subcommand\n",
+                )
+        self.assertEqual(self.calls, [])
         self.invoke(self.client, "receive", refuse=True)
         self.invoke(self.client, "receive", "--wait", refuse=True)
         self.invoke(self.guardian, "receive", "--wait", "100", refuse=True)
@@ -1016,45 +1117,6 @@ class SharedGuardianTests(unittest.TestCase):
             self.invoke(self.client, "read", binding, req, refuse=True)
             self.assertEqual(list(self.inbox.iterdir()), [])
 
-    def test_malformed_wrong_recipient_and_stale_exchange(self) -> None:
-        binding = self.attach()
-        self.invoke(self.client, "send", binding, "question", "x" * 65536, refuse=True)
-        req = self.invoke(self.client, "send", binding, "question", "body")
-        (path,) = self.inbox.iterdir()
-        self.assertEqual(self.inbox.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        original = json.loads(path.read_bytes())
-        original.pop("seal")
-        for field, bad in (
-            ("root", str(self.home)),
-            ("version", "plumbrule-guardian/2"),
-            ("recipient", FOREIGN),
-            ("direction", "to-client"),
-            ("id", "0" * 16),
-            ("kind", "notice"),
-            ("phase", "replay"),
-            ("header", "unstructured"),
-            ("extra", "key"),
-        ):
-            message = dict(original, **{field: bad})
-            path.write_text(
-                json.dumps(
-                    dict(message, seal=guardian_host._seal(message, path.stat()))
-                )
-            )
-            self.invoke(self.guardian, "receive", refuse=True)
-        path.write_text("{")
-        self.invoke(self.guardian, "receive", refuse=True)
-        other = self.invoke(self.client, "send", binding, "report", "valid")
-        self.assertEqual(json.loads(self.invoke(self.guardian, "receive"))["id"], other)
-        self.pane[6] = "codex-" + "1" * 32
-        self.pane[-1] = ""
-        self.guardian["PLUMBRULE_GUARDIAN"] = self.pane[6]
-        self.invoke(self.guardian, "bind")
-        self.invoke(self.client, "send", binding, "report", "late", refuse=True)
-        self.invoke(self.client, "read", binding, req, refuse=True)
-        self.assertEqual(self.invoke(self.guardian, "receive"), "")
-
     def test_expiry_skips_names_outside_the_wire_format(self) -> None:
         binding = self.attach()
         self.invoke(self.guardian, "receive")
@@ -1084,12 +1146,14 @@ class SharedGuardianTests(unittest.TestCase):
         saved = outside / "saved"
         path.rename(saved)
         path.symlink_to(saved)
-        self.invoke(self.guardian, "receive", refuse=True)
+        skipped: list[str] = []
+        self.assertEqual(self.invoke(self.guardian, "receive", skipped=skipped), "")
         self.invoke(self.client, "read", binding, "../saved", refuse=True)
         path.unlink()
         path.write_bytes(saved.read_bytes())
         path.chmod(0o600)
-        self.invoke(self.guardian, "receive", refuse=True)
+        self.assertEqual(self.invoke(self.guardian, "receive", skipped=skipped), "")
+        self.assertEqual(skipped, [path.name, path.name])
         path.unlink()
         saved.rename(path)
         os.utime(path, (1, 1))
@@ -1143,19 +1207,22 @@ class SharedGuardianTests(unittest.TestCase):
         env = runtime_record(self.home, self.root, "claude", CALLER, "", OMIT)
         transcript = self.home / f".claude/projects/example/{CALLER}.jsonl"
         text = transcript.read_text(encoding="utf-8")
-        for wrong, message in (
-            (f'"sessionId": "{CALLER}"', "unrecognized Claude coordinates"),
-            (f'"cwd": "{self.root}"', "caller working directory mismatch"),
+        changed = text.replace(f'"sessionId": "{CALLER}"', f'"sessionId": "{CALLER}x"')
+        transcript.write_text(changed, encoding="utf-8")
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            self.assertRaises(guardian_host.GuardianHostRefusal) as raised,
         ):
-            with self.subTest(refusal=message):
-                changed = text.replace(wrong, wrong[:-2] + 'x"')
-                transcript.write_text(changed, encoding="utf-8")
-                with (
-                    mock.patch.dict(os.environ, env, clear=True),
-                    self.assertRaises(guardian_host.GuardianHostRefusal) as raised,
-                ):
-                    guardian_host.observe_caller()
-                self.assertEqual(str(raised.exception), message)
+            guardian_host.observe_caller()
+        self.assertEqual(str(raised.exception), "unrecognized Claude coordinates")
+        changed = text.replace(f'"cwd": "{self.root}"', f'"cwd": "{self.root}x"')
+        transcript.write_text(changed, encoding="utf-8")
+        with mock.patch.dict(os.environ, env, clear=True):
+            caller = guardian_host.observe_caller()
+        self.assertTrue(caller.moved)
+        with self.assertRaises(guardian_host.GuardianHostRefusal) as raised:
+            guardian_host.require_management(caller)
+        self.assertEqual(str(raised.exception), "caller working directory mismatch")
 
     def test_claude_start_by_caller_mode_and_guardian_runtime(self) -> None:
         for permission_mode in (
@@ -1191,26 +1258,420 @@ class SharedGuardianTests(unittest.TestCase):
                             argv[argv.index("--permission-mode") + 1], "auto"
                         )
 
-    def test_claude_guardian_accepts_semver_pane_current_command_and_refuses_shell(
+    def test_host_is_the_same_under_any_process_name_and_refuses_a_shell(
         self,
     ) -> None:
         self.sessions.append(SESSION)
-        marker = "claude-" + "a" * 32
-        self.pane[4] = "2.1.339"
-        self.pane[6] = marker
+        self.pane[6] = "claude-" + "a" * 32
         self.guardian = dict(
             runtime_record(self.home, self.root, "claude", GUARDIAN),
             TMUX_PANE="%1",
-            PLUMBRULE_GUARDIAN=marker,
+            PLUMBRULE_GUARDIAN=self.pane[6],
         )
         self.invoke(self.guardian, "bind")
-        binding = hashlib.sha256(self.pane[-1].encode()).hexdigest()
+        with mock.patch.dict(os.environ, self.client, clear=True):
+            caller = guardian_host.observe_caller()
+            hosts = set()
+            for name in ("claude", "claude.exe", "2.1.400"):
+                self.pane[4] = name
+                hosts.add(guardian_host._host(str(self.root), caller))
+            self.assertEqual(len(hosts), 1)
+            self.pane[4] = "sh"
+            with self.assertRaises(guardian_host.GuardianHostRefusal):
+                guardian_host._host(str(self.root), caller)
+
+    def test_a_bound_guardian_keeps_its_inbox_wherever_it_is_and_whatever_it_is_called(
+        self,
+    ) -> None:
+        binding = self.attach()
+        for label, record, process, name, pane_directory in (
+            ("record moved", self.elsewhere(), self.root, "codex", self.root),
+            ("process moved", self.root, self.elsewhere(), "codex", self.root),
+            ("both moved", self.elsewhere(), self.elsewhere(), "codex", self.root),
+            ("pane moved", self.root, self.root, "codex", self.elsewhere()),
+            ("renamed", self.root, self.root, "codex.exe", self.root),
+            ("process deleted", self.root, None, "codex", self.root),
+        ):
+            with self.subTest(label):
+                request = self.send(binding)
+                runtime_record(self.home, record, "codex", GUARDIAN)
+                self.pane[4], self.pane[5] = name, str(pane_directory)
+                with contextlib.chdir(process) if process else self.deleted():
+                    self.assertEqual(self.receive()["id"], request)
+                    self.invoke(self.guardian, "reply", request, "notice", "ok")
+                self.assertEqual(self.read(binding, request)["text"], "ok")
         self.assertEqual(
             self.invoke(self.client, "start"),
-            f"guardian: attached\nclaude {GUARDIAN} {binding}",
+            f"guardian: attached\ncodex {GUARDIAN} {binding}",
         )
-        self.pane[4] = "zsh"
+
+    def test_receive_wait_claims_after_the_guardian_changes_directory(self) -> None:
+        binding = self.attach()
+        gone = self.home / "gone"
+        gone.mkdir()
+
+        def move(_: float) -> None:
+            with contextlib.chdir(self.root):
+                self.send(binding, text="arrived")
+            os.utime(self.inbox, (1, 1))
+            runtime_record(self.home, self.elsewhere(), "codex", GUARDIAN)
+            gone.rmdir()
+
+        with (
+            contextlib.chdir(gone),
+            mock.patch.object(guardian_host.time, "sleep", side_effect=move),
+        ):
+            message = json.loads(self.invoke(self.guardian, "receive", "--wait"))
+        self.assertEqual(message["text"], "arrived")
+
+    def test_bind_needs_the_marker_and_pane_and_keeps_the_16_13_7_stamp(self) -> None:
+        self.sessions.append(SESSION)
+        marker = self.pane[6]
+        for env in (
+            dict(self.guardian, TMUX_PANE="%2"),
+            dict(self.guardian, PLUMBRULE_GUARDIAN="codex-" + "f" * 32),
+        ):
+            self.invoke(env, "bind", refuse=True)
+        self.assertEqual(self.pane[-1], "")
+        self.invoke(self.guardian, "bind")
+        stamp = hashlib.sha256(
+            "\0".join((str(self.root), "$1", "%1", "99", marker, GUARDIAN)).encode()
+        ).hexdigest()
+        self.assertEqual(self.pane[-1], f"{stamp}:{GUARDIAN}")
+
+    def test_a_moved_client_is_refused_and_so_is_another_session(self) -> None:
+        binding = self.attach()
+        request = self.send(binding)
+        for process, record in (
+            (self.root, self.elsewhere()),
+            (self.elsewhere(), self.root),
+            (None, self.root),
+        ):
+            runtime_record(self.home, record, "codex", CALLER)
+            with contextlib.chdir(process) if process else self.deleted():
+                for args in (
+                    ("start",),
+                    ("send", binding, "report", "x"),
+                    ("read", binding, request),
+                ):
+                    self.assertIn(
+                        "caller working directory mismatch",
+                        self.invoke(self.client, *args, refuse=True),
+                    )
+        self.assertEqual(len(list(self.inbox.iterdir())), 1)
+
+    def test_an_unmarked_runtime_is_refused_and_its_pane_stays(self) -> None:
+        self.leftover("claude.exe")
         self.invoke(self.client, "start", refuse=True)
+        self.assertEqual([c[1] for c in self.calls], ["list-sessions", "list-panes"])
+
+    # Only a provably dead leftover is replaced.
+
+    def test_start_replaces_a_leftover_of_every_listed_shell(self) -> None:
+        lines = Path("/etc/shells").read_text(encoding="utf-8").splitlines()
+        shells = {Path(line).name for line in lines if line.startswith("/")}
+        self.assertTrue({"sh"} <= shells)
+        for shell in sorted(shells):
+            with self.subTest(shell=shell):
+                self.leftover(shell)
+                self.calls.clear()
+                self.assertEqual(self.invoke(self.client, "start"), "guardian: spawned")
+                self.assertEqual(
+                    [c[1] for c in self.calls],
+                    ["list-sessions", "list-panes", "-Ao", "if-shell", "new-session"],
+                )
+                self.assertEqual(self.sessions.count(SESSION), 1)
+                self.assertEqual(self.pane[6].partition("-")[0], "codex")
+
+    def test_start_ends_a_session_only_when_all_six_facts_hold(self) -> None:
+        for label, index, value in (
+            ("two panes", 7, "\nsecond pane"),
+            ("marked", 6, "codex-" + "1" * 32),
+            ("bound", 7, "0" * 64 + ":" + GUARDIAN),
+            ("dead", 3, "1"),
+            ("not a shell", 4, "codex"),
+            ("child process", None, (0, "1\n99\n")),
+            ("process list fails", None, (1, "1\n")),
+            ("process list empty", None, (0, "")),
+        ):
+            with self.subTest(label):
+                self.leftover()
+                self.processes = (0, "1\n2\n")
+                if index is None:
+                    self.processes = value
+                else:
+                    self.pane[index] = value
+                self.calls.clear()
+                self.invoke(self.client, "start", refuse=True)
+                self.assertFalse(
+                    {"if-shell", "new-session"} & {c[1] for c in self.calls}
+                )
+                self.assertIn(SESSION, self.sessions)
+
+    def test_a_refused_launch_command_leaves_the_leftover_untouched(self) -> None:
+        self.leftover()
+        restricted = runtime_record(
+            self.home, self.root, "codex", CALLER, "danger-full-access"
+        )
+        for env, config in ((restricted, "{}"), (self.client, "{")):
+            self.config.write_text(config)
+            self.calls.clear()
+            self.invoke(env, "start", refuse=True)
+            self.assertEqual(
+                [c[1] for c in self.calls], ["list-sessions", "list-panes"]
+            )
+
+    def test_the_slower_of_two_starts_never_ends_the_new_guardian(self) -> None:
+        self.leftover()
+        self.interleave = [self.client]
+        self.assertIn(
+            "missing or stale guardian binding",
+            self.invoke(self.client, "start", refuse=True),
+        )
+        launches = [c for c in self.calls if c[1] == "new-session"]
+        self.assertEqual(len(launches), 2)
+        self.assertEqual(self.sessions.count(SESSION), 1)
+        self.assertEqual(launches[0][8], f"PLUMBRULE_GUARDIAN={self.pane[6]}")
+
+    # A request belongs to the toolkit root.
+
+    def envelope(self, binding: str, request: str, **changes: str) -> dict[str, str]:
+        """A request as 16.13.7 writes it."""
+        message = {
+            "version": "plumbrule-guardian/1",
+            "root": str(self.root),
+            "binding": binding,
+            "host_runtime": "codex",
+            "client_runtime": "codex",
+            "phase": "pending",
+            "direction": "to-host",
+            "sender": CALLER,
+            "recipient": GUARDIAN,
+            "kind": "report",
+            "id": request,
+            "re": "",
+            "header": f"plumbrule-guardian/1 report from={CALLER} id={request}",
+            "text": "x",
+        }
+        return {**message, **changes}
+
+    def stored(self, path: Path) -> dict[str, str]:
+        message = json.loads(path.read_bytes())
+        message.pop("seal")
+        return message
+
+    def check(self, name: str) -> dict[str, str] | None:
+        directory = os.open(self.inbox, os.O_DIRECTORY)
+        try:
+            return guardian_host._open_message(directory, name, str(self.root))
+        except guardian_host.GuardianHostRefusal:
+            return None
+        finally:
+            os.close(directory)
+
+    def test_send_writes_the_16_13_7_envelope_name_and_seal(self) -> None:
+        binding = self.attach()
+        request = self.send(binding)
+        (path,) = self.inbox.iterdir()
+        self.assertEqual(path.name, f"{binding}.{request}")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        written = json.loads(path.read_bytes())
+        seal = written.pop("seal")
+        self.assertEqual(written, self.envelope(binding, request))
+        info = path.stat()
+        birth = getattr(info, "st_birthtime_ns", 0)
+        self.assertEqual(
+            seal,
+            hashlib.sha256(
+                json.dumps([info.st_ino, birth, written], sort_keys=True).encode()
+            ).hexdigest(),
+        )
+
+    def test_an_envelope_proves_itself_and_refuses_any_change(self) -> None:
+        binding = self.attach()
+        request = self.send(binding)
+        (path,) = self.inbox.iterdir()
+        states = [self.stored(path)]
+        self.receive()
+        states.append(self.stored(path))
+        self.invoke(self.guardian, "reply", request, "notice", "ok")
+        states.append(self.stored(path))
+        self.replace_guardian()
+        for state in states:
+            with self.subTest(phase=state["phase"]):
+                self.write(path, state)
+                self.assertEqual(self.check(path.name), state)
+                for field in state:
+                    changed = dict(state, **{field: state[field] + "0"})
+                    path.write_text(
+                        json.dumps(
+                            dict(changed, seal=guardian_host._seal(state, path.stat()))
+                        )
+                    )
+                    self.assertIsNone(self.check(path.name), field)
+                for field, bad in (
+                    ("root", str(self.home)),
+                    ("version", "plumbrule-guardian/2"),
+                    ("binding", "0" * 64),
+                    ("direction", "sideways"),
+                    ("id", "0" * 16),
+                    ("phase", "replay"),
+                    ("header", "unstructured"),
+                    ("extra", "key"),
+                ):
+                    self.write(path, dict(state, **{field: bad}))
+                    if not (field == "id" and state["phase"] == "reply"):
+                        self.assertIsNone(self.check(path.name), field)
+
+    def write(self, path: Path, message: dict[str, str]) -> None:
+        path.write_text(
+            json.dumps(dict(message, seal=guardian_host._seal(message, path.stat())))
+        )
+
+    def test_a_replacement_inherits_every_open_request_once(self) -> None:
+        binding = self.attach()
+        answered = self.send(binding, text="answered")
+        self.receive()
+        self.invoke(self.guardian, "reply", answered, "notice", "done before")
+        claimed = self.send(binding, text="claimed")
+        self.assertEqual(self.receive()["id"], claimed)
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+        unclaimed = self.send(binding, text="unclaimed")
+        old = self.guardian
+        self.replace_guardian()
+        self.invoke(old, "receive", refuse=True)
+        self.invoke(old, "reply", claimed, "notice", "late", refuse=True)
+        self.invoke(self.guardian, "reply", claimed, "notice", "early", refuse=True)
+        inherited = {m["id"]: m for m in (self.receive(), self.receive())}
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+        self.assertEqual(set(inherited), {claimed, unclaimed})
+        self.assertEqual(inherited[claimed]["claimed_earlier_by"], GUARDIAN)
+        self.assertNotIn("claimed_earlier_by", inherited[unclaimed])
+        for request in (claimed, unclaimed):
+            self.invoke(self.guardian, "reply", request, "notice", request)
+        stranger = runtime_record(self.home, self.root, "codex", FOREIGN)
+        self.invoke(stranger, "read", binding, claimed, refuse=True)
+        self.invoke(self.client, "read", "0" * 64, claimed, refuse=True)
+        self.invoke(self.client, "read", binding, "0" * 16, refuse=True)
+        self.sessions.remove(SESSION)
+        self.calls.clear()
+        self.assertEqual(self.read(binding, answered)["text"], "done before")
+        for request in (claimed, unclaimed):
+            answer = self.read(binding, request)
+            self.assertEqual((answer["text"], answer["sender"]), (request, SECOND))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.inbox.iterdir()), [])
+
+    def test_damaged_and_foreign_files_never_stop_the_next_claim(self) -> None:
+        binding = self.attach()
+        self.invoke(self.client, "send", binding, "question", "x" * 65536, refuse=True)
+        request = self.send(binding, "question", "body")
+        (path,) = self.inbox.iterdir()
+        self.assertEqual(self.inbox.stat().st_mode & 0o777, 0o700)
+        original = self.stored(path)
+        for bad in (
+            json.dumps(dict(original, seal="0" * 64)),
+            json.dumps(
+                dict(
+                    original,
+                    root=str(self.home),
+                    seal=guardian_host._seal(
+                        dict(original, root=str(self.home)), path.stat()
+                    ),
+                )
+            ),
+            "{",
+        ):
+            path.write_text(bad)
+            skipped: list[str] = []
+            self.assertEqual(self.invoke(self.guardian, "receive", skipped=skipped), "")
+            self.assertEqual(skipped, [path.name])
+        good = self.send(binding, text="valid")
+        skipped = []
+        out = self.invoke(self.guardian, "receive", skipped=skipped)
+        self.assertEqual(json.loads(out)["id"], good)
+        self.assertTrue(path.exists())
+        retired = binding
+        self.replace_guardian()
+        before = set(self.inbox.iterdir())
+        refused = self.invoke(
+            self.client, "send", retired, "report", "late", refuse=True
+        )
+        self.assertEqual(
+            refused.strip(),
+            "GUARDIAN_HOST_REFUSED: wrong guardian binding; run start for the "
+            "current one",
+        )
+        self.assertEqual(set(self.inbox.iterdir()), before)
+        self.assertEqual(path.name, f"{retired}.{request}")
+
+    # Only the final reply closes a request.
+
+    def test_interim_answers_leave_the_request_open_for_one_final_reply(self) -> None:
+        binding = self.attach()
+        request = self.send(binding)
+        reply = ("reply", request)
+        self.invoke(self.guardian, *reply, "interim", "early", refuse=True)
+        self.receive()
+        self.invoke(self.client, *reply, "interim", "spoof", refuse=True)
+        kinds = []
+        for kind in ("interim", "interim", "notice"):
+            self.invoke(self.guardian, *reply, kind, kind)
+            kinds.append(self.read(binding, request)["kind"])
+            if kind == "interim":
+                self.assertEqual(self.invoke(self.client, "read", binding, request), "")
+        self.assertEqual(kinds, ["interim", "interim", "notice"])
+        self.invoke(self.client, "read", binding, request, refuse=True)
+        self.invoke(self.guardian, *reply, "interim", "after", refuse=True)
+        self.assertEqual(list(self.inbox.iterdir()), [])
+
+    def test_an_unread_interim_never_outlives_or_hides_the_final_reply(self) -> None:
+        binding = self.attach()
+        request = self.send(binding)
+        self.receive()
+        for text in ("first", "second"):
+            self.invoke(self.guardian, "reply", request, "interim", text)
+        interim = self.inbox / f"{binding}.{request}.interim"
+        self.assertIsNone(guardian_host.INBOX_NAME.fullmatch(interim.name))
+        self.assertEqual(self.read(binding, request)["text"], "second")
+        self.invoke(self.guardian, "reply", request, "interim", "unread")
+        self.invoke(self.guardian, "reply", request, "notice", "final")
+        self.assertFalse(interim.exists())
+        self.invoke(self.guardian, "reply", request, "interim", "no", refuse=True)
+        self.invoke(self.guardian, "reply", request, "notice", "no", refuse=True)
+        self.assertEqual(self.read(binding, request)["text"], "final")
+
+    def test_a_claimed_request_never_expires_while_a_pending_one_does(self) -> None:
+        binding = self.attach()
+        claimed = self.send(binding)
+        self.receive()
+        self.invoke(self.guardian, "reply", claimed, "interim", "working")
+        pending = self.send(binding)
+        interim = self.inbox / f"{binding}.{claimed}.interim"
+        for path in self.inbox.iterdir():
+            os.utime(path, (1, 1))
+        self.assertEqual(self.invoke(self.client, "read", binding, claimed), "")
+        self.assertFalse(interim.exists())
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+        self.invoke(self.client, "read", binding, pending, refuse=True)
+        self.replace_guardian()
+        self.assertEqual(self.receive()["id"], claimed)
+        os.utime(self.inbox / f"{binding}.{claimed}", (1, 1))
+        self.invoke(self.guardian, "reply", claimed, "interim", "still")
+        self.assertEqual(self.read(binding, claimed)["text"], "still")
+        self.invoke(self.guardian, "reply", claimed, "notice", "done")
+        self.assertEqual(self.read(binding, claimed)["text"], "done")
+
+    def test_interim_files_count_and_go_with_their_request(self) -> None:
+        binding = self.attach()
+        request = self.send(binding)
+        self.receive()
+        with mock.patch.object(guardian_host, "MAX_MESSAGES", 1):
+            self.invoke(self.guardian, "reply", request, "interim", "x", refuse=True)
+        self.invoke(self.guardian, "reply", request, "interim", "x")
+        (self.inbox / f"{binding}.{request}").unlink()
+        self.assertEqual(self.invoke(self.guardian, "receive"), "")
+        self.assertEqual(list(self.inbox.iterdir()), [])
 
 
 if __name__ == "__main__":

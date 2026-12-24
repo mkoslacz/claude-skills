@@ -10,12 +10,17 @@ commits only the implementation report changed. Every card's Definition of Done 
 78" and no text named who runs it. The same round's ten-minute whole-tree gate was rerun too, because
 no report field recorded the run's command, runtime, tool versions or environment.
 
-`wave_driver.py close-round --final --gate-command '<argv>'` gives a consumer repository its own
-final gate while retaining the toolkit's ordinary final-close sequence when the option is absent.
-The command is parsed once with shell-word rules, then passed as an argv vector to
-`round_evidence.py gate-run` in the final clean clone under the host gate lock. Its
-`full-gate-run-v1` record, complete log and environment file are retained and named in the handover;
-the follow-up `launch-verify` command carries the environment file and required readings.
+`wave_driver.py close-round` gives a consumer repository its own gate. Without `--gate-command` it
+takes the command the repository declares (`## The gate declaration`) as committed at the round's
+oldest base, so no work of the round chooses its own gate, and passes that base to `gate-run` as
+`--declared-at`, which applies the declared class and limit. It runs that command only with
+`PLUMBRULE_ALLOW_PROJECT_GATE=1` or `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`. `--gate-command '<argv>'`
+names the command instead: it is parsed once with shell-word rules and passed as an argv vector to
+`round_evidence.py gate-run` with that same `--declared-at`, so a typed argv takes the declared class
+and limit only when it equals the argv declared at that base. A final close keeps its ordinary
+sequence and runs either command in the final clean clone under the host gate lock. Its
+`full-gate-run-v1` record, complete log and environment file are retained and named in the handover; the follow-up `launch-verify` command
+carries the environment file and required readings.
 
 ## Acceptance sweep
 
@@ -258,22 +263,59 @@ evidence, and a report from it is not deficient for lacking that schema.
 **One gate block per host.** `references/runtime-execution.md` → `## Cross-invocation
 concurrency` serializes whole gate blocks across checkouts; `tools/host_gate_lock.py` executes
 it. `gate-run`, the dispatcher's integration gates, the toolkit's runner at `--depth full` and
-the `plumbrule_workspace` `acceptance`/`gate` measurements take its lock themselves; a shallower
-runner depth, a single module and a targeted reading do not. A whole-tree gate or whole-set
+the `plumbrule_workspace` `acceptance`/`gate` measurements take its lock themselves. So does any
+other pool of test modules the runner starts (a shallower depth, `--module`, a wave close's reach
+steps, the targeted gate), by how many modules run at once; one no wider than a single slot takes
+none, nor does a targeted reading. A `HOST_GATE_UNHELD` line means the pool ran without a slot
+because its sandbox cannot open the lock files. A whole-tree gate or whole-set
 sweep started from a shell, as on the native route above, runs as
 `python3 <resolved-toolkit>/tools/host_gate_lock.py run --lock-class heavy -- <exact argv>`; nothing enforces
 that wrap on this route, so a gate started from a shell without it is not serialized. A gate
-started under a holder passes through instead of waiting for it. A `HOST_GATE_BUSY` (exit
+started under a holder passes through instead of waiting for it. A verifier or
+orchestrator that runs both whole-tree gates itself puts the two `gate-run` calls in one script and
+starts that script once through this wrapper; started apart, the short second gate queues behind every gate that came in
+during the first. A `HOST_GATE_BUSY` (exit
 75), `HOST_GATE_UNAVAILABLE` (exit 78) or `HOST_GATE_INTERRUPTED` (exit 130) line means the
 gate did not run: record `blocked — {that line}`, never a result. A stopped holder ends the
-gate it started within 10 s (5 s to stop by itself, then SIGTERM, then SIGKILL), and the stop
-then ends the holder, so it records and commits nothing. Processes that gate started itself,
-and a gate whose holder got `kill -9`, can outlive the lock.
+gate it started within 10 s, and the stop then ends the holder, so it records and commits
+nothing. Processes a stopped gate started
+itself can outlive the lock, as can a gate whose holder got `kill -9`.
 
 **Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
 runs no measurement: its tools are `Read`, `Glob`, `Grep`, its read-only bootstrap
 commands, and launch-bound `context_packet.py read-source` reads, so it reads committed
 measurement evidence and never produces any.
+
+## The gate declaration
+
+A repository names its own gate, and what that gate weighs, in one committed file,
+`.plumbrule/integration-gate.json`:
+
+```json
+{"schema": "plumbrule-integration-gate-v1", "argv": ["./check.sh"], "reason": "why this is the gate", "lock_class": "medium"}
+```
+
+`schema`, `argv` and `reason` are required. `lock_class` (`light`, `medium` or `heavy`; absent,
+the class `host_gate_lock.whole_gate_class` gives the command, where an unrecognised one is
+`medium`) is the share of the host gate pool the gate holds. The key `limit_seconds`
+is accepted but not supported and will be removed (`G-478`): a gate that ignores SIGTERM and keeps
+starting processes can outlive it. Any other key or value is refused by name.
+
+It is read from a commit, never from the index or the worktree, so a change to it takes effect
+once committed:
+
+- **The staged gate** (`lifecycle_gate_dispatch.py --execute`) and **the targeted gate** of an
+  index commit (`inline-repair.md`) read it at HEAD and run `argv` with its class and limit. Both
+  run the repository's own code, so they need the opt-in: `--allow-project-gate` or
+  `--allow-package-scripts`, or `PLUMBRULE_ALLOW_PROJECT_GATE=1` or
+  `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`.
+- **`gate-run`** (below) reads it at HEAD, or with `--declared-at <commit>` at that ancestor of
+  HEAD, and applies the class and limit only when the typed argv equals `argv` element by element.
+  A typed command that differs is undeclared: its own `whole_gate_class`, no limit. No option
+  sets either.
+- **A final close by Codex** (`codex_wave.py close --integration --final`) reads it at its own wave's
+  base. Known limit (`G-479`): when an earlier wave of the same round changed the declaration, that
+  gate holds the changed class; the gate's result stays true.
 
 ## Full-gate runs
 

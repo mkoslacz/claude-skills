@@ -214,9 +214,11 @@ exits 0 given `--implementation-report <I> --gate <check> --command <cmd>` and t
 `--environment <file>`: the implementation report
 records the same command, runtime, tool versions and environment you would run (unrecorded counts
 as different), else run both yourself at the verified
-commit and record the refusal reason in the row. Admitted, write both rows as
-``reused from `<R>` under environment `<file>` SHA-256 `<sha256>` ``, naming the launch's environment
-file and digest, and run a gate yourself only for a reason written in its row
+commit, in one script that
+`<resolved-toolkit>/tools/host_gate_lock.py run --lock-class heavy --` launches, and record the
+refusal reason in the row. Admitted, write both rows as
+``reused from `<R>` under environment `<file>` SHA-256 `<sha256>` ``, the launch's file, and
+run a gate yourself only for a reason written in that row
 (`references/protected-delivery-evidence.md` → `## Full-gate evidence`). If one half is
 missing, write neither. Depth: `full`.
 
@@ -226,8 +228,8 @@ Narrow an artifact check to that artifact with `<resolved-toolkit>/tools/lifecyc
 apart from the report-staging step below.
 
 A verification fan-out has a width derived from the target repository's own slowest declared gate, not
-from the harness concurrency cap. Verifiers beyond that width run in a later group at the same pinned
-base, so admission is unaffected; one pinned base does not require one launch.
+from the harness concurrency cap. Verifiers beyond that width run in a later group, at the same pinned
+base.
 
 Before launching this verifier, complete `references/runtime-execution.md` → Draft report preflight:
 required readings and final writer union. Missing receipts/readings return to the report author

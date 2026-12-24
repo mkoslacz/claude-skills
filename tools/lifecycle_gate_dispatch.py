@@ -61,9 +61,7 @@ GateId = _GUARD_MODULE.GateId
 StagedRole = _GUARD_MODULE.StagedRole
 derive_staged_gate_plan = _GUARD_MODULE.derive_staged_gate_plan
 
-# The five roles a lifecycle artifact resolves to. `documentation`, `executable`,
-# `unknown` and `ambiguous` are deliberately absent: they are not lifecycle
-# positions, and a round that edits a skill beside its own report is ordinary work.
+# Lifecycle positions only: editing a skill beside its own report is ordinary work.
 LIFECYCLE_ROLES = frozenset(
     {
         StagedRole.SOURCE,
@@ -74,29 +72,17 @@ LIFECYCLE_ROLES = frozenset(
     }
 )
 
-# The gate-scope selector a reader module reads to know which declared class this
-# gate asked for. Held as literals here rather than imported, because a
-# toolkit-owned executable must never import a `tests` package;
-# `tests/test_lifecycle_gate_dispatch.py` asserts these against the reader's own
-# vocabulary, so the two cannot drift apart silently.
+# The gate-scope selector a reader module reads; literals, because a toolkit
+# executable never imports a `tests` package (a test asserts them against it).
 GATE_SCOPE_ENVIRONMENT = "LIFECYCLE_GATE_SCOPE"
 STAGED_ARTIFACT_SCOPE = "staged-artifact"
-# OP-01 (`…-0559-guards-that-look-alive.md`): the staged subject the report reader
-# narrows its corpus sweeps to. The value is this dispatcher's own validated staged
-# set — the paths the planner already refused foreign, untracked and unstaged work
-# out of — serialised as JSON, never anything a caller supplied. It is bound at the
-# same seam that substitutes `_TARGET_ROOT` into `argv`, and only there.
+# The validated staged set a reader narrows its sweeps to, as JSON.
 STAGED_SUBJECT_ENVIRONMENT = "LIFECYCLE_GATE_STAGED_PATHS"
-# Toolkit-owned readers execute from the toolkit so they import the reviewed reader
-# code, but their lifecycle subject may live in another repository.  Bind that
-# distinct artifact root beside the already validated staged subject.
+# The subject may live in another repository than the toolkit's readers.
 ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
-# A consumer repository's own integration gate. The toolkit suite below gates this
-# checkout only; another repository names its gate in a committed declaration,
-# read from HEAD so a staged edit can never authorize itself, and that argv runs
-# only for an invocation that opted in to project-supplied execution.
-INTEGRATION_GATE_DECLARATION = ".plumbrule/integration-gate.json"
-INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
+# The toolkit suite gates this checkout only. Another repository declares its gate
+# (`round_evidence.integration_gate`), which runs only for an invocation that opted
+# in to project-supplied execution.
 PROJECT_GATE_ENVIRONMENT = "PLUMBRULE_ALLOW_PROJECT_GATE"
 #: `start-impl`'s project-execution opt-in for a target's recorded commands. It is
 #: the same consent, so a target's own code runs under either spelling.
@@ -105,12 +91,8 @@ CONSENT_HINT = (
     "pass --allow-project-gate or --allow-package-scripts, or set "
     f"{PROJECT_GATE_ENVIRONMENT}=1 or {PACKAGE_SCRIPTS_ENVIRONMENT}=1"
 )
-# LCR-25 (`docs/audits/latest-changes-review-20261004-0902.md#LCR-25`): the toolkit
-# version is one fact in three copies, and `tests/test_version_consistency.py` is its
-# reader. Held as literals here for the reason `GATE_SCOPE_ENVIRONMENT` is — a
-# toolkit-owned executable never imports a `tests` package — and
-# `tests/test_lifecycle_gate_dispatch.py` asserts these against that module's own
-# patterns and labels, so the two readers cannot drift apart silently.
+# LCR-25: one version in three copies; literals that a test asserts against
+# `tests/test_version_consistency.py`.
 CHANGELOG_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - ", re.MULTILINE)
 CLAUDE_CURRENT_VERSION = re.compile(r"^- Version: `(\d+\.\d+\.\d+)`\.$", re.MULTILINE)
 VERSION_COPIES = (
@@ -150,17 +132,12 @@ class GatePlan(Protocol):
 @dataclass(frozen=True)
 class GateCommand:
     argv: tuple[str, ...]
-    # These are separate ownership boundaries. ``executable_root`` identifies
-    # where the frozen command itself comes from; ``cwd`` identifies the tree
-    # whose files a relative command is allowed to inspect. Toolkit-owned
-    # readers must never import a target's ``tests`` package; target
-    # integrations must never accidentally inspect the installed toolkit.
+    # `executable_root` owns the command itself, `cwd` the tree a relative command
+    # may inspect: a toolkit reader never imports a target's `tests`.
     cwd: str
     workdir: str = "."
     executable_root: str = str(ROOT)
-    # Frozen, code-owned environment overlay. It is part of this table for the
-    # same reason `argv` is: it selects what the launched reader runs, and no
-    # caller may supply it. Nothing is read from the target tree here.
+    # Code-owned like `argv`: no caller and no target supplies it.
     env: tuple[tuple[str, str], ...] = ()
 
 
@@ -181,16 +158,7 @@ GATE_COMMANDS = MappingProxyType(
             ),
             "toolkit",
         ),
-        # OP-01 (`…-0800-gate-readers-run-whole.md`): every reader carries the selector, not just
-        # the one split first. The selector is a *question* ("which declared class does this gate
-        # want?") and a module that answers nothing runs whole in both gates, so adding it is
-        # inert until the module declares, which let the mechanism land in one wave and the six
-        # splits proceed in parallel. It also makes the staged-subject binding derivable: a
-        # command that asks the question can have its sweeps narrowed.
-        #
-        # IMPL-5 (round-12 package): split by reader class so neither shard bounds the whole-tree
-        # wall clock on its own; `unittest` accepts multiple module names in one invocation, so
-        # both shards run under this one gate.
+        # The selector asks a module for one declared class; an undeclared one runs whole.
         GateId.FINDING_READER: GateCommand(
             (
                 _PYTHON,
@@ -217,34 +185,9 @@ GATE_COMMANDS = MappingProxyType(
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
-        # OP-02, decided as "keep all three, and say why".
-        # `docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-02` measured this
-        # module running three times for one staged artifact (864 s, 1,508 s and 1,711 s): the
-        # authoring agent's self-check, this staged-role gate and the whole-tree gate in
-        # `tools/concurrent_test_run.py`.
-        #
-        # This gate reads neither of the other verdicts and adds no cache, because reuse is
-        # forbidden: `references/protected-delivery-evidence.md` `## Whole-block evidence reuse`
-        # closes with this gate's exact exception ("Each verifier still stages only its own report
-        # and independently runs that report's derived reader; that gate is never reused") and
-        # reruns a block on any "live or time-sensitive input", which the index is. The passes
-        # also read different subjects: the self-check an editable, usually unstaged report; this
-        # gate the exact stage-0 blob; the whole-tree gate a tree after the wave integrates every
-        # other worker's commits. "Same verdict on one unchanged tree" was a round in which
-        # nothing moved, not a property to assume.
-        #
-        # What was cut is the cost of a pass, not the number of passes: OP-01 memoises the corpus
-        # history walk in `tests/test_report_content_contract.py`, and OP-01 of
-        # `…-1405-staged-gate-runs-whole-modules.md` cut it again here. Each test declares which
-        # gate runs it; the selector asks for the per-artifact class (the only one that can say
-        # anything about a newly staged file) and corpus sweeps and reader-mutation controls stay
-        # on the whole-tree gate. A test declaring nothing runs in BOTH, never neither. Measured
-        # at `c466267`: 252 tests, 151.4 s, of which 78 account for 126.3 s of the 135.9 s
-        # per-test time; this selection runs 192 of them in 18.2 s.
-        #
-        # IMPL-5 (round-12 package): same split as FINDING_READER above;
-        # `docs/audits/pragmatic-review-report-v73.md#CR-01` split `_2` once more by whole
-        # TestCase into `_3`, and every test still runs once under this one gate.
+        # Three commands run this module for one artifact, deliberately
+        # (`docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-02`):
+        # under `references/protected-delivery-evidence.md` that gate is never reused.
         GateId.REPORT_READER: GateCommand(
             (
                 _PYTHON,
@@ -267,15 +210,7 @@ GATE_COMMANDS = MappingProxyType(
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
-        # OP-03 (round-14 package, `F-56`): a staged guide was admitted without running the one
-        # reader that reconciles a card's `#### Scope` against its `**Gate reader:**` field, so
-        # the defect reached a committed, unrepairable artifact. The reader joins the gate
-        # `StagedRole.GUIDE_PACKAGE` selects as a second WHOLE MODULE beside the runtime reader
-        # (round 12's shard shape). A qualified `Class.test` target was measured and rejected:
-        # every derivation over this table (`_markdown_reader_modules`, `gate_reader_modules`)
-        # imports a module name read out of `argv`, and a class path is not importable. The
-        # module's own declared gate classes, not a narrower `argv`, keep it off an unrelated
-        # staged role.
+        # Whole modules, never `Class.test`: derivations import each name in `argv`.
         GateId.RUNTIME_READER: GateCommand(
             (
                 _PYTHON,
@@ -394,19 +329,8 @@ def commands_for_gate_ids(
 ) -> tuple[GateCommand, ...]:
     """Validate and bind the whole set before returning any command.
 
-    The table is closed and toolkit-owned. ``target_root`` and ``staged_paths`` are the only
-    values substituted into it, and only for commands that explicitly receive target or staged
-    identity; the defaults keep the in-process API usable without a staged repository.
-
-    ``staged_paths`` reaches every command that **declares the scope selector**, through `env`,
-    not `argv`, which this binding and the six selector overlays beside it leave unchanged,
-    deliberately.
-
-    OP-01 (`…-0800-gate-readers-run-whole.md`): the binding used to read ``if gate is
-    GateId.REPORT_READER``, a named exception that made the seventh reader special. It is derived
-    now: a command asking which declared class the gate wants can have its sweeps narrowed to the
-    staged subject. No gate is named, so deleting a gate's name cannot change which commands are
-    bound.
+    Only ``target_root`` and ``staged_paths`` are substituted into the closed table,
+    the latter into the `env` of every command declaring the scope selector.
     """
 
     resolved: list[Any] = []
@@ -851,6 +775,24 @@ def _consumer_python(root: Path) -> int:
             file=sys.stderr,
         )
         return 2
+    programs, gated = _gated_subject(plan, entries)
+    valid = [_validate_retained_program(root, path) for path in programs]
+    if not all(valid):
+        return 2
+    if gated:
+        return _run_declared_gate(root, gated)
+    if not programs:
+        print(
+            f"python integration skipped: {root} stages no executable or unknown path"
+        )
+    return 0
+
+
+def _gated_subject(
+    plan: GatePlan, entries: Sequence[Any]
+) -> tuple[list[str], list[str]]:
+    """The staged retained programs, and the code paths only a declared gate reads."""
+
     programs: list[str] = []
     gated: set[str] = set()
     for item in plan.evidence:
@@ -877,16 +819,7 @@ def _consumer_python(root: Path) -> int:
             in (StagedRole.EXECUTABLE, StagedRole.UNKNOWN)
         ):
             gated.add(source)
-    valid = [_validate_retained_program(root, path) for path in programs]
-    if not all(valid):
-        return 2
-    if gated:
-        return _run_declared_gate(root, sorted(gated))
-    if not programs:
-        print(
-            f"python integration skipped: {root} stages no executable or unknown path"
-        )
-    return 0
+    return programs, sorted(gated)
 
 
 def _retained_program_kind(path: str, content: str) -> str:
@@ -998,99 +931,42 @@ def _validate_retained_program(root: Path, path: str) -> bool:
     return False
 
 
-def _declared_integration_gate(root: Path) -> tuple[str, ...] | None:
-    """The argv a consumer commits in its declaration at HEAD, or ``None``.
+def _head_gate(root: Path) -> round_evidence.IntegrationGate | None:
+    """The gate ``root`` declares at HEAD, a failure to read it refused by name."""
 
-    Only HEAD's tree is read — never the index or the worktree — so a staged edit
-    of the declaration cannot authorize the commit it rides in. A read failure is
-    ``DispatchRefused``; a malformed declaration is ``ValueError`` naming why.
-    """
-
-    git = _GUARD_MODULE._git
-    head = git(root, "rev-parse", "--verify", "--quiet", "HEAD")
-    if isinstance(head, str):
-        raise DispatchRefused(head)
-    if head.returncode:
-        return None
-    listed = git(root, "ls-tree", "-z", "HEAD", "--", INTEGRATION_GATE_DECLARATION)
-    if isinstance(listed, str):
-        raise DispatchRefused(listed)
-    if listed.returncode:
-        raise DispatchRefused(f"cannot list HEAD: {listed.stderr.strip()}")
-    records = [record for record in listed.stdout.split("\0") if record]
-    if not records:
-        return None
-    fields = records[0].partition("\t")[0].split()
-    if (
-        len(records) != 1
-        or len(fields) != 3
-        or fields[1] != "blob"
-        or fields[0] not in {"100644", "100755"}
-    ):
-        raise ValueError("the declaration is not committed as a regular file")
-    shown = git(root, "cat-file", "blob", fields[2])
-    if isinstance(shown, str):
-        raise DispatchRefused(shown)
-    if shown.returncode:
-        raise DispatchRefused(f"cannot read the declaration: {shown.stderr.strip()}")
     try:
-        data = json.loads(
-            shown.stdout,
-            object_pairs_hook=round_evidence._unique_json_object,
-            parse_constant=round_evidence._refuse_constant,
-        )
-    except (ValueError, RecursionError) as error:
-        raise ValueError(f"the declaration is not JSON: {error}") from error
-    if not isinstance(data, dict) or set(data) != {"schema", "argv", "reason"}:
-        raise ValueError(
-            "the declaration must be an object of exactly schema, argv and reason"
-        )
-    if data["schema"] != INTEGRATION_GATE_SCHEMA:
-        raise ValueError(f"schema must be {INTEGRATION_GATE_SCHEMA}")
-    argv = data["argv"]
-    if (
-        not isinstance(argv, list)
-        or not argv
-        or not all(isinstance(part, str) and part and "\0" not in part for part in argv)
-    ):
-        raise ValueError("argv must be a non-empty list of non-empty strings")
-    if not isinstance(data["reason"], str) or not data["reason"].strip():
-        raise ValueError("reason must be a non-empty string")
-    return tuple(argv)
+        return round_evidence.integration_gate(root)
+    except round_evidence.RoundEvidenceError as error:
+        raise DispatchRefused(
+            f"cannot read {round_evidence.INTEGRATION_GATE} at HEAD: {error}"
+        ) from error
+    except ValueError as error:
+        raise DispatchRefused(
+            f"{round_evidence.INTEGRATION_GATE} at HEAD is malformed: {error}"
+        ) from error
 
 
 def _run_declared_gate(root: Path, paths: Sequence[str]) -> int:
     subject = ", ".join(paths)
     try:
-        argv = _declared_integration_gate(root)
+        gate = _head_gate(root)
     except DispatchRefused as error:
-        print(
-            f"python integration refused: cannot read {INTEGRATION_GATE_DECLARATION} "
-            f"at HEAD: {error}",
-            file=sys.stderr,
-        )
+        print(f"python integration refused: {error}", file=sys.stderr)
         return 2
-    except ValueError as error:
-        print(
-            f"python integration refused: {INTEGRATION_GATE_DECLARATION} at HEAD is "
-            f"malformed: {error}",
-            file=sys.stderr,
-        )
-        return 2
-    if argv is None:
+    if gate is None:
         print(
             f"python integration not gated: {root} commits no "
-            f"{INTEGRATION_GATE_DECLARATION} at HEAD for {subject}; the toolkit suite "
+            f"{round_evidence.INTEGRATION_GATE} at HEAD for {subject}; the toolkit suite "
             "never gates another repository, and bytes gated elsewhere commit through "
             "--commit-index",
             file=sys.stderr,
         )
         return 2
-    declared = json.dumps(list(argv))
+    declared = json.dumps(list(gate.argv))
     if project_execution_consent() is None:
         print(
             f"python integration not gated: {root} declares {declared} in "
-            f"{INTEGRATION_GATE_DECLARATION}, but this invocation did not opt in to "
+            f"{round_evidence.INTEGRATION_GATE}, but this invocation did not opt in to "
             f"project execution; {CONSENT_HINT}",
             file=sys.stderr,
         )
@@ -1100,33 +976,42 @@ def _run_declared_gate(root: Path, paths: Sequence[str]) -> int:
         f"for {subject}",
         flush=True,
     )
-    return host_gate_lock.call(
-        f"the declared gate {declared} in {root}",
-        lambda: _declared_gate_status(root, argv, declared),
-    )
+    return _locked_declared_gate(root, gate, "python integration", cwd=root)
 
 
-def _declared_gate_status(root: Path, argv: Sequence[str], declared: str) -> int:
-    try:
-        result = _held_run(argv, cwd=root)
-    except (OSError, ValueError) as error:
-        print(
-            f"python integration refused: the declared gate {declared} could not "
-            f"start: {error}",
-            file=sys.stderr,
+def _locked_declared_gate(
+    root: Path, gate: round_evidence.IntegrationGate, route: str, **popen: Any
+) -> int:
+    """Run a declared gate under its own class and limit; ``route`` names a non-pass."""
+
+    declared = json.dumps(list(gate.argv))
+
+    def run() -> int:
+        try:
+            result = _held_run(gate.argv, limit=gate.limit_seconds, **popen)
+        except host_gate_lock.HostGateLimit as error:
+            print(f"HOST_GATE_LIMIT: {error}", file=sys.stderr)
+            return host_gate_lock.LIMIT_EXIT
+        except (OSError, ValueError) as error:
+            print(
+                f"{route} refused: the declared gate {declared} could not start: {error}",
+                file=sys.stderr,
+            )
+            return 2
+        status = int(result.returncode)
+        if status == 0:
+            return 0
+        outcome = (
+            f"exited {status}" if status > 0 else f"was terminated by signal {-status}"
         )
-        return 2
-    status = int(result.returncode)
-    if status == 0:
-        return 0
-    outcome = (
-        f"exited {status}" if status > 0 else f"was terminated by signal {-status}"
+        print(
+            f"{route} failed: the declared gate {declared} {outcome}", file=sys.stderr
+        )
+        return status if status > 0 else 2
+
+    return host_gate_lock.call(
+        f"the declared gate {declared} in {root}", run, lock_class=gate.lock_class
     )
-    print(
-        f"python integration failed: the declared gate {declared} {outcome}",
-        file=sys.stderr,
-    )
-    return status if status > 0 else 2
 
 
 def _tracked_shell_paths(root: Path) -> tuple[tuple[str, ...], str | None]:
@@ -1647,12 +1532,10 @@ _GATE_SELECTORS = (
 def runs_every_test_module(staged_paths: Sequence[str]) -> bool:
     """Whether the targeted gate runs every test module for ``staged_paths``.
 
-    True once a staged path outside `docs/` is not a `.py` file, or a staged
-    path is a package `__init__.py`: a test reads, runs or fingerprints such a
-    file by path, or runs the package before its own body, and no import names
-    it. `docs/` stays with its own readers' corpus sweeps, as v148 priced the
-    option (operator decision D11-B, answered "D1-B", over
-    `docs/audits/pragmatic-review-report-v148.md#CR-01`).
+    True for a staged non-`.py` path outside `docs/` or a package `__init__.py`:
+    a test reads or runs it by path and no import names it (D11-B over
+    `docs/audits/pragmatic-review-report-v148.md#CR-01`). A `.py` file read by
+    path is left to the release gate.
     """
 
     def triggers(path: str) -> bool:
@@ -1692,121 +1575,132 @@ _CAPTURE_EXECUTION = False
 
 
 def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
-    """Run the targeted gate of a staged plan, locking only the whole-suite fallback.
+    """Run the targeted gate of a staged plan; return its first non-zero status, else 0.
 
-    The selected test modules run whole through `tools/concurrent_test_run.py --module`: every
-    test module of the target once a staged path is not a `.py` file or is a package `__init__.py`
-    (`runs_every_test_module`), else `gate_depth.test_reach`'s `default` half. Then the readers
-    the staged paths select run, their corpus sweeps narrowed to those paths through
-    `STAGED_SUBJECT_ENVIRONMENT`. Returns the first non-zero status, else 0; a plan selecting
-    nothing passes and says so, except the inline form, which refuses a staged Python path that
-    selects no test module (a gate that ran nothing over it is no gate).
-
-    The import reach misses a test that reads, runs or fingerprints a staged file by path and one
-    the `tests` package reaches without an import
-    (`docs/audits/pragmatic-review-report-v148.md#CR-01`: three tests the release gate then
-    failed, 16.12.37, 16.12.43, 16.12.49). Operator decision D11-B runs every module for those
-    staged sets only, at +19.0 s per P1 commit, and leaves a `.py` file named by path and a tool's
-    own imports to the release gate.
+    A gate declared at HEAD runs once for a staged set holding code, behind the
+    project opt-in. Otherwise `unittest` modules run whole: every one where
+    `runs_every_test_module` says so, else the import reach; the runner takes the
+    host's slots itself. The staged paths' readers follow. The inline form refuses a staged
+    Python path no module reaches: a gate that ran nothing over it is no gate.
     """
 
     staged = tuple(item.path for item in plan.evidence)
-    tests = sorted(
-        gate_depth.module_identifier(path)
-        for path in gate_depth.discover_test_files(root)
-    )
-    if inline:
+    gate = _head_gate(root)
+    modules: list[str] = []
+    if gate is None:
+        tests = sorted(
+            gate_depth.module_identifier(path)
+            for path in gate_depth.discover_test_files(root)
+        )
         unreached = [
             path
             for path in staged
-            if path.endswith(".py")
+            if inline
+            and path.endswith(".py")
             and not gate_depth.test_reach(root, (path,))["default"]
         ]
         if unreached:
             raise DispatchRefused(
                 f"TARGETED_GATE_SELECTS_NOTHING: {', '.join(unreached)} reaches no "
-                "test module; take the full route"
+                f"test module; commit {round_evidence.INTEGRATION_GATE}, or take the "
+                "full route"
             )
-    full_suite = runs_every_test_module(staged)
-    modules = tests if full_suite else gate_depth.test_reach(root, staged)["default"]
+        modules = (
+            tests
+            if runs_every_test_module(staged)
+            else gate_depth.test_reach(root, staged)["default"]
+        )
     readers = _reader_gates(plan)
+    selected = (
+        f"modules {', '.join(modules) or 'none'}"
+        if gate is None
+        else f"declared gate {json.dumps(list(gate.argv))}"
+    )
     print(
-        f"targeted gate: modules {', '.join(modules) or 'none'}; readers "
-        f"{', '.join(gate.value for gate in readers) or 'none'}",
+        f"targeted gate: {selected}; readers "
+        f"{', '.join(reader.value for reader in readers) or 'none'}",
         file=sys.stderr,
     )
+    if gate is not None:
+        status = _targeted_declared_gate(root, plan, gate)
+        if status:
+            return status
     if not modules and not readers:
         return 0
-    if full_suite and modules:
-        return _full_targeted_gate(root, staged, modules, readers)
     return _targeted_gate_status(root, staged, modules, readers)
 
 
-def _full_targeted_gate(
-    root: Path, staged: Sequence[str], modules: Sequence[str], readers: Sequence[Any]
+def _targeted_declared_gate(
+    root: Path, plan: GatePlan, gate: round_evidence.IntegrationGate
 ) -> int:
-    return host_gate_lock.call(
-        f"the full test suite in {root}",
-        lambda: _targeted_gate_status(root, staged, modules, readers),
+    entries, errors = _GUARD_MODULE._staged_status(root)
+    if errors:
+        raise DispatchRefused("cannot read staged index: " + "; ".join(errors))
+    if not _gated_subject(plan, entries)[1]:
+        return 0
+    if project_execution_consent() is None:
+        raise DispatchRefused(
+            f"TARGETED_GATE_NOT_OPTED_IN: {root} declares "
+            f"{json.dumps(list(gate.argv))} in {round_evidence.INTEGRATION_GATE}; "
+            f"{CONSENT_HINT}"
+        )
+    return _locked_declared_gate(
+        root, gate, "targeted gate", cwd=root, env=_test_environment(), stdout=2
     )
+
+
+def _test_environment() -> dict[str, str]:
+    """The environment a target's own tests run in."""
+
+    environment = {
+        name: value for name, value in os.environ.items() if name not in _GATE_SELECTORS
+    }
+    # Bytecode stays out of the target tree being committed.
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    return environment
+
+
+def _test_classes(path: Path) -> list[ast.ClassDef]:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        return []
+    return [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
 
 
 def _is_test_case(base: ast.expr) -> bool:
-    return (isinstance(base, ast.Name) and base.id == "TestCase") or (
-        isinstance(base, ast.Attribute) and base.attr == "TestCase"
-    )
+    name = getattr(base, "attr", None) or getattr(base, "id", "")
+    return str(name).endswith("TestCase")
 
 
-def _is_main_guard(statement: ast.stmt) -> bool:
-    test = statement.test if isinstance(statement, ast.If) else None
+def _cannot_be_run(relative: str) -> str:
     return (
-        isinstance(test, ast.Compare)
-        and isinstance(test.left, ast.Name)
-        and test.left.id == "__name__"
-        and len(test.comparators) == 1
-        and isinstance(test.comparators[0], ast.Constant)
-        and test.comparators[0].value == "__main__"
+        f"targeted gate: {relative} defines no unittest.TestCase, so it cannot be "
+        f"run; commit {round_evidence.INTEGRATION_GATE} declaring the command that "
+        "runs it"
     )
 
 
 def _run_test_file(root: Path, module: str, environment: dict[str, str]) -> int:
     """Run one test file outside the concurrent runner's universe, and nothing else.
 
-    A file defining a `unittest.TestCase` subclass is loaded by its own module name through
-    `-m unittest <name>`, so its tests execute with or without a `__main__` block and "no tests
-    ran" fails. A file with only a `__main__` block runs as a script. A file with neither is not
-    a test this gate can run: it fails closed, never 0. The name is relative to the file's first
-    ancestor that is not a package, which comes first on the import path (`-P` keeps the working
-    directory off it): `test/test_x.py` without an `__init__.py` would otherwise resolve `test`
-    to the standard library's regular package. Loading by name runs only that module's tests;
-    discovery would also run same-named files in sub-packages, import their `__init__`
-    and obey a package's `load_tests`.
+    A `unittest.TestCase` file is loaded by name, where "no tests ran" fails. The
+    name is relative to the first ancestor that is not a package, first on the
+    import path (`-P` drops the working directory), so `test/test_x.py` is not the
+    standard library's `test`. Discovery would also run same-named files in
+    sub-packages and obey a package's `load_tests`.
     """
 
     relative = module.replace(".", "/") + ".py"
     path = root / relative
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
-    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
-        tree = ast.Module(body=[], type_ignores=[])
+    if not any(_is_test_case(b) for node in _test_classes(path) for b in node.bases):
+        print(_cannot_be_run(relative), file=sys.stderr)
+        return 1
     top = path.parent
     while top != root and (top / "__init__.py").is_file():
         top = top.parent
-    if any(
-        isinstance(node, ast.ClassDef) and any(_is_test_case(b) for b in node.bases)
-        for node in ast.walk(tree)
-    ):
-        name = ".".join(path.relative_to(top).with_suffix("").parts)
-        argv = [_PYTHON, "-P", "-m", "unittest", name]
-    elif any(_is_main_guard(statement) for statement in tree.body):
-        argv = [_PYTHON, str(path)]
-    else:
-        print(
-            f"targeted gate: {relative} defines no unittest.TestCase and no __main__ "
-            "block, so it cannot be run",
-            file=sys.stderr,
-        )
-        return 1
+    name = ".".join(path.relative_to(top).with_suffix("").parts)
+    argv = [_PYTHON, "-P", "-m", "unittest", name]
     python_path = list(dict.fromkeys(map(str, (top, path.parent, root))))
     if environment.get("PYTHONPATH"):
         python_path.append(environment["PYTHONPATH"])
@@ -1818,13 +1712,7 @@ def _targeted_gate_status(
     root: Path, staged: Sequence[str], modules: Sequence[str], readers: Sequence[Any]
 ) -> int:
     if modules:
-        environment = {
-            name: value
-            for name, value in os.environ.items()
-            if name not in _GATE_SELECTORS
-        }
-        # Bytecode stays out of the target tree being committed.
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment = _test_environment()
         universe = set(gate_depth.discover_python_modules(root))
         runner_modules = [module for module in modules if module in universe]
         # An empty `--module` list would select every module, so it never starts.
@@ -1841,10 +1729,21 @@ def _targeted_gate_status(
                 argv += ["--root", str(root)]
                 for module in runner_modules:
                     argv += ["--module", module]
+                # The runner may hold the host: let it end its modules first.
                 status = int(
-                    _to_stderr(argv, cwd=root, env=runner_environment).returncode
+                    _to_stderr(
+                        argv,
+                        cwd=root,
+                        env=runner_environment,
+                        grace=host_gate_lock.LAUNCHER_GRACE_SECONDS,
+                    ).returncode
                 )
             if status:
+                # A pytest-style file runs no test there: name the way out.
+                for module in runner_modules:
+                    relative = module.replace(".", "/") + ".py"
+                    if not _test_classes(root / relative):
+                        print(_cannot_be_run(relative), file=sys.stderr)
                 return status
         for module in modules:
             if module not in universe:
@@ -1893,12 +1792,10 @@ def gated_commit(
 ) -> str:
     """Commit the declared staged set behind the targeted gate, or refuse.
 
-    ``inline_repair`` is the inline form's exact `path#ID`
-    (`references/inline-repair.md`): its finding is open and planned by no
-    active card, its `Read how` holds a backticked command and the index meets
-    the guard's bound before the gate runs, and the commit carries its trailer.
-    Without it this is the P1 form: the same gate, no bound and no trailer.
-    Every refusal leaves HEAD and the index unchanged.
+    ``inline_repair`` is the inline form's `path#ID` (`references/inline-repair.md`):
+    open, unplanned, with a command in `Read how` and inside the guard's bound;
+    its commit carries the trailer. ``None`` is the P1 form. A refusal leaves HEAD
+    and the index unchanged.
     """
 
     root = root.resolve()
@@ -2039,7 +1936,7 @@ def main() -> int:
         action="store_true",
         help=(
             "opt in to the target repository's own code: its committed "
-            f"{INTEGRATION_GATE_DECLARATION} argv and its Node install, audit "
+            f"{round_evidence.INTEGRATION_GATE} argv and its Node install, audit "
             f"checker and package scripts; sets {PROJECT_GATE_ENVIRONMENT}=1 for "
             "the gate children"
         ),
@@ -2102,11 +1999,15 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if args.allow_project_gate:
+        # The children inherit it; it is this invocation's own opt-in, not a
+        # value any target or plan supplies.
+        os.environ[PROJECT_GATE_ENVIRONMENT] = "1"
     if args.commit_index:
         if (
             args.execute
             or args.then_commit
-            or args.allow_project_gate
+            or (args.allow_project_gate and not gated_form)
             or args.message_file is None
             or args.internal_python_integration
             or args.internal_shell_integration
@@ -2165,10 +2066,6 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if args.allow_project_gate:
-        # The children inherit it; it is this invocation's own opt-in, not a
-        # value any target or plan supplies.
-        os.environ[PROJECT_GATE_ENVIRONMENT] = "1"
     if args.internal_python_integration:
         return _internal_python(root)
     if args.internal_shell_integration:

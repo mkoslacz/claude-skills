@@ -419,18 +419,53 @@ def write_timing_log(
         )
 
 
+def pool_share(jobs: int | None, children: int) -> tuple[int, str | None]:
+    """How many of ``children`` run at once, and the host-gate class that many take.
+
+    A slot stands for its share of `default_jobs()`; a pool no wider than one slot
+    takes none, so a short check never waits behind a whole gate. An explicit ``jobs``
+    stays. By default a set too small to fill the host runs on a medium gate's share
+    instead of waiting for the whole host, and any set under a holder on what that
+    holder has: the same children, fewer at a time.
+    """
+
+    every, slots = default_jobs(), host_gate_lock.slot_count()
+    if jobs is None:
+        fit = slots if children >= every else min(2, slots)
+        fit = len(host_gate_lock.inherited_slots()) or fit
+        jobs = max(1, every * fit // slots)
+    taken = math.ceil(min(jobs, children) * slots / every)
+    return jobs, None if taken <= 1 else "medium" if taken == 2 else "heavy"
+
+
 def run_modules(
     root: Path,
     modules: list[str],
     *,
-    jobs: int,
     timeout: float,
+    jobs: int | None = None,
     layout_jobs: list[tuple[str, str, str | None]] | None = None,
 ) -> list[ModuleResult]:
-    """Run coverage modules and optional plain-unittest layout children in one pool."""
+    """Run coverage modules and optional plain-unittest layout children in one pool.
+
+    The pool is what loads the host, so it holds the host's slots, whoever starts it.
+    A sandbox that cannot open the lock files still runs its check, and says so in a
+    `HOST_GATE_UNHELD` line.
+    """
 
     _STOPPING.clear()
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
+    children = len(modules) + len(layout_jobs or [])
+    jobs, lock_class = pool_share(jobs, children)
+    purpose = f"{children} test module run(s) in {root}, {jobs} at once"
+    with contextlib.ExitStack() as host:
+        try:
+            if lock_class:
+                host.enter_context(host_gate_lock.hold(purpose, lock_class=lock_class))
+        except host_gate_lock.HostGateUnavailable as error:
+            print(
+                f"HOST_GATE_UNHELD: {purpose}, without a slot: {error}", file=sys.stderr
+            )
+        pool = host.enter_context(ThreadPoolExecutor(max_workers=jobs))
         futures = [
             pool.submit(run_module, root, module, timeout=timeout) for module in modules
         ]
@@ -543,6 +578,13 @@ def default_jobs() -> int:
     if physical is None:
         return max(1, logical // 2)
     return max(1, min(physical, logical))
+
+
+def elapsed_seconds(results: list[ModuleResult]) -> float:
+    """From the first module's start to the last one's end; never the wait for the host."""
+
+    started = min((r.finished_at - r.seconds for r in results), default=0.0)
+    return max((r.finished_at for r in results), default=0.0) - started
 
 
 def failing_records(output: str) -> list[str]:
@@ -850,9 +892,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
-    if args.jobs is None:
-        args.jobs = default_jobs()
-    if args.jobs < 1:
+    if args.jobs is not None and args.jobs < 1:
         print(f"ERROR: --jobs {args.jobs} must be at least 1", file=sys.stderr)
         return 2
     if args.timeout <= 0:
@@ -870,6 +910,7 @@ def main(argv: list[str] | None = None) -> int:
         layout_jobs: list[tuple[str, str, str | None]] = [
             (module, layout, None) for layout in ("legacy", "new") for module in lane
         ]
+        args.jobs = pool_share(args.jobs, len(layout_jobs))[0]
         results = run_modules(
             root, [], jobs=args.jobs, timeout=args.timeout, layout_jobs=layout_jobs
         )
@@ -899,16 +940,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         modules = args.selected_modules
-        started = time.monotonic()
         results = run_modules(root, modules, jobs=args.jobs, timeout=args.timeout)
-        report(results, time.monotonic() - started)
+        report(results, elapsed_seconds(results))
         return 1 if any(not result.ok for result in results) else 0
 
-    # The whole block is one host-gate holder: another full gate block on this
-    # host waits for it, and a gate it starts inherits the hold instead.
     if args.depth != "full":
-        # A declared shallow lane is not a full gate block; it runs beside one.
         return run_gate(root, modules, args)
+    # A full block takes the whole host whatever its job count, and never runs unheld.
     return host_gate_lock.call(
         f"tools/concurrent_test_run.py --depth {args.depth} in {root}",
         lambda: run_gate(root, modules, args),
@@ -916,8 +954,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
-    """Run every module into one dataset and report it; the caller holds the host lock."""
+    """Run every module into one dataset and report it; a full one's caller holds the host."""
 
+    args.jobs = pool_share(args.jobs, len(modules))[0]
     clear_shards(root)
     run_coverage(root, "erase")
     # Longest recorded module first; an unrecorded one counts as longest.
@@ -930,15 +969,10 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
         (module, "new", None) for module in lane_modules
     ]
 
-    started = time.monotonic()
     all_results = run_modules(
         root, modules, jobs=args.jobs, timeout=args.timeout, layout_jobs=layout_jobs
     )
     results = [result for result in all_results if result.layout is None]
-    elapsed = (
-        max((result.finished_at for result in results), default=time.monotonic())
-        - started
-    )
     layout_results = [result for result in all_results if result.layout == "new"]
 
     if args.timing_log:
@@ -951,7 +985,7 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
         )
 
     lost = missing_shards(root, modules)
-    report(results, elapsed)
+    report(results, elapsed_seconds(results))
     lane_exit = 0
     if args.depth == "full" and lane_modules:
         lane_exit = _print_layout_lane(
@@ -981,4 +1015,4 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised as a subprocess
-    raise SystemExit(main())
+    raise SystemExit(host_gate_lock.refusals(main))

@@ -9,7 +9,7 @@ classified here are of three kinds:
 - an inner raise its own function always catches, whose wrapper carries the
   tail, or whose message becomes an entry of a list its caller raises or
   reports; these are ``live``, naming where the tail is;
-- the host-gate refusal, whose first argument is its label: the message, its
+- the host-gate refusals, whose first argument is their label: the message, its
   third argument, ends with the tail in `HostGateRefusal.__init__`.
 """
 
@@ -82,6 +82,18 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "is the HOST_GATE_* label printed before the message, and the message "
         "ends with the `host_gate_lock.py status` tail in `HostGateRefusal`; "
         "the exit statuses 75, 78 and 130 are unchanged",
+    ),
+    "integration_gate": (
+        "live",
+        "the one reader of the gate declaration: gate-run wraps its refusal with "
+        "the gate-run tail in `_run_declaration`, and the dispatcher prints it as "
+        "its own named non-pass",
+    ),
+    ("full_gate_run", "HOST_GATE_LIMIT"): (
+        "live",
+        "the gate ran past its declared limit; the first argument is the label "
+        "printed before the message, and `HostGateRefusal` ends the message with "
+        "the gate-run tail it is given",
     ),
     ("full_gate_run", "{changed}: {error}"): (
         "live",

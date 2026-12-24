@@ -1,8 +1,8 @@
 # Inline repair: a trivial finding fixed in place
 
-Read on demand when the orchestrator holds a one-line fix or a single missing test for an open
-finding. Inside the bound below the fix replaces a guide round; everything else takes the full
-route. The operator's standing authorization is
+Read on demand when the orchestrator — for a toolkit defect, the commissioned session — holds a
+one-line fix or a single missing test for an open finding. Inside the bound below the fix
+replaces a guide round; everything else takes the full route. The operator's standing authorization is
 `docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md#OP-01`, with the
 choices `G-129`..`G-132`, `G-136` and `G-137` of
 `docs/audits/operator-decisions-20261030-1405-root1-choices-and-v33-admission.md`.
@@ -25,13 +25,12 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   ```
 
   It refuses, with HEAD and the index unchanged, unless the finding is open and unplanned, its
-  `Read how` holds a backticked command and the index meets the bound, and it refuses a staged
-  Python file no test module reaches. It then runs the targeted gate — every test module when a
-  staged path outside `docs/` is not a `.py` file or is a package `__init__.py`, because a test reads, runs or
-  fingerprints such a file by path and no import names it; otherwise the staged test modules and
-  every test module importing a staged module or loading it from its file, plus the
-  prose-assertion sweep whenever a test file is staged; and the corpus sweeps of the readers the
-  staged paths select, narrowed to those paths — and commits with the trailer
+  `Read how` holds a backticked command and the index meets the bound. It then runs the targeted
+  gate: the command declared at HEAD, behind `--allow-project-gate`
+  (`full-measurements.md` → `## The gate declaration`); with none declared, `unittest` modules,
+  refusing a staged Python file none reaches: all for a staged non-`.py` path outside `docs/` or
+  a package `__init__.py`, else the staged ones and those importing or loading a staged module.
+  The staged paths' reader sweeps follow, and it commits with the trailer
   `Inline-repair: <exact path#ID>`. The full gate still runs at the next close, verification and
   release.
 - **The closure.** An ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading
@@ -39,7 +38,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   at `<commit>^` and at `<commit>`, which differ; its `Confirmed by` names the operator's standing
   authorization above. It is not a proposed decision row, so `review-cycle`'s first operator gate
   and the Goal condition's proposed-decision stop do not fire on it. The guard refuses and strips
-  the row when its trailered commit leaves the bound.
+  the row when its trailered commit leaves the bound. The `landed` row of a temporary patch closes
+  the symptom's finding and never the root finding.
 - **Independence.** The orchestrator never marks a card `verified`. A fresh independent
   verification re-measures each card whose declared scope the commit touched, and the closing
   outcome re-reads every inline `landed` row. An inline repair committed after the last closing

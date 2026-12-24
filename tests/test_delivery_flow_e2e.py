@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,7 @@ from tools import (
     implementation_authorship,
     report_preflight,
     round_close,
+    round_evidence,
     wave_driver,
 )
 
@@ -3809,7 +3811,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         git(self.root, "commit", "--quiet", "--message", "no table")
         self.assert_start_skipped("no stage table is paired", "stage_row_none")
 
-    def test_two_waves_commit_four_stage_rows_in_order_and_the_final_close_is_ok(
+    def test_two_waves_commit_three_stage_rows_in_order_and_the_final_close_adds_none(
         self,
     ) -> None:
         table = self.stage_table().relative_to(self.root).as_posix()
@@ -3838,14 +3840,12 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         )
         self.prepare("stage_row_chain", "rw-run-2", wave=2)
         self.writer_commits("rw-run-2")
-        before = git(self.root, "rev-parse", "HEAD")
         final = self.close_round("stage_row_chain", "rw-run-2", 2, final=True)
         self.assertEqual("ok", final["status"])
-        self.assertEqual([table], self.head_paths())
         self.assertEqual(
             (final["integration_head"], True),
             (
-                git(self.root, "rev-parse", "HEAD~1"),
+                git(self.root, "rev-parse", "HEAD"),
                 f"--integration-base {final['integration_head']} "
                 in final["next_command"],
             ),
@@ -3855,11 +3855,60 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 self.wave_cell("rw-run-1", 1, "launched"),
                 self.wave_cell("rw-run-1", 1, "collected"),
                 self.wave_cell("rw-run-2", 2, "launched"),
-                self.wave_cell("rw-run-2", 2, "collected"),
             ],
             self.stage_cells(),
         )
-        self.assertEqual("written", final["stage_row"]["state"])
+        self.assertEqual("skipped", final["stage_row"]["state"])
+
+    def test_the_verifier_reuses_the_final_close_gate_after_the_report_commit(
+        self,
+    ) -> None:
+        boundary = self.root / ".plumbrule" / "full-gate-boundary.json"
+        boundary.parent.mkdir(exist_ok=True)
+        boundary.write_text(
+            json.dumps(
+                {
+                    "schema": "plumbrule-full-gate-boundary-v2",
+                    "receipt_roles": ["implementation", "verification"],
+                    "reason": "the fixture gate reads no lifecycle report",
+                }
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--force", "--", str(boundary))
+        git(self.root, "commit", "--quiet", "--message", "declare the gate boundary")
+        path, runs = "gate_reuse", ("reuse-run-1", "reuse-run-2")
+        for wave, run_id in enumerate(runs, 1):
+            self.prepare(path, run_id, wave=wave)
+            self.writer_commits(run_id)
+            self.close_round(path, run_id, wave, final=wave == 2)
+        close = self.records / runs[-1] / "close-round"
+        record = json.loads((close / "target-gate.record.json").read_text())
+        facts_of = self._report_facts
+
+        def facts_with_the_run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            facts = facts_of(*args, **kwargs)
+            facts["sections"]["Full-gate runs"] = f"```json\n{json.dumps(record)}\n```"
+            return facts
+
+        with patch.object(self, "_report_facts", facts_with_the_run):
+            report = self.stub_implementation_report(path, runs)
+
+        def reuse() -> tuple[bool, list[str]]:
+            read = round_evidence.full_gate_reuse(
+                self.root,
+                record["measured"],
+                implementation_report=report,
+                gate="full regression",
+                command=shlex.join(record["argv"]),
+                environment=close / "target-gate.log.environment.json",
+            )
+            return read["reusable"], read["reasons"]
+
+        self.assertEqual((True, []), reuse())
+        (self.root / "src" / "a.py").write_text("# changed\n", encoding="utf-8")
+        git(self.root, "commit", "--quiet", "--all", "--message", "a real change")
+        self.assertEqual((False, ["gate input changed: src/a.py"]), reuse())
 
     def test_a_repeated_close_adds_no_commit_and_hands_the_row_commit_as_the_base(
         self,

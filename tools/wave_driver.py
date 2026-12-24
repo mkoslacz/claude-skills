@@ -42,7 +42,8 @@ import subprocess
 import sys
 import tempfile
 from io import BytesIO, TextIOWrapper
-from collections.abc import Mapping, Sequence
+from itertools import takewhile
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -6342,7 +6343,11 @@ def final_readings(
 
 
 def target_gate_arguments(
-    clone: Path, log: Path, gate: Sequence[str], overlays: Sequence[str] = ()
+    clone: Path,
+    log: Path,
+    gate: Sequence[str],
+    overlays: Sequence[str] = (),
+    declared_at: str | None = None,
 ) -> list[str]:
     """`round_evidence.py gate-run`'s arguments for a target repository's own gate."""
 
@@ -6356,6 +6361,7 @@ def target_gate_arguments(
         "python3",
         "--log",
         str(log),
+        *(("--declared-at", declared_at) if declared_at else ()),
         *gate_gitlink_check_arguments(overlays),
         "--",
         *gate,
@@ -7048,6 +7054,32 @@ def _attempt_earlier_runs(
     )
 
 
+def round_base(
+    root: Path,
+    records_root: Path,
+    declared: Mapping[str, Any],
+    bases: Iterable[str] = (),
+    collections: Sequence[Path] = (),
+) -> str:
+    """The round's base, where a close reads the gate's declaration and class.
+
+    The oldest of `declared["base"]`, *bases* and the base of every launch input of
+    this attempt under *records_root* or beside a collection, whatever its wave and
+    whether its run closed. `_attempt_collections` answers a narrower question.
+    """
+
+    recorded = [str(declared["base"]), *bases]
+    beside = (path.parent / LAUNCH_INPUT_NAME for path in collections)
+    for launch in [*records_root.glob(f"*/{LAUNCH_INPUT_NAME}"), *beside]:
+        try:
+            other = json.loads(launch.read_text(encoding="utf-8"))
+            if attempt_identity.same_dispatch(other, declared):
+                recorded.append(str(other["base"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return _git(root, "merge-base", "--octopus", *recorded)
+
+
 def _validate_sibling_runs(
     root: Path,
     records_root: Path,
@@ -7602,7 +7634,6 @@ def _run_wave_reach(
     results = concurrent_test_run.run_modules(
         clone,
         [],
-        jobs=concurrent_test_run.default_jobs(),
         timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
         layout_jobs=[
             (module, "new" if half == "new" else "legacy", None) for module in modules
@@ -8370,25 +8401,29 @@ def require_plain_gate_command(gate_command: Sequence[str] | None) -> None:
 
 
 def require_gate_command_for_root(
-    root: Path, gate_command: Sequence[str] | None
-) -> None:
-    """Require foreign close-round calls to choose their own quality gate."""
-    if gate_command is not None:
-        return
-    toolkit_markers = (
-        root / "tools" / "concurrent_test_run.py",
-        root / "tools" / "skill_payload_budget.py",
-    )
-    if all(path.is_file() for path in toolkit_markers):
-        return
-    raise WaveDriverError(
-        "WAVE_DRIVER_FOREIGN_GATE_COMMAND: target is missing Plumbrule's implicit "
-        "gate; pass --gate-command using the target repo's CLAUDE.md `## Quality gates`"
-        "; "
-        + next_step(
-            _driver("close-round", "<wave>", "<run-id>", "--gate-command <command>")
+    root: Path, gate_command: Sequence[str] | None, commit: str = "HEAD"
+) -> tuple[str, ...] | None:
+    """A foreign close's gate argv, as *commit* declares it."""
+    markers = ("concurrent_test_run.py", "skill_payload_budget.py")
+    if gate_command is not None or all((root / "tools" / m).is_file() for m in markers):
+        return None
+    from tools import round_evidence
+
+    name = round_evidence.INTEGRATION_GATE
+    route = _driver("close-round", "<wave>", "<run-id>", "--gate-command <command>")
+    try:
+        gate = round_evidence.integration_gate(root, commit)
+    except ValueError as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_GATE_DECLARATION: {name} at {commit}: {error}; commit its repair; "
+            + next_step(route)
+        ) from error
+    if gate is None:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_FOREIGN_GATE_COMMAND: no implicit gate, {commit} declares "
+            "none; " + next_step(f"{route}, or declare one in {name}")
         )
-    )
+    return gate.argv
 
 
 def close_round(
@@ -8406,7 +8441,7 @@ def close_round(
     """Retain, commit every writer, close the wave and, with `--final`, run the official gates."""
 
     require_plain_gate_command(inputs.target_gate)
-    require_gate_command_for_root(root, inputs.target_gate or None)
+    declared_gate = require_gate_command_for_root(root, inputs.target_gate or None)
     try:
         gate_overlays = validate_gate_overlays(root, inputs.gate_overlays)
         if gate_overlays and not inputs.final:
@@ -8461,22 +8496,36 @@ def close_round(
     # A final close's readings and handover cover the whole attempt, every wave,
     # and this wave's earlier pass; a `--with-run` sibling is already one of `runs`.
     siblings = {owner_run for owner_run, _launch in runs}
-    attempt = (
-        [
-            run
-            for run in _attempt_earlier_runs(
-                records_root,
-                run_id,
-                wave,
-                declared,
-                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
-                inputs.collections,
-            )
-            if run[0] not in siblings
-        ]
+    prior = (
+        _attempt_earlier_runs(
+            records_root,
+            run_id,
+            wave,
+            declared,
+            read_artifact(root, physical_path(root, guide), encoding="utf-8"),
+            inputs.collections,
+        )
         if inputs.final
         else []
     )
+    gate_base = None
+    if inputs.target_gate or declared_gate:
+        gate_base = round_base(
+            root, records_root, declared, run_bases.values(), inputs.collections
+        )
+    if declared_gate:
+        gate = require_gate_command_for_root(root, None, str(gate_base)) or ()
+        from tools import lifecycle_gate_dispatch as dispatch
+
+        if dispatch.project_execution_consent() is None:
+            opt_in = f"{dispatch.PROJECT_GATE_ENVIRONMENT}=1"
+            again = shlex.join(invocation) or _driver("close-round", wave, run_id)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_GATE_NOT_OPTED_IN: set {opt_in} to run {json.dumps(gate)}; "
+                + next_step(f"{opt_in} {again}")
+            )
+        inputs = replace(inputs, target_gate=gate)
+    attempt = [run for run in prior if inputs.final and run[0] not in siblings]
     attempt_cards = _combined_round_cards(
         inputs.cards, [*((run, launch) for run, launch, _path in attempt), *runs]
     )
@@ -9000,6 +9049,7 @@ def close_round(
                     log.directory / "target-gate.log",
                     inputs.target_gate,
                     gate_overlays,
+                    gate_base,
                 ),
             ]
             step, _ = log.command(name, gate_argv, cwd=root)
@@ -9357,13 +9407,25 @@ def close_round(
                 str(error),
             )
 
+    def host_class(name: str) -> str | None:
+        """The host-gate class of a step that loads the host, else none."""
+        from tools import concurrent_test_run
+
+        if name in official_gates:
+            return host_gate_lock.whole_gate_class(official_gates[name])
+        if name.startswith("reach-") and wave_reach is not None:
+            reached = wave_reach[name.removeprefix("reach-")]
+            return concurrent_test_run.pool_share(None, len(reached))[1]
+        return None
+
     position = 0
     while position < len(step_names) and not log.stopped():
-        if step_names[position : position + 2] != list(official_gates):
+        together = list(takewhile(host_class, step_names[position:]))
+        if not together:
             run_step(step_names[position])
             position += 1
             continue
-        # Two gates of one close take one hold: released in between, the short one
+        # A close's neighbouring gates take one hold: released in between, a short one
         # would go back to the end of the host's queue.
         from tools import round_evidence
 
@@ -9371,12 +9433,12 @@ def close_round(
             with round_evidence._host_gate(
                 f"wave_driver.py close-round gates of {run_id} in {root}",
                 max(
-                    map(host_gate_lock.whole_gate_class, official_gates.values()),
+                    (host_class(name) or "" for name in together),
                     key=host_gate_lock.LOCK_CLASSES.index,
                 ),
             ):
                 log.holds_host = True
-                for name in official_gates:
+                for name in together:
                     if not log.stopped():
                         run_step(name)
         except round_evidence.HostGateRefusal as refusal:
@@ -9388,7 +9450,7 @@ def close_round(
             )
         finally:
             log.holds_host = False
-        position += len(official_gates)
+        position += len(together)
 
     failed = next((step for step in log.steps if step.status == "failed"), None)
     blocked = next((step for step in log.steps if step.status == "blocked"), None)
@@ -9434,7 +9496,9 @@ def close_round(
     )
     if environment_refusals:
         status = "blocked"
-    # The close's last act, once its status is final: the wave's collected stage row.
+    # A non-final close's last act: the wave's collected stage row. After a final close
+    # that commit would stand between the gates and the report, and `gate-reuse` would
+    # refuse the run the verifier is about to reuse.
     stage_row, end_commit = (
         _wave_end_stage_row(
             root=root,
@@ -9444,9 +9508,14 @@ def close_round(
             guide_text=close_guide_text,
             wave=wave,
         )
-        if status == "ok"
+        if status == "ok" and not inputs.final
         else (
-            {"state": "skipped", "reason": f"the close is {status}; no row is written"},
+            {
+                "state": "skipped",
+                "reason": "a final close commits nothing after its gates"
+                if status == "ok"
+                else f"the close is {status}; no row is written",
+            },
             None,
         )
     )

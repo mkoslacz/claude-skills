@@ -1990,8 +1990,11 @@ def _close_final(
     target_gate: Sequence[str],
     gate_overlays: Sequence[str] = (),
     attempt_context: Path | None = None,
+    base: str | None = None,
 ) -> dict[str, Any]:
     """Run the final gate and selected readings in a clean integrated clone.
+
+    The gate's class and limit are the ones declared at *base*, the wave's base.
 
     The readings cover the attempt: a repair's admitted cards (its attempt
     context, which `close_integration` has already re-derived), else *cards*.
@@ -2012,7 +2015,9 @@ def _close_final(
     gate = _run_tool(
         "round_evidence.py",
         tuple(
-            wave_driver.target_gate_arguments(clone, log, target_gate, gate_overlays)
+            wave_driver.target_gate_arguments(
+                clone, log, target_gate, gate_overlays, base
+            )
         ),
     )
     try:
@@ -2165,6 +2170,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 target_gate=target_gate,
                 gate_overlays=gate_overlays,
                 attempt_context=args.attempt_context,
+                base=args.base,
             )
         if args.output is not None:
             _write_json(args.output, result)
