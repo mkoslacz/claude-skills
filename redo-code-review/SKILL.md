@@ -65,15 +65,15 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 
 ### Step 3: Load the review areas checklist
 
-**Read `references/review-areas.md` (relative to this skill).** This is the same 24-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 24 areas.
+**Read `references/review-areas.md` (relative to this skill).**
 
 ### Step 4: Perform a full audit
 
-Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
+Audit all 24 areas in full: do not skip or shorten, and never review only a diff. Rate each area, provide locations and concrete fixes.
 
 Apply `references/review-areas.md` **Code-lens source routing** to every selected source. Retain
 the complete ephemeral source-to-cluster rows; empty, unknown, or ambiguously sensitive routes take
-`FULL`. These rows are the route. An optional economy pass may collect inventory and exact metrics only. It
+`FULL`. An optional economy pass may collect inventory and exact metrics only. It
 receives no prior audit content and emits no findings, clean/security verdict, deduplication, or
 root-cause claim.
 
@@ -82,9 +82,8 @@ exact current HEAD, current-tree source inventory, digests, classifications, and
 `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin with
 `consumer: "redo"`. The planner is routes-and-bytes evidence only; it never launches a review or
 owns a semantic result, and there is no `route` key to supply. Every planned source remains
-available in its original bytes to protected synthesis. An unknown, ambiguous, or sensitive source
-expands to C1 through C5 for that source alone; a changed digest, malformed record, or unsafe path
-**refuses** the plan rather than widening every source to every cluster.
+available in its original bytes to protected synthesis. A changed digest, malformed record, or
+unsafe path **refuses** the plan rather than widening every source to every cluster.
 
 The planner emits canonical non-empty cluster briefs with ordered path/digest rows, one brief per
 cluster rather than per source-cluster pair. A refused plan is corrected and re-run; a refusal is
@@ -181,8 +180,8 @@ the derived graph already knows whether exact verification closed it.
   distinct from WORSENED, which means an open finding got worse.
 
 **New findings not in v{N-1}:**
-- **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed). This measures whether new development introduces problems.
-- **NEW (in old code)** — finding in code that existed unchanged at v{N-1} but the previous audit did not detect it. This measures audit depth improvement, not codebase degradation.
+- **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed).
+- **NEW (in old code)** — finding in code that existed unchanged at v{N-1} but the previous audit did not detect it.
 
 **Recurring family:** when a prior audit already reported or closed a sibling of the same defect family, whether still open or verified, emit no further point-patch or `Class: singular` finding; escalate to one root-cause or preventive-mechanism finding whose `Class:` sweep lists every instance. Admit `New (in old code)` at `medium` or above only when it names a concrete correctness, security, data-integrity or architectural invariant failure, never a stylistic preference; a `low` one owes none.
 
@@ -227,7 +226,7 @@ Only current actionable rows: Improved but still open, Persists, Worsened, Regre
 
 | ID | Area | Severity | Status | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| CR-01 | ... | Critical | {status from taxonomy} | file:line | First found by: review. Class: payment TODOs gone; sweep: `grep -rn "TODO" src/payments`; instances: 4 | ... |
+| CR-01 | ... | Critical | {status from taxonomy} | file:line | First found by: review. Class: code TODOs gone; sweep: `git grep -n "TODO" -- '*.ts'`; instances: 4 | ... |
 
 Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
 
@@ -241,7 +240,7 @@ Status values: Improved, Persists, Worsened, Regression, New (new code), New (ol
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/code-review-report-v{N}.md#CR-01` | TODO comments in payment paths | `grep -rn "TODO" src/payments` | 4 instances: `src/payments/refund.ts:14`, `src/payments/checkout.ts:42`, `src/payments/receipt.ts:9`, `src/payments/tax.ts:28`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-01` | TODO comments in code | `git grep -n "TODO" -- '*.ts'` | 4 instances: `src/payments/refund.ts:14`, `src/payments/checkout.ts:42`, `src/payments/receipt.ts:9`, `scripts/settle/tax.ts:28`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.
@@ -250,7 +249,7 @@ A finding with no admissible expected effect is a defect of the finding, per
 
 | ID | Area | Verification report | Evidence |
 |----|------|---------------------|----------|
-| CR-01 | ... | exact path | commit/test First found by: review. Class: payment TODO-free; sweep: `grep -rn "TODO" src/payments`; instances: 4 |
+| CR-01 | ... | exact path | commit/test First found by: review. Class: code TODO-free; sweep: `git grep -n "TODO" -- '*.ts'`; instances: 4 |
 
 ## Details per area
 [full details as in extended-code-review — all 24 areas]

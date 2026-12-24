@@ -198,9 +198,18 @@ C5, never an omission.
 - No heavy library for simple task, installed dependency-audit tools
 
 ### 14. Concurrency & Thread Safety
+- **Calls made under a held lock:** start from each lock the code takes, whatever the syntax, and
+  look at the calls made before it is released. Open each called function, down to the last one:
+  helpers that log, draw or notify count, and for a stored callback find what was stored and open
+  that too. A call into the standard library or a dependency ends the walk unless it calls back
+  into the project. It is a deadlock when the same thread takes that lock again (taking a reentrant
+  lock again is correct), or when two locks are taken in opposite orders. In the rating of this
+  area write where the calls end, one entry per lock, not per place that takes it; a lock with no
+  call under it needs no entry. A lock whose calls were not opened is "not followed", never called
+  careful or safe.
 - Observer, subscription, timer, resource cleanup; retain cycles
 - Shared mutable state protected (mutex, lock, atomic)
-- Race conditions, deadlocks (consistent lock ordering)
+- Race conditions
 - No fire-and-forget promises without error handling
 - Connection pools with limits
 
@@ -221,10 +230,10 @@ C5, never an omission.
   is a finding even when the report still completes.
 
 ### 17. Quality Feedback Loop
-Objective, tool-based quality signals — not LLM opinions. Apply proportionally to project size (see `references/quality-feedback-loop.md`).
+Tool-based quality signals, no LLM opinions. Apply proportionally to size (see `references/quality-feedback-loop.md`).
 
-**Tier 1 (every project — absence = high finding):**
-- Tests runnable with one command
+**Tier 1 (every project — a missing tool is graded by the severity scale at the top of this file):**
+- The project's full gate: its real exit status, or "not run" and the actual reason; a smaller command never stands for it. If none, say so
 - Lint + format configured and enforced (pre-commit or CI)
 - Type checking works (if typed language)
 - Build passes
@@ -236,11 +245,11 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Branch coverage measured and reported
 - Diff coverage gate on PR or pre-push; `whole-repo coverage` (bottom ten)
 
-**Tier 3 (mature/production projects — absence = low/informational):**
+**Tier 3 (mature/production projects — absence = low):**
 - Mutation testing available (at least an optional script)
 - Security audit (npm/pip audit, govulncheck)
 - Bundle/binary size tracking
-- Automated accessibility check (axe, eslint-plugin-jsx-a11y or equivalent) wired into CI — projects with a UI only; `/ux-review` says what is broken now, this gate says whether it comes back
+- Automated accessibility check (axe, eslint-plugin-jsx-a11y or equivalent) wired into CI — UI projects only
 - CI pipeline with full quality gates
 
 ---
@@ -283,7 +292,7 @@ Mark as N/A if the project has no LLM/AI components.
 ### 20. Routing & Orchestration
 - Model/agent/skill selection logic readable
 - Fallback chains for non-response/refusal
-- Agent loops with iteration limits and stop conditions
+- Agent loops with iteration limits and stop conditions; where the target starts agents or pays for calls, one total ceiling per run (agents or spend) and what happens at it.
 - Complete context passed on handoff
 - **`routing-collision-check`:** Use a decision table for every pair of declared routes. Check
   where their predicates overlap and verify that the explicit tie-breaker selects the intended
@@ -315,7 +324,11 @@ Mark as N/A if the project has no LLM/AI components.
 - **Oversized context:** agent reads 600-line file to extract 50 lines? → embed the relevant section or split the file
 
 ### 23. Evaluation & Response Quality
-- Automated or manual evals exist
+- **Activation, for skills or agents the host picks by their description (without any, N/A):** a
+  repeatable test shows that a request in the user's own words, without the command name, starts the
+  right one, and that a similar request not meant for it does not. A missing test is its own finding,
+  separate from an uninstalled skill or a route with no eval: an eval that types the command shows
+  that the skill runs, not that it starts. A skill meant to start only by its command is no gap.
 - **`route-eval-coverage-matrix`:** Link each declared route to a runnable eval. List automated
   coverage separately from manual prompt packs, which cannot establish automated coverage.
   Audit grader falsifiability, drift from runbooks and duplication of deterministic validators.
@@ -324,8 +337,8 @@ Mark as N/A if the project has no LLM/AI components.
 - Golden dataset of input/output pairs
 
 ### 24. Output Language & Content Quality
-- **Language rules explicit and enforceable:** if output is in a non-English language, are there concrete rules for when English terms are allowed vs forbidden? (not just "write in Polish" — need decision criteria, examples, whitelists)
+- **Language rules explicit and enforceable:** if output is in a non-English language, do concrete rules say when English terms are allowed? (criteria, examples, whitelists)
 - **Ponglish/Denglish/Franglais detection:** are validators checking for hybrid language patterns? (e.g., English roots with target-language endings, unnecessary English where native equivalent exists, calques)
-- **Loanword policy:** is there a whitelist of accepted loanwords that don't need translation? Without one, agents either over-translate ("nowo założone przedsiębiorstwo" for "startup") or under-translate ("disruptive innovation" in Polish text)
+- **Loanword policy:** is there a whitelist of accepted loanwords that don't need translation? Without one, agents either over-translate "startup" or leave "disruptive innovation" in Polish text
 - **Validator coverage of language:** do fixer/validator agents have explicit language quality checks, or only format/structure checks?
 - Mark as N/A if the project outputs only in the LLM's native language (English) or has no language constraints

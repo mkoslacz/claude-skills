@@ -7015,7 +7015,7 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
         template = self.live_template()
         declared = (
             "Missing input validation. First found by: review. Class: handlers "
-            'validate data; sweep: `grep -rL "validateBody" src/api`; instances: 3. '
+            "validate data; sweep: `git grep -lF \"= req.body\" -- '*.ts'`; instances: 3. "
             "Reach: reachable; trigger: malformed JSON; evidence: access log"
         )
         self.assertEqual(template.count(declared), 1)
@@ -8093,9 +8093,10 @@ def _template_cells(line: str) -> int:
 def sweep_printed_form(sweep: str) -> str | None:
     """What a sweep prints per instance: `path`, `path:line`, `line`, or None if unread.
 
-    Only `git ls-files` and `grep` are judged. `grep -l`/`-L` print a path; `grep -n`
-    prints `path:line` when `-H`, `-r`/`-R` or a second file operand names the file,
-    and a bare `N:` otherwise. Any other command is left unjudged, never guessed.
+    Only `git ls-files`, `git grep` and `grep` are judged. `grep -l`/`-L` print a path;
+    `grep -n` prints `path:line` when `-H`, `-r`/`-R` or a second file operand names the
+    file, and a bare `N:` otherwise. `git grep` always names the file. Any other command
+    is left unjudged, never guessed.
     """
     try:
         argv = shlex.split(sweep)
@@ -8103,6 +8104,11 @@ def sweep_printed_form(sweep: str) -> str | None:
         return None
     if argv[:2] == ["git", "ls-files"]:
         return "path"
+    if argv[:2] == ["git", "grep"]:
+        short = set("".join(w[1:] for w in argv[2:] if re.match("-[^-]", w)))
+        if short & set("lL"):
+            return "path"
+        return "path:line" if "n" in short else None
     if not argv or argv[0] != "grep":
         return None
     flags = set("".join(word[1:] for word in argv[1:] if word.startswith("-")))
@@ -8231,6 +8237,16 @@ class TemplateTableShapeTests(unittest.TestCase):
             template_table_shape_defects(root), ["demo/SKILL.md:17", "demo/SKILL.md:18"]
         )
 
+    def test_a_git_grep_path_sweep_beside_line_instances_is_reported(self) -> None:
+        worked = self.WORKED.replace(
+            '`grep -rn "86400" src`', "`git grep -l 86400 -- '*.ts'`"
+        )
+        root = self.fixture("Worked:\n\n```markdown\n" + worked + "```\n")
+        self.assertEqual(
+            template_table_shape_defects(root),
+            ["demo/SKILL.md:17", "demo/SKILL.md:18", "demo/SKILL.md:19"],
+        )
+
     def test_the_printed_form_follows_the_sweep_flags(self) -> None:
         sweeps = (
             'grep -rL "x" src',
@@ -8240,13 +8256,16 @@ class TemplateTableShapeTests(unittest.TestCase):
             'grep -rn "x" src',
             'grep -n "x" a.ts b.ts',
             "git ls-files 'src/*'",
+            "git grep -lF x -- '*.ts'",
+            "git grep --untracked -n x -- '*.ts'",
+            "git grep x",
             'python3 -c "print(1)"',
             'grep -c "x" a.ts',
         )
         self.assertEqual(
             [sweep_printed_form(sweep) for sweep in sweeps],
             ["path", "path", "line", "path:line", "path:line", "path:line", "path"]
-            + [None, None],
+            + ["path", "path:line", None, None, None],
         )
         self.assertEqual(
             [listed_value_form(v) for v in (("a:1", "b:2"), ("a", "b"), ("a:1", "b"))],

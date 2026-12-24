@@ -198,17 +198,17 @@ If there are no findings, display the clean result inline and save nothing. Othe
 
 | ID | Severity | File:Line | Problem | Fix |
 |----|----------|-----------|---------|-----|
-| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query. First found by: review. Class: use bound parameters; sweep: `grep -rn "query(sql)" src/api`; instances: 3 | Bind query values |
-| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch swallows an error. First found by: review. Class: auth code avoids empty catches; sweep: `grep -rn "catch {}" src`; instances: 3 | Log with detail |
-| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400. First found by: review. Class: no day-length literals; sweep: `grep -rn "86400" src`; instances: 3 | Replace with SECONDS_PER_DAY |
+| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query. First found by: review. Class: use bound parameters; sweep: `git grep --untracked -n "query(sql)" -- '*.ts'`; instances: 3 | Bind query values |
+| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch swallows an error. First found by: review. Class: code avoids empty catches; sweep: `git grep --untracked -n "catch {}" -- '*.ts'`; instances: 3 | Log with detail |
+| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400. First found by: review. Class: no day-length literals; sweep: `git grep --untracked -n "86400" -- '*.ts'`; instances: 3 | Replace with SECONDS_PER_DAY |
 
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-01` | raw API query calls | `grep -rn "query(sql)" src/api` | 3 instances: `src/api/users.ts:42`, `src/api/orders.ts:31`, `src/api/refunds.ts:18`; target: 0 |
-| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-02` | empty catch blocks | `grep -rn "catch {}" src` | 3 instances: `src/auth.ts:15`, `src/session.ts:22`, `src/token.ts:9`; target: 0 |
-| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-03` | raw day-length literals | `grep -rn "86400" src` | 3 instances: `src/utils.ts:8`, `src/date.ts:16`, `src/format.ts:27`; target: 0 |
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-01` | raw API query calls | `git grep --untracked -n "query(sql)" -- '*.ts'` | 3 instances: `src/api/users.ts:42`, `src/api/orders.ts:31`, `scripts/refunds.ts:18`; target: 0 |
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-02` | empty catch blocks | `git grep --untracked -n "catch {}" -- '*.ts'` | 3 instances: `src/auth.ts:15`, `src/session.ts:22`, `scripts/token.ts:9`; target: 0 |
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-03` | raw day-length literals | `git grep --untracked -n "86400" -- '*.ts'` | 3 instances: `src/utils.ts:8`, `src/date.ts:16`, `scripts/format.ts:27`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.

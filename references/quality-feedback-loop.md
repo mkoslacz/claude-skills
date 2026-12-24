@@ -13,7 +13,7 @@ A 200-line CLI doesn't need mutation testing. A 50-module production system does
 
 ### Tier 1 — Fundamentals (always set up)
 
-Absence = critical/high finding in review.
+A missing tool is graded by the severity scale of `references/review-areas.md`.
 
 | Tool | What it gives you |
 |------|-------------------|
@@ -33,7 +33,7 @@ When the project has business logic worth regression-testing — not just config
 
 ### Tier 3 — Deep Quality (mature/production projects, optional)
 
-Mutation testing is the strongest signal but expensive to run. Security and size tracking are complementary. Absence = low/informational finding.
+Mutation testing is the strongest signal but expensive to run. Security and size tracking are complementary. Absence = low finding.
 
 | Tool | What it gives you |
 |------|-------------------|

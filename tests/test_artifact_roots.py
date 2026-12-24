@@ -101,7 +101,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "extended-code-review/SKILL.md": (
         4,
-        "96a0b71dc505fc5f0d205320909bf196981f21fbbfb5aad0e3e9ce871d85329f",
+        "92172ddae6b669badf514a092d84cef46bca00695878c5bc42654052548e34af",
     ),
     "impl-guide/SKILL.md": (
         5,
@@ -109,7 +109,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "impl-verify/SKILL.md": (
         5,
-        "860ff3d851db795170ca4a2faa61fcb3b2951afb59da8b317248a5e095542067",
+        "c40df53f7f427cbbd3f28264c01d0126444ecc18080d74ce42361b6cf511f4d9",
     ),
     "ingest-learnings/SKILL.md": (
         5,
@@ -117,7 +117,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "latest-changes-review/SKILL.md": (
         4,
-        "9d9f215567966278f32f43e434621740d49d52b6fb57c9179ce503b1d370ac1d",
+        "89235bcf1b713ed72ac4e1728cc5a8635e6f5afeba1920713bcaf5b0316091c3",
     ),
     "legal-review/SKILL.md": (
         2,
@@ -141,7 +141,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "pragmatic-review/SKILL.md": (
         5,
-        "bc02c52dc056e91e644201a2a74e74f3cb4c812f8217d061e713ab2027cd7869",
+        "96cb6b2170e69fadd233a7bbf3af7f72c8491a226539a541f3360cf0734a4e3c",
     ),
     "product-review/SKILL.md": (
         3,
@@ -149,7 +149,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "redo-code-review/SKILL.md": (
         2,
-        "563b846ab98b716170be080b21155528b2e3ec1715328f539f7fba2beab84c52",
+        "52eb31390e7eda2b9817b3884803f7f9b75b5692bd32ea09cf3410d06afc659c",
     ),
     "review-cycle/SKILL.md": (
         6,
@@ -165,7 +165,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "tests-review/SKILL.md": (
         4,
-        "7244a855bf338f07b49e8d4f384d51c439b714eac5b73b4698ce031de0748317",
+        "c452461b25c27325e425e46f417f0bf7797b4d95613526461b7c1fea9c509cd3",
     ),
     "toolkit-repair/SKILL.md": (
         8,
