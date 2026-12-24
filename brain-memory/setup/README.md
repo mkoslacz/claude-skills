@@ -14,11 +14,11 @@ tego, który endpoint odpowiada.
    - `~/.codex/AGENTS.md`;
    - `~/.claude/CLAUDE.md`.
 4. Tylko hooki startowe:
-   - Codex `SessionStart`, który podaje krótki kontekst, lokalną ścieżkę i regułę „destyluj → zrutuj → zapisz";
+   - Codex `SessionStart`, który podaje lokalną ścieżkę vaultu i skill `brain-memory`;
    - Claude Code `SessionStart`, który robi to samo.
 5. Opcjonalnie per-klient MCP `openclaw_memory`: local stdio na hoście OpenClaw albo strict SSH/Tailscale na drugiej maszynie.
 
-Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, agent zapisuje świadomie jedną notatkę w `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem zostawia ślad routingu w notatce.
+Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, agent zapisuje świadomie jedną notatkę w `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem odnotowuje to w notatce.
 
 ## Poza zakresem
 
@@ -106,8 +106,6 @@ Po instalacji uruchom tylko do odczytu:
 ```bash
 ./doctor.sh
 ./doctor.sh --session-quality
-./doctor.sh --retrieve "szukane hasła" --max-results 5 --max-bytes 12000
-./doctor.sh --benchmark
 ./doctor.sh --network
 ```
 
@@ -122,27 +120,11 @@ Po instalacji uruchom tylko do odczytu:
 | Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
 
 Walidator parsuje prawdziwy YAML (flow i block), odrzuca duplikaty kluczy, błędne typy i niebezpieczne
-konstruktory. Dla lokalnego repo rozróżnia brak repozytorium, błędny obiekt Git i brak raportu w
+konstruktory. W formacie 4 sprawdza pola i sekcje wymagane oraz to, czy istnieją pliki `vault:` z
+`artifacts` i `supersedes` (błąd przy `--note`, ostrzeżenie w przeglądzie całości); odwołań `repo:`
+nie czyta. W formacie 3 dla lokalnego repo rozróżnia brak repozytorium, błędny obiekt Git i brak raportu w
 konkretnym commicie. `plan`/`report`/`verify` wymagają ścieżki artefaktu; sam commit `change` nie jest
 dowodem weryfikacji. Niedostępny dowód ma stan unresolved, nigdy verified.
-
-Ograniczony, bezstanowy odczyt sesji i stały benchmark używają interpretera zapisanego przez setup:
-
-```bash
-./doctor.sh --retrieve "szukane hasła" --max-results 5 --max-bytes 12000
-./doctor.sh --benchmark
-```
-
-Pierwsza komenda zwraca dokładne refy active i osobno superseded, stan provenance, drift indeksu
-oraz wiek snapshotu Current State. Czyta tylko frontmatter indeksu; nie tworzy cache'u ani rejestru.
-`--max-bytes` ogranicza sumę rozmiarów zwróconych obiektów odpowiedzi (kompaktowy UTF-8 JSON),
-włącznie z ich metadanymi; otaczający raport kontrolny jest osobno. Za duży obiekt jest pomijany
-z licznikiem `omitted_by_content_budget`, a liczba dopasowań pozostaje widoczna. Streszczenie
-może być skrócone, lecz identyfikatory dowodów nie są obcinane.
-Benchmark używa wyłącznie katalogów tymczasowych i usuwa je po pomiarze. Gdy zapisany runtime stał
-się niedostępny, `--retrieve` zachowuje ograniczony leksykalny fallback, ale jawnie oznacza wynik
-jako `partial` oraz freshness, supersession i provenance jako `unavailable`; benchmark i pełna
-walidacja nie pozorują wtedy wyniku.
 
 `--session-quality` nie zna „swojej" wersji kontraktu. Numer i moment cutoveru
 odczytuje z frontmattera `AI/Sessions/__manifest.md` danego vaultu:
@@ -166,14 +148,10 @@ Po `--apply` dla Codexa otwórz nową **interaktywną** sesję, wpisz `/hooks`, 
 Na końcu otwórz nową sesję w obu klientach i potwierdź, że potrafią przeczytać lokalne:
 
 1. `AI/__manifest.md`;
-2. `AI/Working-Agreement.md`;
+2. `AI/Rules/Core.md`;
 3. `AI/Owner-Profile.md`.
 
-Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, zgodną z kontraktem zadeklarowanym w `AI/Sessions/__manifest.md` tego vaultu. Każda taka notatka musi mieć `## Routing pamięci`: preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. W kontrakcie `session_contract: 3` dochodzą `record_type`, `delivery_state`, `semantic_summary` i `provenance_refs`, sekcja `## Stan wykonania i provenance` dla rekordów ze stanem dostawy oraz `## Co powstało`, gdy `artifacts:` nie jest puste; pary `record_type`/`delivery_state` wylicza manifest. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
-
-Opcjonalne `reused_refs` i `reuse_effect` dodaj razem tylko wtedy, gdy wcześniejsza notatka realnie
-zmieniła bieżącą pracę. Brak obu pól jest poprawny; brak jednego, self-ref albo nieistniejący ref
-jest błędem. Jeśli efektu nie da się wykazać, wynik pozostaje partial bez wypełniacza.
+Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, zgodną z kontraktem zadeklarowanym w `AI/Sessions/__manifest.md` tego vaultu. Trwałą wiedzę zapisz też u źródła: preferencję → `AI/Rules/<temat>.md`, stabilny fakt → `AI/Owner-Profile.md` lub `AI/Environment/`, bieżącą decyzję/zobowiązanie → `AI/Current-State.md` albo projekt, a lekcję → właściwa procedura. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
 
 Migracja vaultu na nowszy kontrakt jest append-only: podnieś `session_contract:` i `session_contract_cutover:` w manifeście, a starych wpisów nie przerabiaj. Linter sam potraktuje je jako historyczne; `--since` służy wyłącznie do dalszego zawężenia okna, np. `./doctor.sh --session-quality --since 2026-08-02-2228`.
 

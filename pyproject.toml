@@ -9,9 +9,8 @@ readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.12"
 # `references/finding_guard.py` reads Markdown with an implementation of
-# CommonMark rather than with a scanner of its own. The brain-memory doctor and
-# bounded retrieval CLI parse session frontmatter with SafeLoader and reject
-# duplicate keys, so PyYAML is likewise runtime rather than test-only.
+# CommonMark rather than with a scanner of its own. The brain-memory doctor
+# parses session frontmatter with SafeLoader and rejects duplicate keys, so PyYAML is likewise runtime rather than test-only.
 #
 # The ceiling (`IV-06`) sits at the next major and not lower, because the
 # environment this toolkit is measured in resolves 4.2.0 today: a `<4` bound

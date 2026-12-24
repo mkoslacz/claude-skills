@@ -16,10 +16,8 @@ SKILL = SKILL_PATH.read_text(encoding="utf-8")
 BRAIN_MEMORY_PATH = ROOT / "brain-memory" / "SKILL.md"
 BRAIN_MEMORY = BRAIN_MEMORY_PATH.read_text(encoding="utf-8")
 
-REFRESH_HEADING = "### The deterministic refresh is separately runnable"
-INDEX_HEADING = "## Phase 1 — the index"
+HEADERS_HEADING = "## Phase 1 — read the note headers"
 JUDGEMENT_HEADING = "## Phase 2 — duplicates and superseded content"
-DERIVED_SLICE_HEADINGS = ("## Recent",)
 CONFIG_PATH = re.compile(r"[\w.-]+/config\.json")
 FORBIDDEN_WRITE_DIRECTORIES = ("Drafts/", "Quicknotes/", "Dashboards/")
 
@@ -226,51 +224,13 @@ def contract_defects(skill: str, fixture: CurationFixture) -> set[str]:
     return defects
 
 
-def refresh_section(skill: str) -> str:
-    """Return the refresh half without letting a judgement phase satisfy it."""
-    if REFRESH_HEADING not in skill:
-        return ""
-    return skill.split(REFRESH_HEADING, 1)[1].split(JUDGEMENT_HEADING, 1)[0]
-
-
-def refresh_defects(skill: str) -> set[str]:
-    """Name the ways the deterministic half stops being separately runnable."""
-    defects: set[str] = set()
-    if INDEX_HEADING not in skill or JUDGEMENT_HEADING not in skill:
-        return {"phase-headings-missing"}
-    index_half = skill.split(INDEX_HEADING, 1)[1].split(JUDGEMENT_HEADING, 1)[0]
-    if REFRESH_HEADING not in index_half:
-        return {"refresh-not-separately-runnable"}
-    section = refresh_section(skill)
-    if "without Phases 2–5" not in section:
-        defects.add("refresh-coupled-to-judgement")
-    if "reaches no judgement" not in section:
-        defects.add("refresh-judgement-boundary-missing")
-    if "writes exactly one path" not in section or "nothing else" not in section:
-        defects.add("refresh-write-scope-missing")
-    if "`AI/Sessions/__index.md`" not in section:
-        defects.add("refresh-write-path-missing")
-    for heading in DERIVED_SLICE_HEADINGS:
-        if f"`{heading}`" not in index_half:
-            defects.add(f"missing-derived-slice-{heading}")
-    if "never a second store" not in index_half:
-        defects.add("second-authority-store-unguarded")
-    return defects
-
-
 def recall_defects(brain_memory: str) -> set[str]:
-    """Name the read-path guarantees IMPL-50 put in ``brain-memory``."""
+    """Name the read-path guarantees ``brain-memory`` keeps for session notes."""
     defects: set[str] = set()
-    if "Never load `AI/Sessions/__index.md` whole." not in brain_memory:
-        defects.add("unconditional-full-index-read")
     lookup = brain_memory.split("**Order of lookup", 1)[-1].split(
         "### Startup routing table", 1
     )[0]
-    if "*before* retrieval" not in lookup:
-        defects.add("freshness-check-not-before-retrieval")
-    if "bounded query slice" not in lookup:
-        defects.add("bounded-slice-missing")
-    if "lexical search" not in lookup:
+    if "run `rg` over `AI/Sessions/`" not in lookup:
         defects.add("lexical-fallback-missing")
     if "Supersession is read in both directions." not in brain_memory:
         defects.add("reverse-supersession-missing")
@@ -278,15 +238,6 @@ def recall_defects(brain_memory: str) -> set[str]:
         defects.add("superseded-label-missing")
     if "Compare `snapshot_date` against `updated:`" not in lookup:
         defects.add("snapshot-date-comparison-missing")
-    for required, defect in (
-        ('setup/doctor.sh" --retrieve', "public-retrieval-missing"),
-        ("--max-results 5 --max-bytes 12000", "retrieval-bounds-missing"),
-        ("`active_answers`", "active-answer-set-missing"),
-        ("`excluded_superseded`", "superseded-evidence-set-missing"),
-        ("labels unavailable provenance", "unresolved-provenance-label-missing"),
-    ):
-        if required not in lookup:
-            defects.add(defect)
     return defects
 
 
@@ -428,79 +379,29 @@ class MemoryCurateTerminalGateTests(unittest.TestCase):
         self.assertNotIn("## Apply", SKILL)
 
 
-class DeterministicRefreshSeparabilityTests(unittest.TestCase):
-    def test_refresh_half_is_separately_runnable_from_consolidation(self) -> None:
-        self.assertEqual(refresh_defects(SKILL), set())
-        section = refresh_section(SKILL)
-        self.assertIn("without Phases 2–5", section)
-        self.assertIn("never entered implicitly", section)
-
-    def test_standalone_phase_one_names_the_doctor_entry_point(self) -> None:
-        section = refresh_section(SKILL)
-        self.assertIn("`brain-memory/setup/doctor.sh --refresh-index`", section)
-        self.assertIn("`--if-stale`", section)
-        self.assertIn("`--dry-run`", section)
-        self.assertIn("It then goes straight to Phase 6", section)
-
-    def test_recoupling_the_refresh_to_consolidation_reddens_the_contract(self) -> None:
-        recoupled = SKILL.replace(REFRESH_HEADING, "#### A step of consolidation", 1)
-        self.assertEqual(
-            refresh_defects(recoupled), {"refresh-not-separately-runnable"}
+class CurationWritesNothingTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_no_phase_writes_to_the_vault(self) -> None:
+        headers = SKILL.split(HEADERS_HEADING, 1)[1].split(JUDGEMENT_HEADING, 1)[0]
+        self.assertIn("**frontmatter only**", headers)
+        self.assertIn("report each malformed note by exact path", headers)
+        self.assertIn("writes nothing", " ".join(headers.split()))
+        self.assertIn(
+            "a curation run writes nothing to the vault", terminal_section(SKILL)
         )
-        without_boundary = SKILL.replace("without Phases 2–5", "with Phases 2–5", 1)
-        self.assertIn("refresh-coupled-to-judgement", refresh_defects(without_boundary))
-
-    def test_refresh_writes_only_the_derived_index_and_nothing_else(self) -> None:
-        section = refresh_section(SKILL)
-        self.assertIn("writes exactly one path", section)
-        self.assertIn("`AI/Sessions/__index.md`", section)
-        self.assertIn("nothing outside `AI/Sessions/`", section)
+        self.assertNotIn("__index.md", SKILL)
         for directory in FORBIDDEN_WRITE_DIRECTORIES:
             self.assertIn(directory, SKILL)
-            self.assertNotIn(f"write to `{directory}", section)
         self.assertIn("never write to any of them", SKILL)
-        widened = SKILL.replace(
-            "writes exactly one path", "writes the paths it needs", 1
-        )
-        self.assertIn("refresh-write-scope-missing", refresh_defects(widened))
 
-    def test_derived_slices_stay_derived_and_add_no_second_store(self) -> None:
-        index_half = SKILL.split(INDEX_HEADING, 1)[1].split(JUDGEMENT_HEADING, 1)[0]
-        for heading in DERIVED_SLICE_HEADINGS:
-            self.assertIn(f"`{heading}`", index_half)
-        self.assertIn("derived from the rows", index_half)
-        self.assertIn("never a second store", index_half)
-        forked = SKILL.replace("never a second store", "a second store", 1)
-        self.assertIn("second-authority-store-unguarded", refresh_defects(forked))
-
-    def test_proposal_only_write_path_is_unchanged_by_the_split(self) -> None:
+    def test_the_skill_stays_proposal_only_and_explicitly_invoked(self) -> None:
         self.assertIn("Do not apply a proposal during this curation run", SKILL)
-        self.assertIn("only ever reports that curation is due", SKILL)
-        self.assertIn("the write path may notice, only a person", SKILL)
+        self.assertIn("**Explicit invocation only.**", SKILL)
 
 
 class BrainMemoryReadPathTests(unittest.TestCase):
-    def test_read_path_never_loads_the_whole_index_unconditionally(self) -> None:
+    def test_read_path_keeps_its_guarantees(self) -> None:
         self.assertEqual(recall_defects(BRAIN_MEMORY), set())
-
-    def test_restoring_the_full_index_read_reddens_the_contract(self) -> None:
-        restored = BRAIN_MEMORY.replace(
-            "**Never load `AI/Sessions/__index.md` whole.**",
-            "read `AI/Sessions/__index.md` when it exists,",
-            1,
-        )
-        self.assertIn("unconditional-full-index-read", recall_defects(restored))
-
-    def test_moving_the_freshness_check_behind_retrieval_reddens(self) -> None:
-        moved = BRAIN_MEMORY.replace("*before* retrieval", "after retrieval", 1)
-        self.assertIn("freshness-check-not-before-retrieval", recall_defects(moved))
-
-    def test_lag_threshold_is_stated_once_and_reused(self) -> None:
-        self.assertEqual(BRAIN_MEMORY.count("gap of 25 notes or more"), 1)
-        self.assertIn(
-            "rather than defining a second one",
-            BRAIN_MEMORY,
-        )
 
     def test_reverse_supersession_labels_and_never_suppresses(self) -> None:
         self.assertIn("Supersession is read in both directions.", BRAIN_MEMORY)
@@ -517,33 +418,6 @@ class BrainMemoryReadPathTests(unittest.TestCase):
             "Compare `snapshot_date` against `updated:`", "check `snapshot_date`", 1
         )
         self.assertIn("snapshot-date-comparison-missing", recall_defects(dropped))
-
-    def test_public_projection_is_bounded_and_keeps_superseded_evidence_separate(
-        self,
-    ) -> None:
-        self.assertEqual(recall_defects(BRAIN_MEMORY), set())
-        for required in (
-            'setup/doctor.sh" --retrieve',
-            "--max-results 5 --max-bytes 12000",
-            "`active_answers`",
-            "`excluded_superseded`",
-            "labels unavailable provenance",
-        ):
-            with self.subTest(required=required):
-                self.assertIn(required, BRAIN_MEMORY)
-
-    def test_memory_curate_uses_the_safe_parser_without_a_second_store(self) -> None:
-        index_half = SKILL.split(INDEX_HEADING, 1)[1].split(JUDGEMENT_HEADING, 1)[0]
-        for required in (
-            "brain-memory/setup/session_quality.py",
-            "Block and flow YAML",
-            "duplicate keys",
-            "reported by exact path",
-            "persists no cache",
-            "never upgrades a delivery claim to verified",
-        ):
-            with self.subTest(required=required):
-                self.assertIn(required, index_half)
 
 
 def config_paths(text: str) -> set[str]:

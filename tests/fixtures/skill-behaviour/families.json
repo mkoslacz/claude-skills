@@ -87,7 +87,7 @@
         "brain-memory": "Writes vault session notes under a contract the vault's own manifest declares; brain-memory/setup/doctor.sh validates that contract, and this tier must not duplicate or second-guess it.",
         "session-wrap-up": "Writes CLAUDE.md and memory files, not a lifecycle artifact with stable finding IDs; it reaches review-lifecycle.md only on the conditional path, which is correct for a skill that usually wraps a session with no review artifacts in it.",
         "handover": "Parks unfinished work on a named WIP branch and prints the next session's prompt; it commits nothing finished, writes no memory or CLAUDE.md, and emits no report with stable finding IDs. `session-wrap-up` owns the memory half and carries the same kind of entry for the same reason.",
-        "memory-curate": "Everything it produces is a proposal with its evidence, reported in the conversation, and nothing is deleted unless Mateusz confirms it in the same conversation. What it writes is an index inside the vault's own `AI/` contract, not a `docs/audits/` report with stable finding IDs; `vault-review` remains this family's evidence skill."
+        "memory-curate": "Everything it produces is a proposal with its evidence, reported in the conversation, and nothing is deleted unless Mateusz confirms it in the same conversation. It writes nothing to the vault and no `docs/audits/` report with stable finding IDs; `vault-review` remains this family's evidence skill."
       },
       "routing_gaps": {}
     }

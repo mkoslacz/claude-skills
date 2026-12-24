@@ -243,9 +243,19 @@ class BrainMemoryContractTests(unittest.TestCase):
 
     # --- other declared contracts -------------------------------------------
 
-    def test_vault_on_contract_2_is_validated_against_2(self) -> None:
+    def test_vault_on_retired_contract_2_warns_and_is_not_validated(self) -> None:
         result = self.run_doctor("contract2-vault")
-        self.assertIn("sesje: manifest deklaruje session_contract: 2", result.stdout)
+        self.assertEqual(
+            [
+                line
+                for line in self.lines(result.stdout, "WARN")
+                if "session_contract: 2" in line
+            ],
+            [
+                "WARN sesje: manifest deklaruje session_contract: 2, którego ten "
+                "linter nie zna; pomijam walidację"
+            ],
+        )
         self.assertEqual(self.lines(result.stdout, "FAIL"), [])
         self.assertEqual(result.returncode, 0)
 
@@ -354,7 +364,7 @@ class BrainMemoryContractTests(unittest.TestCase):
 
 
 class SessionQualityBehaviourTests(unittest.TestCase):
-    """Behavioral controls for the public structured reader and retriever."""
+    """Behavioral controls for the public structured reader."""
 
     MANIFEST = """---
 type: ai-memory
@@ -805,135 +815,6 @@ session_contract_cutover: 2026-01-01-0000
             self.assertEqual(escaped.returncode, 1, escaped.stdout + escaped.stderr)
             self.assertIn("unsafe-path", escaped.stdout)
 
-    def test_bounded_retrieval_excludes_superseded_and_labels_unresolved(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repo, commit = self.git_repo(root)
-            old_name = "2026-06-01-1200-codex-release-answer.md"
-            old_ref = f"AI/Sessions/{old_name}"
-            notes = {
-                old_name: self.note(
-                    topic="permanent release gate answer",
-                    provenance=[f"verify:repo:fixture@{commit}:docs/report.md"],
-                ),
-                "2026-09-10-1200-codex-current-answer.md": self.note(
-                    topic="corrected current answer",
-                    provenance=[f"verify:repo:fixture@{commit}:docs/report.md"],
-                    supersedes=[old_ref],
-                ),
-                "2026-09-10-1300-codex-unresolved-answer.md": self.note(
-                    topic="unavailable evidence answer",
-                    provenance=[f"report:repo:missing@{commit}:docs/report.md"],
-                ),
-            }
-            vault = self.make_vault(root, notes)
-            (vault / "AI/Sessions/__index.md").write_text(
-                "---\nkind: session-index\nnotes: 1\ngenerated: 2026-06-01\n---\nlarge body not read\n",
-                encoding="utf-8",
-            )
-            (vault / "AI/Current-State.md").write_text(
-                "---\nupdated: 2026-09-10\nsnapshot_date: 2026-08-02\n---\n",
-                encoding="utf-8",
-            )
-            result, payload = self.run_cli(
-                "retrieve",
-                vault,
-                "--query",
-                "permanent release gate",
-                "--max-results",
-                "1",
-                "--max-bytes",
-                "4096",
-                "--repo-root",
-                f"fixture={repo}",
-                # The fixture notes are dated; freshness is not this test's subject.
-                "--stale-days",
-                "3650",
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(len(payload["active_answers"]), 1)
-            self.assertEqual(
-                payload["active_answers"][0]["answer_status"], "current-supported"
-            )
-            self.assertEqual(
-                payload["active_answers"][0]["match_route"], "supersession"
-            )
-            self.assertEqual(
-                [item["ref"] for item in payload["excluded_superseded"]],
-                [f"vault:{old_ref}"],
-            )
-            self.assertEqual(payload["index"]["state"], "stale")
-            self.assertEqual(payload["index"]["note_drift"], 2)
-            self.assertFalse(payload["index"]["body_read"])
-            self.assertLessEqual(payload["limits"]["returned_content_bytes"], 4096)
-
-            _, unresolved = self.run_cli(
-                "retrieve",
-                vault,
-                "--query",
-                "unavailable evidence",
-                "--max-results",
-                "1",
-                "--stale-days",
-                "3650",
-            )
-            self.assertEqual(
-                unresolved["active_answers"][0]["answer_status"],
-                "current-unresolved",
-            )
-
-    def test_retrieval_budget_counts_actual_answer_objects_and_oversized_metadata(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            notes = {
-                "2026-09-10-1200-codex-large-topic.md": self.note(
-                    topic="budgetprobe " + "x" * 10_000
-                ),
-                "2026-09-10-1300-codex-large-summary.md": self.note(
-                    topic="budgetprobe summary"
-                ).replace(
-                    'semantic_summary: "budgetprobe summary current evidence"',
-                    "semantic_summary: " + json.dumps('zażółć \\"\n' * 1000),
-                ),
-            }
-            vault = self.make_vault(Path(directory), notes)
-            for budget in (256, 4096, 12000):
-                with self.subTest(budget=budget):
-                    result, payload = self.run_cli(
-                        "retrieve",
-                        vault,
-                        "--query",
-                        "budgetprobe",
-                        "--max-bytes",
-                        str(budget),
-                    )
-                    self.assertEqual(
-                        result.returncode, 0, result.stdout + result.stderr
-                    )
-                    answers = payload["active_answers"] + payload["excluded_superseded"]
-                    actual = sum(
-                        len(
-                            json.dumps(
-                                item, ensure_ascii=False, separators=(",", ":")
-                            ).encode()
-                        )
-                        for item in answers
-                    )
-                    self.assertLessEqual(actual, budget)
-                    self.assertEqual(
-                        payload["limits"]["returned_content_bytes"], actual
-                    )
-                    self.assertEqual(payload["matches"], 2)
-                    self.assertEqual(
-                        len(answers) + payload["limits"]["omitted_by_content_budget"], 2
-                    )
-                    if budget == 256:
-                        self.assertEqual(answers, [])
-                    else:
-                        self.assertTrue(answers)
-                        self.assertTrue(answers[0]["summary"])
-
     def test_optional_reuse_is_checked_only_when_declared(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -970,195 +851,196 @@ session_contract_cutover: 2026-01-01-0000
                 self.assertEqual(invalid.returncode, 1, invalid.stdout)
                 self.assertIn("invalid-reuse-evidence", invalid.stdout)
 
-    def test_fixed_temporary_benchmark_measures_all_three_outcomes(self) -> None:
-        result, payload = self.run_cli("benchmark")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(payload["status"], "ok")
-        self.assertTrue(all(payload["measures"].values()), payload["measures"])
-        self.assertTrue(payload["temporary_inputs_removed_on_exit"])
 
+class SessionContract4Tests(unittest.TestCase):
+    """Format 4: a short required set, checked through the public doctor."""
 
-class SessionIndexRefreshTests(unittest.TestCase):
-    def setUp(self) -> None:
-        fixture = tempfile.TemporaryDirectory()
-        self.addCleanup(fixture.cleanup)
-        self.vault = Path(fixture.name)
-        self.sessions = self.vault / "AI/Sessions"
-        self.sessions.mkdir(parents=True)
-        self.index = self.sessions / "__index.md"
+    NAME = "2026-12-24-2000-claude-przyklad.md"
+    MANIFEST = (
+        "---\nsession_contract: 4\nsession_contract_cutover: 2026-12-24-0000\n---\n"
+    )
+    NOTE = """---
+type: ai-session
+session_contract: 4
+occurred_at: 2026-12-24T19:00:00+01:00
+tool: claude
+topic: wymyślony przykład
+outcome: done
+delivery_state: not-applicable
+semantic_summary: "Wymyślone streszczenie wymyślonej pracy."
+artifacts: ["vault:AI/Rules/Core.md", "repo:nieznane@0000000:docs/brak.md"]
+supersedes: []
+---
 
-    def refresh(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [
-                ISOLATED_YAML_PYTHON,
-                str(SESSION_QUALITY),
-                "refresh-index",
-                "--vault",
-                str(self.vault),
-                *args,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+## Cel
+Przykład.
+
+## Co ustalono
+- Wynik.
+"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        for tool in ("jq", "bash"):
+            if shutil.which(tool) is None:
+                raise unittest.SkipTest(f"doctor.sh needs {tool}")
+
+    def lint(
+        self, text: str, *, single: bool = True, manifest: str = MANIFEST
+    ) -> tuple[int, list[str], list[str]]:
+        """Return the exit status and the FAIL and WARN lines for one note."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            sessions = base / "vault/AI/Sessions"
+            sessions.mkdir(parents=True)
+            (base / "vault/AI/Rules").mkdir()
+            for path in ("AI/__manifest.md", "AI/Rules/Core.md"):
+                (base / "vault" / path).write_text("# przykład\n", encoding="utf-8")
+            (sessions / "__manifest.md").write_text(manifest, encoding="utf-8")
+            (sessions / self.NAME).write_text(text, encoding="utf-8")
+            config = base / "home/.config/brain-memory/config.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": str(base / "vault"),
+                        "installed_agents": [],
+                        "mcp_configured": False,
+                        "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            command = ["bash", str(DOCTOR), "--target-home", str(base / "home")]
+            command.append("--session-quality")
+            if single:
+                command.extend(("--note", self.NAME))
+            result = subprocess.run(
+                command, capture_output=True, text=True, check=False
+            )
+        lines = result.stdout.splitlines()
+        return (
+            result.returncode,
+            [line for line in lines if line.startswith("FAIL")],
+            [line for line in lines if line.startswith("WARN") and self.NAME in line],
         )
 
-    def test_clusters_order_and_exact_malformed_names_from_frontmatter_alone(
+    def changed(self, old: str, new: str) -> str:
+        self.assertEqual(self.NOTE.count(old), 1, old)
+        return self.NOTE.replace(old, new)
+
+    def test_the_control_note_passes_without_the_sections_format_4_dropped(
         self,
     ) -> None:
-        metadata = {
-            "2026-12-16-1000-codex-first.md": b"{date: 2026-12-16, topic: Group, retrieval: [Wrong]}\n",
-            "2026-12-16-1100-codex-second.md": b'date: 2026-12-16\nretrieval: [Group, Wrong]\nsemantic_summary: "A|B\\nC"\n',
-            "2026-12-16-1200-codex-slug-more.md": b"date: 2026-12-15\nretrieval: [false, Wrong]\n",
-            "other.md": b"topic: false\nretrieval: []\n",
-            "recent-topic.md": b"topic: Recent\n",
-            "2026-12-16-1400-codex-broken.md": b"foo: [unclosed\n",
-            "unsafe.md": b"topic: !!python/object:test {}\n",
-            "duplicate.md": b"topic: A\ntopic: B\n",
-            "not-mapping.md": b"[topic]\n",
-            "bad-date.md": b"date: 2026-13-25\n",
-            "bad-timestamp.md": b"topic: !!timestamp test\n",
-            "bad-bool.md": b"topic: !!bool not-a-bool\n",
-            "bad-int.md": b"topic: !!int ''\n",
-            "2026-12-16-1000-codex-bad-map-seq.md": b"topic: !!map [abc]\n",
-            "2026-12-16-1001-codex-bad-map-nested.md": b"topic: !!map [{foo: true}]\n",
-            "2026-12-16-1002-codex-bad-map-empty-seq.md": b"topic: !!map []\n",
-            "2026-12-16-1003-codex-bad-map-empty-scalar.md": b'topic: !!map ""\n',
-        }
-        for name, fields in metadata.items():
-            (self.sessions / name).write_bytes(b"---\n" + fields + b"---\n\xffBODY")
-        for name in ("__manifest.md", "ignored.txt", "nested/extra.md"):
-            path = self.sessions / name
-            path.parent.mkdir(exist_ok=True)
-            path.write_text("ignored", encoding="utf-8")
-        result = self.refresh("--json", "--recent-limit", "2")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["notes"], len(metadata))
-        self.assertEqual(set(report["malformed"]), set(list(metadata)[5:]))
-        index = self.index.read_text(encoding="utf-8")
-        header, *sections = index.split("\n## ")
-        self.assertEqual(
-            yaml.safe_load(header.split("---")[1])["generated_by"], "memory-curate"
-        )
-        tables = {}
-        for section in sections:
-            heading, *lines = section.splitlines()
-            rows = [line.split(" | ") for line in lines if line.startswith("| ")][2:]
-            tables[heading] = {row[0].removeprefix("| "): row for row in rows}
-            self.assertEqual(len(tables[heading]), len(rows))
-        self.assertEqual(len(sections), len(tables))
-        self.assertEqual(
-            set(tables), {"Group", "slug", "&#82;ecent", "Nieprzypisane", "Recent"}
-        )
-        first, second, slug = list(metadata)[:3]
-        self.assertEqual(list(tables["Recent"]), [second, first])
-        self.assertEqual(list(tables["Group"]), [second, first])
-        self.assertEqual(tables["Group"][second][3], "A&#124;B C")
-        self.assertEqual(list(tables["slug"]), [slug])
-        self.assertEqual(list(tables["&#82;ecent"]), ["recent-topic.md"])
-        self.assertEqual(
-            set(tables["Nieprzypisane"]), {*report["malformed"], "other.md"}
-        )
-        before = self.index.read_bytes()
-        (self.sessions / next(iter(metadata))).write_bytes(
-            b"---\n" + next(iter(metadata.values())) + b"---\nDIFFERENT BODY"
-        )
-        repeat = self.refresh("--recent-limit", "2")
-        self.assertEqual(repeat.returncode, 0, repeat.stderr)
-        for name in report["malformed"]:
-            self.assertIn(name, repeat.stdout)
-        self.assertEqual(self.index.read_bytes(), before)
+        # It has artifacts but no "Co powstało", no tables, no `review_after` and
+        # no `retrieval`, and its `repo:` ref cannot resolve anywhere.
+        for single in (True, False):
+            with self.subTest(single=single):
+                self.assertEqual(self.lint(self.NOTE, single=single), (0, [], []))
 
-    def test_stale_boundary_and_doctor_match_direct_cli(self) -> None:
-        malformed = {
-            "note-00.md": "!!timestamp test",
-            "note-01.md": "!!bool not-a-bool",
-            "2026-12-16-1000-codex-bad-map-seq.md": "!!map [abc]",
-            "2026-12-16-1001-codex-bad-map-nested.md": "!!map [{foo: true}]",
-            "2026-12-16-1002-codex-bad-map-empty-seq.md": "!!map []",
-            "2026-12-16-1003-codex-bad-map-empty-scalar.md": '!!map ""',
-        }
-        valid = {f"note-{number:02}.md": "A" for number in range(6, 25)}
-        valid["note-06.md"] = "!!map {}"
-        valid["note-07.md"] = "!!map {foo: true}"
-        for name, topic in (malformed | valid).items():
-            (self.sessions / name).write_text(
-                f"---\ntopic: {topic}\n---\n", encoding="utf-8"
-            )
-        self.assertEqual(self.refresh("--if-stale", "--dry-run").returncode, 0)
-        self.assertFalse(self.index.exists())
-        self.index.write_text("---\nnotes: 1\n---\nold", encoding="utf-8")
-        self.assertEqual(
-            json.loads(self.refresh("--if-stale", "--json").stdout)["status"], "skipped"
-        )
-        self.assertTrue(self.index.read_text(encoding="utf-8").endswith("old"))
-        refreshed = self.refresh("--if-stale", "--lag-threshold", "24", "--json")
-        report = json.loads(refreshed.stdout)
-        self.assertEqual(report["status"], "written")
-        self.assertEqual(set(report["malformed"]), set(malformed))
-        self.index.write_text("---\nnotes: 0\n---\nold", encoding="utf-8")
-        direct = self.refresh("--if-stale")
-        self.assertEqual(direct.returncode, 0, direct.stderr)
-        expected = self.index.read_bytes()
-        self.index.unlink()
-        config = self.vault / "home/.config/plumbrule/config.json"
-        config.parent.mkdir(parents=True)
-        config.write_text(
-            json.dumps(
-                {
-                    "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
-                    "brain_memory": {
-                        "schema_version": 1,
-                        "vault_root": str(self.vault),
-                        "profile": "brain_vault_http",
-                        "brain_vault_http": {"url": "https://example.test/mcp"},
-                    },
-                }
+    def test_each_planted_defect_fails_on_its_own(self) -> None:
+        prefix = f"FAIL sesja {self.NAME}: "
+        summary = 'semantic_summary: "Wymyślone streszczenie wymyślonej pracy."\n'
+        cases = {
+            "yaml": (
+                self.changed("topic: wymyślony", "topic: [wymyślony"),
+                "niepoprawny YAML: ",
             ),
-            encoding="utf-8",
-        )
-        doctor = subprocess.run(
-            [
-                "bash",
-                str(DOCTOR),
-                "--target-home",
-                str(self.vault / "home"),
-                "--refresh-index",
-                "--if-stale",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
-        self.assertEqual(self.index.read_bytes(), expected)
-        self.assertEqual(doctor.stdout.split(";", 1)[0], "Index: written")
-        for name in malformed:
-            self.assertIn(name, doctor.stdout)
-
-    def test_failed_replace_preserves_old_index_and_allows_retry(self) -> None:
-        import runpy
-        from unittest.mock import patch
-
-        note = self.sessions / "note.md"
-        note.write_text("---\ntopic: A\n---\nbody", encoding="utf-8")
-        self.index.write_bytes(b"old index")
-        refresh_index = runpy.run_path(str(SESSION_QUALITY))["refresh_index"]
-        arguments = {
-            "if_stale": False,
-            "lag_threshold": 25,
-            "recent_limit": 25,
-            "dry_run": False,
+            "summary": (
+                self.changed(summary, ""),
+                "brak lub niepoprawne pole semantic_summary ",
+            ),
+            "occurred-at": (
+                self.changed("occurred_at: 2026-12-24T19:00:00+01:00\n", ""),
+                "brak lub niepoprawne pole occurred_at ",
+            ),
+            "tool": (
+                self.changed("tool: claude", "tool: notatnik"),
+                "brak lub niepoprawne pole tool ",
+            ),
+            "findings-section": (
+                self.changed("## Co ustalono\n", ""),
+                "brak ## Co ustalono",
+            ),
+            "vault-path": (
+                self.changed("AI/Rules/Core.md", "AI/Rules/Brak.md"),
+                "artifacts: nie ma pliku vault:AI/Rules/Brak.md",
+            ),
+            "old-format": (
+                self.changed("session_contract: 4", "session_contract: 3"),
+                "oczekiwany jest session_contract: 4 ",
+            ),
         }
-        with (
-            patch("os.replace", side_effect=OSError("failed replacement")),
-            self.assertRaisesRegex(OSError, "failed replacement"),
+        for label, (text, message) in cases.items():
+            with self.subTest(label=label):
+                status, failures, _ = self.lint(text)
+                self.assertEqual(status, 1)
+                self.assertEqual(
+                    [line[: len(prefix + message)] for line in failures],
+                    [prefix + message],
+                )
+
+    def test_every_required_field_and_section_is_required(self) -> None:
+        for field in (
+            "type",
+            "occurred_at",
+            "tool",
+            "topic",
+            "outcome",
+            "delivery_state",
+            "semantic_summary",
         ):
-            refresh_index(self.vault, **arguments)
-        self.assertEqual(self.index.read_bytes(), b"old index")
-        self.assertEqual(set(self.sessions.iterdir()), {note, self.index})
-        self.assertEqual(refresh_index(self.vault, **arguments)["status"], "written")
-        self.assertTrue(note.read_bytes().endswith(b"body"))
+            with self.subTest(field=field):
+                empty = re.sub(rf"(?m)^{field}: .*$", f"{field}: []", self.NOTE)
+                self.assertEqual(self.lint(empty)[0], 1)
+        self.assertEqual(self.lint(self.changed("## Cel\n", ""))[0], 1)
+
+    def test_a_missing_vault_file_only_warns_in_a_whole_vault_review(self) -> None:
+        for field, old, new in (
+            ("artifacts", "AI/Rules/Core.md", "AI/Rules/Brak.md"),
+            ("supersedes", "supersedes: []", "supersedes: [vault:AI/Rules/Brak.md]"),
+        ):
+            message = f"sesja {self.NAME}: {field}: nie ma pliku vault:AI/Rules/Brak.md"
+            text = self.changed(old, new)
+            with self.subTest(field=field):
+                self.assertEqual(self.lint(text), (1, [f"FAIL {message}"], []))
+                self.assertEqual(
+                    self.lint(text, single=False), (0, [], [f"WARN {message}"])
+                )
+
+    def test_a_vault_ref_may_name_a_directory_but_never_leave_the_vault(self) -> None:
+        self.assertEqual(
+            self.lint(self.changed("AI/Rules/Core.md", "AI/Rules/")), (0, [], [])
+        )
+        self.assertEqual(
+            self.lint(self.changed("AI/Rules/Core.md", "../home"))[1],
+            [f"FAIL sesja {self.NAME}: artifacts: nie ma pliku vault:../home"],
+        )
+
+    def test_antigravity_is_a_known_tool_in_format_4_only(self) -> None:
+        text = self.changed("tool: claude", "tool: antigravity")
+        self.assertEqual(self.lint(text), (0, [], []))
+        older = text.replace("session_contract: 4", "session_contract: 3")
+        _, failures, _ = self.lint(
+            older, manifest=self.MANIFEST.replace("contract: 4", "contract: 3")
+        )
+        self.assertEqual(sum("pole tool " in line for line in failures), 1, failures)
+
+    def test_a_preference_without_a_rules_file_only_warns(self) -> None:
+        text = self.NOTE + "- Preferencja: krótkie notatki.\n"
+        self.assertEqual(
+            self.lint(text),
+            (
+                0,
+                [],
+                [
+                    f"WARN sesja {self.NAME}: wygląda na preferencję/korektę bez "
+                    "śladu routingu do AI/Rules/"
+                ],
+            ),
+        )
+        self.assertEqual(self.lint(text + "- Zapis: AI/Rules/Core.md.\n"), (0, [], []))
 
 
 class BrainMemoryProfileContractTests(unittest.TestCase):
@@ -1679,30 +1561,11 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
 
 class RoutingRow(NamedTuple):
     owner_profile: bool
-    sections: list[str]
-
-
-class AgreementRead(NamedTuple):
-    mode: str
-    body: str
-    read: list[str]
-    skipped: list[str]
+    rules: list[str]
 
 
 class StartupRoutingContractTests(unittest.TestCase):
-    """The task-selective startup read, executed rather than merely asserted.
-
-    Nothing in this repository reads the operator's vault, so the contract these
-    tests defend lives in two documents: the startup routing table in
-    `brain-memory/SKILL.md` and the bounded read in `references/memory-schema.md`.
-    `read_agreement` below is not a hard-coded copy of that policy — it parses the
-    table, the bound and the over-bound directive out of those two documents and
-    applies them to a synthetic vault built in a throwaway directory. Reverting
-    the schema to a headings-only over-bound read therefore reddens the section
-    tests, not only the wording test.
-    """
-
-    SECTION_KEYS = ("universal", "code", "ui", "vault", "communication", "openclaw")
+    """The startup read: which rule files a task opens, and when the profile is read."""
 
     @staticmethod
     def skill_text() -> str:
@@ -1730,186 +1593,36 @@ class StartupRoutingContractTests(unittest.TestCase):
                 continue
             rows[task_class] = RoutingRow(
                 owner_profile=cells[1].lower() == "yes",
-                sections=[
-                    part.strip().strip("`")
-                    for part in cells[2].split(",")
-                    if part.strip()
-                ],
+                rules=re.findall(r"`(\w+)`", cells[2]),
             )
         return rows
 
-    def bound(self) -> int:
-        match = re.search(r"up to ([\d,]+) B", self.schema_text())
-        self.assertIsNotNone(match, "the schema no longer states the bound")
-        assert match is not None
-        return int(match.group(1).replace(",", ""))
-
-    def headroom(self) -> int:
-        match = re.search(r"Minimum headroom: ([\d,]+) B", self.schema_text())
-        self.assertIsNotNone(match, "the schema no longer states the headroom rule")
-        assert match is not None
-        return int(match.group(1).replace(",", ""))
-
-    def over_bound_directive(self) -> str:
-        for paragraph in self.schema_text().split("\n\n"):
-            if "Over the bound," in paragraph:
-                return paragraph
-        return ""
-
-    def schema_selects_sections(self) -> bool:
-        directive = self.over_bound_directive()
-        return "read the sections" in directive and "universal section" in directive
-
-    @staticmethod
-    def split_sections(text: str) -> tuple[str, list[tuple[str, str]]]:
-        preamble: list[str] = []
-        sections: list[tuple[str, list[str]]] = []
-        for line in text.splitlines():
-            if line.startswith("## "):
-                sections.append((line, []))
-            elif sections:
-                sections[-1][1].append(line)
-            else:
-                preamble.append(line)
-        return "\n".join(preamble), [
-            (heading, "\n".join(body)) for heading, body in sections
-        ]
-
-    def read_agreement(self, vault: Path, task_class: str) -> AgreementRead:
-        """Apply the two documents' startup read to a synthetic vault."""
-        raw = (vault / "AI" / "Working-Agreement.md").read_text(encoding="utf-8")
-        if len(raw.encode("utf-8")) <= self.bound():
-            return AgreementRead("full", raw, ["<whole file>"], [])
-        preamble, sections = self.split_sections(raw)
-        if not self.schema_selects_sections():
-            return AgreementRead(
-                "headings-only",
-                "\n".join(heading for heading, _ in sections),
-                [],
-                [heading for heading, _ in sections],
-            )
-        row = self.routing_table().get(task_class)
-        keywords = row.sections if row is not None else ["universal"]
-        body = [preamble]
-        read: list[str] = []
-        skipped: list[str] = []
-        for heading, section_body in sections:
-            if any(keyword in heading.lower() for keyword in keywords):
-                read.append(heading)
-                body.append(heading)
-                body.append(section_body)
-            else:
-                skipped.append(heading)
-        return AgreementRead("section-aware", "\n".join(body), read, skipped)
-
-    def build_vault(self, directory: str, agreement_bytes: int) -> Path:
-        """Write a synthetic vault whose agreement has the requested size."""
-        vault = Path(directory) / "brain"
-        (vault / "AI").mkdir(parents=True)
-        parts = ["Preamble: the rules that apply to every session.\n"]
-        parts.extend(
-            f"## {key.capitalize()} rules\n\nBODY-{key.upper()}\n"
-            for key in self.SECTION_KEYS
-        )
-        text = "\n".join(parts)
-        padding = agreement_bytes - len(text.encode("utf-8"))
-        if padding > 0:
-            text += "\n" + ("p" * (padding - 1))
-        (vault / "AI" / "Working-Agreement.md").write_text(text, encoding="utf-8")
-        self.assertGreaterEqual(len(text.encode("utf-8")), agreement_bytes)
-        return vault
-
-    def test_over_bound_agreement_yields_the_selected_sections_not_headings_only(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            vault = self.build_vault(directory, 45_000)
-            result = self.read_agreement(vault, "code")
-        self.assertEqual(result.mode, "section-aware")
-        self.assertIn("BODY-UNIVERSAL", result.body)
-        self.assertIn("BODY-CODE", result.body)
-        self.assertNotIn("BODY-UI", result.body)
-        self.assertNotIn("BODY-COMMUNICATION", result.body)
-
-    def test_over_bound_read_names_every_skipped_section(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            vault = self.build_vault(directory, 45_000)
-            result = self.read_agreement(vault, "code")
-        self.assertEqual(result.read, ["## Universal rules", "## Code rules"])
-        self.assertEqual(
-            set(result.skipped),
-            {
-                "## Ui rules",
-                "## Vault rules",
-                "## Communication rules",
-                "## Openclaw rules",
-            },
-        )
-
-    def test_under_bound_agreement_is_read_whole_on_every_task_class(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            vault = self.build_vault(directory, 10_000)
-            for task_class in [*self.routing_table(), "handover"]:
-                with self.subTest(task_class=task_class):
-                    result = self.read_agreement(vault, task_class)
-                    self.assertEqual(result.mode, "full")
-                    for key in self.SECTION_KEYS:
-                        self.assertIn(f"BODY-{key.upper()}", result.body)
-
-    def test_over_bound_read_of_an_unmatched_task_class_keeps_the_universal_section(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            vault = self.build_vault(directory, 45_000)
-            result = self.read_agreement(vault, "no-such-task-class")
-        self.assertEqual(result.mode, "section-aware")
-        self.assertEqual(result.read, ["## Universal rules"])
-        self.assertIn("BODY-UNIVERSAL", result.body)
-        self.assertTrue(result.skipped, "a selective read must name what it skipped")
-
-    def test_the_schema_no_longer_makes_headings_only_the_over_bound_read(self) -> None:
-        directive = self.over_bound_directive()
-        self.assertTrue(directive, "the schema states no over-bound behaviour")
-        self.assertTrue(self.schema_selects_sections(), directive)
-        # IV-29: `skipped` anywhere in the paragraph was satisfied by the em-dash
-        # rationale that explains why naming skipped sections matters, so the
-        # obligation itself could be deleted without reddening.  Assert inside the
-        # imperative clause that precedes that rationale.
-        imperative = directive.split("—")[0]
-        self.assertIn(
-            "skipped",
-            imperative,
-            "the directive's own imperative clause must require naming the skipped "
-            "sections; the rationale that follows the em dash does not discharge "
-            f"that obligation. Got: {imperative}",
-        )
-        self.assertNotIn("headings only", self.schema_text())
-
-    def test_the_schema_states_one_bound_and_the_minimum_headroom_rule(self) -> None:
-        self.assertEqual(self.bound(), 40_000)
-        self.assertEqual(self.schema_text().count("40,000"), 1)
-        self.assertEqual(self.headroom(), 8_192)
-        headroom_paragraph = next(
-            paragraph
-            for paragraph in self.schema_text().split("\n\n")
-            if "Minimum headroom:" in paragraph
-        )
-        self.assertIn("report it by name", headroom_paragraph)
-
     def test_the_routing_table_makes_the_owner_profile_conditional(self) -> None:
         table = self.routing_table()
-        self.assertTrue(table, "the startup routing table is missing")
         self.assertEqual(
             {name for name, row in table.items() if row.owner_profile},
             {"people", "company", "communication"},
         )
-        for name, row in table.items():
-            with self.subTest(task_class=name):
-                self.assertEqual(row.sections[0], "universal")
-        self.assertNotIn(
-            "**Core** — `AI/Working-Agreement.md` and `AI/Owner-Profile.md`. Always",
-            self.skill_text(),
+
+    def test_the_routing_table_opens_the_core_rules_and_one_topic_file(self) -> None:
+        self.assertEqual(
+            {name: row.rules for name, row in self.routing_table().items()},
+            {
+                "code": ["Core", "Code"],
+                "ui": ["Core", "Design"],
+                "report": ["Core", "Reports"],
+                "vault": ["Core"],
+                "people": ["Core"],
+                "company": ["Core"],
+                "communication": ["Core"],
+            },
         )
+
+    @assertion_subject("prose-contract")
+    def test_the_schema_reads_the_rule_files_and_not_the_whole_agreement(self) -> None:
+        schema = self.schema_text()
+        self.assertIn("<vault_root>/AI/Rules/", schema)
+        self.assertNotIn("Working-Agreement", schema)
 
 
 if __name__ == "__main__":

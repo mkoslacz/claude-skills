@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Validation, bounded retrieval and index refresh for brain-memory session notes."""
+"""Validation of brain-memory session notes."""
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -19,10 +17,9 @@ import yaml
 
 
 SCHEMA = "brain-memory-session-quality-v1"
-SUPPORTED_CONTRACTS = {2, 3}
+SUPPORTED_CONTRACTS = {3, 4}
 SESSION_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-.+\.md$")
 CUTOVER = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}$")
-WORD = re.compile(r"[\w]+(?:-[\w]+)*", re.UNICODE)
 LOCAL_REPO_REF = re.compile(
     r"^(?P<role>plan|report|change|verify):repo:"
     r"(?P<repo>[^@:\s]+)@(?P<revision>[^:\s]+)"
@@ -58,6 +55,15 @@ CONTRACT3_FIELDS: dict[str, str] = {
     ),
     "semantic_summary": "non-empty string",
     "provenance_refs": "string list",
+}
+CONTRACT4_FIELDS: dict[str, str] = {
+    **{
+        field: BASE_FIELDS[field]
+        for field in ("type", "session_contract", "occurred_at", "topic", "outcome")
+    },
+    "tool": BASE_FIELDS["tool"] + "|antigravity",
+    "delivery_state": CONTRACT3_FIELDS["delivery_state"],
+    "semantic_summary": CONTRACT3_FIELDS["semantic_summary"],
 }
 ALLOWED_STATES = {
     "implementation-guide": {"planned", "blocked", "superseded"},
@@ -225,11 +231,12 @@ def _valid_field(name: str, value: object, contract: int) -> bool:
     if name in {"occurred_at", "recorded_at"}:
         return _timestamp_text(value) is not None
     if name == "tool":
-        return value in {"claude", "codex", "chatgpt-work", "openclaw"}
+        tools = ("claude", "codex", "chatgpt-work", "openclaw")
+        return value in tools or (contract == 4 and value == "antigravity")
     if name == "capture":
         return value in {"manual", "imported"}
     if name == "outcome":
-        return value in {"done", "partial", "abandoned"}
+        return value in ("done", "partial", "abandoned")
     if name == "record_type":
         return isinstance(value, str) and value in ALLOWED_STATES
     if name == "delivery_state":
@@ -546,32 +553,110 @@ def _reuse_evidence(note: SessionNote, known_refs: set[str]) -> dict[str, Any]:
     return {"state": "evidence-backed", "refs": session_refs, "effect": effect.strip()}
 
 
-def _validate_note(
+def _shape_failures(
+    note: SessionNote, contract: int, fields: dict[str, str], headings: tuple[str, ...]
+) -> list[dict[str, str]]:
+    name = note.path.name
+    return [
+        _issue(
+            "fail",
+            "invalid-field",
+            f"brak lub niepoprawne pole {field} (oczekiwano {expected})",
+            note=name,
+        )
+        for field, expected in fields.items()
+        if not _valid_field(field, note.frontmatter.get(field), contract)
+    ] + [
+        _issue("fail", "missing-section", f"brak {heading}", note=name)
+        for heading in headings
+        if not _has_heading(note.body, heading)
+    ]
+
+
+def _content_warnings(note: SessionNote, rules_home: str) -> list[dict[str, str]]:
+    name = note.path.name
+    issues: list[dict[str, str]] = []
+    profile = note.frontmatter.get("receipt_profile")
+    if profile is not None:
+        if not isinstance(profile, str) or profile not in PROFILE_BUDGETS:
+            issues.append(
+                _issue(
+                    "warn",
+                    "unknown-profile",
+                    f"nieznany receipt_profile: {profile}; pomijam budżet",
+                    note=name,
+                )
+            )
+        elif note.byte_count > PROFILE_BUDGETS[profile]:
+            issues.append(
+                _issue(
+                    "warn",
+                    "profile-over-budget",
+                    f"profil {profile} ma budżet {PROFILE_BUDGETS[profile]} B, a wpis ma {note.byte_count} B",
+                    note=name,
+                )
+            )
+    if _has_backlog_dump(note.body):
+        issues.append(
+            _issue(
+                "warn",
+                "backlog-dump",
+                "zrzut backlogu — zacytuj raport i identyfikatory zamiast kopiować tabelę findingów",
+                note=name,
+            )
+        )
+    if (
+        re.search(r"preferencj|korekt", note.body, re.IGNORECASE)
+        and rules_home not in note.body
+    ):
+        issues.append(
+            _issue(
+                "warn",
+                "unrouted-preference",
+                f"wygląda na preferencję/korektę bez śladu routingu do {rules_home}",
+                note=name,
+            )
+        )
+    return issues
+
+
+def _validate_note4(
+    note: SessionNote, vault: Path, *, single_note: bool
+) -> list[dict[str, str]]:
+    issues = _shape_failures(note, 4, CONTRACT4_FIELDS, ("## Cel", "## Co ustalono"))
+    for field in ("artifacts", "supersedes"):
+        value = note.frontmatter.get(field)
+        for ref in value if isinstance(value, list) else [value]:
+            target = _resolve_vault_ref(ref, vault) if isinstance(ref, str) else None
+            if (
+                target is not None
+                and not target["verified"]
+                and not ("path" in target and (vault / target["path"]).is_dir())
+            ):
+                issues.append(
+                    _issue(
+                        # A file may legitimately disappear after the note is written.
+                        "fail" if single_note else "warn",
+                        "missing-vault-path",
+                        f"{field}: nie ma pliku {ref}",
+                        note=note.path.name,
+                    )
+                )
+    return issues + _content_warnings(note, "AI/Rules/")
+
+
+def _validate_note3(
     note: SessionNote,
-    contract: int,
     vault: Path,
     repo_roots: dict[str, Path],
     known_refs: set[str],
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
-    issues: list[dict[str, str]] = []
     name = note.path.name
-    fields = {**BASE_FIELDS, **(CONTRACT3_FIELDS if contract >= 3 else {})}
-    for field, expected in fields.items():
-        if field not in note.frontmatter or not _valid_field(
-            field, note.frontmatter.get(field), contract
-        ):
-            issues.append(
-                _issue(
-                    "fail",
-                    "invalid-field",
-                    f"brak lub niepoprawne pole {field} (oczekiwano {expected})",
-                    note=name,
-                )
-            )
-    issues.extend(
-        _issue("fail", "missing-section", f"brak {heading}", note=name)
-        for heading in ("## Cel", "## Co ustalono", "## Routing pamięci")
-        if not _has_heading(note.body, heading)
+    issues = _shape_failures(
+        note,
+        3,
+        {**BASE_FIELDS, **CONTRACT3_FIELDS},
+        ("## Cel", "## Co ustalono", "## Routing pamięci"),
     )
     if _routing_rows(note.body) < 3:
         issues.append(
@@ -631,56 +716,8 @@ def _validate_note(
                 note=name,
             )
         )
-    profile = note.frontmatter.get("receipt_profile")
-    if profile is not None:
-        if not isinstance(profile, str) or profile not in PROFILE_BUDGETS:
-            issues.append(
-                _issue(
-                    "warn",
-                    "unknown-profile",
-                    f"nieznany receipt_profile: {profile}; pomijam budżet",
-                    note=name,
-                )
-            )
-        elif note.byte_count > PROFILE_BUDGETS[profile]:
-            issues.append(
-                _issue(
-                    "warn",
-                    "profile-over-budget",
-                    f"profil {profile} ma budżet {PROFILE_BUDGETS[profile]} B, a wpis ma {note.byte_count} B",
-                    note=name,
-                )
-            )
-    if _has_backlog_dump(note.body):
-        issues.append(
-            _issue(
-                "warn",
-                "backlog-dump",
-                "zrzut backlogu — zacytuj raport i identyfikatory zamiast kopiować tabelę findingów",
-                note=name,
-            )
-        )
-    if (
-        re.search(r"preferencj|korekt", note.body, re.IGNORECASE)
-        and "AI/Working-Agreement" not in note.body
-    ):
-        issues.append(
-            _issue(
-                "warn",
-                "unrouted-preference",
-                "wygląda na preferencję/korektę bez śladu routingu do AI/Working-Agreement",
-                note=name,
-            )
-        )
-    provenance: dict[str, Any] = (
-        resolve_provenance(note, vault, repo_roots)
-        if contract >= 3
-        else {
-            "state": "none",
-            "refs": [],
-            "verified_count": 0,
-        }
-    )
+    issues.extend(_content_warnings(note, "AI/Working-Agreement"))
+    provenance = resolve_provenance(note, vault, repo_roots)
     issues.extend(
         _issue(
             "fail",
@@ -875,9 +912,12 @@ def validate_vault(
                 legacy += 1
             continue
         current += 1
-        note_issues, detail = _validate_note(
-            note, contract, vault, repo_roots, known_refs
-        )
+        if contract == 4:
+            issues.extend(
+                _validate_note4(note, vault, single_note=note_name is not None)
+            )
+            continue
+        note_issues, detail = _validate_note3(note, vault, repo_roots, known_refs)
         issues.extend(note_issues)
         provenance_counts[detail["provenance"]["state"]] += 1
         report["notes"].append(detail)
@@ -964,648 +1004,6 @@ def doctor_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _parse_date(value: object) -> dt.date | None:
-    text = _date_text(value)
-    return dt.date.fromisoformat(text) if text else None
-
-
-def _index_status(
-    vault: Path, notes: list[SessionNote], *, actual_count: int | None = None
-) -> dict[str, Any]:
-    counted = len(notes) if actual_count is None else actual_count
-    index = vault / "AI" / "Sessions" / "__index.md"
-    if not index.is_file():
-        return {
-            "state": "missing",
-            "actual_notes": counted,
-            "declared_notes": None,
-            "body_read": False,
-        }
-    try:
-        parsed = _read_frontmatter(index, include_body=False)
-    except (OSError, FrontmatterError) as exc:
-        return {
-            "state": "malformed",
-            "actual_notes": counted,
-            "declared_notes": None,
-            "error": str(exc),
-            "body_read": False,
-        }
-    declared = parsed.frontmatter.get("notes")
-    generated = _parse_date(parsed.frontmatter.get("generated"))
-    newest = max(
-        (_parse_date(note.frontmatter.get("date")) for note in notes),
-        default=None,
-        key=lambda value: value or dt.date.min,
-    )
-    drift = (
-        counted - declared
-        if isinstance(declared, int) and not isinstance(declared, bool)
-        else None
-    )
-    stale = (
-        drift != 0 or generated is None or (newest is not None and generated < newest)
-    )
-    return {
-        "state": "stale" if stale else "current",
-        "actual_notes": counted,
-        "declared_notes": declared if isinstance(declared, int) else None,
-        "note_drift": drift,
-        "generated": generated.isoformat() if generated else None,
-        "newest_note": newest.isoformat() if newest else None,
-        "body_read": False,
-    }
-
-
-def _index_cell(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    return (
-        " ".join(value.split())
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace("|", "&#124;")
-        .replace("\\", "&#92;")
-        .replace("`", "&#96;")
-    )
-
-
-def _index_topic(note: SessionNote) -> str:
-    metadata = note.frontmatter
-    retrieval = metadata.get("retrieval")
-    slug = re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}-\d{4}-[^-]+-([^-]+)(?:-.*)?\.md", note.path.name
-    )
-    return (
-        _index_cell(metadata.get("topic"))
-        or (
-            _index_cell(retrieval[0])
-            if isinstance(retrieval, list) and retrieval
-            else ""
-        )
-        or (_index_cell(slug[1]) if slug else "")
-        or "Nieprzypisane"
-    )
-
-
-def _index_row(note: SessionNote) -> str:
-    metadata = note.frontmatter
-    kind = " / ".join(
-        filter(
-            None,
-            (
-                _index_cell(metadata.get(key))
-                for key in ("record_type", "delivery_state")
-            ),
-        )
-    )
-    supersedes = metadata.get("supersedes")
-    if isinstance(supersedes, list):
-        supersedes = ", ".join(item for item in supersedes if isinstance(item, str))
-    cells = (
-        _index_cell(note.path.name),
-        _date_text(metadata.get("date")) or "",
-        kind,
-        _index_cell(metadata.get("semantic_summary")),
-        _index_cell(supersedes),
-    )
-    return "| " + " | ".join(cells) + " |"
-
-
-def refresh_index(
-    vault: Path, *, if_stale: bool, lag_threshold: int, recent_limit: int, dry_run: bool
-) -> dict[str, Any]:
-    sessions = vault / "AI" / "Sessions"
-    notes: list[SessionNote] = []
-    malformed: dict[str, str] = {}
-    for path in sorted(sessions.iterdir()):
-        if (
-            path.name in {"__index.md", "__manifest.md"}
-            or path.suffix != ".md"
-            or not path.is_file()
-            or path.is_symlink()
-        ):
-            continue
-        try:
-            notes.append(_read_frontmatter(path, include_body=False))
-        except (FrontmatterError, OSError) as exc:
-            malformed[path.name] = str(exc)
-            notes.append(SessionNote(path, {}, "", 0))
-    drift = _index_status(vault, notes)
-    lag = drift.get("note_drift")
-    skip = (
-        if_stale
-        and lag is not None
-        and drift["declared_notes"] >= 0
-        and lag < lag_threshold
-    )
-    result: dict[str, Any] = {
-        "status": "skipped" if skip else "dry-run" if dry_run else "written",
-        "notes": len(notes),
-        "lag": lag,
-        "malformed_count": len(malformed),
-        "malformed": malformed,
-    }
-    if skip or dry_run:
-        return result
-    notes.sort(
-        key=lambda note: (
-            _parse_date(note.frontmatter.get("date")) or dt.date.min,
-            note.path.name,
-        ),
-        reverse=True,
-    )
-    clusters: dict[str, list[str]] = {}
-    recent: list[str] = []
-    for note in notes:
-        cluster = "Nieprzypisane" if note.path.name in malformed else _index_topic(note)
-        row = _index_row(note)
-        clusters.setdefault(cluster, []).append(row)
-        if len(recent) < recent_limit:
-            recent.append(row)
-    lines = [
-        "---",
-        "kind: session-index",
-        f"notes: {len(notes)}",
-        f"generated: {dt.date.today()}",
-        "generated_by: memory-curate",
-        "---",
-    ]
-    for cluster, rows in [*clusters.items(), ("Recent", recent)]:
-        heading = (
-            "&#82;ecent" if cluster == "Recent" and rows is not recent else cluster
-        )
-        lines.extend(
-            (
-                "",
-                f"## {heading}",
-                "",
-                "| Note | Date | record_type / delivery_state | What it settles | Supersedes |",
-                "| --- | --- | --- | --- | --- |",
-                *rows,
-            )
-        )
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=sessions, delete=False
-        ) as handle:
-            temp = Path(handle.name)
-            handle.write("\n".join(lines) + "\n")
-        os.replace(temp, sessions / "__index.md")
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
-    return result
-
-
-def _current_state_status(vault: Path) -> dict[str, Any]:
-    path = vault / "AI" / "Current-State.md"
-    if not path.is_file():
-        return {"state": "unavailable"}
-    try:
-        note = _read_frontmatter(path, include_body=False)
-    except (OSError, FrontmatterError) as exc:
-        return {"state": "malformed", "error": str(exc)}
-    updated = _parse_date(note.frontmatter.get("updated"))
-    snapshot = _parse_date(note.frontmatter.get("snapshot_date"))
-    lag = (updated - snapshot).days if updated and snapshot else None
-    return {
-        "state": "stale"
-        if lag is not None and lag > 0
-        else "current"
-        if lag == 0
-        else "unknown",
-        "updated": updated.isoformat() if updated else None,
-        "snapshot_date": snapshot.isoformat() if snapshot else None,
-        "snapshot_lag_days": lag,
-        "body_read": False,
-    }
-
-
-def _terms(query: str) -> list[str]:
-    return list(dict.fromkeys(term.casefold() for term in WORD.findall(query)))
-
-
-def _search_score(note: SessionNote, terms: list[str]) -> int:
-    frontmatter = note.frontmatter
-    priority = " ".join(
-        str(frontmatter.get(field, ""))
-        for field in ("topic", "semantic_summary", "retrieval", "decision_ids")
-    ).casefold()
-    complete = f"{priority}\n{note.body.casefold()}"
-    if not all(term in complete for term in terms):
-        return 0
-    return sum(5 if term in priority else 1 for term in terms)
-
-
-def _supersession_map(notes: list[SessionNote]) -> dict[str, list[str]]:
-    inbound: dict[str, list[str]] = {}
-    for note in notes:
-        values = note.frontmatter.get("supersedes", [])
-        if not _string_list(values):
-            continue
-        for value in values:
-            assert isinstance(value, str)
-            target = _session_ref(value)
-            if target is not None:
-                inbound.setdefault(target, []).append(note.ref)
-    return {key: sorted(value) for key, value in inbound.items()}
-
-
-def _ranked_projection(
-    notes: list[SessionNote], terms: list[str], inbound: dict[str, list[str]]
-) -> tuple[list[tuple[int, SessionNote, str]], int]:
-    by_ref = {note.ref: note for note in notes}
-    direct_scores = {
-        note.ref: score for note in notes if (score := _search_score(note, terms)) > 0
-    }
-    scores = dict(direct_scores)
-    pending = list(direct_scores)
-    while pending:
-        target = pending.pop()
-        for successor in inbound.get(target, []):
-            if successor not in by_ref or scores.get(successor, 0) >= scores[target]:
-                continue
-            scores[successor] = scores[target]
-            pending.append(successor)
-    ranked = sorted(
-        (
-            (
-                score,
-                by_ref[ref],
-                "direct" if ref in direct_scores else "supersession",
-            )
-            for ref, score in scores.items()
-        ),
-        key=lambda item: (
-            item[0],
-            _parse_date(item[1].frontmatter.get("date")) or dt.date.min,
-            item[1].path.name,
-        ),
-        reverse=True,
-    )
-    return ranked, len(direct_scores)
-
-
-def _result_item(
-    note: SessionNote,
-    *,
-    match_route: str,
-    inbound: dict[str, list[str]],
-    vault: Path,
-    repo_roots: dict[str, Path],
-    known_refs: set[str],
-    today: dt.date,
-    stale_days: int,
-    remaining_bytes: int,
-) -> tuple[dict[str, Any] | None, int]:
-    note_date = _parse_date(note.frontmatter.get("date"))
-    age = (today - note_date).days if note_date else None
-    freshness = "unknown" if age is None else "stale" if age > stale_days else "fresh"
-    provenance = resolve_provenance(note, vault, repo_roots)
-    delivery_binding = _delivery_binding(note, provenance)
-    reuse = _reuse_evidence(note, known_refs)
-    superseded_by = inbound.get(note.ref, [])
-    if superseded_by:
-        answer_status = "superseded"
-    elif freshness == "stale":
-        answer_status = "stale"
-    elif provenance["state"] == "supported" and delivery_binding["state"] in {
-        "not-required",
-        "supported",
-    }:
-        answer_status = "current-supported"
-    else:
-        answer_status = "current-unresolved"
-    summary = (
-        note.frontmatter.get("semantic_summary") or note.frontmatter.get("topic") or ""
-    )
-    item = {
-        "ref": note.ref,
-        "match_route": match_route,
-        "date": note_date.isoformat() if note_date else None,
-        "topic": note.frontmatter.get("topic"),
-        "summary": "",
-        "answer_status": answer_status,
-        "freshness": {"state": freshness, "age_days": age},
-        "supersession": {
-            "state": "superseded" if superseded_by else "active",
-            "superseded_by": superseded_by,
-        },
-        "provenance": provenance,
-        "delivery_binding": delivery_binding,
-        "reuse": reuse,
-    }
-    used = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode())
-    if used > remaining_bytes:
-        return None, 0
-    summary_text = str(summary)
-    low, high = 0, len(summary_text)
-    while low < high:
-        middle = (low + high + 1) // 2
-        size = len(json.dumps(summary_text[:middle], ensure_ascii=False).encode()) - 2
-        if used + size <= remaining_bytes:
-            low = middle
-        else:
-            high = middle - 1
-    item["summary"] = summary_text[:low]
-    used += len(json.dumps(summary_text[:low], ensure_ascii=False).encode()) - 2
-    return item, used
-
-
-def retrieve(
-    vault: Path,
-    query: str,
-    *,
-    max_results: int = 5,
-    max_bytes: int = 12_000,
-    stale_days: int = 45,
-    repo_roots: dict[str, Path] | None = None,
-    today: dt.date | None = None,
-) -> dict[str, Any]:
-    repo_roots = repo_roots or {}
-    terms = _terms(query)
-    if not vault.is_dir():
-        return {
-            "schema": SCHEMA,
-            "operation": "retrieve",
-            "status": "blocked",
-            "reason": "vault-unavailable",
-            "vault": str(vault),
-        }
-    if not terms:
-        return {
-            "schema": SCHEMA,
-            "operation": "retrieve",
-            "status": "blocked",
-            "reason": "empty-query",
-            "vault": str(vault),
-        }
-    session_dir = vault / "AI" / "Sessions"
-    if not session_dir.is_dir():
-        return {
-            "schema": SCHEMA,
-            "operation": "retrieve",
-            "status": "blocked",
-            "reason": "sessions-unavailable",
-            "vault": str(vault),
-        }
-    notes: list[SessionNote] = []
-    parse_errors: list[dict[str, str]] = []
-    for path in sorted(session_dir.glob("*.md")):
-        if not SESSION_NAME.fullmatch(path.name):
-            continue
-        try:
-            notes.append(_read_frontmatter(path))
-        except (OSError, FrontmatterError) as exc:
-            parse_errors.append(
-                {"ref": f"vault:AI/Sessions/{path.name}", "error": str(exc)}
-            )
-    inbound = _supersession_map(notes)
-    known_refs = {note.ref for note in notes}
-    ranked, direct_matches = _ranked_projection(notes, terms, inbound)
-    active_ranked = [item for item in ranked if item[1].ref not in inbound]
-    superseded_ranked = [item for item in ranked if item[1].ref in inbound]
-    content_used = 0
-    omitted_by_budget = 0
-    active: list[dict[str, Any]] = []
-    for _, note, match_route in active_ranked[:max_results]:
-        item, used = _result_item(
-            note,
-            match_route=match_route,
-            inbound=inbound,
-            vault=vault,
-            repo_roots=repo_roots,
-            known_refs=known_refs,
-            today=today or dt.date.today(),
-            stale_days=stale_days,
-            remaining_bytes=max(0, max_bytes - content_used),
-        )
-        if item is None:
-            omitted_by_budget += 1
-            continue
-        active.append(item)
-        content_used += used
-    excluded: list[dict[str, Any]] = []
-    for _, note, match_route in superseded_ranked[:max_results]:
-        item, used = _result_item(
-            note,
-            match_route=match_route,
-            inbound=inbound,
-            vault=vault,
-            repo_roots=repo_roots,
-            known_refs=known_refs,
-            today=today or dt.date.today(),
-            stale_days=stale_days,
-            remaining_bytes=max(0, max_bytes - content_used),
-        )
-        if item is None:
-            omitted_by_budget += 1
-            continue
-        excluded.append(item)
-        content_used += used
-    return {
-        "schema": SCHEMA,
-        "operation": "retrieve",
-        "status": "ok",
-        "vault": str(vault),
-        "query": query,
-        "limits": {
-            "max_results": max_results,
-            "max_content_bytes": max_bytes,
-            "returned_content_bytes": content_used,
-            "content_scope": "sum of compact UTF-8 JSON answer objects, including metadata",
-            "omitted_by_content_budget": omitted_by_budget,
-            "stale_days": stale_days,
-        },
-        "index": _index_status(
-            vault, notes, actual_count=len(notes) + len(parse_errors)
-        ),
-        "current_state": _current_state_status(vault),
-        "corpus": {
-            "session_files": len(notes) + len(parse_errors),
-            "parsed": len(notes),
-            "yaml_errors": len(parse_errors),
-            "errors": parse_errors[:20],
-            "errors_truncated": max(0, len(parse_errors) - 20),
-        },
-        "matches": direct_matches,
-        "projected_matches": len(ranked),
-        "active_answers": active,
-        "excluded_superseded": excluded,
-    }
-
-
-def _benchmark_note(
-    *,
-    day: dt.date,
-    slug: str,
-    topic: str,
-    summary: str,
-    provenance: list[str],
-    supersedes: list[str] | None = None,
-    reused_refs: list[str] | None = None,
-    reuse_effect: str | None = None,
-) -> tuple[str, str]:
-    name = f"{day.isoformat()}-1200-codex-{slug}.md"
-    frontmatter: dict[str, Any] = {
-        "type": "ai-session",
-        "session_contract": 3,
-        "date": day,
-        "occurred_at": f"{day.isoformat()}T12:00:00+00:00",
-        "recorded_at": f"{day.isoformat()}T12:00:00+00:00",
-        "tool": "codex",
-        "capture": "manual",
-        "topic": topic,
-        "outcome": "done",
-        "record_type": "verification",
-        "delivery_state": "verified",
-        "semantic_summary": summary,
-        "retrieval": topic.split(),
-        "artifacts": [],
-        "source_refs": [],
-        "provenance_refs": provenance,
-        "canonical_files": [],
-        "decision_ids": [],
-    }
-    if supersedes:
-        frontmatter["supersedes"] = supersedes
-    if reused_refs is not None:
-        frontmatter["reused_refs"] = reused_refs
-    if reuse_effect is not None:
-        frontmatter["reuse_effect"] = reuse_effect
-    text = (
-        "---\n"
-        + yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True)
-        + "---\n\n"
-    )
-    text += "## Cel\nBenchmark.\n\n## Co ustalono\n- Kontrola.\n\n"
-    text += "## Stan wykonania i provenance\n\n| Rola | Ref | Stan | Co |\n|---|---|---|---|\n| verify | fixture | verified | benchmark |\n\n"
-    text += "## Routing pamięci\n\n| Element | Typ | Miejsce | Akcja |\n|---|---|---|---|\n| benchmark | fakt | session-only | zachowano |\n"
-    return name, text
-
-
-def run_benchmark() -> dict[str, Any]:
-    today = dt.date.today()
-    old_day = today - dt.timedelta(days=90)
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        repo = root / "repo"
-        vault = root / "vault"
-        sessions = vault / "AI" / "Sessions"
-        sessions.mkdir(parents=True)
-        (vault / "AI" / "Current-State.md").write_text(
-            "---\nupdated: 2026-09-10\nsnapshot_date: 2026-08-02\n---\n",
-            encoding="utf-8",
-        )
-        repo.mkdir()
-        _git(repo, "init", "-q")
-        _git(repo, "config", "user.email", "benchmark@example.invalid")
-        _git(repo, "config", "user.name", "Brain Memory Benchmark")
-        (repo / "docs").mkdir()
-        (repo / "docs" / "report.md").write_text("# Evidence\n", encoding="utf-8")
-        _git(repo, "add", "docs/report.md")
-        committed = _git(repo, "commit", "-qm", "benchmark evidence")
-        if committed.returncode != 0:
-            return {
-                "schema": SCHEMA,
-                "operation": "benchmark",
-                "status": "blocked",
-                "reason": committed.stderr.strip() or "git commit failed",
-            }
-        commit = _git(repo, "rev-parse", "HEAD").stdout.strip()
-        evidence = f"verify:repo:fixture@{commit}:docs/report.md"
-        old_name, old_text = _benchmark_note(
-            day=old_day,
-            slug="old-answer",
-            topic="deployment answer",
-            summary="stale deployment answer",
-            provenance=[evidence],
-        )
-        old_ref = f"vault:AI/Sessions/{old_name}"
-        current_name, current_text = _benchmark_note(
-            day=today,
-            slug="current-answer",
-            topic="corrected rollout truth",
-            summary="current corrected rollout truth",
-            provenance=[evidence],
-            supersedes=[old_ref.removeprefix("vault:")],
-        )
-        current_ref = f"vault:AI/Sessions/{current_name}"
-        unresolved_name, unresolved_text = _benchmark_note(
-            day=today,
-            slug="unsupported",
-            topic="unsupported receipt",
-            summary="unsupported receipt without available repository",
-            provenance=[f"report:repo:missing@{commit}:docs/report.md"],
-        )
-        reuse_name, reuse_text = _benchmark_note(
-            day=today,
-            slug="reuse",
-            topic="reuse release gate",
-            summary="reuse release gate answer",
-            provenance=[evidence],
-            reused_refs=[current_ref],
-            reuse_effect="Avoided repeating the superseded deployment choice.",
-        )
-        for name, text in (
-            (old_name, old_text),
-            (current_name, current_text),
-            (unresolved_name, unresolved_text),
-            (reuse_name, reuse_text),
-        ):
-            (sessions / name).write_text(text, encoding="utf-8")
-        (sessions / "__manifest.md").write_text(
-            "---\nsession_contract: 3\nsession_contract_cutover: 2020-01-01-0000\n---\n",
-            encoding="utf-8",
-        )
-        (sessions / "__index.md").write_text(
-            "---\nkind: session-index\nnotes: 1\ngenerated: 2020-01-01\n---\n",
-            encoding="utf-8",
-        )
-        current = retrieve(
-            vault, "deployment answer", repo_roots={"fixture": repo}, today=today
-        )
-        unresolved = retrieve(
-            vault, "unsupported receipt", repo_roots={"fixture": repo}, today=today
-        )
-        reuse = retrieve(
-            vault, "reuse release gate", repo_roots={"fixture": repo}, today=today
-        )
-        measures = {
-            "fresh_current_selected": [
-                item["ref"] for item in current["active_answers"]
-            ]
-            == [current_ref],
-            "current_reached_by_reverse_supersession": current["active_answers"][0][
-                "match_route"
-            ]
-            == "supersession",
-            "superseded_excluded": [
-                item["ref"] for item in current["excluded_superseded"]
-            ]
-            == [old_ref],
-            "unresolved_labeled": unresolved["active_answers"][0]["answer_status"]
-            == "current-unresolved",
-            "reuse_evidence_backed": reuse["active_answers"][0]["reuse"]["state"]
-            == "evidence-backed",
-            "stale_index_visible": current["index"]["state"] == "stale",
-        }
-        return {
-            "schema": SCHEMA,
-            "operation": "benchmark",
-            "status": "ok" if all(measures.values()) else "failed",
-            "temporary_inputs_removed_on_exit": True,
-            "queries": {
-                "deployment answer": current,
-                "unsupported receipt": unresolved,
-                "reuse release gate": reuse,
-            },
-            "measures": measures,
-        }
-
-
 def _repo_roots(values: list[str]) -> dict[str, Path]:
     result: dict[str, Path] = {}
     for value in values:
@@ -1633,94 +1031,27 @@ def _parser() -> argparse.ArgumentParser:
     selection.add_argument("--note", help="validate this exact session basename only")
     validate.add_argument("--repo-root", action="append", default=[])
     validate.add_argument("--format", choices=("json", "doctor"), default="json")
-    retrieve_parser = commands.add_parser(
-        "retrieve", help="return a bounded current projection"
-    )
-    retrieve_parser.add_argument("--vault", type=Path, required=True)
-    retrieve_parser.add_argument("--query", required=True)
-    retrieve_parser.add_argument("--max-results", type=int, default=5)
-    retrieve_parser.add_argument("--max-bytes", type=int, default=12_000)
-    retrieve_parser.add_argument("--stale-days", type=int, default=45)
-    retrieve_parser.add_argument("--repo-root", action="append", default=[])
-    refresh = commands.add_parser(
-        "refresh-index", help="rebuild the derived session index"
-    )
-    refresh.add_argument("--vault", type=Path, required=True)
-    refresh.add_argument("--if-stale", action="store_true")
-    refresh.add_argument("--lag-threshold", type=int, default=25)
-    refresh.add_argument("--recent-limit", type=int, default=25)
-    refresh.add_argument("--json", action="store_true")
-    refresh.add_argument("--dry-run", action="store_true")
-    commands.add_parser("benchmark", help="run the fixed temporary-receipt benchmark")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        roots = _repo_roots(getattr(args, "repo_root", []))
+        roots = _repo_roots(args.repo_root)
     except argparse.ArgumentTypeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.command == "validate":
-        if args.since is not None and CUTOVER.fullmatch(args.since) is None:
-            print("error: --since must use YYYY-MM-DD-HHMM", file=sys.stderr)
-            return 2
-        result = validate_vault(
-            args.vault, since=args.since, note_name=args.note, repo_roots=roots
-        )
-        if args.format == "doctor":
-            print("\n".join(doctor_lines(result)))
-        else:
-            print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-        return 1 if result["status"] in {"invalid", "blocked"} else 0
-    if args.command == "retrieve":
-        if not 1 <= args.max_results <= 20:
-            print("error: --max-results must be between 1 and 20", file=sys.stderr)
-            return 2
-        if not 256 <= args.max_bytes <= 65_536:
-            print("error: --max-bytes must be between 256 and 65536", file=sys.stderr)
-            return 2
-        if not 1 <= args.stale_days <= 3650:
-            print("error: --stale-days must be between 1 and 3650", file=sys.stderr)
-            return 2
-        result = retrieve(
-            args.vault,
-            args.query,
-            max_results=args.max_results,
-            max_bytes=args.max_bytes,
-            stale_days=args.stale_days,
-            repo_roots=roots,
-        )
+    if args.since is not None and CUTOVER.fullmatch(args.since) is None:
+        print("error: --since must use YYYY-MM-DD-HHMM", file=sys.stderr)
+        return 2
+    result = validate_vault(
+        args.vault, since=args.since, note_name=args.note, repo_roots=roots
+    )
+    if args.format == "doctor":
+        print("\n".join(doctor_lines(result)))
+    else:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-        return 0 if result["status"] == "ok" else 1
-    if args.command == "refresh-index":
-        if args.lag_threshold < 0 or args.recent_limit < 0:
-            print("error: index limits must be nonnegative", file=sys.stderr)
-            return 2
-        try:
-            result = refresh_index(
-                args.vault,
-                if_stale=args.if_stale,
-                lag_threshold=args.lag_threshold,
-                recent_limit=args.recent_limit,
-                dry_run=args.dry_run,
-            )
-        except OSError as exc:
-            print(f"FAIL index: {exc}", file=sys.stderr)
-            return 1
-        if args.json:
-            print(json.dumps(result, ensure_ascii=False))
-        else:
-            print(
-                f"Index: {result['status']}; notes: {result['notes']}; lag: {result['lag']}; malformed: {result['malformed_count']}"
-            )
-            for name, error in result["malformed"].items():
-                print(f"WARN malformed note {name}: {error}")
-        return 0
-    result = run_benchmark()
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-    return 0 if result["status"] == "ok" else 1
+    return 1 if result["status"] in {"invalid", "blocked"} else 0
 
 
 if __name__ == "__main__":

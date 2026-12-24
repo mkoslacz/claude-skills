@@ -4,7 +4,7 @@ scope: sessions-index
 updated: 2026-08-18
 maintainer: fixture
 audience: llm
-session_contract: 2
+session_contract: 4
 session_contract_cutover: 2026-08-01-0000
 ---
 

@@ -46,10 +46,10 @@ second state store.
 Resolve `vault_root` from `brain_memory.vault_root` in
 `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json`; setup and doctor retain the legacy
 `brain-memory/config.json` fallback. For relevant work, read
-`AI/__manifest.md`, `AI/Working-Agreement.md`, and `AI/Owner-Profile.md`, then search
+`AI/__manifest.md`, `AI/Rules/`, and `AI/Owner-Profile.md`, then search
 `AI/Sessions/` before starting from zero. Durable decisions and non-obvious outcomes are consciously
 routed to their canonical source and recorded once under `AI/Sessions/`. Never write to
-`Drafts/`, `Quicknotes/`, or `Dashboards/`; `Bot/Inbox/` deliberately dispatches OpenClaw.
+`Drafts/`, `Quicknotes/`, or `Dashboards/`.
 Treat local vault and MCP/network availability as separate states.
 
 ## Quality gates
