@@ -11,8 +11,8 @@ handover's route, never the "none" form (pragmatic v166 CR-02):
 - ``mirrored``: it refuses committed lifecycle bytes, and the step that commits
   those bytes runs the same predicate first;
 - ``correctable``: it refuses committed lifecycle bytes, and its `Next:` names a
-  successor artifact, `correct-head`, `correct-observation`, `correct-source`, or
-  a decision row with its authority;
+  successor artifact, `correct-observation`, or a decision row with its
+  authority;
 - ``unreachable``: no chain step reaches it, for the reason it carries.
 
 A committed-bytes refusal that is neither mirrored nor correctable is a card of

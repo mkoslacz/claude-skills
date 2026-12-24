@@ -443,9 +443,7 @@ class OutcomeResumeFixture:
 
     def resume_with_open_set(self, opened: frozenset[str]):
         """Resume as if the repository's open set were ``opened``."""
-        with patch.object(
-            subject, "_open_refs_or_empty", return_value=tuple(sorted(opened))
-        ):
+        with patch.object(subject, "open_refs", return_value=tuple(sorted(opened))):
             return self.resume()
 
     def launch_refusal(

@@ -116,7 +116,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 "outcomes": [fixture.outcome],
                 "outcome_accounting": fixture.accounting,
             }
-            with patch.object(round_close, "_open_refs_or_empty", return_value=()):
+            with patch.object(round_close, "open_refs", return_value=()):
                 with self.assertRaisesRegex(
                     round_close.RoundCloseError,
                     "replay does not reconcile the current canonical open set",

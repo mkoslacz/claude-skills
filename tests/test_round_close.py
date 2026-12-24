@@ -4000,7 +4000,7 @@ Independent walk found the remaining product gap recorded below.
         )
 
     def test_a_spent_bound_at_resume_names_the_budget_amendment(self) -> None:
-        """`_guide_links` keeps committed history inside the bound, so the
+        """`_guide_segments` keeps committed history inside the bound, so the
         attempt's own admission spends it here, through the real BOUND stop."""
 
         machine_class = subject._phase_contract().DeliveryPhaseMachine

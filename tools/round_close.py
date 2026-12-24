@@ -6420,7 +6420,7 @@ def resume_machine(
             "resume: ledger Current guide differs from requested guide"
             f"; {next_step(NEXT_RESUME)}"
         )
-    opened = frozenset(_open_refs_or_empty(root))
+    opened = frozenset(open_refs(root))
     analysis = guard.analyze(root)
     if analysis.errors:
         raise RoundCloseError(
@@ -7757,10 +7757,6 @@ def _tracked(root: Path, *patterns: str) -> list[str]:
 def _stamp(path: str) -> str:
     match = REPORT_STAMP.search(path)
     return match.group(1) if match is not None else ""
-
-
-def _open_refs_or_empty(root: Path) -> tuple[str, ...]:
-    return open_refs(root)
 
 
 def cited_source_reports(path: str, text: str) -> frozenset[str]:

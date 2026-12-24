@@ -492,6 +492,24 @@ class ChainRuleTests(unittest.TestCase):
             )
             self.assertEqual(expected, ends())
 
+    def test_a_guide_no_launch_admits_gives_way_to_its_correction(self) -> None:
+        # A replan guide names one Source; one that names two can never start.
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        effect = cycle.measure(effect=OP_1) + "#EFF-01"
+        cycle.row(effect)
+        cycle.replan(f"{OUTCOME}`, `{GUIDE}", effect)
+        alone = cycle.state()
+        again = EFFECT_GUIDE.replace(".md", "-again.md")
+        cycle.replan(OUTCOME, effect, guide=again)
+        corrected = cycle.state()
+        self.assertEqual(((), ()), (alone.contradictions, corrected.contradictions))
+        self.assertEqual(
+            (EFFECT_GUIDE, again),
+            tuple(state.chain.segments[-1].guide.path for state in (alone, corrected)),
+        )
+
     def test_reports_of_one_guide_and_feedback_are_one_round(self) -> None:
         # R13, with the figure the first ledger row carries from a predecessor.
         cycle = Package(self).finish()

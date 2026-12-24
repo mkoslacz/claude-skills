@@ -989,9 +989,14 @@ def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
     }
 
     def replaced(guide: str) -> bool:
-        """Whether work started on another guide of the source of an unstarted one."""
+        """Whether an unstarted guide gives way to another of its source: one with
+        work, or, if it names several Sources, which no launch admits, one that
+        names one."""
+        several = len(guides[guide].record.sources) > 1
         return guide not in started and any(
-            other in started and source[other] == source[guide] for other in source
+            source[other] == source[guide]
+            and (other in started or several and len(guides[other].record.sources) == 1)
+            for other in source
         )
 
     ends = [ref for ref in owner if ref not in followed]

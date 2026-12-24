@@ -276,7 +276,6 @@ REF_CALLS = frozenset(
         "open_refs",
         "source_entries",
         "source_field",
-        "goal_source_roots",
         "standalone_sources",
         "_handoff_source",
     }

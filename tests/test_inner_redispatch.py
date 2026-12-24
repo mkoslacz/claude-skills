@@ -3600,7 +3600,9 @@ class RepairAttemptGrantTests(RedispatchFixture):
         self.admit(self.repair(1))
         report = "docs/impl-guides/guide-impl-report-20261202-0100.md"
         (self.root / report).write_text(
-            f"# Implementation\n\n**Source:** `{self.guide_ref}`, `{self.feedback}`\n"
+            f"# Implementation\n\n**Source:** `{self.guide_ref}`, `{self.feedback}`\n\n"
+            "## Card results\n\n| Card | Result |\n|---|---|\n"
+            f"| `{self.guide_ref}#IMPL-1` | implemented |\n"
         )
         self.commit()
         with self.assertRaises(budget.InnerRedispatchError) as caught:
@@ -3618,7 +3620,9 @@ class RepairAttemptGrantTests(RedispatchFixture):
         self.grant()
         self.commit()
         (self.root / report).write_text(
-            f"# Implementation\n\n**Source:** `{self.guide_ref}`, `{self.feedback}`\n"
+            f"# Implementation\n\n**Source:** `{self.guide_ref}`, `{self.feedback}`\n\n"
+            "## Card results\n\n| Card | Result |\n|---|---|\n"
+            f"| `{self.guide_ref}#IMPL-1` | implemented |\n"
         )
         self.commit()
         with self.assertRaisesRegex(
