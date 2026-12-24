@@ -2416,22 +2416,23 @@ class ComputedRowTests(unittest.TestCase):
         finished_ = Package(self, {A: (OP_1,)}).finish()
         finished_.row()
         finished_.row()
-        # A later live row lifts a stall, and another round is verified.
+        # A later live row lifts a stall, and one card is still to repair.
         lifted = Package(
-            self, edit=lambda _, text: text.replace("**Round bound:** 3", roomy)
+            self,
+            {A: (OP_1,), B: (OP_2,), C: (OP_3,)},
+            lambda _, text: text.replace("**Round bound:** 3", roomy),
         )
-        lifted.verify("verified", "partial")
+        lifted.verify("verified", "partial", "partial")
         for _ in range(3):
-            lifted.row(OP_2)
-        lifted.delivery(2, {A: "not checked", B: "verified"}, touch=("src/2.py",))
-        lifted.row()
-        for cycle, outcomes_, card, number, delivery in (
-            (finished_, ("failed",), A, 4, 2),
-            (lifted, ("verified", "failed"), B, 5, 3),
-        ):
+            lifted.row(OP_2, OP_3)
+        left = {A: "not checked", B: "verified", C: "partial"}
+        lifted.delivery(2, left, touch=("src/2.py",))
+        lifted.row(OP_3)
+        iv = f"| IV-01 | Gap | medium | `{A}` | src/1.py | broken | fix |\n"
+        finished_.verify("failed", ivs=iv)
+        lifted.delivery(3, {**left, B: "not checked"}, touch=("src/3.py",))
+        for cycle, number, delivery in ((finished_, 4, 2), (lifted, 5, 3)):
             with self.subTest(number=number):
-                iv = f"| IV-01 | Gap | medium | `{card}` | src/1.py | broken | fix |\n"
-                cycle.verify(*outcomes_, ivs=iv)
                 status, _, err = self.observe(
                     cycle,
                     cycle.ledger,
@@ -2440,22 +2441,14 @@ class ComputedRowTests(unittest.TestCase):
                 )
                 self.assertEqual(0, status, err)
                 cycle.commit("the computed row")
-                # The machine a launch asks ends at the first quiet run: `resume`
-                # names that launch no more and says why.
                 status, state, _ = cycle.resume_()
-                self.assertEqual(
-                    (0, None, None, None),
-                    (
-                        status,
-                        state["stop_reason"],
-                        state["next_attempt"],
-                        state["repair_invocation"],
-                    ),
-                )
-                self.assertTrue(
-                    state["next_action"].startswith("the next launch is refused: ")
-                    and "stall stop" in state["next_action"]
-                )
+                self.assertEqual((0, None), (status, state["stop_reason"]))
+                self.assertNotIn("stall", state["next_action"])
+        # The launch check reads the same stall, so it admits the repair.
+        self.assertEqual(
+            (4, [identity(C)]), (state["next_attempt"], state["repair_selection"])
+        )
+        self.assertIn("IMPL-3", state["repair_invocation"])
 
 
 def cycle_phase(ledger: Path) -> str:

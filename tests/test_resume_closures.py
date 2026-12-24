@@ -1161,19 +1161,15 @@ class EffectDecisionResumeTests(CycleTestCase):
         # decision closes the effect (R5): observe writes the row from the state.
         self.assertEqual([(0, ""), 0], [resumed, observed[0]], observed[1])
         cycle.commit("O(4) after the decided effect")
-        # Only the machine keeps its stop, and no launch is due here.
-        self.assertIn(
-            "follows the terminal stall stop",
-            machine_refusal(
-                admitted=True,
-                root=cycle.root,
-                guide=GUIDE,
-                verification=cycle.head,
-                ledger=cycle.ledger,
-                outcomes=[outcome],
-                outcome_accounting=accounting,
-            ),
+        machine, _ = subject.resume_machine(
+            root=cycle.root,
+            guide=GUIDE,
+            verification=cycle.head,
+            ledger=cycle.ledger,
+            outcomes=[outcome],
+            outcome_accounting=accounting,
         )
+        self.assertIsNone(machine.terminal_reason)
         self.assertEqual(("outcome", None, True), self.said(*resume))
         # Two more rows with neither a left cell nor a target end the ledger.
         for number in (5, 6):

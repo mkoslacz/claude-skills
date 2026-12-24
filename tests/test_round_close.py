@@ -4395,8 +4395,8 @@ Independent walk found the remaining product gap recorded below.
             )
         )
         self.commit()
-        machine, _ = self.resume()
-        self.assertEqual(machine.GLOBAL_STALL_WINDOW, 2)
+        _, result = self.resume()
+        self.assertEqual(result["stall_window"], 2)
 
     def test_tokenless_implementation_report_is_classified_and_discovered(self) -> None:
         tokenless = (

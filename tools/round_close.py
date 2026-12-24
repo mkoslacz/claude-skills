@@ -6254,7 +6254,7 @@ def resume_machine(
     roots = tuple(canonical_ref(p) for p in source_field(goal_text, "Source reports"))
     for source_path in roots:
         _committed_text(root, source_path)
-    from tools import global_gate_resumption as resumption
+    from tools import cycle_fold, global_gate_resumption as resumption
 
     # A pre-verify stop of a guide's first attempt resumes from `none` or its
     # replan source, so the supplied act is read before the chain.
@@ -6638,7 +6638,12 @@ def resume_machine(
             terminal_context=context,
         )
 
-    machine.GLOBAL_STALL_WINDOW = stall_window
+    # R14 has one reader: quiet rows without a target, or with a live row after
+    # them, are no stall in force and stop no launch.
+    columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
+    seen = _ledger_on_disk(columns, [cells for _, cells in rows])
+    stalled = cycle_fold.stop_in_force(seen, stall_window) == "stall"
+    machine.GLOBAL_STALL_WINDOW = stall_window if stalled else len(rows) + 1
     observation_commit = None
     # Each guide's own card -> Source mapping, read once for the card closures.
     segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}

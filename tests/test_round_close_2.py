@@ -1177,31 +1177,18 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 *extra,
             )
 
-    def lifted_stall(self, guide: str, verification: str) -> tuple[str, dict[str, Any]]:
-        """The machine's refusal of rows after a stall, and the state beside it.
-
-        A later live row lifts a stop (R14), so `resume` reads on and names no launch.
-        """
+    def lifted_stall(self, guide: str, verification: str) -> dict[str, Any]:
+        """The state of a history whose later live row lifted a stall (R14): `resume`
+        and the machine a launch asks both read on."""
+        machine, _ = self.resume(guide, verification)
+        self.assertIsNone(machine.terminal_reason)
         code, out, err = self.public(guide, verification)
-        state = json.loads(out)
+        state: dict[str, Any] = json.loads(out)
         self.assertEqual(
-            (0, "", None, [], None, None),
-            (
-                code,
-                err,
-                state["stop_reason"],
-                state["contradictions"],
-                state["next_attempt"],
-                state["repair_invocation"],
-            ),
+            (0, "", None, []),
+            (code, err, state["stop_reason"], state["contradictions"]),
         )
-        refusal = base.machine_refusal(
-            root=self.root,
-            guide=guide,
-            verification=verification,
-            ledger=self.helper.ledger,
-        )
-        return f"{refusal}\n", state
+        return state
 
     def budget_chain(self, second_window: str = "") -> tuple[str, ...]:
         first = "docs/audits/operator-decisions-budget.md"
@@ -1841,11 +1828,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         machine, result = self.resume(paths["g0"], paths["v5"])
         self.assertEqual(
             (None, None, 3),
-            (
-                machine.terminal_reason,
-                result["stop_reason"],
-                machine.GLOBAL_STALL_WINDOW,
-            ),
+            (machine.terminal_reason, result["stop_reason"], result["stall_window"]),
         )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
@@ -1856,16 +1839,12 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             code, out, err = self.public(paths["g0"], paths["v5"], *chain)
             self.assertEqual(code, 0, err)
             self.assertEqual(json.loads(out)["stall_window"], expected)
-        # Under the Goal's own window the later rows lifted the stall (R14), but the
-        # machine that guards the replan still stops there, so no attempt is named.
-        code, out, _ = self.public(paths["g0"], paths["v5"])
-        state = json.loads(out)
+        # Under the Goal's own window the later rows lifted the stall (R14).
+        state = json.loads(self.public(paths["g0"], paths["v5"])[1])
         self.assertEqual(
-            (0, 2, None, None),
-            (code, state["stall_window"], state["stop_reason"], state["next_attempt"]),
+            (2, None, 6),
+            (state["stall_window"], state["stop_reason"], state["next_attempt"]),
         )
-        with self.assertRaisesRegex(subject.RoundCloseError, "terminal stall stop"):
-            self.resume(paths["g0"], paths["v5"])
 
     def test_a_stall_window_below_the_default_is_refused(self) -> None:
         paths = self.replayed_stall_history(self.helper, "1")
@@ -2582,9 +2561,9 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [error for error in declared if "Re-measured set" in error],
         )
 
-    def test_a_replan_after_a_replayed_stall_is_refused(self) -> None:
-        # Round 5 ends with two observations that leave nothing: the stall ends
-        # the cycle before the target-IV replan that follows it in the history.
+    def test_a_replan_after_a_lifted_stall_is_read(self) -> None:
+        # Round 5 ends with two observations that leave nothing, and a later row
+        # answers them: the target-IV replan in between is lawful history.
         paths = build_replan_history(self.helper)
         v4, v5 = paths["v4"], paths["v5"]
         still_open = {f"{identity(v4)}#IV-01", f"{identity(v5)}#IV-02"}
@@ -2602,27 +2581,14 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         )
         ledger.write_text(head + marker + row + "\n" + quiet + newline + tail)
         self.helper.commit()
-        err, state = self.lifted_stall(paths["g1"], paths["v6"])
+        state = self.lifted_stall(paths["g1"], paths["v6"])
         self.assertEqual(6, state["spent_rounds"])
-        self.assertEqual(
-            f"round close blocked: resume: target-IV replan {paths['g1']} follows the "
-            "terminal stall stop; history after a stop is contradictory"
-            f"{base.tail(subject.NEXT_TERMINAL)}\n",
-            err,
-        )
 
-    def test_a_delivery_round_after_a_replayed_stall_is_refused(self) -> None:
-        # O(2) and a new O(3) of round 4 leave nothing: the stall ends the cycle
-        # there, so the committed round 5 is contradictory history, not a repair.
+    def test_a_delivery_round_after_a_lifted_stall_is_read(self) -> None:
+        # O(2) and a new O(3) of round 4 leave nothing; the row of round 5 lifts it.
         paths = self.replayed_stall_history(self.helper)
-        err, state = self.lifted_stall(paths["g0"], paths["v5"])
-        self.assertEqual(5, state["spent_rounds"])
-        self.assertEqual(
-            "round close blocked: resume: delivery round 5 follows the terminal stall "
-            "stop; history after a stop is contradictory"
-            f"{tail(subject.NEXT_TERMINAL)}\n",
-            err,
-        )
+        state = self.lifted_stall(paths["g0"], paths["v5"])
+        self.assertEqual((5, 6), (state["spent_rounds"], state["next_attempt"]))
 
     def test_a_legacy_declared_but_abstained_card_still_resumes(self) -> None:
         # The old template listed scope-changed cards whose rows stayed
