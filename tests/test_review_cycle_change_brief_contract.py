@@ -1400,10 +1400,7 @@ SCHEDULING_REASONS = (
     "legal but conflicting",
     "deliberately serialised",
 )
-PHASE_CONTRACT_ENTRY_POINTS = (
-    "select_repair_cards",
-    "plan_implementation_invocation",
-)
+PHASE_CONTRACT_ENTRY_POINTS = ("select_repair_cards",)
 
 
 def markdown_tables(text: str) -> list[tuple[tuple[str, ...], list[tuple[str, ...]]]]:

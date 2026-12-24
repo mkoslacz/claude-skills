@@ -22,6 +22,7 @@ from tools.worker_terminal_record import (
     CommittedReport,
     WorkerReceiptError,
     _writer_provenance,
+    absent_writer_heads,
     canonical_json,
     collect_receipts,
     committed_report_errors,
@@ -790,6 +791,40 @@ class PrunedWriterHistory:
             self.git("branch", "-D", f"throwaway/{owner}")
         self.git("reflog", "expire", "--expire=now", "--all")
         self.git("gc", "-q", "--prune=now")
+
+
+class AbsentWriterHeadTests(unittest.TestCase):
+    """The writer commits of passing admissions that no longer exist."""
+
+    def test_one_git_process_names_each_reports_absent_heads(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        history = PrunedWriterHistory(Path(temporary.name))
+        history.prune()
+        rows = history.record["admitted_writer_rows"]
+        held = {**history.record, "admitted_writer_rows": rows[:1]}
+        bare = {
+            "admitted_writer_rows": [
+                {key: row[key] for key in ("owner", "final_head")} for row in rows
+            ]
+        }
+        admissions = {
+            path: canonical_json(record)
+            for path, record in (
+                ("docs/a.md", history.record),
+                ("docs/b.md", history.record),
+                ("docs/held.md", held),
+                ("docs/bare.md", bare),
+            )
+        }
+        absent = [(owner, history.writer_heads[owner]) for owner, _ in history.WRITERS]
+        with mock.patch.object(subprocess, "run", wraps=subprocess.run) as run:
+            found = absent_writer_heads(history.root, admissions)
+            self.assertEqual(1, run.call_count)
+            without = {"docs/bare.md": admissions["docs/bare.md"]}
+            self.assertEqual({}, absent_writer_heads(history.root, without))
+            self.assertEqual(1, run.call_count)
+        self.assertEqual({"docs/a.md": absent, "docs/b.md": absent}, found)
 
 
 class CommittedReportIdentityTests(unittest.TestCase):

@@ -1300,12 +1300,13 @@ class LosslessContextPacketTests(unittest.TestCase):
             report["reasons"][0].startswith("PROTECTED_REPORT_NOT_READY:"),
             report["reasons"],
         )
+        # A report not active at HEAD is still held to its guide's chain head.
         refused = run(second)
         self.assertEqual(refused.returncode, 2, refused.stderr)
         report = json.loads(refused.stdout)
         self.assertEqual(report["decision"], "blocked")
         self.assertEqual(
-            report["reasons"][0].split(":", 1)[0], "PROTECTED_CHAIN_HEAD_INVALID"
+            report["reasons"][0].split(":", 1)[0], "PROTECTED_REPORT_NOT_READY"
         )
 
     def test_on_demand_dispatch_preserves_manifest_and_full_protocol(self) -> None:

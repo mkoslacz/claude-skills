@@ -230,11 +230,7 @@ class TerminalOwnerHeadCorrectionTests(unittest.TestCase):
         self.fixture, self.root = helper, helper.root
         self.paths = round_tests.build_replan_history(helper, first_pass_head="v5")
         self.successor = self.paths["i6"].replace("-1500.md", "-1510.md")
-        round_close.correct_head(
-            root=self.root,
-            report=self.paths["i6"],
-            output=self.root / self.successor,
-        )
+        round_tests.head_successor(self.root, self.paths["i6"], self.successor)
         helper.commit()
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)

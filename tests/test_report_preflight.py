@@ -153,7 +153,7 @@ class ChainHeadIdentityTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(round_close, "attempt_lineage", return_value=[]),
-            patch.object(round_close, "expected_previous_head", return_value=expected),
+            patch.object(round_close, "chain_feeding_head", return_value=expected),
             patch.object(round_close, "committed_successor", return_value=None),
             patch.object(
                 subject.attempt_identity,
@@ -490,7 +490,7 @@ class ImplementationReadinessReaderParityTests(unittest.TestCase):
         resume = "\n".join(
             (
                 inspect.getsource(round_close.resume_machine),
-                inspect.getsource(round_close._guide_links),
+                inspect.getsource(round_close._guide_segments),
             )
         )
         readiness = inspect.getsource(subject.implementation_readiness_errors)

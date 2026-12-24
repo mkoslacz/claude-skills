@@ -26,7 +26,7 @@ from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
 from tools.lifecycle_paths import PhysicalPath, canonical_ref
 from tools.pre_admission_report import selects_pre_admission_blocked_form
 from tools.refusal_route import next_step, untail
-from tools.worker_terminal_record import CommittedReport
+from tools.worker_terminal_record import CommittedReport, absent_writer_heads
 
 GUIDE, IMPLEMENTATION, VERIFICATION, OUTCOME, ADJUDICATION = (
     "guide",
@@ -166,9 +166,7 @@ def _record(path: str, text: str) -> Record:
         act = global_gate_resumption.reference(text)
     except round_close.RoundCloseError:
         act = None
-    superseded = round_close.superseded_report(
-        text
-    ) or round_close._legacy_superseded_report(text)
+    superseded = round_close.superseded_report(text)
     return Record(
         role=role,
         package=round_close._package_identity(text),
@@ -299,6 +297,7 @@ class Facts:
     tree: Mapping[str, str]
     blobs: Mapping[str, bytes]
     ledger: str | None
+    as_written: bool = True  # R11; the old machine reads the current documents
 
     def text(self, path: str) -> str | None:
         """What HEAD holds at one path, or None."""
@@ -452,20 +451,26 @@ def _stage_table(ledger: str) -> str | None:
 
 
 def read(
-    root: Path, draft: Mapping[str, str] | None = None, ledger: Path | None = None
+    root: Path,
+    draft: Mapping[str, str] | None = None,
+    ledger: Path | None = None,
+    *,
+    as_written: bool = True,
 ) -> Facts:
     """The lifecycle documents at HEAD, their versions, and the ledger the caller names.
 
     HEAD, never the working tree: an artifact the guard parsed from other bytes is
     exchanged for HEAD's, and one HEAD does not hold is dropped. ``draft`` maps the
-    path of a document not committed yet to its text; no state counts it.
+    path of a document not committed yet to its text; no state counts it. Without
+    ``as_written`` no rule holds a document to its first version, and a shallow
+    clone is read.
     """
     root = root.resolve()
     guard = report_preflight._guard()
     head, shallow = (
         _git(root, "rev-parse", "HEAD", "--is-shallow-repository").decode().split()
     )
-    if shallow == "true":
+    if shallow == "true" and as_written:
         raise round_close.RoundCloseError(
             "state: a cycle is read from the whole history; this clone is shallow"
             f"; {next_step(round_close.NEXT_UNSHALLOW)}"
@@ -570,6 +575,7 @@ def read(
         tree=tree,
         blobs=blobs,
         ledger=named or None,
+        as_written=as_written,
     )
 
 
@@ -724,7 +730,7 @@ def _as_written(facts: Facts, document: Document, faults: list[str]) -> Document
     A fact changed since is named and counts for nothing until it is restored.
     """
     standing = document if document.artifact.active else None
-    for commit, first in facts.first_versions(document.ref):
+    for commit, first in facts.first_versions(document.ref) if facts.as_written else ():
         if first is document:
             continue
         moved = [
@@ -1326,10 +1332,14 @@ def open_effects(cycle: Cycle) -> list[tuple[Document, tuple[str, ...]]]:
     ]
 
 
-def unadmitted(facts: Facts, documents: Sequence[Document]) -> dict[str, str]:
-    """R7: why each verification or outcome does not count, by its admission."""
+def unadmitted(
+    facts: Facts, documents: Sequence[Document]
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """R7: why each verification or outcome does not count, by its admission, and
+    for one that counts, the writer commits it names that no longer exist."""
     refused: dict[str, str] = {}
     owners: dict[str, str] = {}
+    passed: dict[str, str] = {}
     for document in documents:
         text = document.text
         if selects_pre_admission_blocked_form(text):
@@ -1357,7 +1367,14 @@ def unadmitted(facts: Facts, documents: Sequence[Document]) -> dict[str, str]:
                 defects.append(f"its run id is also that of {owners[run]}")
         if defects:
             refused[document.ref] = f"{document.path}: " + untail(defects)[0]
-    return refused
+        elif payload is not None:
+            passed[document.path] = payload
+    gaps = tuple(
+        f"{path}: writer commits that no longer exist: "
+        + ", ".join(f"{owner} {head}" for owner, head in absent)
+        for path, absent in absent_writer_heads(facts.root, passed).items()
+    )
+    return refused, gaps
 
 
 class Ledger(NamedTuple):
@@ -1698,9 +1715,9 @@ class State:
     def line(self) -> str:
         """The state in one line: complete, settled, or what is missing first."""
         if self.complete:
-            return "complete"
+            return "; ".join(("complete", *self.gaps))
         if self.settled:
-            return f"settled after a stop: {self.stop}"
+            return "; ".join((f"settled after a stop: {self.stop}", *self.gaps))
         said = [f"stopped: {self.stop}"] if self.stop else []
         if self.cards.dirty:
             said.append(f"{len(self.cards.dirty)} dirty")
@@ -1710,7 +1727,7 @@ class State:
             said.append(f"{len(self.owed)} owed, first {self.owed[0]}")
         if self.contradictions:
             said.append("contradictions: " + "; ".join(self.contradictions))
-        return "; ".join(said)
+        return "; ".join([*said, *self.gaps])
 
     @property
     def running(self) -> bool:
@@ -2095,7 +2112,7 @@ def fold(
     )
     # A scoped outcome measures nothing, so nobody asks its admission (R15).
     asked = [item for item in outcomes if item.record.mode != "scoped"]
-    refused = unadmitted(facts, [*checked, *asked])
+    refused, gaps = unadmitted(facts, [*checked, *asked])
     wrong += refused.values()
     named = {item.act for item in links.rounds} | {
         report.record.act
@@ -2221,7 +2238,7 @@ def fold(
         window=window,
         owed=tuple(owed),
         contradictions=tuple(dict.fromkeys(wrong)),
-        gaps=(),
+        gaps=gaps,
         notes=tuple(notes),
     )
 

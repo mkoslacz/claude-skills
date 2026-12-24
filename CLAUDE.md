@@ -15,6 +15,7 @@ in memory and rejects silent loss; there is no persisted graph, event store, sid
   references -> ../references
 references/                    shared and on-demand procedures
 references/finding_guard.py    in-memory lifecycle derivation and integrity gate
+tools/cycle_fold.py            one state of a cycle and its one chain reader
 references/runtime-execution.md  runtime adapter: task routing, profiles, workspace mode, HEAD precondition
 references/gate-depth.md          fail-closed fast/wave/full test-depth membership and recall admission
 docs/audits/                   versioned reports
@@ -102,11 +103,13 @@ Carried IVs retain original exact refs. Explicit historical copies are reconcile
 guard, and raw ledger digests are validated before the canonical identity projection used by resume.
 
 `round_close.py replay` is cost-only bootstrap. Once current-guide reports exist, use `resume`
-with the exact verification head and ledger; it replays their normal phase transitions and retains
-verified/dirty cards, open IVs and spent rounds. A committed direct-only target-IV replan (guide Source = one
-verification report of the earlier guide) is followed back through its predecessor chain and
-re-admitted from Markdown, so public resume, repair-preflight and the terminal owner need no direct
-driver and the cost never restarts. Alias folding belongs to identity comparisons and
+with the exact verification head and ledger; it prints the state `tools/cycle_fold.py` reads from
+the documents at HEAD (verified and dirty cards, open IVs, spent rounds, what is owed, what
+contradicts), and names a launch only when the check guarding it admits it. `progress` and
+`observe` read the same state. The launch checks and the terminal owner still replay the phase
+machine, over the chain the same reader gives them, until W2. A committed direct-only target-IV
+replan (guide Source = one verification report of the earlier guide) is followed back through its
+predecessor chain, so the cost never restarts. Alias folding belongs to identity comparisons and
 open-set digests; Git reads use the uniquely resolved physical artifact path through `tools/lifecycle_paths.py`; `tests/test_lifecycle_path_census.py` requires every sink to be typed or classified. A report explicitly
 superseding the same implementation attempt does not consume another delivery round.
 
@@ -589,11 +592,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available
   PGID/status diagnostics explain the refusal without weakening ownership or signal ordering.
-- Public `resume --outcome ... --outcome-accounting ...` reconstructs pre-outcome observations from
-  their own committed snapshot/row provenance, then replays protected closing outcomes and exact EFF
-  accounting through the phase oracle. It reconciles the complete result with the current guard;
-  history, spent attempts and original-root ordering remain unchanged. Missing outcomes, admission,
-  provenance or accounting refuse rather than producing another observation.
+- `resume` reads every committed closing outcome itself; `--outcome` and `--outcome-accounting` are
+  judged by the checks that replay them (`launch-outcome`, `repair-preflight`). A committed report's
+  wrong value is printed as a contradiction (exit 1) and what is missing as `owed` (exit 0).
 - The protected terminal owner can assess a consumed one-measurement authorization with an open EFF.
   Its exact permission, native question/reply and later user messages, consumed measurement and
   outcome are bound into admission and terminal evidence. A fresh owner must adjudicate that the
@@ -655,21 +656,22 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   own guide's chain head (`none` while the guide has no verification, a target-IV replan's first
   pass included; a pre-admission-blocked head is read from its Handoff Source);
   `Verification feedback` is the execution feedback (the replan source on that first pass).
-  `report_preflight.chain_head_errors` reads committed verifications only, as `progress` reads
-  them, refuses a forked chain and an attempt the chain moved past, binds a re-measured report to
-  its first verification and trusts a `## Superseded report` claim only once proven. It runs in `preflight --root`, publication, `--before-verifier`, `codex_thread`
-  readiness and `context_packet.py protected-payload` for every `/impl-verify` payload, and
-  `inner_redispatch` feeds a replan guide's later passes by its own head. A committed wrong head is
-  corrected by `round_close.py correct-head`: a same-attempt successor changing only that head to
-  the one the chain reads, refused once one exists, committed or not; `_guide_links` and progress read the attempt through it, with the same
-  round, cost and outcomes. See the attribution repair.
-- A stop the ledger replay itself returns (a stall) is terminal truth: `resume` keeps the machine
-  BLOCKED with that reason (`stop_reason`, `next_attempt: null`), refuses any observation, round,
-  replan or implementation report after it, and `round_close.py terminal` attests it as that stop —
-  never BOUND or SUCCESS, also with the budget spent. `progress` joins reports by their explicit
+  `report_preflight.chain_head_errors` asks the chain reader over HEAD (`tools/cycle_fold.py`),
+  refuses a forked chain, binds a re-measured report to its first verification and trusts a
+  `## Superseded report` claim only once proven. It judges only a report not active at HEAD, in
+  `preflight --root`, publication, `--before-verifier`, `codex_thread` readiness and
+  `context_packet.py protected-payload` for every `/impl-verify` payload, and `inner_redispatch`
+  feeds a replan guide's later passes by its own head. A committed wrong head or `Source reports`
+  is accepted: the verification's own previous head places the attempt. A committed head
+  correction or `Source reports` restatement stays readable; no command writes a new one. See the
+  attribution repair.
+- A stop is a state: `resume` prints `stop_reason` and no launch, and what follows the stop is read.
+  `observe` still writes no row after a stall while anything is owed, the launch checks admit
+  nothing after it, and `round_close.py terminal` attests it as that stop — never BOUND or SUCCESS,
+  also with the budget spent. The chain reader joins reports by their card rows and explicit
   Source/`Source guide`/`Impl guide` link, knows a guide by its `### IMPL-nn:` card heading, follows
-  exact target-IV replans both ways, and prints `unavailable — {reason}` (rounds and budget too) for a
-  fork, cycle, foreign Goal package or unlinked namesake — never the newest file. A review report
+  exact target-IV replans both ways, and names a fork, cycle, foreign Goal package or unreadable
+  report as a contradiction, which `progress` prints in its State line — never the newest file. A review report
   answered by the compact projection embeds its receipt with `round_close.py cost-receipt` and checks
   it with `preflight --require-cost-receipt` before publication. See the
   [repair record](docs/diagnostics/20260925-1920-stall-terminal-progress-links-cost-receipt.md).

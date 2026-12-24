@@ -1,4 +1,4 @@
-"""A committed verification whose `Source reports` resume refuses is corrected, not lost.
+"""A committed verification whose `Source reports` differ from the Goal roots is read.
 
 `docs/audits/pragmatic-review-report-v159.md#CR-02`. The consumer's round-4
 verification of a target-IV replan (cycle 5, toolkit 16.12.57) verified both cards
@@ -8,10 +8,10 @@ is refused as a rewrite, and a second verification of the same attempt cannot dr
 it from the walked chain.
 
 Each cell commits that report as 16.12.57 history, its IV row without the
-`First found by:` clause that release never wrote, writes its correction with
-`round_close.py correct-source`, commits the correction through the dispatcher's
-staged gate, which reads it as the original's history (G-424-Q4), and reruns the
-refused commands unchanged: `observe` records O(2) and
+`First found by:` clause that release never wrote, which a launch now reads as it
+is. A correction of the form that release wrote, committed through the
+dispatcher's staged gate, is read as the original's history (G-424-Q4):
+`observe` records O(2) and
 `resume` from the original reads both cards verified, IV-01 open below the floor
 under the original report's identity and the original's round. The fixture is reached through
 `tests.test_source_reports_admission_e2e` by attribute.
@@ -28,7 +28,7 @@ from tests import test_delivery_flow_e2e as base
 from tests import test_source_reports_admission_e2e as admission
 from tests.test_round_close import machine_refusal
 from tools.refusal_route import next_step
-from tools import round_close
+from tools import report_preflight, round_close
 
 #: The verifier fixture's origin clause, which no report before 16.12.59 carried.
 ORIGIN_CLAUSE = "First found by: review — verifier. "
@@ -91,15 +91,11 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
             str(self.root / self.ledger),
             "--verification",
         )
-        refusal = (
-            "round close blocked: resume: report Source reports differ from Goal roots; "
-            + next_step(
-                round_close.NEXT_CORRECT_SOURCE.replace("<verification report>", report)
-            )
-        )
-        # The launch check refuses it; `observe` and `resume` read it.
+        # The launch check judges no committed `Source reports`: only the row the
+        # ledger does not hold yet stops it.
         self.assertEqual(
-            refusal,
+            "round close blocked: resume: ledger Current guide differs from requested "
+            f"guide; {next_step(round_close.NEXT_RESUME)}",
             machine_refusal(
                 admitted=True,
                 root=self.root,
@@ -119,44 +115,12 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
                 state_read["next_action"].partition(":")[0],
             ),
         )
-        written = self.tool(
-            "round_close.py",
-            "correct-source",
-            "--root",
-            str(self.root),
-            "--report",
-            report,
-            "--output",
-            str(self.root / corrected),
-        )
-        self.assertEqual(
-            (0, report, corrected, [head], False),
-            (
-                written.returncode,
-                *(
-                    json.loads(written.stdout or "{}").get(key)
-                    for key in ("supersedes", "report", "source_reports", "committed")
-                ),
+        # The committed form a correction has, written by hand.
+        (self.root / corrected).write_text(
+            report_preflight._guard().restate_source_reports(
+                (self.root / report).read_text(), report, f"`{head}`"
             ),
-            written.stderr,
-        )
-        again = self.tool(
-            "round_close.py",
-            "correct-source",
-            "--root",
-            str(self.root),
-            "--report",
-            report,
-            "--output",
-            str(self.root / report.replace("20261130-1310", "20261130-1312")),
-        )
-        self.assertEqual(
-            (
-                1,
-                f"round close blocked: correct-source: {corrected} already supersedes {report}; "
-                + next_step(round_close.NEXT_RESUME),
-            ),
-            (again.returncode, again.stderr.strip().splitlines()[-1]),
+            encoding="utf-8",
         )
         self.dispatcher_commit(corrected, "fixture Source reports correction")
         # The consumer reruns its refused commands unchanged: the original stays

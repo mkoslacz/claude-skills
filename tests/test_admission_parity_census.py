@@ -98,12 +98,10 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
         "none",
         "prints cycle_fold's state; a due launch is asked at its own check",
     ),
-    ("tools/round_close.py", "correct-head"): ("oracle", "expected_previous_head"),
     ("tools/round_close.py", "correct-supplement"): (
         "oracle",
         "measurement_supplement_correction",
     ),
-    ("tools/round_close.py", "correct-source"): ("oracle", "source_report_tuples"),
     ("tools/round_close.py", "terminal"): ("oracle", "resume_machine"),
     ("tools/round_close.py", "replay"): ("oracle", "DeliveryPhaseMachine"),
     ("tools/round_evidence.py", ""): ("none", "a subcommand is required"),

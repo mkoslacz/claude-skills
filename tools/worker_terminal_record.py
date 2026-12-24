@@ -1153,6 +1153,35 @@ def _writer_provenance(
             _provenance_successes.popitem(last=False)
 
 
+def absent_writer_heads(
+    root: Path, admissions: Mapping[str, str]
+) -> dict[str, list[tuple[str, str]]]:
+    """Each report's writer heads with no commit object, as `(owner, head)` pairs.
+
+    ``admissions`` maps a report path to the admission JSON that has just passed,
+    so a head it could not read is one `_writer_provenance` passed over. A record
+    without terminal receipts names none here. One Git process answers for all.
+    """
+    written = {
+        path: [
+            (str(row["owner"]), str(row["final_head"]))
+            for row in json.loads(payload).get("admitted_writer_rows", ())
+            if "terminal_receipt" in row
+        ]
+        for path, payload in admissions.items()
+    }
+    named = sorted({head for pairs in written.values() for _, head in pairs})
+    if not named:
+        return {}
+    listed = _git_bytes(root, "rev-list", "--no-walk", "--ignore-missing", *named)
+    held = set(listed.stdout.decode("ascii").split())
+    return {
+        path: absent
+        for path, pairs in written.items()
+        if (absent := [pair for pair in pairs if pair[1] not in held])
+    }
+
+
 def collect_receipts(
     manifest: object,
     expected_base: str,

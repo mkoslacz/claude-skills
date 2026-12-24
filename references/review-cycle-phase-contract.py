@@ -1550,22 +1550,6 @@ def _targets_at_or_above_floor(
     )
 
 
-class ImplementationRoute(StrEnum):
-    INITIAL = "initial"
-    REPAIR = "repair"
-
-
-@dataclass(frozen=True)
-class ImplementationInvocation:
-    route: ImplementationRoute
-    guide: str
-    repair_cards: frozenset[str]
-    verification_feedback: str | None
-    interface_gate_open: bool
-    prelude: str | None
-    command: str
-
-
 REPAIR_MEASUREMENT_PRESERVATION = (
     "source requirement; at_target; all other acceptance conjuncts"
 )
@@ -1808,69 +1792,24 @@ class ImplementationAttemptAdmission:
 
 
 def plan_implementation_invocation(
-    *,
-    route: ImplementationRoute | str,
-    guide: str,
-    repair_cards: frozenset[str] = frozenset(),
-    verification_feedback: str | None = None,
-    interface_gate_open: bool,
-) -> ImplementationInvocation:
-    """Return the exact initial or gate-aware selective-repair invocation."""
+    *, guide: str, repair_cards: frozenset[str], verification_feedback: str
+) -> str:
+    """The exact selective-repair invocation of one guide's dirty cards."""
 
-    try:
-        exact_route = ImplementationRoute(route)
-    except ValueError as error:
-        raise EvidenceViolation(f"unknown implementation route {route!r}") from error
     _exact_markdown_path(guide, kind="implementation guide")
     for card in repair_cards:
         _exact_ref(card, prefix="IMPL-")
         if card.rpartition("#")[0] != guide:
             raise ScopeViolation("repair card belongs to another guide")
-    if exact_route is ImplementationRoute.INITIAL:
-        if repair_cards or verification_feedback is not None:
-            raise EvidenceViolation(
-                "initial implementation accepts no repair cards or verification feedback"
-            )
-        return ImplementationInvocation(
-            route=exact_route,
-            guide=guide,
-            repair_cards=frozenset(),
-            verification_feedback=None,
-            interface_gate_open=interface_gate_open,
-            prelude=None,
-            command=f"/start-impl {guide}",
-        )
-    if not repair_cards or verification_feedback is None:
-        raise EvidenceViolation(
-            "repair implementation requires exact cards and verification feedback"
-        )
+    if not repair_cards:
+        raise EvidenceViolation("repair implementation requires exact cards")
     _exact_markdown_path(
         verification_feedback,
         kind="repair verification feedback",
         marker="-verify-report-",
     )
     repair_ids = ",".join(sorted(card.rpartition("#")[2] for card in repair_cards))
-    # An open gate carries the path as an argument a validator reads, so the
-    # prelude that announced it is retired rather than merely satisfied: printing
-    # a path the caller already holds proves nothing. The closed branch keeps it,
-    # because there the path reaches the callee by no other route.
-    prelude = (
-        None
-        if interface_gate_open
-        else f"Verification feedback: {verification_feedback}"
-    )
-    command = f"/start-impl {guide} {repair_ids}"
-    if interface_gate_open:
-        command += f" {verification_feedback}"
-    return ImplementationInvocation(
-        route=exact_route,
-        guide=guide,
-        repair_cards=repair_cards,
-        verification_feedback=verification_feedback,
-        interface_gate_open=interface_gate_open,
-        prelude=prelude,
-        command=command,
-    )
+    return f"/start-impl {guide} {repair_ids} {verification_feedback}"
 
 
 @dataclass(frozen=True)
@@ -2316,17 +2255,12 @@ class ImplementationEvidence:
     order: int
     attempted_cards: frozenset[str]
     feedback_verification: str | None = None
-    report_role: str | None = None
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.report, kind="implementation evidence")
         _exact_markdown_path(self.guide, kind="implementation guide")
         if self.report == self.guide:
             raise EvidenceViolation("implementation evidence cannot name its guide")
-        if self.report_role is not None and self.report_role != "implementation":
-            raise EvidenceViolation(
-                f"implementation evidence must have implementation role, got {self.report_role!r}"
-            )
         if type(self.order) is not int or self.order < 1:
             raise EvidenceViolation("implementation evidence order must be positive")
         exact_attempted_cards = _normalise_ref_set(

@@ -20,19 +20,6 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "verification_measurement_errors before the publication commit "
         "(pragmatic v75 CR-01)",
     ),
-    ("_guide_links", "{refusal}"): (
-        "mirrored",
-        "report_preflight.source_reports_errors runs source_reports_refusal in "
-        "draft_errors for a verification and in implementation_readiness_errors "
-        "for an implementation report before publication (pragmatic v159 CR-01); "
-        "a committed verification's tail names correct-source",
-    ),
-    "expected_previous_head": (
-        "mirrored",
-        "report_preflight.chain_head_errors runs expected_previous_head in "
-        "implementation_readiness_errors before an implementation report's "
-        "publication",
-    ),
     ("resume_machine", "resume: target-IV replan {segment.physical}"): (
         "mirrored",
         "the staged guide gate runs prospective_replan_errors, which replays "
@@ -48,10 +35,5 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "mirrored",
         "observe takes the target subset from the state, so a committed row that "
         "omits a held target was written past it (pragmatic v165 CR-02)",
-    ),
-    ("correct_head", "correct-head: needs one implementation report"): (
-        "correctable",
-        "a committed verification named here is corrected by correct-source, which "
-        "its tail names (pragmatic v159 CR-02)",
     ),
 }

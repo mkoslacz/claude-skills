@@ -11556,19 +11556,6 @@ def _outcome_wave_captures(
     )
 
 
-def _gap_commits_admitted(
-    root: Path, start: str, end: str, adopting: Sequence[Path], *, error_prefix: str
-) -> bool:
-    from tools import round_evidence
-
-    try:
-        return round_evidence._gap_commits_admitted(
-            root, start, end, adopting, error_prefix=error_prefix
-        )
-    except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
-
-
 def _outcome_collections_with_gaps(
     root: Path,
     collections: Sequence[Path],

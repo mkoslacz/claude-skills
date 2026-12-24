@@ -21,7 +21,6 @@ IDENTITY_WORDS = (
 )
 READING_NAMES: dict[str, tuple[str, ...]] = {
     "tools/report_kit.py": ("generate",),
-    "tools/round_close.py": ("_guide_links", "expected_previous_head"),
     "tools/round_evidence.py": ("repair_preflight",),
     "tools/inner_redispatch.py": ("_feedback_source", "admit", "amend"),
     "tools/report_preflight.py": ("chain_head_errors",),
@@ -33,10 +32,6 @@ OWNER_EXCLUSIONS: dict[str, tuple[str, ...] | int] = {
     "tools/codex_thread.py": ("protected_dispatch_prompt",),
     "tools/protected_runtime_record.py": ("_dispatch_binding_errors",),
     "tools/wave_driver.py": ("publish_bound_dispatch", "publish_agy_dispatch"),
-    "tools/round_close.py": (
-        "_refuse_successor_guide",
-        "dispatcher_forwards_capture_owner",
-    ),
     "references/scratch_workspace.py": ("allocation_attempted",),
 }
 
@@ -88,9 +83,6 @@ CLASSIFIED: dict[str, str] = {
         "Parses a declared superseded report path; same-attempt validation is "
         "delegated to _same_attempt."
     ),
-    "tools/round_close.py:_legacy_superseded_report": (
-        "Reads a report path from the legacy supersession section."
-    ),
     "tools/round_close.py:_declared_successors": (
         "Enumerates reports declaring this path as superseded; it does not "
         "decide whether their contents are the same attempt."
@@ -103,8 +95,8 @@ CLASSIFIED: dict[str, str] = {
         "Finds a committed report that names this exact report path as superseded."
     ),
     "tools/round_close.py:_refuse_verification_successor": (
-        "Rejects duplicate verification-chain heads by comparing the previous "
-        "verification head, not an implementation attempt."
+        "Refuses a verification head the chain reader shows another verification "
+        "following, not an implementation attempt."
     ),
     "tools/round_close.py:_attempt_successors": (
         "Builds report-supersession edges and delegates each same-attempt "

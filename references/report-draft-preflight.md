@@ -176,17 +176,17 @@ pre-admission-blocked verification included (its Handoff `- Source:` carries its
 (`execution-cost-controls.md`): on a replan guide's first pass that is the replan source
 verification, which is never the head.
 
-`report_preflight.chain_head_errors` reads the guide's verifications committed at HEAD as `progress`
-reads them (a staged one is not history; an unborn branch has none). More than one chain tip
-refuses. Otherwise the first verification that names the report fixes its head — a re-measurement
-names the report again after it and changes nothing — and before one does, the tip does, provided
-the attempt is newer than it: an attempt no verification names, at or before the tip, is one the
-chain moved past and refuses. A `## Superseded report` claim counts only once proven: a committed
-report of the same guide and attempt that no other report, committed, written or staged, already
-replaces, and a head correction only to the head this rule reads.
+`report_preflight.chain_head_errors` asks the chain reader (`tools/cycle_fold.py`) that `resume`
+and `progress` read, over the documents HEAD holds (a staged one is not history; an unborn branch
+has none). A chain with two ends refuses. Otherwise the first verification that names the report
+fixes its head — a re-measurement names the report again after it and changes nothing — and before
+one does, the tip does. A `## Superseded report` claim counts only once proven: a committed report
+of the same guide and attempt that no other report, committed, written or staged, already replaces.
 Every non-empty visible `## Superseded report` section in a draft or a report not committed at HEAD
 contains exactly one sentence of the form
 ``This report supersedes `{path}` for the same delivery round and attempted card subset.``
+Only a report not active at HEAD is judged: a committed report's head and `Source reports` are
+not, since a verification's own previous head places the attempt it names.
 It runs in `preflight --root` (draft, publication, `--before-verifier`), in the readiness check a
 `codex_thread` verifier repeats, and in `context_packet.py protected-payload` for every
 `/impl-verify <guide> <report>` payload, which each protected verifier route builds. Any other value
@@ -199,36 +199,12 @@ predecessor. This compatibility does not apply to drafts or uncommitted successo
 still refuse their non-canonical wording. Repository-wide scans ignore invalid legacy declarations
 instead of refusing the scan.
 
-A committed report that named a wrong head is corrected, never rewritten, by its same-attempt
-successor:
-
-```text
-python3 <resolved-toolkit>/tools/round_close.py correct-head --root <target> --report <committed-implementation-report> --output <same-guide-report-name-with-a-later-stamp>
-```
-
-It writes, and never stages or commits, the report byte for byte with only that head corrected
-and a `## Superseded report` section naming the original. Resume, repair-preflight, progress and
-the terminal read the attempt through that successor: the same cards, result commit, round, cost
-and outcomes; no new round, no verified card. A second successor, one changing any other byte or
-naming another head still refuses, and `correct-head` refuses an original already corrected
-(committed, written or staged) or one the chain moved past.
-Commit it through the target's own staged gate. The successor keeps the original's Handoff `Next`
-byte for byte; a later verification is given the successor, which the original's refusal names.
-
-A committed verification report whose only defect is a `Source reports` value resume refuses is
-corrected the same way (v159 CR-02):
-
-```text
-python3 <resolved-toolkit>/tools/round_close.py correct-source --root <target> --report <committed-verification-report> --output <same-guide-verification-name-with-a-later-stamp>
-```
-
-It writes, and never stages or commits, the report byte for byte with only that line set to the
-value `source_report_tuples` names first and a `## Superseded report` section naming the original.
-Commit it through the staged gate, then rerun the refused `observe` and `resume` unchanged: the
-original stays the attempt's verification (cards, verdicts, admission, round, cost and findings,
-which keep its identity), and resume reads its `Source reports` from the correction alone. A
-second correction, one changing any other byte, a value resume already accepts, or a resume
-started from the correction refuses.
+Two committed corrections stay readable, and no command writes a new one. A head correction is
+its report byte for byte with only the previous head changed and a `## Superseded report` section
+naming it: resume, repair-preflight, progress and the terminal read the attempt through it, with
+the same cards, result commit, round, cost and outcomes. A `Source reports` restatement changes
+only that line of a verification (v159 CR-02): the original stays the attempt's verification, and
+its findings keep their identity. A second successor, or one changing any other byte, refuses.
 
 The operator-authorized INITIAL continuation in `execution-cost-controls.md` also publishes a
 new minute-stamped implementation report with `## Superseded report` naming its exact failed

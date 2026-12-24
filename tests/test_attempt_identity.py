@@ -285,14 +285,6 @@ class DeliveryRoundTests(unittest.TestCase):
                     rounds,
                 )
 
-    def test_round_close_returns_the_owners_value(self) -> None:
-        for implementations, first, _rounds in self.CASES:
-            with self.subTest(implementations=implementations):
-                self.assertEqual(
-                    round_close.attempt_rounds(implementations, first=first),
-                    attempt_identity.delivery_rounds(implementations, first=first),
-                )
-
 
 class DispatchTests(unittest.TestCase):
     BASE = {

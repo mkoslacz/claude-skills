@@ -847,20 +847,9 @@ CONSUMER_HITS: dict[str, tuple[ConsumerHit, ...]] = {
             _review(142),
         ),
         ConsumerHit(
-            "_guide_links",
-            "resume: verification must name the exact current guide",
-            _review(144),
-        ),
-        ConsumerHit(
             "resume_machine",
             "resume: target-IV replan {segment.physical}",
             _review(153),
-        ),
-        ConsumerHit("_guide_links", "{refusal}", _review(159)),
-        ConsumerHit(
-            "correct_head",
-            "correct-head: needs one implementation report that supersedes none",
-            _review(159, "CR-02"),
         ),
         ConsumerHit(
             "package_surfaces",
@@ -925,8 +914,7 @@ LISTED_REPORTS = frozenset(
         identity(f"{_SOURCE}#OP-07"),
         identity(f"{_SOURCE}#OP-03"),
         *(_review(version) for version in (61, 75, 81, 102, 123, 138, 142, 144, 153)),
-        *(_review(version) for version in (159, 162)),
-        _review(159, "CR-02"),
+        _review(162),
     }
 )
 

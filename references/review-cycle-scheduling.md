@@ -37,11 +37,11 @@ and `begin_next_outcome` mutate admissions or queues: candidate evaluation must 
 the live machine. Apply the real admission to that machine only when dispatching the chosen action:
 
 - `select_repair_cards` — the exact dirty card selection a repair attempt may carry.
-- `plan_implementation_invocation` — whether a `/start-impl` is legal, and its exact form.
+- `repair_invocation` in the output of `resume` — the exact same-guide `/start-impl` admission accepts.
 - `enter_outcome` and `begin_next_outcome` — cumulative-clean closing admission and complete root
   coverage.
 
-A call that returns an invocation makes its candidate legal. A call that raises
+A call that returns makes its candidate legal. A call that raises
 `ContractViolation` — `EvidenceViolation`, `ScopeViolation`, or `TransitionViolation` — makes it
 `not legal yet`, and the printed reason quotes that exception verbatim and names
 `references/review-cycle-phase-contract.py` as the refuser. The scheduler never re-decides a
@@ -82,7 +82,7 @@ flight, one clean:
 |---|---|---|
 | 1 | `/impl-verify docs/impl-guides/a-guide.md docs/impl-guides/a-guide-impl-report-20260902-1200.md` | `deliberately serialised` — legal and disjoint; its gate block starts when the running one finishes |
 | 2 | `/start-impl docs/impl-guides/b-guide.md IMPL-4` | `legal but conflicting` — its declared scope shares `references/runtime-execution.md` with rank 1 |
-| — | `/start-impl docs/impl-guides/c-guide.md IMPL-9` | `not legal yet` — `plan_implementation_invocation` raised `EvidenceViolation`, per `references/review-cycle-phase-contract.py` |
+| — | `/start-impl docs/impl-guides/c-guide.md IMPL-9` | `not legal yet` — `select_repair_cards` raised `EvidenceViolation`, per `references/review-cycle-phase-contract.py` |
 
 ## Edge cases
 

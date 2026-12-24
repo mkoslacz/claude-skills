@@ -103,9 +103,4 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "refuses a lifecycle corpus with uncommitted bytes; its Next: commits them "
         "through the lifecycle gate dispatcher",
     ),
-    "_gap_commits_admitted": (
-        "live",
-        "refuses a lifecycle corpus with uncommitted bytes; its Next: commits them "
-        "through the lifecycle gate dispatcher",
-    ),
 }

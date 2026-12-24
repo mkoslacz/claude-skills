@@ -27,10 +27,6 @@ from tools.protected_runtime_record import canonical_json
 from tools.refusal_route import next_step
 
 
-SOURCE_REPORTS_REFUSAL = (
-    "round close blocked: resume: report Source reports differ from Goal roots; "
-    f"{next_step()}\n"
-)
 #: The `Next:` tail of a refused `resume --outcome` replay.
 OUTCOME_NEXT = "; " + next_step(subject.NEXT_RESUME_OUTCOME)
 NONE_NEXT = f"; {next_step()}"
@@ -846,18 +842,12 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         _, guide_text = subject._committed_text(fixture.root, fixture.effect_guide)
         package = subject._resume_package_tuple(guide_text)
-        _, goal_text = subject._committed_text(fixture.root, package["Goal doc"])
-        roots = tuple(
-            subject.canonical_ref(path)
-            for path in subject.source_field(goal_text, "Source reports")
-        )
         segments = subject._guide_segments(
             fixture.root,
             guide=fixture.effect_guide,
             verification=fixture.effect_verification,
             pending_attempt=pending_attempt,
             package=package,
-            roots=roots,
             bound=fixture.round_bound,
         )
         self.assertEqual(
@@ -1319,7 +1309,10 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (
                         1,
                         "",
-                        f"round close blocked: resume: replan source {identity(fixture.verification)} starts more than one guide: {identity(path)}"
+                        "round close blocked: resume: the chain has more than one end: "
+                        + ", ".join(
+                            sorted([identity(path), identity(fixture.effect_guide)])
+                        )
                         + NONE_NEXT
                         + "\n",
                     ),
@@ -1508,7 +1501,8 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                f"round close blocked: resume: effect verification chain omits a committed report: {identity(extra)}"
+                "round close blocked: resume: the chain has more than one end: "
+                f"{identity(fixture.effect_verification)}, {identity(extra)}"
                 + NONE_NEXT
                 + "\n",
             ),
@@ -1560,7 +1554,10 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (2, [], [identity(path) for path in fixture.all_outcomes]),
                 )
 
-    def test_effect_guide_reports_refuse_every_other_source_reports(self) -> None:
+    def machine_reads(self, fixture: EffectBranchFixture, **arguments) -> None:
+        subject.resume_machine(root=fixture.root, ledger=fixture.ledger, **arguments)
+
+    def test_a_committed_effect_report_source_reports_is_not_judged(self) -> None:
         for label, declared in (
             ("an unrelated report", (EffectBranchFixture.root_outcomes[0],)),
             (
@@ -1571,21 +1568,26 @@ class EffectBranchResumeTests(unittest.TestCase):
             with self.subTest(label), tempfile.TemporaryDirectory() as directory:
                 fixture = EffectBranchFixture(Path(directory))
                 fixture.complete_effect_branch(source_reports=declared)
-                # A committed report's `Source reports` is not judged.
                 self.assertEqual((0, True, [], 0), fixture.said())
-                self.assertEqual(
-                    fixture.launch(),
-                    (1, "", SOURCE_REPORTS_REFUSAL),
+                self.machine_reads(
+                    fixture,
+                    guide=fixture.effect_guide,
+                    verification=fixture.effect_verification,
+                    outcomes=fixture.all_outcomes,
+                    outcome_accounting=fixture.accounting,
                 )
 
-    def test_first_guide_reports_cannot_declare_an_effect_source(self) -> None:
+    def test_a_first_guide_report_naming_an_effect_source_is_not_judged(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = FirstGuideEffectSourceFixture(Path(directory))
-            self.assertEqual(
-                fixture.launch(guide=fixture.guide), (1, "", SOURCE_REPORTS_REFUSAL)
+            self.machine_reads(
+                fixture,
+                guide=fixture.guide,
+                verification=fixture.verification,
+                outcomes=fixture.all_outcomes,
+                outcome_accounting=fixture.accounting,
             )
             fixture.add_effect_guide()
-            self.assertEqual(fixture.launch(), (1, "", SOURCE_REPORTS_REFUSAL))
             self.assertEqual((0, False, [identity(fixture.effect)], 0), fixture.said())
 
 

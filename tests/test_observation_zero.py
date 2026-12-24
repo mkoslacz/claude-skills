@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests import test_round_close as fixtures
@@ -12,106 +13,39 @@ from tools import round_close as subject
 from tools.refusal_route import next_step
 
 
-OPEN_HEADER = (
-    "| State | Emitted | Severity | Finding | Evidence |\n|---|---|---|---|---|\n"
-)
 OPEN_REF = "docs/audits/source.md#OP-01"
-OPEN_ROW = f"| planned | unknown | medium | `{OPEN_REF}` | one guide |\n"
 
 
 class OpenFindingReaderTests(unittest.TestCase):
-    """Zero is a checked guard result, never a parsing or command failure."""
+    """Zero is a checked guard analysis, never a failed one."""
 
-    def readers(self):
-        return (subject.open_refs, subject._open_refs_or_empty)
+    def read(self, *, errors=(), findings=(), opened=()):
+        guard = subject.report_preflight._guard()
+        analysis = SimpleNamespace(errors=list(errors), findings=set(findings))
+        with (
+            patch.object(guard, "analyze", return_value=analysis),
+            patch.object(
+                guard,
+                "open_findings",
+                return_value=[("unplanned", ref, "no guide") for ref in opened],
+            ),
+        ):
+            return subject.open_refs(Path("unused"))
 
-    def test_both_readers_accept_confirmed_zero_with_existing_findings(self) -> None:
-        for reader in self.readers():
-            with (
-                self.subTest(reader=reader.__name__),
-                patch.object(
-                    subject,
-                    "run_step",
-                    return_value="open findings: 0 / 16\n" + OPEN_HEADER,
-                ),
-            ):
-                self.assertEqual((), reader(Path("unused")))
+    def test_a_confirmed_zero_and_an_open_identity_are_read(self) -> None:
+        self.assertEqual((), self.read(findings={OPEN_REF}))
+        self.assertEqual(
+            (subject.canonical_ref(OPEN_REF),),
+            self.read(findings={OPEN_REF}, opened=(OPEN_REF,)),
+        )
 
-    def test_both_readers_preserve_an_open_identity(self) -> None:
-        for reader in self.readers():
-            with (
-                self.subTest(reader=reader.__name__),
-                patch.object(
-                    subject,
-                    "run_step",
-                    return_value="open findings: 1 / 16\n" + OPEN_HEADER + OPEN_ROW,
-                ),
-            ):
-                self.assertEqual((OPEN_REF,), reader(Path("unused")))
-
-    def test_an_unsuccessful_guard_command_is_never_an_empty_set(self) -> None:
-        for reader in self.readers():
-            with (
-                self.subTest(reader=reader.__name__),
-                patch.object(
-                    subject,
-                    "run_step",
-                    side_effect=subject.RoundCloseError(
-                        "observe/open: exit 1: bad source"
-                    ),
-                ),
-                self.assertRaises(subject.RoundCloseError) as refused,
-            ):
-                reader(Path("unused"))
-            self.assertEqual("observe/open: exit 1: bad source", str(refused.exception))
-
-    def test_unproven_or_inconsistent_guard_output_is_refused_by_both_readers(
-        self,
-    ) -> None:
-        malformed = {
-            "empty stdout": "",
-            "garbled stdout": "unexpected output\n",
-            "missing summary": OPEN_HEADER + OPEN_ROW,
-            "no source findings": "open findings: 0 / 0\n" + OPEN_HEADER,
-            "missing table header": "open findings: 0 / 16\n",
-            "changed table format": "open findings: 0 / 16\n| Finding | Status |\n|---|---|\n",
-            "duplicate summaries": "open findings: 0 / 16\n" * 2 + OPEN_HEADER,
-            "more open than total": "open findings: 1 / 0\n" + OPEN_HEADER + OPEN_ROW,
-            "missing open row": "open findings: 1 / 16\n" + OPEN_HEADER,
-            "row contradicts zero": "open findings: 0 / 16\n" + OPEN_HEADER + OPEN_ROW,
-            "duplicate ref": "open findings: 2 / 16\n" + OPEN_HEADER + OPEN_ROW * 2,
-            "unparseable finding cell": "open findings: 1 / 16\n"
-            + OPEN_HEADER
-            + "| planned | unknown | medium | broken-ref | one guide |\n",
-            "missing evidence column": "open findings: 1 / 16\n"
-            + OPEN_HEADER
-            + f"| planned | unknown | medium | `{OPEN_REF}` |\n",
-            "unexpected extra column": "open findings: 1 / 16\n"
-            + OPEN_HEADER
-            + f"| planned | unknown | medium | `{OPEN_REF}` | one guide | extra |\n",
-            "zero with oldest-open footer": "open findings: 0 / 16\n"
-            + OPEN_HEADER
-            + "oldest open: 2026-01-01; newest: 2026-01-01; emitted on 1 distinct days\n",
-            "garbled footer": "open findings: 0 / 16\n"
-            + OPEN_HEADER
-            + "already closed: nonsense\n",
-            "all open with closed footer": "open findings: 1 / 1\n"
-            + OPEN_HEADER
-            + OPEN_ROW
-            + "already closed: oldest closed 2026-01-01; newest: 2026-01-01; closed on 1 distinct days\n",
-            "duplicate footer": "open findings: 0 / 16\n"
-            + OPEN_HEADER
-            + "already closed: oldest closed 2026-01-01; newest: 2026-01-01; closed on 1 distinct days\n"
-            * 2,
-        }
-        for name, stdout in malformed.items():
-            for reader in self.readers():
-                with (
-                    self.subTest(case=name, reader=reader.__name__),
-                    patch.object(subject, "run_step", return_value=stdout),
-                    self.assertRaises(subject.RoundCloseError),
-                ):
-                    reader(Path("unused"))
+    def test_a_failed_or_sourceless_analysis_is_never_an_empty_set(self) -> None:
+        for name, options in (
+            ("analysis errors", {"errors": ["bad source"], "findings": {OPEN_REF}}),
+            ("no source findings", {}),
+        ):
+            with self.subTest(name), self.assertRaises(subject.RoundCloseError):
+                self.read(**options)
 
 
 class PublicObservationClosureTests(unittest.TestCase):
@@ -216,6 +150,27 @@ class PublicObservationClosureTests(unittest.TestCase):
 
     def observe(self, iteration: int, previous: str | None = None):
         return fixtures.succeeds(self, *self.observe_arguments(iteration, previous))
+
+    def test_a_failed_guard_analysis_writes_no_row(self) -> None:
+        initial = self.observe(0)
+        fixtures.git(self.root, "update-ref", "-d", "HEAD")
+        self.commit("retain initial measured observation")
+        duplicate = self.root / "docs/audits/duplicate.md"
+        duplicate.parent.mkdir(parents=True, exist_ok=True)
+        row = "| OP-01 | medium | twice |\n"
+        duplicate.write_text(
+            "# Source\n\n## Findings\n\n| ID | Severity | Description |\n"
+            f"|---|---|---|\n{row}{row}" + self.handoff("operator", ("OP-01",), "open")
+        )
+        self.commit("a report the guard cannot analyse")
+        before = self.ledger.read_bytes()
+        status, _, error = fixtures.drive(
+            *self.observe_arguments(1, initial["snapshot"])
+        )
+        self.assertEqual(
+            (1, before, "round close blocked: observe/open"),
+            (status, self.ledger.read_bytes(), ":".join(error.split(":")[:2])),
+        )
 
     def test_public_observe_closes_sixteen_to_zero_and_resume_allows_outcome(
         self,

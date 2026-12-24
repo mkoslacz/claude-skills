@@ -4576,8 +4576,7 @@ class RoundCloseCaptureOwnerTests(unittest.TestCase):
     ) -> None:
         """`report` cannot take its own capture — the dispatcher takes it inside the
         commit `--then-commit` makes — so the owner has to travel as a forwarded
-        argument, and the run says so in its own result when the dispatcher does not
-        yet register the flag."""
+        argument."""
         report = next(
             node
             for node in ast.walk(self.module())
@@ -4593,52 +4592,14 @@ class RoundCloseCaptureOwnerTests(unittest.TestCase):
             ],
             "the dispatcher flag reaches the gate as the constant, never as a literal",
         )
-        forwarded = [
+        pairs = [
             node
             for node in ast.walk(report)
             if isinstance(node, ast.List)
-            and [element.id for element in node.elts if isinstance(element, ast.Name)]
+            and [e.id for e in node.elts if isinstance(e, ast.Name)][-2:]
             == ["DISPATCH_CAPTURE_OWNER_FLAG", "capture_owner"]
         ]
-        self.assertEqual(
-            1, len(forwarded), "one flag/owner pair, built from the two names"
-        )
-        starred = [
-            node
-            for call in ast.walk(report)
-            if isinstance(call, ast.List)
-            for node in call.elts
-            if isinstance(node, ast.Starred)
-        ]
-        self.assertTrue(starred, "the owner argument is spliced into the gate's argv")
-
-    def test_the_forwarding_is_read_off_the_dispatchers_own_registered_options(
-        self,
-    ) -> None:
-        """AST, never a substring: a dispatcher that only mentions the flag in a
-        comment or a docstring does not accept it, and forwarding it there would
-        refuse the whole render with `unrecognized arguments`."""
-        with tempfile.TemporaryDirectory() as directory:
-            mentioned = Path(directory) / "mentioned.py"
-            mentioned.write_text(
-                f'"""A docstring naming {round_close.DISPATCH_CAPTURE_OWNER_FLAG}."""\n'
-                f"# and a comment naming {round_close.DISPATCH_CAPTURE_OWNER_FLAG}\n",
-                encoding="utf-8",
-            )
-            self.assertFalse(round_close.dispatcher_forwards_capture_owner(mentioned))
-            registered = Path(directory) / "registered.py"
-            registered.write_text(
-                "import argparse\n"
-                "parser = argparse.ArgumentParser()\n"
-                f"parser.add_argument({round_close.DISPATCH_CAPTURE_OWNER_FLAG!r})\n",
-                encoding="utf-8",
-            )
-            self.assertTrue(round_close.dispatcher_forwards_capture_owner(registered))
-            self.assertFalse(
-                round_close.dispatcher_forwards_capture_owner(
-                    Path(directory) / "absent.py"
-                )
-            )
+        self.assertEqual(1, len(pairs), "one flag/owner pair, built from the two names")
 
 
 if __name__ == "__main__":

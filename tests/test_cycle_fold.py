@@ -8,6 +8,8 @@ launch asks until W2, and `progress` to `resume`.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -911,6 +913,7 @@ SAME = (
     "spent_rounds",
     "round_bound",
     "verification_head",
+    "guide_chain",
 )
 
 
@@ -961,14 +964,51 @@ class SameStateTests(unittest.TestCase):
             accepted,
         )
 
-    def test_progress_and_resume_agree(self) -> None:
+    def observed(self, history: History, guide: str) -> tuple[int, list[str], str]:
+        """The next O(n) on a copy: its exit status, its row and its stderr."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name).resolve() / "copy"
+        shutil.copytree(history.root, root, symlinks=True)
+        ledger = root / history.ledger.resolve().relative_to(history.root.resolve())
+
+        def rows() -> list[list[str]]:
+            lines = ledger.read_text().splitlines()
+            held = subject._register_rows(lines, subject.LEDGER_HEADER, step="t")[2]
+            return [cells for _, cells in held]
+
+        number, last = len(rows()), rows()[-1]
+        previous = next(
+            (
+                path
+                for path in (root / subject.EVIDENCE_ROOT).rglob("*.json")
+                if "open-refs" in path.name
+                and (kept := json.loads(path.read_text()))
+                and f"`{kept['digest']}` · {kept['cardinality']}" == last[3]
+            ),
+            # A hand-written ledger kept no snapshot; its rows list the open set.
+            Path(scratch.name) / "previous-open-refs.json",
+        )
+        if not previous.exists():
+            previous.write_text(json.dumps({"refs": re.findall(r"`([^`]+)`", last[6])}))
+        status, _, err = base.drive(
+            *("observe", "--root", str(root), "--ledger", str(ledger)),
+            *("--iter", str(number), "--delivery-round", "0", "--phase", "none"),
+            *("--guide", guide, "--round-cost", "1", "--progress", "measured"),
+            *("--gate", "none", "--terminator", "success"),
+            *("--previous", str(previous)),
+        )
+        return status, rows()[-1], err
+
+    def test_the_three_commands_agree(self) -> None:
+        written_rows = set()
         for name, history in self.histories.items():
             with self.subTest(history=name), history.patched():
                 state = history.state()
                 source = state.head or state.chain.segments[-1].source
                 shared = ("--root", str(history.root), "--guide", state.guide.path)
                 ledger = ("--ledger", str(history.ledger))
-                status, out, _ = base.drive(
+                _, out, _ = base.drive(
                     "resume",
                     *shared,
                     "--verification",
@@ -980,7 +1020,7 @@ class SameStateTests(unittest.TestCase):
                 progress = json.loads(printed)
                 self.assertEqual(
                     (
-                        status,
+                        0,
                         len(resumed["verified"]),
                         resumed["spent_rounds"],
                         resumed["round_bound"],
@@ -994,11 +1034,67 @@ class SameStateTests(unittest.TestCase):
                         progress["contradictions"],
                     ),
                 )
+                lines = progress["display"].splitlines()
+                (line,) = [x for x in lines if x.startswith("**State:** ")]
+                self.assertEqual(
+                    [],
+                    [
+                        entry
+                        for entry in resumed["contradictions"]
+                        if entry.replace("|", "\\|") not in line
+                    ],
+                )
                 if not state.chain.head_unavailable:
-                    self.assertIn(
-                        f"**Chain head:** `{resumed['verification_head']}`",
-                        progress["display"].splitlines(),
+                    self.assertEqual(
+                        [f"**Chain head:** `{resumed['verification_head']}`"],
+                        [x for x in lines if x.startswith("**Chain head:** ")],
                     )
+                status, row, said = self.observed(history, state.guide.path)
+                if status:
+                    # It writes nothing over contradictions, behind a stall, or over
+                    # a tree that differs from HEAD (an unreadable name is one).
+                    self.assertTrue(
+                        resumed["contradictions"]
+                        or resumed["stop_reason"]
+                        or git(history.root, "status", "--porcelain", "--", "docs"),
+                        said,
+                    )
+                    continue
+                written_rows.add(name)
+                targets = set(re.findall(r"`([^`]+)`", row[6]))
+                ivs = resumed["open_target_ivs"] + resumed["open_historical_ivs"]
+                settled = not (resumed["owed"] or resumed["dirty"] or ivs)
+                self.assertEqual(
+                    (
+                        resumed["historical_rounds"]
+                        + resumed["completed_current_rounds"]
+                        + state.running,
+                        settled,
+                        [] if settled else resumed["owed"] or [state.line],
+                        set(),
+                    ),
+                    (
+                        int(row[1]),
+                        row[11] == "success",
+                        [
+                            line.partition("success is not written: ")[2]
+                            for line in said.splitlines()
+                            if "success is not written: " in line
+                        ],
+                        set(ivs) - targets,
+                    ),
+                )
+                if not state.running:
+                    self.assertEqual(resumed["phase"], row[2])
+        self.assertLessEqual(
+            {
+                "nothing missing",
+                "dirty card",
+                "repair",
+                "writer commits: head does not exist",
+            },
+            written_rows,
+        )
 
     def test_no_committed_document_makes_the_reading_raise(self) -> None:
         verdicts = {}
@@ -1617,6 +1713,36 @@ class ProgressStateTests(unittest.TestCase):
         self.assertEqual(
             "contradictions: " + "; ".join(contradictory.state().contradictions),
             self.line(contradictory.root),
+        )
+
+    def test_a_missing_writer_commit_is_printed_beside_complete(self) -> None:
+        cycle = written(self, "head does not exist")
+        (gap,) = cycle.state().gaps
+        self.assertTrue(gap.startswith(f"{closures.VERIFY_1}: "), gap)
+        self.assertEqual(f"complete; {gap}", self.line(cycle.root))
+        status, resumed, _ = cycle.resume_()
+        self.assertEqual(
+            (0, True, [gap]), (status, resumed["cycle_complete"], resumed["gaps"])
+        )
+
+    def test_an_absent_head_without_a_writer_receipt_stays_refused(self) -> None:
+        def absent(path: str, text: str) -> str:
+            if path != closures.VERIFY_1:
+                return text
+            old = subject.report_preflight.admission_payload(text)[0]
+            record = json.loads(old)
+            record["admitted_writer_rows"][0]["final_head"] = "f" * 40
+            return text.replace(old, subject.canonical_json(record))
+
+        cycle = finished(self, absent)
+        status, resumed, _ = cycle.resume_()
+        self.assertEqual((1, []), (status, resumed["gaps"]))
+        self.assertTrue(
+            any(
+                entry.startswith(f"{closures.VERIFY_1}: ")
+                for entry in resumed["contradictions"]
+            ),
+            resumed["contradictions"],
         )
 
     def test_a_guide_without_a_goal_doc_renders_every_row(self) -> None:

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tests.report_authorship_fixture import signed_authorship as _signed_authorship
+from tests.test_round_close import head_successor
 from tools import implementation_authorship as subject, report_preflight, round_close
 from tools.refusal_route import next_step
 
@@ -815,7 +816,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                         text = wrong
                     (root / old).write_text(text)
                     self._history_commit(root, "docs", "first attempt")
-                    round_close.correct_head(root=root, report=old, output=root / new)
+                    head_successor(root, old, new)
                     successor = (root / new).read_text()
                     self.assertEqual(
                         [], subject.errors(successor, root=root, artifact_path=new)
@@ -962,7 +963,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     )
                 (root / old).write_text(subject.embed(wrong, record))
                 self._history_commit(root, "docs", "first attempt")
-                round_close.correct_head(root=root, report=old, output=root / new)
+                head_successor(root, old, new)
                 successor = (root / new).read_text()
 
                 def preflight(text, root=root):

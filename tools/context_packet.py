@@ -1312,14 +1312,11 @@ def protected_payload(request: object) -> tuple[bytes, dict[str, Any]]:
             report_text, root=root, artifact_path=report
         )
         if errors:
-            chain_errors = report_preflight.chain_head_errors(
-                report_text, root=root, artifact_path=report
+            _refuse(
+                "PROTECTED_REPORT_NOT_READY: " + "; ".join(errors),
+                (report,),
+                blocking=True,
             )
-            if chain_errors:
-                reason = "PROTECTED_CHAIN_HEAD_INVALID: " + "; ".join(chain_errors)
-            else:
-                reason = "PROTECTED_REPORT_NOT_READY: " + "; ".join(errors)
-            _refuse(reason, (report,), blocking=True)
         # The one `Source reports` value resume accepts for this guide that the
         # verifier writes (pragmatic v159 CR-01); its draft preflight refuses any other.
         from tools import round_close

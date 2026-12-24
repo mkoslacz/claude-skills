@@ -29,6 +29,7 @@ from tests import test_round_close as base
 from tests.artifact_layout import identity
 from tests.gate_scope import WHOLE_TREE_SCOPE, gate_scope
 from tests.test_round_close import (
+    head_successor,
     ADMISSION_BLOCK,
     REPORT,
     ROOT,
@@ -412,8 +413,8 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.helper.commit()
         error = self.refused([self.iv])
         self.assertEqual(
-            (error[:48], "so this section closes nothing" in error),
-            ("round close blocked: observe/open: exit 1: ERROR", True),
+            (error[:35], "so this section closes nothing" in error),
+            ("round close blocked: observe/open: ", True),
         )
 
     V5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
@@ -1269,7 +1270,9 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             f"**Source:** `{g1}`, `none`\n{package}\n\n## Card results\n"
             "| Card | Outcome | Evidence |\n|---|---|---|\n"
             f"| `{g1}#IMPL-3` | implemented | fixture |\n"
-            f"| `{g1}#IMPL-4` | implemented | fixture |\n"
+            f"| `{g1}#IMPL-4` | implemented | fixture |\n\n## Handoff\n"
+            f"- Source: `{g1}`\n- Scope: `{g1}#IMPL-3`, `{g1}#IMPL-4`\n"
+            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
         )
         ledger = "docs/impl-guides/replan-ledger-20260101-1530.md"
         (self.root / ledger).write_text(
@@ -1631,8 +1634,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                     (root / guide).write_text((root / paths["g1"]).read_text())
                     git(root, "add", "--", guide)
                     expected = [
-                        f"resume: replan source {identity(paths['v5'])} starts more than one guide: "
-                        f"{paths['g1']}{tail()}"
+                        "resume: the chain has more than one end: "
+                        f"{', '.join(sorted([paths['g1'], guide]))}{tail()}"
                     ]
                 else:
                     paths = build_replan_history(helper, with_replan_guide=False)
@@ -2115,23 +2118,9 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             helper.commit(first=True)
             code, out, err = self.public(paths["g1"], paths["v6"])
             results.append((declared, code, json.loads(out)["contradictions"], err))
-        # A committed report's `Source reports` is not judged; the machine still is.
+        # A committed report's `Source reports` is not judged.
         self.assertEqual(
             [("v5", 0, [], ""), ("goal", 0, [], ""), ("v4", 0, [], "")], results
-        )
-        self.assertEqual(
-            "round close blocked: resume: report Source reports differ from Goal roots"
-            + tail(
-                subject.NEXT_CORRECT_SOURCE.replace(
-                    "<verification report>", paths["v6"]
-                )
-            ),
-            base.machine_refusal(
-                root=self.root,
-                guide=paths["g1"],
-                verification=paths["v6"],
-                ledger=self.helper.ledger,
-            ),
         )
 
     def test_preflight_judges_source_reports_by_resume_s_own_set(self) -> None:
@@ -2177,7 +2166,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                                 "## Summary", f"{line}\n\n## Summary"
                             ),
                             root=self.root,
-                            artifact_path=paths["i6"],
+                            artifact_path=paths["i6"].replace("-1500.md", "-1505.md"),
                         )
                     ),
                 )
@@ -2228,8 +2217,10 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         )
         self.helper.commit()
         correction = v6.replace("20260101-1600", "20260101-1601")
-        subject.correct_source(root=self.root, report=v6, output=self.root / correction)
-        restatement = (self.root / correction).read_text()
+        guard = report_preflight._guard()
+        # The committed form a correction had, written by hand.
+        restatement = guard.restate_source_reports(report.read_text(), v6, f"`{v5}`")
+        (self.root / correction).write_text(restatement)
         # No new chain link: the draft check asks it for no head, card or IV.
         self.assertEqual(
             [], cycle_fold.draft_refusals(self.root, correction, restatement)
@@ -2244,7 +2235,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         reader = staged.StagedFindingClassTests(
             "test_staged_verification_reports_have_class_and_control_readings"
         )
-        guard = report_preflight._guard()
 
         def restatement_errors() -> list[str]:
             errors = guard.analyze(self.root).errors
@@ -2395,15 +2385,13 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         ):
             self.resume(paths["g1"], paths["v6"])
 
-    def test_a_second_guide_from_the_same_head_is_refused(self) -> None:
+    def test_an_unstarted_guide_gives_way_to_the_started_one(self) -> None:
         paths = build_replan_history(self.helper)
         rival = "docs/impl-guides/rival-impl-guide-20260101-1401.md"
         (self.root / rival).write_text((self.root / paths["g1"]).read_text())
         self.helper.commit()
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, "starts more than one guide"
-        ):
-            self.resume(paths["g1"], paths["v6"])
+        _machine, state = self.resume(paths["g1"], paths["v6"])
+        self.assertEqual(6, state["spent_rounds"])
 
     def test_a_later_attempt_on_the_replaced_guide_is_refused(self) -> None:
         paths = build_replan_history(self.helper)
@@ -2935,9 +2923,7 @@ class InitialContinuationTests(base.GitFixture):
         self.verify()
         self.assertEqual(self.errors(text), [])
         self.assertEqual(
-            subject._attempt_report(
-                self.root, self.NEW, guide_id=self.GUIDE_REF, previous=None
-            ),
+            subject._attempt_report(self.root, self.NEW),
             (self.NEW, text),
         )
         after = subject.render_progress(self.root, self.GUIDE)
@@ -3101,9 +3087,7 @@ class InitialContinuationTests(base.GitFixture):
         (self.root / self.NEW).write_text(wrong)
         self.commit("invalid successor rewrite")
         with self.assertRaises(subject.RoundCloseError):
-            subject._attempt_report(
-                self.root, self.NEW, guide_id=self.GUIDE_REF, previous=None
-            )
+            subject._attempt_report(self.root, self.NEW)
 
     def test_amend_reads_the_ledger_current_guide_in_either_root_spelling(
         self,
@@ -3158,9 +3142,7 @@ class InitialContinuationTests(base.GitFixture):
             )
         )
         self.commit("publish supplement correction")
-        selected_path, selected_text = subject._attempt_report(
-            self.root, self.OLD, guide_id=self.GUIDE_REF, previous=None
-        )
+        selected_path, selected_text = subject._attempt_report(self.root, self.OLD)
         self.assertEqual(selected_path, successor)
         self.assertEqual(
             subject._unquoted(
@@ -3201,9 +3183,7 @@ class InitialContinuationTests(base.GitFixture):
         (self.root / successor).write_text(old_text + section, encoding="utf-8")
         self.commit("publish plain same-attempt successor")
         self.assertEqual(
-            subject._attempt_report(
-                self.root, self.OLD, guide_id=self.GUIDE_REF, previous=None
-            )[0],
+            subject._attempt_report(self.root, self.OLD)[0],
             self.OLD,
         )
         supplemented = old_text.replace(
@@ -3220,9 +3200,7 @@ class InitialContinuationTests(base.GitFixture):
         with self.assertRaisesRegex(
             subject.RoundCloseError, "than its permitted same-attempt correction"
         ):
-            subject._attempt_report(
-                self.root, self.OLD, guide_id=self.GUIDE_REF, previous=None
-            )
+            subject._attempt_report(self.root, self.OLD)
 
     # v121 CR-01: `/impl-guide` names a target-IV replan from its source
     # verification, so every report of that guide carries `-verify-report-`.
@@ -3469,15 +3447,22 @@ class ChainHeadCorrectionTests(unittest.TestCase):
 
     def correct(self, paths: Mapping[str, str], stamp: str = "1510") -> str:
         successor = paths["i6"].replace("-1500.md", f"-{stamp}.md")
-        result = subject.correct_head(
-            root=self.root, report=paths["i6"], output=self.root / successor
-        )
-        self.assertEqual(
-            (result["supersedes"], result["report"], result["previous_head"]),
-            (paths["i6"], successor, None),
-        )
+        head_successor(self.root, paths["i6"], successor)
         self.helper.commit()
         return successor
+
+    def machine_reads(self, paths: Mapping[str, str]) -> None:
+        """The machine a launch asks reads the history, and `resume` agrees."""
+        self.assertEqual(
+            (0, []), (self.resume(paths)[0], self.resume(paths)[1]["contradictions"])
+        )
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            subject.resume_machine(
+                root=self.root,
+                guide=paths["g1"],
+                verification=paths["v6"],
+                ledger=self.helper.ledger,
+            )
 
     def test_a_replan_first_pass_naming_its_feedback_is_refused_before_any_write(
         self,
@@ -3516,7 +3501,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             ),
         )
 
-    def test_a_verifier_never_starts_on_a_report_resume_would_refuse(self) -> None:
+    def test_a_committed_report_s_head_is_not_judged_at_readiness(self) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
 
         def readiness(report: str) -> list[str]:
@@ -3532,22 +3517,8 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             )
             return [error for error in errors if error.startswith("Source names ")]
 
-        refusal = (
-            f"Source names `{identity(paths['v5'])}` as the previous verification-chain head, "
-            "but its guide's own chain had no verification before this attempt: "
-            "record `none`; a replan source or other execution feedback is "
-            "Verification feedback"
-        )
-        self.assertEqual(readiness(paths["i6"]), [refusal])
-        successor = self.correct(paths)
-        self.assertEqual(readiness(successor), [])
-        # The committed original still refuses, and now names what to verify.
-        self.assertEqual(
-            readiness(paths["i6"]),
-            [
-                f"{refusal}; committed `{successor}` supersedes this report: verify that one"
-            ],
-        )
+        self.assertEqual(readiness(paths["i6"]), [])
+        self.assertEqual(readiness(self.correct(paths)), [])
 
     def test_resume_keeps_the_chain_head_apart_from_the_replan_source(self) -> None:
         # Before the replan's first pass, resume admits it from the source head,
@@ -3588,7 +3559,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         )
         self.assertEqual([e for e in errors if e.startswith("Source names ")], [])
 
-    def test_a_committed_malformed_head_is_corrected_without_a_new_round(
+    def test_a_committed_malformed_head_is_read_without_a_correction(
         self,
     ) -> None:
         canonical = build_replan_history(self.helper)
@@ -3601,14 +3572,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         self.addCleanup(helper.doCleanups)
         self.helper, self.root = helper, helper.root
         paths = build_replan_history(self.helper, first_pass_head="v5")
-        self.assertEqual(
-            self.launch_refusal(paths),
-            (
-                1,
-                "round close blocked: resume: implementation guide or feedback "
-                f"differs from verification{tail()}",
-            ),
-        )
+        self.machine_reads(paths)
         self.assertEqual(self.resume(paths), expected_resume)
         ledger = self.helper.ledger.read_text()
         successor = self.correct(paths)
@@ -3630,9 +3594,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
     def test_a_correction_that_changes_anything_else_still_refuses(self) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
         successor = paths["i6"].replace("-1500.md", "-1510.md")
-        subject.correct_head(
-            root=self.root, report=paths["i6"], output=self.root / successor
-        )
+        head_successor(self.root, paths["i6"], successor)
         changed = (
             (self.root / successor).read_text().replace("gap narrowed", "gap closed")
         )
@@ -3655,9 +3617,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
     ) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
         successor = paths["i6"].replace("-1500.md", "-1510.md")
-        subject.correct_head(
-            root=self.root, report=paths["i6"], output=self.root / successor
-        )
+        head_successor(self.root, paths["i6"], successor)
         with (self.root / successor).open("a") as stream:
             stream.write(f"| `{paths['g1']}#IMPL-4` | implemented | gap closed |\n")
         self.helper.commit()
@@ -3688,14 +3648,12 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         code, progress = self.progress(paths)
         self.assertEqual((0, 6), (code, progress["spent_rounds"]))
 
-    def test_a_correction_to_another_wrong_head_or_uncommitted_refuses(self) -> None:
+    def test_a_correction_to_another_wrong_head_or_uncommitted_is_read(self) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
         successor = paths["i6"].replace("-1500.md", "-1510.md")
-        subject.correct_head(
-            root=self.root, report=paths["i6"], output=self.root / successor
-        )
-        # Written but not committed: resume reads committed history only.
-        self.assertEqual(self.launch_refusal(paths)[0], 1)
+        head_successor(self.root, paths["i6"], successor)
+        # Written but not committed: the committed report stands.
+        self.machine_reads(paths)
         wrong = (
             (self.root / successor)
             .read_text()
@@ -3706,21 +3664,13 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         )
         (self.root / successor).write_text(wrong)
         self.helper.commit()
-        self.assertEqual(
-            self.launch_refusal(paths),
-            (
-                1,
-                "round close blocked: resume: implementation guide or feedback "
-                f"differs from verification{tail()}",
-            ),
-        )
+        # A committed head is not judged: the verification places the attempt.
+        self.machine_reads(paths)
 
     def test_a_correction_stamped_before_its_report_refuses(self) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
         later = paths["i6"].replace("-1500.md", "-1510.md")
-        subject.correct_head(
-            root=self.root, report=paths["i6"], output=self.root / later
-        )
+        head_successor(self.root, paths["i6"], later)
         earlier = paths["i6"].replace("-1500.md", "-1450.md")
         (self.root / later).rename(self.root / earlier)
         self.helper.commit()
@@ -3732,37 +3682,6 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                 f"{paths['i6']} than its permitted same-attempt correction{tail()}",
             ),
         )
-
-    def test_correct_head_refuses_what_is_not_a_head_correction(self) -> None:
-        paths = build_replan_history(self.helper)
-        later = paths["i6"].replace("-1500.md", "-1510.md")
-        earlier = paths["i6"].replace("-1500.md", "-1450.md")
-        other = paths["i6"].replace("replan-impl-guide", "other-impl-guide")
-        cases = (
-            (
-                later,
-                f"correct-head: {paths['i6']} already names its previous head"
-                f"{tail(subject.NEXT_RESUME)}",
-            ),
-            (
-                earlier,
-                "correct-head: the successor is the same guide's report with a later "
-                f"stamp{tail(subject.NEXT_CORRECT_HEAD)}",
-            ),
-            (
-                other,
-                "correct-head: the successor is the same guide's report with a later "
-                f"stamp{tail(subject.NEXT_CORRECT_HEAD)}",
-            ),
-        )
-        for output, message in cases:
-            with self.subTest(output=output):
-                with self.assertRaises(subject.RoundCloseError) as raised:
-                    subject.correct_head(
-                        root=self.root, report=paths["i6"], output=self.root / output
-                    )
-                self.assertEqual(str(raised.exception), message)
-                self.assertFalse((self.root / output).exists())
 
     def chain_errors(self, report: str, text: str | None = None) -> list[str]:
         """The chain-head check of ``report``: its committed text, or ``text``."""
@@ -3808,7 +3727,10 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         i7 = self.later_report(paths, "1620", v6)
         blocked = g1.removesuffix(".md") + "-verify-report-20260101-1650.md"
         (self.root / blocked).write_text(
-            "# Verification — pre-admission blocked\n\n## Handoff\n"
+            "# Verification — pre-admission blocked\n\n## Card verification\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{identity(g1)}#IMPL-4` | not checked | admission blocked |\n\n"
+            "## Handoff\n"
             f"- Source: `{identity(g1)}`, `{identity(i7)}`, `{identity(v6)}`\n"
             f"- Scope: `{identity(g1)}#IMPL-4`\n"
             "- State: `blocked`\n- Evidence: `pre-admission-blocked-v1`\n"
@@ -3891,17 +3813,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         paths = build_replan_history(self.helper, first_pass_head="v5")
         first = self.correct(paths, "1510")
         second = paths["i6"].replace("-1500.md", "-1520.md")
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.correct_head(
-                root=self.root, report=paths["i6"], output=self.root / second
-            )
-        self.assertEqual(
-            str(raised.exception),
-            f"correct-head: {first} already supersedes {paths['i6']}"
-            f"{tail(subject.NEXT_RESUME)}",
-        )
-        self.assertFalse((self.root / second).exists())
-        # A copy written by hand is refused before it can be committed.
+        # A second copy is refused before it can be committed.
         self.assertEqual(
             self.chain_errors(second, (self.root / first).read_text()),
             [f"supersession: {paths['i6']} is already superseded by {first}{tail()}"],
@@ -3933,40 +3845,90 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             ],
         )
 
-    def test_no_verifier_payload_is_built_on_a_report_naming_another_head(
+    def test_a_committed_report_naming_another_head_builds_its_payload(
         self,
     ) -> None:
         # Every protected route, the Claude one included, builds this payload.
         paths = build_replan_history(self.helper, first_pass_head="v5")
+        payload = context_packet.protected_payload(
+            {
+                "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+                "root": str(self.root),
+                "toolkit_root": str(ROOT),
+                "expected_base": git(self.root, "rev-parse", "HEAD"),
+                "instruction": f"/impl-verify {paths['g1']} {paths['i6']}",
+                "source_paths": [paths["g1"], paths["i6"]],
+                "envelope": {"fixture": "chain head"},
+            }
+        )[0]
+        self.assertEqual(
+            payload.rsplit(b"\n", 2)[1],
+            f"/impl-verify {paths['g1']} {paths['i6']}".encode(),
+        )
 
-        def payload(report: str) -> bytes:
-            return context_packet.protected_payload(
-                {
-                    "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
-                    "root": str(self.root),
-                    "toolkit_root": str(ROOT),
-                    "expected_base": git(self.root, "rev-parse", "HEAD"),
-                    "instruction": f"/impl-verify {paths['g1']} {report}",
-                    "source_paths": [paths["g1"], report],
-                    "envelope": {"fixture": "chain head"},
+    def test_a_committed_wrong_previous_head_passes_the_whole_way(self) -> None:
+        for outcome in ("partial", "verified"):
+            with self.subTest(outcome=outcome):
+                helper = base.RoundCloseResumeTests()
+                helper.setUp()
+                self.addCleanup(helper.doCleanups)
+                self.helper, root = helper, helper.root
+                self.root = root
+                paths = build_replan_history(helper, bound=7, first_pass_head="v5")
+                later = {
+                    path: (root / path).read_text()
+                    for path in (
+                        paths["v6"],
+                        helper.ledger.relative_to(root).as_posix(),
+                    )
                 }
-            )[0]
-
-        with self.assertRaises(context_packet.PacketRefused) as raised:
-            payload(paths["i6"])
-        self.assertEqual(
-            str(raised.exception),
-            f"PROTECTED_CHAIN_HEAD_INVALID: Source names `{identity(paths['v5'])}` as the "
-            "previous verification-chain head, but its guide's own chain had no "
-            "verification before this attempt: record `none`; a replan source or "
-            "other execution feedback is Verification feedback",
-        )
-        self.assertTrue(raised.exception.blocking)
-        successor = self.correct(paths)
-        self.assertEqual(
-            payload(successor).rsplit(b"\n", 2)[1],
-            f"/impl-verify {paths['g1']} {successor}".encode(),
-        )
+                verdict = later[paths["v6"]]
+                if outcome == "verified":
+                    later[paths["v6"]] = verdict.replace(
+                        "| partial | gap remains |", "| verified | gap closed |"
+                    ).replace("- State: `partial`", "- State: `verified`")
+                # The report alone first: no verification of it is committed.
+                git(root, "reset", "--quiet", "--mixed", "HEAD^")
+                (root / paths["v6"]).unlink()
+                git(root, "checkout", "--quiet", "--", helper.ledger.name)
+                git(root, "add", "--", paths["i6"])
+                git(root, "commit", "--quiet", "--message", "round six report")
+                payload = context_packet.protected_payload(
+                    {
+                        "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+                        "root": str(root),
+                        "toolkit_root": str(ROOT),
+                        "expected_base": git(root, "rev-parse", "HEAD"),
+                        "instruction": f"/impl-verify {paths['g1']} {paths['i6']}",
+                        "source_paths": [paths["g1"], paths["i6"]],
+                        "envelope": {"fixture": "chain head"},
+                    }
+                )[0]
+                self.assertTrue(payload.rstrip().endswith(paths["i6"].encode()))
+                for path, text in later.items():
+                    (root / path).write_text(text)
+                helper.commit()
+                if outcome == "verified":
+                    code, state = self.resume(paths)
+                    self.assertEqual(
+                        (0, [], True),
+                        (
+                            code,
+                            state["contradictions"],
+                            f"{identity(paths['g1'])}#IMPL-4" in state["verified"],
+                        ),
+                    )
+                    continue
+                with patch.object(subject, "validate_record_bytes", return_value=[]):
+                    admitted = round_evidence.repair_preflight(
+                        root.resolve(),
+                        paths["g1"],
+                        paths["v6"],
+                        helper.ledger,
+                        None,
+                        ["IMPL-4"],
+                    )
+                self.assertTrue(admitted["launch_admitted"], admitted)
 
     def test_a_head_is_compared_by_identity_never_by_spelling(self) -> None:
         # Asystent keeps its lifecycle under docs/plumbrule/; a head is read
@@ -3980,14 +3942,14 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         )
         head, tip = (f"{stem}-verify-report-20260101-{t}.md" for t in ("1200", "1220"))
         (root / guide).parent.mkdir(parents=True)
-        (root / guide).write_text("# Guide\n")
+        (root / guide).write_text("# Guide\n\n### IMPL-1: One card\n")
         for path, source in (
             (first, f"`{guide}`, `none`"),
             (head, f"`{guide}`, `{first}`, `none`"),
             (second, f"`{guide}`, `none`"),
             (tip, f"`{guide}`, `{second}`, `{head}`"),
         ):
-            (root / path).write_text(f"# Report\n**Source:** {source}\n")
+            (root / path).write_text(report_text(path, source, guide))
         git(root, "init", "--quiet")
         git(root, "add", "--all")
         git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "f")
@@ -4012,53 +3974,27 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         # The head a verification recorded comes back as its repository names it.
         self.assertEqual(errors(second, "none"), refusal("none", head))
 
-    def test_an_attempt_the_chain_moved_past_is_never_given_its_later_head(
+    def test_a_report_naming_an_older_head_is_refused_once_the_chain_moved_on(
         self,
     ) -> None:
-        # i7 predates v6 and no verification names it: v6 is not the head it
-        # was admitted from, so neither the check nor correct-head adopts it.
+        # i7 names v5 and no verification names it: the chain ends at v6 now.
         paths = build_replan_history(self.helper)
         stale = self.later_report(paths, "1550", paths["v5"])
         self.helper.commit()
         refusal = (
-            f"preflight: no verification names {stale}, and its guide's chain head "
-            f"{paths['v6']} is not older than it: the chain moved past this attempt"
-            f"{tail()}"
+            f"Source names `{identity(paths['v5'])}` as the previous verification-chain "
+            f"head, but its guide's own chain head is `{paths['v6']}`; a replan source "
+            "or other execution feedback is Verification feedback"
         )
         self.assertEqual(self.chain_errors(stale), [refusal])
-        output = stale.replace("-1550.md", "-1555.md")
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.correct_head(
-                root=self.root, report=stale, output=self.root / output
-            )
-        self.assertEqual(str(raised.exception), refusal)
-        self.assertFalse((self.root / output).exists())
-        # A successor written by hand is the same attempt, as old as its original.
-        successor = stale.replace("-1550.md", "-1700.md")
-        text = (self.root / stale).read_text().replace(
-            f"`{identity(paths['v5'])}`", f"`{identity(paths['v6'])}`"
-        ) + (
-            f"\n## Superseded report\n\nThis report supersedes `{identity(stale)}` for the same "
-            "delivery round and the same attempted card subset.\n"
-        )
-        self.assertEqual(
-            self.chain_errors(successor, text),
-            [
-                f"progress/supersession: {successor} corrects the head of {stale}: "
-                + refusal
-            ],
-        )
-        # An ordinary revision is as old as the attempt it revises.
         revision = (self.root / stale).read_text().replace(
             "| implemented | gap closed |", "| failed | gap closed |"
         ) + (
             f"\n## Superseded report\n\nThis report supersedes `{identity(stale)}` for the same "
             "delivery round and the same attempted card subset.\n"
         )
-        self.assertEqual(
-            self.chain_errors(successor, revision),
-            [refusal.replace(f"names {stale}", f"names {successor}")],
-        )
+        successor = stale.replace("-1550.md", "-1700.md")
+        self.assertEqual(self.chain_errors(successor, revision), [refusal])
 
     def test_a_successor_not_yet_committed_already_blocks_a_second(self) -> None:
         for staged in (False, True):
@@ -4069,22 +4005,10 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                 self.helper, self.root = helper, helper.root
                 paths = build_replan_history(helper, first_pass_head="v5")
                 first = paths["i6"].replace("-1500.md", "-1510.md")
-                subject.correct_head(
-                    root=self.root, report=paths["i6"], output=self.root / first
-                )
+                head_successor(self.root, paths["i6"], first)
                 if staged:
                     git(self.root, "add", "--", first)
                 second = paths["i6"].replace("-1500.md", "-1520.md")
-                with self.assertRaises(subject.RoundCloseError) as raised:
-                    subject.correct_head(
-                        root=self.root, report=paths["i6"], output=self.root / second
-                    )
-                self.assertEqual(
-                    str(raised.exception),
-                    f"correct-head: {first} already supersedes {paths['i6']}"
-                    f"{tail(subject.NEXT_RESUME)}",
-                )
-                self.assertFalse((self.root / second).exists())
                 self.assertEqual(
                     self.chain_errors(second, (self.root / first).read_text()),
                     [
@@ -4111,18 +4035,10 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         )
         (self.root / wrong).write_text(text)
         self.helper.commit()
-        # The verification names the right head, so the later report changes no round;
-        # a launch still refuses it as a correction (IMPL-21).
+        # The verification names the right head, so the later report changes no round.
         code, progress = self.progress(paths)
         self.assertEqual((0, 6), (code, progress["spent_rounds"]))
-        self.assertEqual(
-            self.launch_refusal(paths),
-            (
-                1,
-                f"round close blocked: resume: {wrong} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
-            ),
-        )
+        self.machine_reads(paths)
 
     def test_an_unborn_repository_has_no_chain_head_yet(self) -> None:
         root = Path(tempfile.mkdtemp())
@@ -4153,12 +4069,12 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         head = f"{folder}/l-impl-guide-20260101-1000-review-20260101-1200.md"
         (root / folder).mkdir(parents=True)
         (root / guide).write_text("# Guide\n\n### IMPL-1: One card\n")
-        (root / first).write_text(f"# Report\n**Source:** `{guide}`, `none`\n")
+        (root / first).write_text(report_text(first, f"`{guide}`, `none`", guide))
         (root / head).write_text(
             f"# Verification\n**Source:** `{guide}`, `{first}`\n\n## Verification "
             "moment\n- **Previous verification-chain head:** none\n\n## Card "
             f"verification\n| Card | Outcome | Evidence |\n|---|---|---|\n| `{guide}"
-            "#IMPL-1` | partial | gap |\n"
+            "#IMPL-1` | partial | gap |\n" + handoff_of(guide)
         )
         git(root, "init", "--quiet")
         git(root, "add", "--all")
@@ -4190,15 +4106,28 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         fork = self.verification(paths, "1650", i7, "none")
         self.helper.commit()
         refusal = (
-            f"preflight: {identity(paths['g1'])} has more than one verification-chain head: "
-            f"{paths['v6']}, {fork}{tail()}"
+            "preflight: the chain has more than one end: "
+            f"{', '.join(sorted([paths['v6'], fork]))}{tail()}"
         )
         self.assertEqual(self.chain_errors(i7), [refusal])
-        output = i7.replace("-1620.md", "-1630.md")
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.correct_head(root=self.root, report=i7, output=self.root / output)
-        self.assertEqual(str(raised.exception), refusal)
-        self.assertFalse((self.root / output).exists())
+
+
+def handoff_of(guide: str) -> str:
+    return (
+        f"\n## Handoff\n- Source: `{guide}`\n- Scope: `{guide}#IMPL-1`\n"
+        "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+    )
+
+
+def report_text(path: str, source: str, guide: str) -> str:
+    """A report of ``guide``'s one card, its role stated by its own rows."""
+    section = "verification" if "-verify-report-" in path else "results"
+    outcome = "partial" if section == "verification" else "implemented"
+    return (
+        f"# Report\n**Source:** {source}\n\n## Card {section}\n"
+        "| Card | Outcome | Evidence |\n|---|---|---|\n"
+        f"| `{guide}#IMPL-1` | {outcome} | fixture |\n" + handoff_of(guide)
+    )
 
 
 class AttemptIdentityRoutingTests(unittest.TestCase):
@@ -4232,21 +4161,20 @@ class AttemptIdentityRoutingTests(unittest.TestCase):
             for t in ("1200", "1300", "1400", "1500")
         )
         (self.root / self.guide).parent.mkdir(parents=True)
-        (self.root / self.guide).write_text("# Guide\n")
+        (self.root / self.guide).write_text("# Guide\n\n### IMPL-1: One card\n")
         git(self.root, "init", "--quiet")
 
     def commit(self, sources: Mapping[str, str], extra: str = "") -> None:
         for path, source in sources.items():
-            (self.root / path).write_text(f"# Report\n**Source:** {source}\n{extra}")
+            text = report_text(path, source, self.guide)
+            (self.root / path).write_text(text.replace("\n\n## ", f"\n{extra}\n## ", 1))
         git(self.root, "add", "--all")
         git(
             self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "f"
         )
 
     def head(self, report: str) -> str | None:
-        return subject.expected_previous_head(
-            self.root, guide=self.guide, report=report
-        )
+        return subject.chain_feeding_head(self.root, self.guide, [report])
 
     def refusal(self, error: subject.RoundCloseError, code: str) -> str:
         """The refusal's code, read without the tail a later card appends."""
@@ -4276,7 +4204,7 @@ class AttemptIdentityRoutingTests(unittest.TestCase):
             (None, self.v1), (self.head(self.first), self.head(self.second))
         )
 
-    def test_two_first_verifications_of_one_attempt_state_two_attempts(self) -> None:
+    def test_the_first_verification_naming_a_report_places_its_attempt(self) -> None:
         g = f"`{self.guide}`"
         self.commit(
             {
@@ -4288,45 +4216,9 @@ class AttemptIdentityRoutingTests(unittest.TestCase):
                 self.v4: f"{g}, `{self.second}`, `{self.v3}`",
             }
         )
-        code = (
-            f"preflight: verifications of {self.guide} name {self.second} "
-            "with different previous heads"
+        self.assertEqual(
+            (None, self.v1), (self.head(self.first), self.head(self.second))
         )
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            self.head(self.second)
-        self.assertEqual(code, self.refusal(raised.exception, code))
-
-    def links(self, head: str) -> list[tuple[str, str, str, str, int]]:
-        return subject._guide_links(
-            self.root,
-            guide_id=identity(self.guide),
-            head=head,
-            package=subject._resume_package_tuple(self.PACKAGE),
-            roots=(),
-            bound=1,
-        )
-
-    def test_a_guide_link_compares_the_named_attempts_guide_and_feedback(self) -> None:
-        other = f"`{self.STEM.replace('p-impl', 'q-impl')}.md`"
-        alias = f"`{self.ALIAS}.md`"
-        self.commit(
-            {
-                self.v1: f"{other}, `{self.first}`, `none`",
-                self.v2: f"{alias}, `{self.first}`, `none`",
-                self.v3: f"`{self.guide}`, `{self.first}`, `none`",
-            },
-            extra=self.PACKAGE + f"**Previous verification-chain head:** `{self.v1}`\n",
-        )
-        guide_code = "resume: verification must name the exact current guide"
-        feedback_code = "resume: previous verification head differs from Source tuple"
-        # Another guide refuses; the guide's second spelling reaches the feedback.
-        expected = {self.v1: guide_code, self.v2: feedback_code, self.v3: feedback_code}
-        observed = {}
-        for head, code in expected.items():
-            with self.assertRaises(subject.RoundCloseError) as raised:
-                self.links(head)
-            observed[head] = self.refusal(raised.exception, code)
-        self.assertEqual(expected, observed)
 
     def test_a_named_attempt_report_is_one_attempt_under_either_spelling(self) -> None:
         self.commit(
@@ -4336,16 +4228,13 @@ class AttemptIdentityRoutingTests(unittest.TestCase):
             }
         )
         named = self.first.replace(self.STEM, self.ALIAS)
-        path, _text = subject._attempt_report(
-            self.root, named, guide_id=identity(self.guide), previous=None
+        self.assertEqual(
+            (self.first, self.second),
+            (
+                subject._attempt_report(self.root, named)[0],
+                subject._attempt_report(self.root, self.second)[0],
+            ),
         )
-        self.assertEqual(self.first, path)
-        code = "resume: implementation guide or feedback differs from verification"
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject._attempt_report(
-                self.root, self.second, guide_id=identity(self.guide), previous=None
-            )
-        self.assertEqual(code, self.refusal(raised.exception, code))
 
     def test_only_an_initial_attempt_continues(self) -> None:
         texts = {
@@ -4472,23 +4361,16 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
         )
         return self.chain.commit()
 
-    def heads(self) -> tuple[str, str, str]:
-        """The chain tip as observe, the next report's preflight and progress read it."""
-        root, text = self.chain.root, (self.chain.root / gate.GUIDE).read_text()
-        readings = []
-        for read in (
-            lambda: subject._observation_verification_head(root, gate.GUIDE, text),
-            lambda: subject.expected_previous_head(
-                root, guide=gate.GUIDE, report=gate.IMPL2
-            ),
-        ):
-            try:
-                readings.append(str(read()))
-            except subject.RoundCloseError as error:
-                readings.append(str(error))
+    def heads(self) -> tuple[str, str]:
+        """The chain tip as the next report's preflight and progress read it."""
+        root = self.chain.root
+        try:
+            preflight = str(subject.chain_feeding_head(root, gate.GUIDE, [gate.IMPL2]))
+        except subject.RoundCloseError as error:
+            preflight = str(error)
         view = cycle_fold.guide_chain(cycle_fold.read(root), gate.GUIDE)
         tip = view.head_unavailable or view.head and view.head.path
-        return readings[0], readings[1], str(tip)
+        return preflight, str(tip)
 
     def resumed(self) -> tuple[list[str], list[str], int]:
         self.chain.observe(None, targets=[self.chain.ops[2]])
@@ -4501,7 +4383,7 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
     ) -> None:
         self.blocked()
         self.verified()
-        self.assertEqual((gate.VERIFY1,) * 3, self.heads())
+        self.assertEqual((gate.VERIFY1,) * 2, self.heads())
         cards = [identity(card) for card in self.chain.cards]
         self.assertEqual((cards[:2], cards[2:], 1), self.resumed())
 
@@ -4513,7 +4395,7 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
         self.chain.commit()
         (self.chain.root / self.BLOCK).write_bytes(blob)
         self.chain.commit()
-        self.assertEqual((gate.VERIFY1,) * 3, self.heads())
+        self.assertEqual((gate.VERIFY1,) * 2, self.heads())
         guard = ROOT / "references" / "finding_guard.py"
         exits = [
             subprocess.run(
@@ -4538,15 +4420,12 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
     def test_a_lone_block_stays_the_head_its_repair_names(self) -> None:
         # start-impl's repair rule: a blocked head no verification retried yet.
         self.blocked()
-        self.assertEqual((self.BLOCK,) * 3, self.heads())
+        self.assertEqual((self.BLOCK,) * 2, self.heads())
 
     def test_two_verdict_bearing_heads_still_fork(self) -> None:
         later = gate.REPORT.format("verify", "1110")
         other = gate.REPORT.format("impl", "1005")
-        fork = (
-            f"observe/lineage: {gate.GUIDE} has no unique committed verification-chain head",
-            f"preflight: {gate.GUIDE} has more than one verification-chain head: ",
-        )
+        fork = "preflight: the chain has more than one end: "
         cases = {
             "two real verifications": lambda: (self.verified(), self.verified(later)),
             "a block carrying a verdict": lambda: (
@@ -4583,10 +4462,8 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
             with self.subTest(name):
                 self.setUp()
                 build()
-                observe, preflight, progress = self.heads()
-                self.assertEqual(
-                    fork, (observe[: len(fork[0])], preflight[: len(fork[1])])
-                )
+                preflight, progress = self.heads()
+                self.assertEqual(fork, preflight[: len(fork)])
                 # Two chain ends, or a block rewritten or linked to no head.
                 self.assertNotIn(progress, (gate.VERIFY1, later, self.BLOCK))
 
@@ -4717,7 +4594,7 @@ class LegacySupersessionTests(unittest.TestCase):
         self.assertEqual(2, progress["attempted"])
         self.assertEqual(6, progress["spent_rounds"])
 
-    def test_two_legacy_report_paths_refuse_own_reads_but_scans_ignore_them(
+    def test_two_legacy_report_paths_declare_no_predecessor(
         self,
     ) -> None:
         paths = build_replan_history(self.helper)
@@ -4731,16 +4608,20 @@ class LegacySupersessionTests(unittest.TestCase):
         (self.root / successor).write_text(text, encoding="utf-8")
         self.helper.commit()
 
+        # Only a new report is asked for the one canonical sentence.
         with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
+            subject.superseded_report(text, strict=True)
+        self.assertEqual(
+            {},
             subject._attempt_successors(
                 [old, successor], {old: old_text, successor: text}, root=self.root
-            )
-        with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
-            subject.attempt_lineage(self.root, text, successor)
+            ),
+        )
+        self.assertEqual([], subject.attempt_lineage(self.root, text, successor))
         self.assertEqual([], subject._declared_successors(self.root, old))
         self.assertIsNone(subject.committed_successor(self.root, old))
 
-    def test_uncommitted_spa_wording_is_not_accepted_as_a_legacy_successor(
+    def test_uncommitted_spa_wording_is_refused_as_new_and_still_claims_its_report(
         self,
     ) -> None:
         paths = build_replan_history(self.helper)
@@ -4753,17 +4634,8 @@ class LegacySupersessionTests(unittest.TestCase):
 
         with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
             subject.superseded_report(text, strict=True)
-        self.assertEqual([], subject._declared_successors(self.root, old))
-
-    def test_correct_head_ignores_an_unrelated_spa_worded_report(self) -> None:
-        paths = build_replan_history(self.helper, first_pass_head="v5")
-        self.add_unrelated_spa_report()
-        output = paths["i6"].replace("-1500.md", "-1510.md")
-
-        result = subject.correct_head(
-            root=self.root, report=paths["i6"], output=self.root / output
-        )
-        self.assertEqual(output, result["report"])
+        # A claim on disk still blocks a second successor.
+        self.assertEqual([successor], subject._declared_successors(self.root, old))
 
     def test_correct_supplement_ignores_an_unrelated_spa_worded_report(self) -> None:
         guide = "docs/impl-guides/m-impl-guide-20261008-2225.md"
@@ -4912,32 +4784,6 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
         _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
         self.assertNotIn(iv, rows[-1][1][6])
         self.assertNotEqual(before, ledger.read_bytes())
-
-
-class AttemptRoundsTests(unittest.TestCase):
-    """pragmatic v155 CR-01: `resume` numbers chain links by attempt order alone."""
-
-    def test_a_new_implementation_opens_the_next_round_and_a_reuse_keeps_it(
-        self,
-    ) -> None:
-        links = [
-            f"docs/impl-guides/g-impl-report-20260101-{stamp}.md"
-            for stamp in ("0100", "0200", "0200", "0300")
-        ]
-        self.assertEqual([1, 2, 2, 3], subject.attempt_rounds(links, first=1))
-        self.assertEqual([4, 5, 5, 6], subject.attempt_rounds(links, first=4))
-        self.assertEqual([], subject.attempt_rounds([], first=1))
-        # Both layouts name one attempt: the alias is the same implementation.
-        self.assertEqual(
-            [1, 1],
-            subject.attempt_rounds(
-                [
-                    identity("docs/impl-guides/g-impl-report-20260101-0100.md"),
-                    "docs/plumbrule/impl-guides/g-impl-report-20260101-0100.md",
-                ],
-                first=1,
-            ),
-        )
 
 
 class RemeasurementResumeTests(unittest.TestCase):
@@ -5124,7 +4970,7 @@ class RemeasurementResumeTests(unittest.TestCase):
             ),
         )
 
-    def test_reusing_an_implementation_the_chain_moved_past_still_refuses(
+    def test_a_re_measured_earlier_report_follows_the_verification_chain(
         self,
     ) -> None:
         helper = self.helper
@@ -5137,11 +4983,14 @@ class RemeasurementResumeTests(unittest.TestCase):
                 f"**Source:** `{self.guide_ref}`, `{identity(helper.verification)}`",
             )
             .replace("**Delivery round:** 4 of 50", "**Delivery round:** 5 of 50")
-            + implemented.split("## Handoff", 1)[0][:0]
-            + "\n## Handoff\n- Source: `" + self.guide_ref + "`\n- Scope: `"
-            + self.guide_ref + "#IMPL-2`\n- State: `implemented`\n"
-            "- Evidence: `fixture`\n- Next: `none`\n"
-        )  # fmt: skip
+            + "\n## Handoff\n- Source: `"
+            + self.guide_ref
+            + "`\n- Scope: `"
+            + self.guide_ref
+            + "#IMPL-1`, `"
+            + self.guide_ref
+            + "#IMPL-2`\n- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
         helper.commit()
         moved = self.remeasure(
             implementation=later, previous=helper.verification, stamp="1200", delivery=5
@@ -5149,11 +4998,19 @@ class RemeasurementResumeTests(unittest.TestCase):
         stale = self.remeasure(
             implementation=helper.impl, previous=moved, stamp="1300", delivery=4
         )
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            self.resume(stale)
+        _, text = subject._committed_text(self.root, self.guide)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            (segment,) = subject._guide_segments(
+                self.root,
+                guide=self.guide,
+                verification=stale,
+                pending_attempt=None,
+                package=subject._resume_package_tuple(text),
+                bound=50,
+            )
         self.assertEqual(
-            f"resume: implementation guide or feedback differs from verification{tail()}",
-            str(raised.exception),
+            [identity(helper.impl), identity(later), identity(helper.impl)],
+            [identity(link[2]) for link in segment.links],
         )
 
 

@@ -116,7 +116,7 @@ restatement, not a replacement.
 **Guide:** `{exact guide path}`
 **Chain root:** `{exact chain root path}`
 **Chain head:** `{exact newest verification report path | none}`
-**State:** {`complete` | `settled after a stop: {stop}` | what is open, then `{n} owed, first {missing fact}`}{; `contradictions: ` each by name}
+**State:** {`complete` | `settled after a stop: {stop}` | what is open, then `{n} owed, first {missing fact}`}{; `contradictions: ` each by name}{; each gap by name}
 **Card source:** {`finding_guard.py {command}` | `## Card results` ∪ `## Card verification`}
 **Delegated implementer:** {the newest implementation report's `Runtime and workspace mode` field, or `unavailable — no implementation report yet`}
 **Implementation-agent stats:** {tier × model counts tallied across the chain's implementation reports' `Reasoning tier applied` entries, e.g. `standard/sonnet-5: 4, promoted/opus-5-5: 1`, or `none recorded`}
@@ -165,7 +165,8 @@ Rules the table keeps in every run, so two runs are comparable:
 - **An unavailable row never estimates.** `Done`, `Of` and `%` read `—`, and the last column carries
   the reason plus what would fill it. Anything else is a guess wearing a number.
 - **One state.** `progress` and `round_close.py resume` read the same fold: the same cards, rounds,
-  bound, head and exit status, 1 when committed documents contradict each other.
+  bound and head. A contradiction or a missing writer commit is named on the State line; `progress`
+  exits 0 with either.
 
 ## Unavailable — the rows that have no file to read yet
 

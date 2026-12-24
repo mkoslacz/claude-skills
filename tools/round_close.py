@@ -20,12 +20,10 @@ own generated inputs.
 from __future__ import annotations
 
 import argparse
-import ast
 import contextvars
 import fnmatch
 import hashlib
 import importlib.util
-import io
 import json
 import os
 import re
@@ -35,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, redirect_stdout, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, partial
@@ -73,7 +71,6 @@ from tools.worker_terminal_record import CommittedReport, read_scope, scoped_rea
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 #: One `finding_guard.py open` row: the ref is the backticked fourth cell.
-OPEN_ROW = re.compile(r"\|[^|]+\|[^|]+\|[^|]+\|\s*`([^`|]+)`\s*\|[^|]+\|")
 LEDGER_HEADER = "| Iter |"
 STAGE_HEADER = "| Lifecycle (guide) |"
 STAGE_TERMINATOR = "Terminator"
@@ -239,17 +236,9 @@ NEXT_RESUME_OUTCOME = (
     f"{NEXT_RESUME} --outcome <closing report> --outcome-accounting <accounting.json>"
 )
 NEXT_TERMINAL = f"{_TOOL} terminal --context <launch-context.json>"
-NEXT_CORRECT_HEAD = (
-    f"{_TOOL} correct-head --root <target> --report <implementation report> "
-    "--output <same-guide report with a later stamp>"
-)
 NEXT_CORRECT_SUPPLEMENT = (
     f"{_TOOL} correct-supplement --root <target> --report <implementation report> "
     "--supplement <supplement> --output <same-guide report with a later stamp>"
-)
-NEXT_CORRECT_SOURCE = (
-    f"{_TOOL} correct-source --root <target> --report <verification report> "
-    "--output <same-guide verification with a later stamp>"
 )
 NEXT_IMPL_VERIFY = "/impl-verify <guide> <implementation report>"
 NEXT_PLAN_ADMISSION = (
@@ -1078,20 +1067,6 @@ def _restore_refused_write(root: Path, relative: str, output: Path) -> None:
     output.unlink(missing_ok=True)
 
 
-def dispatcher_forwards_capture_owner(dispatcher: Path | None = None) -> bool:
-    """Check the dispatcher's AST for the option because it takes the capture inside its commit."""
-
-    path = dispatcher or TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, ValueError):
-        return False
-    return any(
-        isinstance(node, ast.Constant) and node.value == DISPATCH_CAPTURE_OWNER_FLAG
-        for node in ast.walk(tree)
-    )
-
-
 def report(
     *,
     root: Path,
@@ -1140,21 +1115,6 @@ def report(
         if errors:
             detail, route = untail(errors, NEXT_REPORT)
             raise RoundCloseError(f"report/preflight: {detail}; {next_step(route)}")
-    forwarded = (
-        [DISPATCH_CAPTURE_OWNER_FLAG, capture_owner]
-        if dispatcher_forwards_capture_owner()
-        else []
-    )
-    if not forwarded:
-        print(
-            f"round_close/report: {DISPATCH_CAPTURE_OWNER_FLAG} is not registered by "
-            "tools/lifecycle_gate_dispatch.py, so the capture this run commits will "
-            f"carry {INTEGRATION_CAPTURE_OWNER!r} rather than {capture_owner!r}; it "
-            "collides with the wave's own integration capture and has to be replaced "
-            "by a fresh capture under a distinct owner before the round's collection "
-            "is merged",
-            file=sys.stderr,
-        )
     report_role = (
         facts.get("role")
         if facts.get("schema") == report_preflight.SCHEMA
@@ -1188,7 +1148,8 @@ def report(
                 capture_base,
                 "--capture-output",
                 str(capture_output),
-                *forwarded,
+                DISPATCH_CAPTURE_OWNER_FLAG,
+                capture_owner,
             ],
         )
     except RoundCloseError as error:
@@ -1203,10 +1164,8 @@ def report(
         "cards": [str(entry["card"]) for entry in facts.get("cards", [])],
         "committed_head": gate.strip().splitlines()[-1] if gate.strip() else None,
         "capture_owner": capture_owner,
-        "capture_owner_forwarded": bool(forwarded),
-        "capture_owner_effective": (
-            capture_owner if forwarded else INTEGRATION_CAPTURE_OWNER
-        ),
+        "capture_owner_forwarded": True,
+        "capture_owner_effective": capture_owner,
     }
 
 
@@ -1518,75 +1477,19 @@ def artifact_file(root: Path, value: str) -> Path:
 
 
 def open_refs(root: Path) -> tuple[str, ...]:
-    """Read the guard's counted set, including an explicitly confirmed closure.
+    """The guard's counted open set, including an explicitly confirmed closure.
 
-    Both observation and replay consume this reader. Missing source findings or
-    malformed output cannot masquerade as the successful closure of a known set.
+    Both observation and replay read this one analysis: one that cannot be made,
+    or holds no source finding, is an error and never an empty set.
     """
-
-    cached = _SCOPED_GUARD_OUTPUTS.get(root.resolve())
-    stdout = (
-        cached
-        if cached is not None
-        else run_step(
-            "observe/open",
-            [
-                _python(),
-                str(TOOLKIT_ROOT / "references" / "finding_guard.py"),
-                "open",
-                "--root",
-                str(root),
-            ],
-        )
+    guard = report_preflight._guard()
+    analysis = guard.analyze(root.resolve())
+    if analysis.errors or not analysis.findings:
+        reason = "; ".join(analysis.errors) or "no authoritative source findings"
+        raise RoundCloseError(f"observe/open: {reason}; {next_step()}")
+    return tuple(
+        dict.fromkeys(canonical_ref(ref) for _, ref, _ in guard.open_findings(analysis))
     )
-    lines = stdout.splitlines()
-    summary = re.fullmatch(r"open findings: (\d+) / (\d+)", lines[0] if lines else "")
-    if summary is None or lines[1:3] != [
-        "| State | Emitted | Severity | Finding | Evidence |",
-        "|---|---|---|---|---|",
-    ]:
-        raise RoundCloseError(
-            f"observe/open: missing or malformed counted finding table; {next_step()}"
-        )
-    count, total = int(summary[1]), int(summary[2])
-    if total == 0 or count > total:
-        raise RoundCloseError(
-            "observe/open: no authoritative source findings or inconsistent open count"
-            f"; {next_step()}"
-        )
-    refs: list[str] = []
-    footers: set[str] = set()
-    for line in lines[3:]:
-        footer = re.fullmatch(
-            r"(oldest open:|already closed: oldest closed) \d{4}-\d{2}-\d{2}; "
-            r"newest: \d{4}-\d{2}-\d{2}; (emitted|closed) on ([1-9]\d*) distinct days",
-            line,
-        )
-        if footer is not None:
-            opened_footer = footer[1] == "oldest open:"
-            available = count if opened_footer else total - count
-            if (
-                footer[1] in footers
-                or int(footer[3]) > available
-                or footer[2] != ("emitted" if opened_footer else "closed")
-            ):
-                raise RoundCloseError(
-                    f"observe/open: inconsistent finding summary footer; {next_step()}"
-                )
-            footers.add(footer[1])
-            continue
-        match = OPEN_ROW.fullmatch(line)
-        if footers or match is None or REF_TOKEN.fullmatch(match[1]) is None:
-            raise RoundCloseError(
-                "observe/open: malformed finding row or unexpected output"
-                f"; {next_step()}"
-            )
-        refs.append(match[1])
-    if len(refs) != count or len(set(refs)) != count:
-        raise RoundCloseError(
-            f"observe/open: finding rows disagree with counted summary; {next_step()}"
-        )
-    return tuple(dict.fromkeys(canonical_ref(ref) for ref in refs))
 
 
 def open_set_digest(refs: Iterable[str]) -> str:
@@ -1998,61 +1901,6 @@ def _closing_stage_row(
         (own, impl, verify, outcome),
         any(row[STAGE_TERMINATOR] == terminator for row in held),
     )
-
-
-def _observation_verification_head(
-    root: Path,
-    guide: str,
-    text: str,
-    *,
-    where: str = "observe/lineage",
-    draft: tuple[str, str] | None = None,
-) -> str | None:
-    """Derive one committed guide-chain tip; ambiguity never selects a path.
-
-    `observe`, `resume` and a verification draft's preflight read this one tip,
-    so a parallel verification of one attempt is refused where it is published
-    (pragmatic v162 CR-01). ``draft`` is that report's path and text.
-    """
-    own: dict[str, tuple[str, str | None]] = {}
-    reports: dict[str, str] = {}
-    texts = dict(_head_texts(root, LIFECYCLE_MARKDOWN))
-    if draft is not None:
-        texts[draft[0]] = draft[1]
-    for path, report in texts.items():
-        if not CARD_VERIFICATION.search(_unfenced(report)):
-            continue
-        sources = _report_guide_links(report)
-        if not sources or canonical_ref(sources[0]) != canonical_ref(guide):
-            continue
-        own[canonical_ref(path)] = (path, _previous_head(report))
-        reports[path] = report
-    for retried in _retried_blocks(reports):
-        del own[retried]
-    tips = set(own) - {previous for _, previous in own.values() if previous}
-    if len(tips) > 1 or (own and not tips):
-        raise RoundCloseError(
-            f"{where}: {guide} has no unique committed verification-chain head"
-            + (
-                ": "
-                + ", ".join(sorted(f"`{own[tip][0]}`" for tip in tips))
-                + "; a later verification of one attempt names the earlier one as its "
-                "Previous verification-chain head"
-                if len(tips) > 1
-                else ""
-            )
-            + f"; {next_step()}"
-        )
-    if tips:
-        return own[tips.pop()][0]
-    roots = source_field(text)
-    if len(roots) == 1 and "#" not in roots[0]:
-        source, source_text = _committed_text(root, roots[0])
-        if _unquoted(_package_field(source_text, "Mode")) == "closing":
-            return _unquoted(_package_field(source_text, "Closing report"))
-        if CARD_VERIFICATION.search("\n".join(report_preflight._visible(source_text))):
-            return source
-    return None
 
 
 def _check_first_observation(
@@ -2641,7 +2489,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
         raise RoundCloseError(
             f"package: BC inventory differs from Goal rows; {next_step(NEXT_PACKAGE)}"
         )
-    roots = goal_source_roots(_package_field(goal, "Source reports"))
+    roots = source_entries(_package_field(goal, "Source reports"))
     if roots != tuple(pointers["root_sources"]):
         # Name both lists and the side resume reads (pragmatic v162 CR-01).
         raise RoundCloseError(
@@ -3577,9 +3425,7 @@ def verification_measurement_errors(
     except RoundCloseError:
         return []
     try:
-        _attempt_path, implementation_text = _attempt_report(
-            root, implementation, guide_id=canonical_ref(guide), previous=previous
-        )
+        _attempt_path, implementation_text = _attempt_report(root, implementation)
         corrections = attempt_measurement_corrections(
             root, guide, previous or "none", implementation_text
         )
@@ -4338,7 +4184,6 @@ def chain_closing_evidence(
             verification=verification,
             pending_attempt=None,
             package=package,
-            roots=roots,
             bound=bound,
         )
     except RoundCloseError:
@@ -4973,25 +4818,15 @@ VERIFICATION_REPORT_PATTERNS = (
     "docs/impl-guides/*-verify-report-*.md",
     "docs/plumbrule/impl-guides/*-verify-report-*.md",
 )
-ROLE_GLOB = re.compile(r"\*-(impl-guide|impl-report|verify-report)-\*\.md")
 
 
 def _is_implementation_report(path: str, text: str) -> bool:
-    """Whether a committed path/text is an implementation report by the publication classifier (CR-01)."""
-    has_token = _role(path) == "impl-report"
-    if "## Card results" not in text and not has_token:
+    """Whether content makes this an implementation report, whatever its name:
+    Card results rows, and no cards or verdicts of its own."""
+    if "## Card results" not in text:
         return False
-    guard = report_preflight._guard()
-    try:
-        role, _shape, _reason = guard._classify_lifecycle(path, text, committed=True)
-        if role == guard.StagedRole.IMPLEMENTATION:
-            return True
-        return has_token and role == guard.StagedRole.UNKNOWN
-    except ValueError:
-        artifact, _shape = guard._artifact_from_text(path, text)
-        if artifact.verifications or artifact.cards:
-            return False
-        return bool(artifact.results or has_token)
+    artifact, _ = report_preflight._guard()._artifact_from_text(path, text)
+    return bool(artifact.results) and not (artifact.verifications or artifact.cards)
 
 
 def _impl_report_stem(name: str) -> str | None:
@@ -5002,18 +4837,6 @@ def _impl_report_stem(name: str) -> str | None:
         if match.group(1) == "impl-report"
     ]
     return name[: matches[-1].start()] if matches else None
-
-
-def _glob_role_admits(path: str, patterns: Sequence[str]) -> bool:
-    """A `*-<role>-*.md` glob admits only a path whose last role token is its role.
-
-    The glob alone is a substring test, and a target-IV replan guide's name
-    ends in its source verification's stem: `*-verify-report-*.md` matches that
-    guide and every implementation report of it too (v121 CR-01).
-    """
-    named = (ROLE_GLOB.fullmatch(pattern.rpartition("/")[2]) for pattern in patterns)
-    roles = {match[1] for match in named if match is not None}
-    return not roles or _role(path) in roles
 
 
 OUTCOME_REPORT_PATTERNS = (
@@ -5054,7 +4877,11 @@ def _superseded_paragraphs(text: str) -> list[str]:
 
 
 def superseded_report(text: str, *, strict: bool = False) -> str | None:
-    """The earlier report of the same attempt this one explicitly replaces."""
+    """The earlier report of the same attempt this one's section declares.
+
+    One legacy wording, naming exactly one implementation report, stays readable.
+    ``strict``, asked of a new report only, requires one canonical sentence.
+    """
     paragraphs = _superseded_paragraphs(text)
     matches = list(SUPERSEDES.finditer("\n".join(paragraphs)))
     if (
@@ -5072,91 +4899,10 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
             "`for the same delivery round and attempted card subset`"
             f"; {next_step()}"
         )
-    return matches[0][1] if matches else None
-
-
-def _legacy_superseded_report(
-    text: str, committed_reports: Mapping[str, str] | None = None
-) -> str | None:
-    """Read one older implementation-report path from a legacy section."""
-    paths = [
-        match[1]
-        for match in LEGACY_IMPLEMENTATION_REPORT.finditer(
-            "\n".join(_superseded_paragraphs(text))
-        )
-    ]
-    if committed_reports is not None:
-        known = {canonical_ref(path) for path in committed_reports}
-        paths = [path for path in paths if canonical_ref(path) in known]
-    return paths[0] if len(paths) == 1 else None
-
-
-def _report_path(reports: Mapping[str, str], path: str) -> str | None:
-    identity = canonical_ref(path)
-    return next(
-        (candidate for candidate in reports if canonical_ref(candidate) == identity),
-        None,
-    )
-
-
-def _committed_supersession(
-    root: Path, path: str, text: str, committed_reports: Mapping[str, str]
-) -> str | None:
-    """Read a strict declaration, or one proven legacy declaration from HEAD."""
-    try:
-        return superseded_report(text, strict=True)
-    except RoundCloseError as strict_error:
-        # A malformed canonical claim remains malformed; only wording with no
-        # canonical claim can use the committed-report compatibility rule.
-        if superseded_report(text) is not None:
-            raise
-        current = _report_path(committed_reports, path)
-        predecessor = _legacy_superseded_report(text, committed_reports)
-        if current is None or committed_reports[current] != text or predecessor is None:
-            raise strict_error
-        old = _report_path(committed_reports, predecessor)
-        if (
-            old is None
-            or not _stamp(old)
-            or not _stamp(current)
-            or _stamp(old) >= _stamp(current)
-        ):
-            raise RoundCloseError(
-                f"progress/supersession: {current} names an unavailable or non-earlier report"
-                f"; {next_step()}"
-            ) from None
-        try:
-            _same_attempt(old, current, committed_reports, root=root)
-        except RoundCloseError as error:
-            raise RoundCloseError(
-                f"progress/supersession: {current} does not supersede the same attempt {old}"
-                f"; {next_step()}"
-            ) from error
-        return old
-
-
-def committed_supersession(root: Path, path: str, text: str) -> str | None:
-    """Read a committed implementation report's declared predecessor."""
-    reports = _head_texts(
-        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
-    )
-    return _committed_supersession(root, path, text, reports)
-
-
-def _scan_supersession(
-    root: Path, path: str, text: str, committed_reports: Mapping[str, str]
-) -> str | None:
-    """Lenient repository scan: invalid claims are ignored, never raised."""
-    current = _report_path(committed_reports, path)
-    if current is not None and committed_reports[current] == text:
-        try:
-            return _committed_supersession(root, current, text, committed_reports)
-        except RoundCloseError:
-            return None
-    try:
-        return superseded_report(text, strict=True)
-    except RoundCloseError:
-        return None
+    if matches:
+        return matches[0][1]
+    named = LEGACY_IMPLEMENTATION_REPORT.findall("\n".join(paragraphs))
+    return named[0] if len(named) == 1 else None
 
 
 def head_correction(old: str, new: str) -> bool:
@@ -5268,9 +5014,7 @@ def _head_texts(
     paths = sorted(
         path
         for path in listed.split("\0")
-        if path
-        and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
-        and _glob_role_admits(path, patterns)
+        if path and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
     )
     if not paths:
         return {}
@@ -5314,69 +5058,41 @@ def _head_texts(
             for path, text in texts.items()
             if _is_implementation_report(path, text)
         }
+    elif patterns == VERIFICATION_REPORT_PATTERNS:
+        # A replan guide's name, and its reports', hold their source's role token.
+        texts = {
+            path: text
+            for path, text in texts.items()
+            if not (CARD_RESULTS.search(text) or CARD_HEADING.search(text))
+        }
     return texts
 
 
-def _attempt_report(
-    root: Path, named: str, *, guide_id: str, previous: str | None
-) -> tuple[str, str]:
-    """Resolve the attempt through exact committed head or measurement corrections."""
-    # A verification reusing the report its previous head verified re-measures
-    # that attempt, whose Source names the head it was written against.
-    walked: set[str] = set()
-    while previous not in {None, "none"} and canonical_ref(str(previous)) not in walked:
-        walked.add(canonical_ref(str(previous)))
-        earlier = _committed_text(root, str(previous))[1]
-        earlier_source = source_field(earlier)
-        if len(earlier_source) != 3 or canonical_ref(
-            earlier_source[1]
-        ) != canonical_ref(named):
-            break
-        previous = _unquoted(_field(earlier, "Previous verification-chain head"))
-    # The attempt the verification names: its guide, fed by its previous head.
-    expected = attempt_identity.report_identity(
-        (guide_id, canonical_ref(previous or "none")), None, ()
-    )
+def _attempt_report(root: Path, named: str) -> tuple[str, str]:
+    """The named attempt's report, after its proven head or supplement corrections."""
     reports = _head_texts(
         root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
     )
     path, text = _committed_text(root, named)
     # Changed-result continuations need the new grant proof. Historical
     # same-result reports keep the established terminal-order validation.
-    predecessor = _committed_supersession(root, path, text, reports)
+    predecessor = superseded_report(text)
     if predecessor is not None:
         _, predecessor_text = _committed_text(root, predecessor)
-        if (
-            _field(text, RESULT_COMMIT_LABEL)
-            != _field(predecessor_text, RESULT_COMMIT_LABEL)
-            or superseded_report(text) is None
-        ):
+        if _field(text, RESULT_COMMIT_LABEL) != _field(
+            predecessor_text, RESULT_COMMIT_LABEL
+        ) or not SUPERSEDES.search("\n".join(_superseded_paragraphs(text))):
             attempt_lineage(root, text, path)
     seen = {canonical_ref(path)}
     while True:
-        corrects_head = bool(
-            attempt_identity.compare(
-                attempt_identity.report_identity(
-                    [canonical_ref(entry) for entry in source_field(text)], None, ()
-                ),
-                expected,
-            )
-        )
         successors = [
             candidate
             for candidate, candidate_text in reports.items()
-            if canonical_ref(
-                _scan_supersession(root, candidate, candidate_text, reports) or ""
-            )
+            if canonical_ref(superseded_report(candidate_text) or "")
             == canonical_ref(path)
         ]
         if not successors:
-            if not corrects_head:
-                break
-            raise RoundCloseError(
-                "resume: implementation guide or feedback differs from verification"
-                f"; {next_step()}"
-            )
+            break
         if len(successors) > 1:
             raise RoundCloseError(
                 f"resume: {path} has more than one superseding report; {next_step()}"
@@ -5397,16 +5113,18 @@ def _attempt_report(
         )
         differs = attempt_identity.compare(stated, restated)
         adds_supplement = "supplement" in differs and not stated.supplement
-        keeps_source = not differs.keys() & {"guide", "feedback"}
-        if not corrects_head and not adds_supplement and keeps_source:
-            # An explicit same-attempt successor that keeps a right Source and
-            # adds no supplement is not this reader's correction: the named
-            # report stands, and supersession is judged where it always was.
+        corrects_head = "feedback" in differs and head_correction(text, candidate_text)
+        if (
+            not corrects_head
+            and not adds_supplement
+            and not differs.keys() & {"guide", "feedback"}
+        ):
+            # An explicit same-attempt successor that keeps its Source and adds
+            # no supplement is not this reader's correction: the named report
+            # stands, and supersession is judged where it always was.
             break
-        valid = (
-            head_correction(text, candidate_text)
-            if corrects_head
-            else measurement_supplement_correction(text, candidate_text, old_path=path)
+        valid = corrects_head or measurement_supplement_correction(
+            text, candidate_text, old_path=path
         )
         if _stamp(successor) <= _stamp(path) or not valid:
             raise RoundCloseError(
@@ -5427,10 +5145,9 @@ def _declared_successors(
     A successor written or staged and not yet committed counts: a second one
     must be refused before it can be committed beside it.
     """
-    committed_reports = _head_texts(
-        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
+    texts = dict(
+        _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True)
     )
-    texts = dict(committed_reports)
     for pattern in IMPLEMENTATION_REPORT_PATTERNS:
         for file in sorted(root.glob(pattern)):
             if file.is_file() and not file.is_symlink():
@@ -5443,8 +5160,7 @@ def _declared_successors(
         path
         for path, text in texts.items()
         if canonical_ref(path) != skip
-        and canonical_ref(_scan_supersession(root, path, text, committed_reports) or "")
-        == canonical_ref(old)
+        and canonical_ref(superseded_report(text) or "") == canonical_ref(old)
     )
 
 
@@ -5453,13 +5169,10 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
     reports = _head_texts(
         root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
     )
-    current_report = _report_path(reports, report) or report
-    declared = _committed_supersession(root, current_report, text, reports)
-    if declared is None:
-        return []
+    declared = superseded_report(text)
     by_identity = {canonical_ref(path): path for path in reports}
     lineage: list[str] = []
-    current, current_text = current_report, text
+    current, current_text = report, text
     while declared is not None:
         old = by_identity.get(canonical_ref(declared))
         if old is None:
@@ -5484,7 +5197,7 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
             )
         lineage.append(old)
         current, current_text = old, reports[old]
-        declared = _committed_supersession(root, current, current_text, reports)
+        declared = superseded_report(current_text)
     return lineage
 
 
@@ -5496,171 +5209,12 @@ def committed_successor(root: Path, report: str) -> str | None:
     replacing = sorted(
         path
         for path, text in reports.items()
-        if canonical_ref(_scan_supersession(root, path, text, reports) or "")
-        == canonical_ref(report)
+        if canonical_ref(superseded_report(text) or "") == canonical_ref(report)
     )
     return replacing[0] if replacing else None
 
 
 LIFECYCLE_MARKDOWN = ("docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md")
-
-
-def expected_previous_head(
-    root: Path, *, guide: str, report: str, lineage: Sequence[str] = ()
-) -> str | None:
-    """The previous verification-chain head an implementation report must name.
-    Resolve the guide's own verification chain; reject forks or stale attempts and return its sole tip, or None before one exists."""
-    guide_id = canonical_ref(guide)
-    attempt = {canonical_ref(report), *(canonical_ref(path) for path in lineage)}
-    texts = _head_texts(root, LIFECYCLE_MARKDOWN)
-    physical = {canonical_ref(path): path for path in texts}
-    guides = {
-        identity
-        for identity, path in physical.items()
-        if CARD_HEADING.search(_unfenced(texts[path]))
-    } | {guide_id}
-    own: dict[LifecycleRef, LifecycleRef | None] = {}
-    naming: dict[LifecycleRef, LifecycleRef | None] = {}
-    reports: dict[str, str] = {}
-    for identity, path in physical.items():
-        text = texts[path]
-        visible = _unfenced(text)
-        if identity in guides or not (
-            CARD_VERIFICATION.search(visible)
-            or (not CARD_RESULTS.search(visible) and _role(path) == "verify-report")
-        ):
-            continue
-        owner = next(
-            (
-                canonical_ref(link.partition("#")[0])
-                for link in _report_guide_links(text)
-                if canonical_ref(link.partition("#")[0]) in guides
-            ),
-            None,
-        )
-        if owner != guide_id:
-            continue
-        reports[path] = text
-    retried = _retried_blocks(reports)
-    for path, text in reports.items():
-        identity = canonical_ref(path)
-        if identity in retried:
-            continue
-        own[identity] = _previous_head(text)
-        if _named_attempts(text) & attempt:
-            naming[identity] = own[identity]
-    tips = sorted(set(own) - {head for head in own.values() if head})
-    if len(tips) > 1:
-        raise RoundCloseError(
-            f"preflight: {guide} has more than one verification-chain head: "
-            + ", ".join(sorted(physical[tip] for tip in tips))
-            + f"; {next_step()}"
-        )
-    if naming:
-        # Each first verification of the attempt records the head that fed it;
-        # they must state one attempt.
-        first = {
-            attempt_identity.report_identity(
-                (guide_id, previous or "none"), None, ()
-            ): previous
-            for identity, previous in naming.items()
-            if own[identity] not in naming
-        }
-        if len(first) != 1:
-            raise RoundCloseError(
-                f"preflight: verifications of {guide} name {report} with different previous heads"
-                f"; {next_step()}"
-            )
-        previous = next(iter(first.values()))
-        return physical.get(previous, previous) if previous else None
-    if not tips:
-        return None
-    tip = physical[tips[0]]
-    born = [stamp for stamp in (_stamp(path) for path in (report, *lineage)) if stamp]
-    if born and _stamp(tip) and _stamp(tip) >= min(born):
-        raise RoundCloseError(
-            f"preflight: no verification names {report}, and its guide's chain head "
-            f"{tip} is not older than it: the chain moved past this attempt"
-            f"; {next_step()}"
-        )
-    return tip
-
-
-def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
-    """Write an unstaged same-attempt restatement correcting the previous verification head."""
-
-    root = root.resolve()
-    old, text = _committed_text(root, report)
-    sources = source_field(text)
-    if len(sources) != 2 or superseded_report(text, strict=True) is not None:
-        # A verification's Source tuple has three members; its one correction
-        # route is `correct-source` (pragmatic v159 CR-02).
-        route = (
-            NEXT_CORRECT_SOURCE.replace("<verification report>", old)
-            if len(sources) == 3
-            else None
-        )
-        raise RoundCloseError(
-            "correct-head: needs one implementation report that supersedes none"
-            f"; {next_step(route)}"
-        )
-    replacing = _declared_successors(root, old)
-    if replacing:
-        raise RoundCloseError(
-            f"correct-head: {replacing[0]} already supersedes {old}"
-            f"; {next_step(NEXT_RESUME)}"
-        )
-    new = output.resolve().relative_to(root).as_posix()
-    old_stem = _impl_report_stem(Path(old).name)
-    if (
-        not _is_implementation_report(old, text)
-        or not new.endswith(".md")
-        or new == old
-        or Path(new).parent != Path(old).parent
-        or _role(new) in {"impl-guide", "verify-report"}
-        or (old_stem is not None and _role(new) != "impl-report")
-        or (bool(_stamp(old)) and (not _stamp(new) or _stamp(new) <= _stamp(old)))
-        or (old_stem is not None and not Path(new).name.startswith(old_stem))
-    ):
-        raise RoundCloseError(
-            "correct-head: the successor is the same guide's report with a later stamp"
-            f"; {next_step(NEXT_CORRECT_HEAD)}"
-        )
-    head = expected_previous_head(root, guide=sources[0], report=old)
-    if canonical_ref(head or "none") == canonical_ref(sources[1]):
-        raise RoundCloseError(
-            f"correct-head: {old} already names its previous head"
-            f"; {next_step(NEXT_RESUME)}"
-        )
-    value = f"`{head}`" if head else "`none`"
-    corrected, count = _HEAD_SOURCE_LINE.subn(rf"\1, {value}", text)
-    corrected = _HEAD_FIELD_LINE.sub(rf"\1 {value}", corrected)
-    corrected = (
-        corrected.rstrip("\n")
-        + f"\n\n{SUPERSEDED_HEADING}\n\nThis report supersedes `{old}` for the same "
-        "delivery round and the same attempted card subset. It corrects only its "
-        f"previous verification-chain head to {value}, its guide's own head; "
-        "the execution feedback it records is unchanged.\n"
-    )
-    if count != 1 or not head_correction(text, corrected):
-        raise RoundCloseError(
-            f"correct-head: the report's Source line is not exact; {next_step()}"
-        )
-    # Every other byte is the committed report's, published through its own
-    # preflight; the target's staged gate reads the successor on commit.
-    errors = report_preflight.chain_head_errors(corrected, root=root, artifact_path=new)
-    if errors:
-        raise RoundCloseError(
-            "correct-head/preflight: " + "; ".join(errors) + f"; {next_step()}"
-        )
-    _write_exclusive(root / new, corrected, step="correct-head")
-    return {
-        "schema": "round-close-head-correction-v1",
-        "supersedes": old,
-        "report": new,
-        "previous_head": head,
-        "committed": False,
-    }
 
 
 def correct_supplement(
@@ -5770,83 +5324,6 @@ def correct_supplement(
     }
 
 
-def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
-    """Write the same-attempt successor correcting only a verification's `Source reports`.
-    The successor keeps the same attempt and all original fields except Source reports; the original verification remains authoritative."""
-
-    root = root.resolve()
-    old, text = _committed_text(root, report)
-    sources = source_field(text)
-    if (
-        _role(old) != "verify-report"
-        or not CARD_VERIFICATION.search(_unfenced(text))
-        or len(sources) != 3
-        or superseded_report(text) is not None
-    ):
-        raise RoundCloseError(
-            "correct-source: needs one committed verification report that supersedes none"
-            f"; {next_step()}"
-        )
-    accepted = accepted_source_reports(root, sources[0])
-    if source_reports_refusal(text, accepted) is None:
-        raise RoundCloseError(
-            f"correct-source: resume already accepts the Source reports of {old}"
-            f"; {next_step(NEXT_RESUME)}"
-        )
-    candidates = dict(_head_texts(root, VERIFICATION_REPORT_PATTERNS))
-    for pattern in VERIFICATION_REPORT_PATTERNS:
-        for file in sorted(root.glob(pattern)):
-            if file.is_file() and not file.is_symlink():
-                candidates[file.relative_to(root).as_posix()] = file.read_text(
-                    encoding="utf-8", errors="replace"
-                )
-    replacing = sorted(
-        path
-        for path, candidate in candidates.items()
-        if canonical_ref(path) != canonical_ref(old)
-        and canonical_ref(superseded_report(candidate) or "") == canonical_ref(old)
-    )
-    if replacing:
-        raise RoundCloseError(
-            f"correct-source: {replacing[0]} already supersedes {old}"
-            f"; {next_step(NEXT_RESUME)}"
-        )
-    new = output.resolve().relative_to(root).as_posix()
-    stem = Path(old).name.rpartition("-verify-report-")[0]
-    if (
-        Path(new).parent != Path(old).parent
-        or _role(new) != "verify-report"
-        or _stamp(new) <= _stamp(old)
-        or Path(new).name.rpartition("-verify-report-")[0] != stem
-    ):
-        raise RoundCloseError(
-            "correct-source: the successor is the same guide's verification report "
-            "with a later stamp"
-            f"; {next_step(NEXT_CORRECT_SOURCE)}"
-        )
-    guard = report_preflight._guard()
-    corrected = guard.restate_source_reports(
-        text, old, ", ".join(f"`{path}`" for path in accepted[0])
-    )
-    if (
-        corrected is None
-        or not guard.source_reports_restatement(text, corrected, old)
-        or source_reports_refusal(corrected, accepted) is not None
-    ):
-        raise RoundCloseError(
-            "correct-source: the report's Source reports line is not exact"
-            f"; {next_step()}"
-        )
-    _write_exclusive(root / new, corrected, step="correct-source")
-    return {
-        "schema": "round-close-source-correction-v1",
-        "supersedes": old,
-        "report": new,
-        "source_reports": list(accepted[0]),
-        "committed": False,
-    }
-
-
 @dataclass(frozen=True)
 class _GuideSegment:
     """One guide of a Goal package's delivery and the attempts it completed."""
@@ -5858,11 +5335,6 @@ class _GuideSegment:
     source_head: str | None
     source_head_physical: str | None
     source_outcome: str | None = None
-
-
-def attempt_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
-    """Count implementation attempts from chain order. Re-measurements keep the existing round."""
-    return attempt_identity.delivery_rounds(implementations, first=first)
 
 
 def source_report_tuples(
@@ -5887,8 +5359,8 @@ def accepted_source_reports(root: Path, guide: str) -> tuple[tuple[str, ...], ..
         _committed_text(root, path)[0]
         for path in source_field(goal_text, "Source reports")
     )
-    predecessor = _replan_predecessor(root, canonical_ref(physical), text, package)
-    own = () if predecessor is None else (predecessor[3] or predecessor[1],)
+    replan = _replan_source(root, canonical_ref(physical), text, package)
+    own = () if replan is None else (replan[0],)
     return source_report_tuples(roots, own)
 
 
@@ -5905,228 +5377,62 @@ def source_reports_refusal(
     return "resume: report Source reports differ from Goal roots"
 
 
-def _guide_links(
-    root: Path,
-    *,
-    guide_id: str,
-    head: str,
-    package: Mapping[str, str],
-    roots: tuple[str, ...],
-    bound: int,
-    effect_source: tuple[str, ...] = (),
-) -> list[tuple[str, str, str, str, int]]:
-    """Walk one guide's committed verification chain back from ``head``.
-
-    Each report's ``Source reports`` is judged by `source_reports_refusal` against
-    `source_report_tuples` of the Goal's roots and, for an EFF replan or target-IV
-    replan guide, that guide's own Source (``effect_source``).
-    """
-    accepted = source_report_tuples(roots, effect_source)
-    chain: list[tuple[str, str, str, str, int]] = []
-    seen: set[str] = set()
-    current: str | None = head
-    while current is not None:
-        current, verify_text = _committed_text(root, current)
-        identity = canonical_ref(current)
-        if identity in seen:
-            raise RoundCloseError(f"resume: cyclic verification chain; {next_step()}")
-        seen.add(identity)
-        source = source_field(verify_text)
-        previous = _unquoted(_field(verify_text, "Previous verification-chain head"))
-        # The attempt this link verifies, as its Source names it and as resume reads it.
-        differs = (
-            attempt_identity.compare(
-                attempt_identity.report_identity(
-                    (canonical_ref(source[0]), canonical_ref(source[2])), None, ()
-                ),
-                attempt_identity.report_identity(
-                    (guide_id, canonical_ref(previous or "none")), None, ()
-                ),
-            )
-            if len(source) == 3
-            else {"guide": (None, guide_id)}
-        )
-        if "guide" in differs:
-            raise RoundCloseError(
-                "resume: verification must name the exact current guide, implementation and previous head"
-                f"; {next_step(NEXT_RESUME)}"
-            )
-        if _resume_package_tuple(verify_text) != package:
-            raise RoundCloseError(
-                f"resume: verification belongs to another Goal package; {next_step()}"
-            )
-        corrected = superseded_report(verify_text)
-        if (
-            corrected is not None
-            and _source_correction(root, corrected, _committed_text(root, corrected)[1])
-            == verify_text
-        ):
-            raise RoundCloseError(
-                f"resume: {current} corrects the Source reports of {corrected}; "
-                f"resume from {corrected}"
-                f"; {next_step(NEXT_RESUME.replace('<verification report>', corrected))}"
-            )
-        if "feedback" in differs:
-            raise RoundCloseError(
-                "resume: previous verification head differs from Source tuple"
-                f"; {next_step()}"
-            )
-        impl_path, impl_text = _attempt_report(
-            root, source[1], guide_id=guide_id, previous=previous
-        )
-        if _resume_package_tuple(impl_text) != package:
-            raise RoundCloseError(
-                f"resume: implementation belongs to another Goal package; {next_step()}"
-            )
-        for report_text, report_path in (
-            (impl_text, impl_path),
-            (verify_text, current),
-        ):
-            refusal = source_reports_refusal(report_text, accepted)
-            if refusal is not None and report_path == current:
-                # The one field `correct-source` corrects is read from its correction.
-                refusal = source_reports_refusal(
-                    _source_correction(root, current, verify_text), accepted
-                )
-            if refusal is not None:
-                # A verification's `Source reports` has its one correction route;
-                # an implementation report's has none (pragmatic v159 CR-02).
-                route = (
-                    NEXT_CORRECT_SOURCE.replace("<verification report>", current)
-                    if report_path == current
-                    else None
-                )
-                raise RoundCloseError(f"{refusal}; {next_step(route)}")
-        round_match = DELIVERY_ROUND_FIELD.search(verify_text)
-        if round_match is None or int(round_match[2]) > bound:
-            raise RoundCloseError(
-                "resume: verification needs a Delivery round within its recorded bound and the current package bound"
-                f"; {next_step()}"
-            )
-        payload, defects = report_preflight.admission_payload(verify_text)
-        if payload is None:
-            defects.append("missing protected independent admission")
-        else:
-            admitted = re.match(
-                r"`?([0-9a-f]{40})(?:`|\s|$)", _field(verify_text, "Commit") or ""
-            )
-            # A chain link is committed history: its persisted admission is read
-            # in the committed-report context, never re-admitted as fresh.
-            defects.extend(
-                validate_record_bytes(
-                    payload,
-                    admitted_head=admitted[1] if admitted else None,
-                    root=root,
-                    committed=CommittedReport(
-                        path=current, data=verify_text.encode("utf-8")
-                    ),
-                )
-            )
-        if defects:
-            raise RoundCloseError("resume: " + "; ".join(defects) + f"; {next_step()}")
-        # The link's round is its attempt's position (`attempt_rounds`, read by
-        # `resume_machine`); the recorded bound stands in until then.
-        chain.append((current, verify_text, impl_path, impl_text, int(round_match[2])))
-        current = previous
-    chain.reverse()
-    return chain
-
-
 def _refuse_verification_successor(root: Path, head: str) -> None:
-    requested_head = canonical_ref(head)
-    for candidate in _tracked(root, *VERIFICATION_REPORT_PATTERNS):
-        candidate_text = lifecycle_paths.read_artifact(
-            root, lifecycle_paths.physical_path(root, candidate)
-        )
-        if (
-            canonical_ref(
-                _unquoted(_field(candidate_text, "Previous verification-chain head"))
-                or ""
-            )
-            == requested_head
-        ):
+    from tools import cycle_fold
+
+    for document in cycle_fold.read(root).documents.values():
+        record = document.record
+        if record.role == cycle_fold.VERIFICATION and canonical_ref(
+            record.previous or ""
+        ) == canonical_ref(head):
             raise RoundCloseError(
-                f"resume: supplied verification has a committed successor: {candidate}"
-                f"; {next_step(NEXT_RESUME.replace('<verification report>', candidate))}"
+                f"resume: supplied verification has a committed successor: {document.path}"
+                f"; {next_step(NEXT_RESUME.replace('<verification report>', document.path))}"
             )
 
 
-def _replan_predecessor(
-    root: Path, guide_id: str, guide_text: str, package: Mapping[str, str]
-) -> tuple[str, str, str, str | None] | None:
-    """Read an IV source head or an EFF outcome's closing head from content."""
-    if guide_id == package["First guide"]:
+def _machine_chain(root: Path, guide: str) -> Any:
+    """The chain reader over the current documents; a rewrite is the state's (W2).
+
+    A staged replan guide is read as it will read once committed.
+    """
+    from tools import cycle_fold
+
+    staged = _PROSPECTIVE_GUIDE.get()
+    facts = cycle_fold.read(
+        root, draft=None if staged is None else dict([staged]), as_written=False
+    )
+    facts = replace(facts, documents={**facts.documents, **facts.drafts})
+    if canonical_ref(guide) not in facts.documents:
         return None
-    header = CARD_HEADING.split(
-        "\n".join(report_preflight._visible(guide_text)), maxsplit=1
-    )[0]
-    sources = source_entries(_package_field(header, "Source"))
-    if len(sources) != 1:
-        heads = []
-        for source in sources:
-            try:
-                source_text = _committed_text(root, source)[1]
-            except RoundCloseError:
-                continue
-            if (
-                CARD_VERIFICATION.search(
-                    "\n".join(report_preflight._visible(source_text))
-                )
-                or _unquoted(_package_field(source_text, "Mode")) == "closing"
-            ):
-                heads.append(source)
-        head = (
-            heads[0] if len(heads) == 1 else "<verification or closing outcome report>"
-        )
-        raise RoundCloseError(
-            f"resume: replan guide {guide_id} lists {len(sources)} Sources; a replan "
-            "guide in a Goal package names exactly one Source, its predecessor "
-            "verification or closing outcome report"
-            f"; {next_step(f'/impl-guide {head} {package["Severity floor"]}')}"
-        )
-    head_physical, head_text = _committed_text(root, sources[0])
-    visible = "\n".join(report_preflight._visible(head_text))
-    source_outcome = None
-    if _unquoted(_package_field(head_text, "Mode")) == "closing":
-        if CARD_VERIFICATION.search(visible) or CARD_RESULTS.search(visible):
-            raise RoundCloseError(
-                f"resume: replan source has conflicting artifact roles; {next_step()}"
-            )
-        source_outcome = head_physical
-        closing = _unquoted(_package_field(head_text, "Closing report"))
-        if (
-            closing is None
-            or _unquoted(_package_field(head_text, "Source report")) is None
-        ):
-            raise RoundCloseError(
-                "resume: effect source needs exact source and closing reports"
-                f"; {next_step()}"
-            )
-        head_physical, head_text = _committed_text(root, closing)
-        visible = "\n".join(report_preflight._visible(head_text))
-    elif not CARD_VERIFICATION.search(visible):
+    return cycle_fold.guide_chain(facts, guide)
+
+
+def chain_feeding_head(root: Path, guide: str, attempt: Sequence[str]) -> str | None:
+    """The previous head a report of ``guide`` names, by the chain reader: the one
+    that fed the attempt a verification already names, else the chain's tip."""
+    if report_preflight._guard()._default_base(root)[0] is None:
+        return None  # nothing is committed yet
+    ref = canonical_ref(guide)
+    chain = _machine_chain(root, ref)
+    if chain is None:
         return None
-    if not CARD_VERIFICATION.search(visible) or CARD_RESULTS.search(visible):
-        raise RoundCloseError(
-            f"resume: replan closing head is not a verification report; {next_step()}"
-        )
-    head_source = source_entries(_package_field(head_text, "Source"))
-    if len(head_source) != 3:
-        raise RoundCloseError(
-            f"resume: replan source {head_physical} names no exact guide, implementation and previous head"
-            f"; {next_step()}"
-        )
-    predecessor = canonical_ref(head_source[0])
-    if predecessor == guide_id:
-        raise RoundCloseError(
-            f"resume: replanned guide {guide_id} names its own head; {next_step()}"
-        )
-    if _resume_package_tuple(head_text) != package:
-        raise RoundCloseError(
-            f"resume: replan source {head_physical} belongs to another Goal package"
-            f"; {next_step()}"
-        )
-    return canonical_ref(head_physical), head_physical, predecessor, source_outcome
+    forks = [fault for fault in chain.faults if "more than one end" in fault]
+    if forks:
+        raise RoundCloseError(f"preflight: {'; '.join(forks)}; {next_step()}")
+    named = set(map(canonical_ref, attempt))
+    paths = {check.ref: check.path for part in chain.segments for check in part.checks}
+    for item in chain.rounds:
+        if item.guide == ref and item.check and item.check.record.reports & named:
+            return None if item.feedback == "none" else paths[item.feedback]
+    return next(
+        (
+            part.checks[-1].path
+            for part in chain.segments
+            if part.guide.ref == ref and part.checks
+        ),
+        None,
+    )
 
 
 def replay_chain(
@@ -6179,8 +5485,10 @@ def prospective_replan_errors(
             return []
         token = _PROSPECTIVE_GUIDE.set((physical, text))
         package = _resume_package_tuple(text)
-        predecessor = _replan_predecessor(root, canonical_ref(physical), text, package)
-        if predecessor is None or predecessor[3] is not None:
+        replan = _replan_source(root, canonical_ref(physical), text, package)
+        if replan is None or not CARD_VERIFICATION.search(
+            "\n".join(report_preflight._visible(replan[1]))
+        ):
             return []
         if ledger is None:
             parent = package["Parent cycle"]
@@ -6193,7 +5501,7 @@ def prospective_replan_errors(
         replay_chain(
             root,
             guide=physical,
-            verification=predecessor[1],
+            verification=replan[0],
             ledger=ledger,
             budget_amendments=budget_amendments,
         )
@@ -6205,67 +5513,40 @@ def prospective_replan_errors(
     return []
 
 
-def _refuse_replan_forks(
-    root: Path,
-    *,
-    head: str,
-    predecessor: str,
-    successor: str,
-    source_outcome: str | None = None,
-) -> None:
-    """A replan source head ends its guide and starts exactly one successor guide."""
-    _refuse_verification_successor(root, head)
-    for candidate in _tracked(
-        root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md"
-    ):
-        text = lifecycle_paths.read_artifact(
-            root, lifecycle_paths.physical_path(root, candidate)
+def _replan_source(
+    root: Path, guide_id: str, guide_text: str, package: Mapping[str, str]
+) -> tuple[str, str] | None:
+    """A replan guide's one Source report and its text; None for a first guide."""
+    if guide_id == package["First guide"]:
+        return None
+    header = CARD_HEADING.split(
+        "\n".join(report_preflight._visible(guide_text)), maxsplit=1
+    )[0]
+    sources = source_entries(_package_field(header, "Source"))
+    if len(sources) != 1:
+        heads = []
+        for source in sources:
+            try:
+                source_text = _committed_text(root, source)[1]
+            except RoundCloseError:
+                continue
+            if (
+                CARD_VERIFICATION.search(
+                    "\n".join(report_preflight._visible(source_text))
+                )
+                or _unquoted(_package_field(source_text, "Mode")) == "closing"
+            ):
+                heads.append(source)
+        head = (
+            heads[0] if len(heads) == 1 else "<verification or closing outcome report>"
         )
-        source = canonical_ref(source_outcome or head)
-        if (
-            source.rpartition("/")[2] not in text
-            and head.rpartition("/")[2] not in text
-        ):
-            continue
-        visible = "\n".join(report_preflight._visible(text))
-        sources = [canonical_ref(ref) for ref in source_field(visible)]
-        if CARD_RESULTS.search(visible) and sources == [predecessor, head]:
-            raise RoundCloseError(
-                f"resume: replan source {head} has a later attempt on its own guide: {candidate}"
-                f"; {next_step()}"
-            )
-        if (
-            CARD_HEADING.search(visible)
-            and sources == [source]
-            and canonical_ref(candidate) != successor
-        ):
-            raise RoundCloseError(
-                f"resume: replan source {head} starts more than one guide: {candidate}"
-                f"; {next_step()}"
-            )
-
-
-def _refuse_successor_guide(root: Path, head: str) -> None:
-    """A head that already starts a committed replan guide is resumed from that guide."""
-    head_id = canonical_ref(head)
-    for candidate in _tracked(
-        root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md"
-    ):
-        text = lifecycle_paths.read_artifact(
-            root, lifecycle_paths.physical_path(root, candidate)
+        raise RoundCloseError(
+            f"resume: replan guide {guide_id} lists {len(sources)} Sources; a replan "
+            "guide in a Goal package names exactly one Source, its predecessor "
+            "verification or closing outcome report"
+            f"; {next_step(f'/impl-guide {head} {package["Severity floor"]}')}"
         )
-        visible = "\n".join(report_preflight._visible(text))
-        if not CARD_HEADING.search(visible):
-            continue
-        if head_id.rpartition("/")[2] not in text:
-            continue
-        sources = [canonical_ref(ref) for ref in source_field(visible)]
-        if sources == [head_id]:
-            raise RoundCloseError(
-                f"resume: {head} already starts the replan guide {candidate}; "
-                "resume from that guide"
-                f"; {next_step(NEXT_RESUME.replace('<guide>', candidate))}"
-            )
+    return _committed_text(root, sources[0])
 
 
 def _guide_segments(
@@ -6275,116 +5556,150 @@ def _guide_segments(
     verification: str,
     pending_attempt: attempt_identity.AttemptIdentity | None,
     package: Mapping[str, str],
-    roots: tuple[str, ...],
     bound: int,
     stopped: str | None = None,
+    resumed: bool = False,
 ) -> list[_GuideSegment]:
-    """Follow committed target-IV replans back to the chain's root guide.
+    """The chain reader's guides up to ``guide``, each with its verified attempts.
 
     ``stopped`` is a first attempt a pre-verify act continues, never refused here.
+    A ``resumed`` guide is the chain's last.
     """
-    segments: list[_GuideSegment] = []
-    seen: set[str] = set()
     physical, text = _committed_text(root, guide)
-    head: str | None = None if verification == "none" else verification
-    while True:
-        guide_id = canonical_ref(physical)
-        if guide_id in seen:
-            raise RoundCloseError(f"resume: cyclic guide chain; {next_step()}")
-        seen.add(guide_id)
-        if _resume_package_tuple(text) != package:
+    guide_id = canonical_ref(physical)
+    _replan_source(root, guide_id, text, package)
+    chain = _machine_chain(root, physical)
+    if chain.faults:
+        raise RoundCloseError(f"resume: {'; '.join(chain.faults)}; {next_step()}")
+    for part in chain.segments:
+        if _resume_package_tuple(part.guide.text) != package:
             raise RoundCloseError(
-                f"resume: guide {physical} belongs to another Goal package"
+                f"resume: guide {part.guide.path} belongs to another Goal package"
                 f"; {next_step()}"
             )
-        predecessor = _replan_predecessor(root, guide_id, text, package)
-        links: list[tuple[str, str, str, str, int]] = []
-        if head is not None:
-            head_physical, head_text = _committed_text(root, head)
-            head_source = source_field(head_text)
+    route = list(chain.segments)
+    while route and route[-1].guide.ref != guide_id:
+        successor = route.pop()
+        if resumed or not route:
+            source = successor.effect or successor.source
+            raise RoundCloseError(
+                f"resume: {source and source.path} already starts the replan guide "
+                f"{successor.guide.path}; resume from that guide"
+                f"; {next_step(NEXT_RESUME.replace('<guide>', successor.guide.path))}"
+            )
+    part = route[-1]
+    for earlier in route[:-1]:
+        for item in earlier.rounds:
+            if item.check is None and not item.stopped:
+                raise RoundCloseError(
+                    f"resume: {earlier.guide.path} was replanned and has a later attempt "
+                    f"on its own guide: {item.reports[0].path}; {next_step()}"
+                )
+    head = None if verification == "none" else _committed_text(root, verification)[0]
+    named = head and canonical_ref(head)
+    named = chain.standing.get(named, named) if named else None
+    tip = part.checks[-1] if part.checks else None
+    if named and part.source is not None and named == part.source.ref:
+        # Admission only: the requested guide has no completed attempt yet.
+        for report in (report for item in part.rounds for report in item.reports):
             if (
-                not segments
-                and predecessor is not None
-                and canonical_ref(head_physical) == predecessor[0]
-            ):
-                # Admission only: the requested guide has no completed attempt yet.
-                admits_pending_effect_attempt = (
-                    pending_attempt is not None
-                    and pending_attempt.guide == guide_id
-                    and predecessor[3] is not None
+                pending_attempt is None
+                or pending_attempt.guide != guide_id
+                or part.effect is None
+            ) and report.ref != canonical_ref(stopped or ""):
+                raise RoundCloseError(
+                    f"resume: the replanned guide's first attempt {report.path} is "
+                    "committed; reuse evidence with round_gaps and merge_collections "
+                    "in tools/round_evidence.py, then resume from its verification once that is committed"
+                    f"; {next_step(NEXT_IMPL_VERIFY)}"
                 )
-                for candidate in _tracked(root, *IMPLEMENTATION_REPORT_PATTERNS):
-                    candidate_text = lifecycle_paths.read_artifact(
-                        root, lifecycle_paths.physical_path(root, candidate)
-                    )
-                    if not _is_implementation_report(candidate, candidate_text):
-                        continue
-                    sources = source_field(candidate_text)
-                    if (
-                        sources
-                        and canonical_ref(sources[0]) == guide_id
-                        and not admits_pending_effect_attempt
-                        and canonical_ref(candidate) != stopped
-                    ):
-                        raise RoundCloseError(
-                            f"resume: the replanned guide's first attempt {candidate} is "
-                            "committed; reuse evidence with round_gaps and merge_collections "
-                            "in tools/round_evidence.py, then resume from its verification once that is committed"
-                            f"; {next_step(NEXT_IMPL_VERIFY)}"
-                        )
-            elif head_source and canonical_ref(head_source[0]) == guide_id:
-                links = _guide_links(
-                    root,
-                    guide_id=guide_id,
-                    head=head,
-                    package=package,
-                    roots=roots,
-                    bound=bound,
-                    effect_source=(
-                        ()
-                        if predecessor is None
-                        else (canonical_ref(predecessor[3] or predecessor[0]),)
-                    ),
-                )
-            else:
+    elif named and named not in {check.ref for check in part.checks}:
+        raise RoundCloseError(
+            "resume: verification must name the exact current guide, implementation and previous head"
+            f"; {next_step()}"
+        )
+    elif tip is not None and named != tip.ref:
+        raise RoundCloseError(
+            f"resume: supplied verification has a committed successor: {tip.path}"
+            f"; {next_step(NEXT_RESUME.replace('<verification report>', tip.path))}"
+        )
+    segments = []
+    for part in route:
+        links = []
+        for check in part.checks:
+            current, verify_text = check.path, check.text
+            source = source_field(verify_text)
+            if len(source) != 3:
                 raise RoundCloseError(
                     "resume: verification must name the exact current guide, implementation and previous head"
+                    f"; {next_step(NEXT_RESUME)}"
+                )
+            if _resume_package_tuple(verify_text) != package:
+                raise RoundCloseError(
+                    f"resume: verification belongs to another Goal package; {next_step()}"
+                )
+            impl_path, impl_text = _attempt_report(root, source[1])
+            if _resume_package_tuple(impl_text) != package:
+                raise RoundCloseError(
+                    f"resume: implementation belongs to another Goal package; {next_step()}"
+                )
+            round_match = DELIVERY_ROUND_FIELD.search(verify_text)
+            if round_match is None or int(round_match[2]) > bound:
+                raise RoundCloseError(
+                    "resume: verification needs a Delivery round within its recorded bound and the current package bound"
                     f"; {next_step()}"
                 )
-        if predecessor is not None and predecessor[3] is not None:
+            payload, defects = report_preflight.admission_payload(verify_text)
+            if payload is None:
+                defects.append("missing protected independent admission")
+            else:
+                admitted = re.match(
+                    r"`?([0-9a-f]{40})(?:`|\s|$)", _field(verify_text, "Commit") or ""
+                )
+                # A chain link is committed history: its persisted admission is read
+                # in the committed-report context, never re-admitted as fresh.
+                defects.extend(
+                    validate_record_bytes(
+                        payload,
+                        admitted_head=admitted[1] if admitted else None,
+                        root=root,
+                        committed=CommittedReport(
+                            path=current, data=verify_text.encode("utf-8")
+                        ),
+                    )
+                )
+            if defects:
+                raise RoundCloseError(
+                    "resume: " + "; ".join(defects) + f"; {next_step()}"
+                )
+            # The link's round is its attempt's position (`delivery_rounds`, read by
+            # `resume_machine`); the recorded bound stands in until then.
+            links.append(
+                (current, verify_text, impl_path, impl_text, int(round_match[2]))
+            )
+        if part.effect is not None:
             _refuse_effect_report_forks(
                 root,
-                guide_id=guide_id,
+                guide_id=part.guide.ref,
                 links=links,
                 pending_attempt=(
                     pending_attempt
-                    if pending_attempt is not None and pending_attempt.guide == guide_id
+                    if pending_attempt is not None
+                    and pending_attempt.guide == part.guide.ref
                     else None
                 ),
             )
         segments.append(
             _GuideSegment(
-                physical=physical,
-                guide_id=guide_id,
-                text=text,
+                physical=part.guide.path,
+                guide_id=part.guide.ref,
+                text=part.guide.text,
                 links=tuple(links),
-                source_head=None if predecessor is None else predecessor[0],
-                source_head_physical=None if predecessor is None else predecessor[1],
-                source_outcome=None if predecessor is None else predecessor[3],
+                source_head=part.source and part.source.ref,
+                source_head_physical=part.source and part.source.path,
+                source_outcome=part.effect and part.effect.path,
             )
         )
-        if predecessor is None:
-            break
-        _refuse_replan_forks(
-            root,
-            head=predecessor[0],
-            predecessor=predecessor[2],
-            successor=guide_id,
-            source_outcome=predecessor[3],
-        )
-        head = predecessor[1]
-        physical, text = _committed_text(root, predecessor[2])
-    segments.reverse()
     return segments
 
 
@@ -6568,9 +5883,9 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
 
     physical, text = _committed_text(root, ref.rpartition("#")[0])
     try:
-        binding = read_reader_adjudications(text, artifact_path=physical).get(
-            ref.rpartition("#")[2]
-        )
+        binding = read_reader_adjudications(
+            text, artifact_path=physical, root=root
+        ).get(ref.rpartition("#")[2])
     except ReaderAdjudicationError as error:
         detail, route = untail(error)
         raise RoundCloseError(
@@ -6644,7 +5959,6 @@ def _repair_command(
     physical_guide = artifact_file(root, guide).relative_to(root).as_posix()
     return str(
         contract.plan_implementation_invocation(
-            route="repair",
             guide=physical_guide,
             repair_cards=frozenset(
                 f"{physical_guide}#{card.rpartition('#')[2]}" for card in selection
@@ -6652,8 +5966,7 @@ def _repair_command(
             verification_feedback=artifact_file(root, head)
             .relative_to(root)
             .as_posix(),
-            interface_gate_open=True,
-        ).command
+        )
     )
 
 
@@ -6956,9 +6269,9 @@ def resume_machine(
         verification=verification,
         pending_attempt=_pending_attempt,
         package=package,
-        roots=roots,
         bound=bound,
         stopped=first_stop,
+        resumed=True,
     )
     _refuse_scoped_outcomes(
         root, outcomes, (link[0] for segment in segments for link in segment.links)
@@ -7021,17 +6334,6 @@ def resume_machine(
                 f"; {next_step()}"
             )
     recovered_terminals: list[dict[str, Any]] = []
-    if verification != "none":
-        _refuse_verification_successor(root, verification)
-    # observe's own chain tip: a fork it refuses is no head here either.
-    tip = _observation_verification_head(root, guide, guide_text, where="resume")
-    if verification == "none" and tip is not None:
-        raise RoundCloseError(
-            f"resume: supplied verification has a committed successor: {tip}"
-            f"; {next_step(NEXT_RESUME.replace('<verification report>', tip))}"
-        )
-    if segments[-1].links:
-        _refuse_successor_guide(root, segments[-1].links[-1][0])
     first = segments[0]
     artifact, _ = guard._artifact_from_text(first.physical, first.text)
     if artifact.errors:
@@ -7074,7 +6376,9 @@ def resume_machine(
     numbered = list(
         zip(
             (blocked_act for _, blocked_act in attempts),
-            attempt_rounds([path for path, _ in attempts], first=baseline + 1),
+            attempt_identity.delivery_rounds(
+                [path for path, _ in attempts], first=baseline + 1
+            ),
             strict=True,
         )
     )
@@ -7588,11 +6892,6 @@ def resume_machine(
                 order=stopped_round,
                 attempted_cards=selection,
                 feedback_verification=machine.pointers.verification_chain_head,
-                report_role=(
-                    "implementation"
-                    if _is_implementation_report(stopped_path, stopped_text)
-                    else "other"
-                ),
             )
         )
         machine = machine.resume_global_gate(
@@ -7797,11 +7096,6 @@ def resume_machine(
                         order=number,
                         attempted_cards=selection,
                         feedback_verification=prior_head,
-                        report_role=(
-                            "implementation"
-                            if _is_implementation_report(implementation, impl_text)
-                            else "other"
-                        ),
                     )
                 )
             target_ivs = _verification_ivs(
@@ -7944,8 +7238,6 @@ def resume_machine(
         observation_commit=observation_commit,
     )
     outcome_summary = outcome_history.summary()
-    if machine.phase is contract.Phase.EFFECT_PLAN:
-        _refuse_successor_guide(root, machine.outcomes.effect_pending[0].source_report)
     # The reconcile covers only the cycle's own refs, in both directions: those
     # `cycle_membership` attributes to it and every target its replay admitted.
     # A ref outside the cycle never refuses, whether it opened or closed since the
@@ -8376,14 +7668,6 @@ def source_entries(value: str | None) -> tuple[str, ...]:
     )
 
 
-def goal_source_roots(value: str | None) -> tuple[str, ...]:
-    """A Goal's ordered `**Source reports:**` paths, backticked or bare.
-
-    `references/goal-loop.md` copies them from the first guide's bare `**Source:**`.
-    """
-    return source_entries(value)
-
-
 @dataclass(frozen=True)
 class ProgressRow:
     level: str
@@ -8467,43 +7751,7 @@ def _tracked(root: Path, *patterns: str) -> list[str]:
     listed = run_step(
         "progress/ls-files", ["git", "-C", str(root), "ls-files", "-z", "--", *patterns]
     )
-    return sorted(
-        {
-            path
-            for path in listed.split("\0")
-            if path and _glob_role_admits(path, patterns)
-        }
-    )
-
-
-_SCOPED_GUARD_OUTPUTS: dict[Path, str] = {}
-
-
-@contextmanager
-def _scoped_guard_outputs(root: Path) -> Iterator[None]:
-    """Run ``finding_guard.analyze`` once for every ``open`` reading of one command.
-
-    Any error falls back to the ordinary subprocess path so every refusal site
-    and error rendering stays byte-identical. Nothing persists past exit.
-    """
-    resolved = root.resolve()
-    if resolved in _SCOPED_GUARD_OUTPUTS:
-        yield
-        return
-    try:
-        guard = importlib.import_module("references.finding_guard")
-        analysis = guard.analyze(resolved)
-        if not analysis.errors:
-            shown = io.StringIO()
-            with redirect_stdout(shown):
-                guard._print_open(analysis)
-            _SCOPED_GUARD_OUTPUTS[resolved] = shown.getvalue()
-    except Exception:
-        pass
-    try:
-        yield
-    finally:
-        _SCOPED_GUARD_OUTPUTS.pop(resolved, None)
+    return sorted(set(filter(None, listed.split("\0"))))
 
 
 def _stamp(path: str) -> str:
@@ -8838,28 +8086,6 @@ def _same_attempt(
         return [canonical_ref(ref) for ref in source_field(texts[report])]
 
     rounds = [DELIVERY_ROUND_FIELD.search(texts[report]) for report in (old, path)]
-    if (
-        root is not None
-        and source(old) != source(path)
-        and len(source(old)) == 2
-        and head_correction(texts[old], texts[path])
-    ):
-        try:
-            expected = expected_previous_head(
-                root, guide=source_field(texts[old])[0], report=old
-            )
-        except RoundCloseError as error:
-            detail, route = step_route(str(error), None)
-            raise RoundCloseError(
-                f"progress/supersession: {path} corrects the head of {old}: {detail}"
-                f"; {next_step(route)}"
-            ) from error
-        if canonical_ref(expected or "none") != source(path)[1]:
-            raise RoundCloseError(
-                f"progress/supersession: {path} corrects the previous head of "
-                f"{old} to another than its guide's own, `{expected or 'none'}`"
-                f"; {next_step()}"
-            )
     old_identity, new_identity = (
         attempt_identity.report_identity(
             source(report),
@@ -8899,18 +8125,9 @@ def _attempt_successors(
     report it replaces; one report has at most one replacement.
     """
     by_identity = {canonical_ref(path): path for path in paths}
-    committed_reports = (
-        _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True)
-        if root is not None
-        else {}
-    )
     successors: dict[str, str] = {}
     for path in paths:
-        declared = (
-            _committed_supersession(root, path, texts[path], committed_reports)
-            if root is not None
-            else superseded_report(texts[path], strict=True)
-        )
+        declared = superseded_report(texts[path])
         if declared is None:
             continue
         old = by_identity.get(canonical_ref(declared))
@@ -8994,20 +8211,15 @@ def _first_fields(text: str) -> Mapping[str, str]:
     return MappingProxyType(fields)
 
 
-def _entries(value: str) -> list[str]:
-    """A Source value's entries in order: backticked, else its comma-split items."""
-    return list(source_entries(value))
-
-
 def _source_tuples(text: str) -> Iterator[list[str]]:
     """The bold `**Source:**` tuple, then the Handoff `- Source:` tuple."""
     bold = _logical_field(_unfenced(text), "Source")
     if bold is not None:
-        yield _entries(bold)
+        yield list(source_entries(bold))
     lines = _unfenced(text).splitlines()
     handoff = _handoff_source(_section_body_lines(lines, HANDOFF_HEADING))
     if handoff is not None:
-        yield _entries(handoff)
+        yield list(source_entries(handoff))
 
 
 def _report_guide_links(text: str) -> list[str]:
@@ -9019,8 +8231,8 @@ def _report_guide_links(text: str) -> list[str]:
     fields = _first_fields(text)
     return [
         *(named[0] for named in _source_tuples(text) if named),
-        *_entries(fields.get("Source guide") or ""),
-        *_entries(fields.get("Impl guide") or ""),
+        *source_entries(fields.get("Source guide") or ""),
+        *source_entries(fields.get("Impl guide") or ""),
     ]
 
 
@@ -9041,7 +8253,7 @@ def _named_attempts(text: str) -> set[LifecycleRef]:
     """The implementation report a verification report names as its attempt."""
     values = [
         *(named[1] for named in _source_tuples(text) if len(named) == 3),
-        *_entries(_first_fields(text).get("Implementation report") or ""),
+        *source_entries(_first_fields(text).get("Implementation report") or ""),
     ]
     return {canonical_ref(value) for value in values}
 
@@ -9060,23 +8272,6 @@ def _source_corrections(reports: Mapping[str, str]) -> frozenset[str]:
         ):
             corrections.add(canonical_ref(path))
     return frozenset(corrections)
-
-
-def _source_correction(root: Path, path: str, text: str) -> str:
-    """The committed `Source reports` correction of verification ``path``, else ``text``."""
-    guard = report_preflight._guard()
-    found = [
-        candidate
-        for name, candidate in _head_texts(root, VERIFICATION_REPORT_PATTERNS).items()
-        if canonical_ref(name) != canonical_ref(path)
-        and canonical_ref(superseded_report(candidate) or "") == canonical_ref(path)
-        and guard.source_reports_restatement(text, candidate, path)
-    ]
-    if len(found) > 1:
-        raise RoundCloseError(
-            f"resume: {path} has more than one Source reports correction; {next_step()}"
-        )
-    return found[0] if found else text
 
 
 def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
@@ -9449,10 +8644,13 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         "**Chain head:** " + (gap or (f"`{head.path}`" if head else "none")),
         "**State:** "
         + (
-            state.line.replace("|", "\\|")
+            state.line
             if state is not None
-            else "this guide is outside a Goal package, which has no state"
-        ),
+            else "; ".join(
+                ["this guide is outside a Goal package, which has no state"]
+                + [f"contradictions: {entry}" for entry in chain.faults]
+            )
+        ).replace("|", "\\|"),
         "**Card source:** finding_guard.py cards",
         f"**Delegated implementer:** {implementer}",
         f"**Implementation-agent stats:** {tiers(reports)}",
@@ -9840,23 +9038,6 @@ def _parser() -> argparse.ArgumentParser:
             help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
         )
 
-    correction = commands.add_parser(
-        "correct-head",
-        help="write the same-attempt successor correcting only a previous head",
-    )
-    correction.add_argument("--root", type=Path, default=Path("."))
-    correction.add_argument("--report", required=True)
-    correction.add_argument("--output", type=Path, required=True)
-
-    source_correction = commands.add_parser(
-        "correct-source",
-        help="write the same-attempt successor correcting only a verification's "
-        "Source reports",
-    )
-    source_correction.add_argument("--root", type=Path, default=Path("."))
-    source_correction.add_argument("--report", required=True)
-    source_correction.add_argument("--output", type=Path, required=True)
-
     supplement_correction = commands.add_parser(
         "correct-supplement",
         help="write the same-attempt successor adding a measurement supplement",
@@ -10107,38 +9288,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "observe/progress: pass exactly one of --progress or --progress-render"
                     f"; {next_step(NEXT_OBSERVE)}"
                 )
-            with _scoped_guard_outputs(args.root):
-                rendered = (
-                    render_progress(args.root, args.guide_path or args.guide)
-                    if args.progress_render
-                    else None
-                )
-                result = observe(
-                    root=args.root,
-                    ledger=args.ledger,
-                    iteration=args.iter,
-                    delivery_round=args.delivery_round,
-                    phase=args.phase,
-                    guide=args.guide,
-                    target_subset=args.target_subset,
-                    round_cost=args.round_cost,
-                    progress=str(rendered["eli5"]) if rendered else str(args.progress),
-                    gate=args.gate,
-                    terminator=args.terminator,
-                    previous=args.previous,
-                    outcomes=args.outcome,
-                    outcome_accounting=json.loads(args.outcome_accounting.read_text())
-                    if args.outcome_accounting
-                    else None,
-                    global_gate_resumption=args.global_gate_resumption,
-                    budget_amendments=args.budget_amendment,
-                )
+            rendered = (
+                render_progress(args.root, args.guide_path or args.guide)
+                if args.progress_render
+                else None
+            )
+            result = observe(
+                root=args.root,
+                ledger=args.ledger,
+                iteration=args.iter,
+                delivery_round=args.delivery_round,
+                phase=args.phase,
+                guide=args.guide,
+                target_subset=args.target_subset,
+                round_cost=args.round_cost,
+                progress=str(rendered["eli5"]) if rendered else str(args.progress),
+                gate=args.gate,
+                terminator=args.terminator,
+                previous=args.previous,
+                outcomes=args.outcome,
+                outcome_accounting=json.loads(args.outcome_accounting.read_text())
+                if args.outcome_accounting
+                else None,
+                global_gate_resumption=args.global_gate_resumption,
+                budget_amendments=args.budget_amendment,
+            )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]
         elif args.command == "progress":
             result = render_progress(args.root, args.guide)
             print(canonical_json(result) if args.json else result["display"], end="")
-            return int(bool(result["contradictions"]))
+            return 0
         elif args.command == "resume":
             result = resume(
                 root=args.root,
@@ -10161,14 +9341,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")
                 return 1
-        elif args.command == "correct-head":
-            result = correct_head(
-                root=args.root, report=args.report, output=args.output
-            )
-        elif args.command == "correct-source":
-            result = correct_source(
-                root=args.root, report=args.report, output=args.output
-            )
         elif args.command == "correct-supplement":
             result = correct_supplement(
                 root=args.root,

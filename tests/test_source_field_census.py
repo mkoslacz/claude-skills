@@ -1029,15 +1029,6 @@ class SourceFieldFormTests(unittest.TestCase):
         )
         self.assertEqual((a, b), round_close.source_field(text, "Source reports"))
 
-    def test_progress_and_resume_read_one_grammar(self) -> None:
-        value = f"{self.PATH_A}, {self.PATH_B}"
-        self.assertEqual(
-            list(round_close.source_entries(value)), round_close._entries(value)
-        )
-        self.assertEqual(
-            round_close.source_entries(value), round_close.goal_source_roots(value)
-        )
-
 
 CLASS_SOURCE = "docs/audits/class-report.md"
 CLASS_REPORT = f"""# Code review

@@ -696,7 +696,7 @@ class VerificationDraftMeasurementCheckTests(unittest.TestCase):
         resume = "\n".join(
             (
                 inspect.getsource(round_close.resume_machine),
-                inspect.getsource(round_close._guide_links),
+                inspect.getsource(round_close._guide_segments),
             )
         )
         verification_errors = inspect.getsource(

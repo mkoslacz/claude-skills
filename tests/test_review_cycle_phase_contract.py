@@ -2270,82 +2270,16 @@ class ContractShapeTests(unittest.TestCase):
             gate,
         )
 
-    def test_an_open_gate_emits_no_repair_prelude(self) -> None:
-        """The machine half of the retirement: an argument replaces the announcement.
-
-        The closed branch keeps its prelude — there the path reaches the callee by
-        no other route — so both directions are asserted and neither can be
-        satisfied by deleting the field.
-        """
-        gate_open = invocation_interface_gate_open(
-            interface_cards=CARDS,
-            independently_verified_cards=CARDS,
-            phase_contract_tests_green=True,
-        )
-        self.assertTrue(gate_open)
-
-        repair_open = CONTRACT.plan_implementation_invocation(
-            route=CONTRACT.ImplementationRoute.REPAIR,
-            guide=GUIDE,
-            repair_cards=frozenset({CARD_B}),
-            verification_feedback=VERIFY_1,
-            interface_gate_open=True,
-        )
-        self.assertIsNone(repair_open.prelude)
-        self.assertIn(VERIFY_1, repair_open.command)
-
-        repair_closed = CONTRACT.plan_implementation_invocation(
-            route=CONTRACT.ImplementationRoute.REPAIR,
-            guide=GUIDE,
-            repair_cards=frozenset({CARD_B}),
-            verification_feedback=VERIFY_1,
-            interface_gate_open=False,
-        )
-        self.assertEqual(repair_closed.prelude, f"Verification feedback: {VERIFY_1}")
-
-    def test_implementation_phase_matrix_covers_initial_and_both_repair_forms(
-        self,
-    ) -> None:
-        initial = CONTRACT.plan_implementation_invocation(
-            route=CONTRACT.ImplementationRoute.INITIAL,
-            guide=GUIDE,
-            interface_gate_open=False,
-        )
-        self.assertIsNone(initial.prelude)
-        self.assertEqual(initial.command, f"/start-impl {GUIDE}")
-
-        bootstrap = CONTRACT.plan_implementation_invocation(
-            route=CONTRACT.ImplementationRoute.REPAIR,
-            guide=GUIDE,
-            repair_cards=frozenset({CARD_B}),
-            verification_feedback=VERIFY_1,
-            interface_gate_open=False,
-        )
-        self.assertEqual(bootstrap.prelude, f"Verification feedback: {VERIFY_1}")
-        self.assertEqual(bootstrap.command, f"/start-impl {GUIDE} IMPL-02")
-        self.assertNotIn(VERIFY_1, bootstrap.command)
-
+    def test_the_repair_invocation_names_its_cards_and_verification(self) -> None:
         gated = CONTRACT.plan_implementation_invocation(
-            route=CONTRACT.ImplementationRoute.REPAIR,
             guide=GUIDE,
             repair_cards=frozenset({CARD_B}),
             verification_feedback=VERIFY_1,
-            interface_gate_open=True,
         )
-        self.assertEqual(gated.command, f"/start-impl {GUIDE} IMPL-02 {VERIFY_1}")
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "repair cards"):
-            CONTRACT.plan_implementation_invocation(
-                route=CONTRACT.ImplementationRoute.INITIAL,
-                guide=GUIDE,
-                repair_cards=frozenset({CARD_B}),
-                interface_gate_open=False,
-            )
+        self.assertEqual(gated, f"/start-impl {GUIDE} IMPL-02 {VERIFY_1}")
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "requires exact"):
             CONTRACT.plan_implementation_invocation(
-                route=CONTRACT.ImplementationRoute.REPAIR,
-                guide=GUIDE,
-                repair_cards=frozenset({CARD_B}),
-                interface_gate_open=False,
+                guide=GUIDE, repair_cards=frozenset(), verification_feedback=VERIFY_1
             )
 
     def test_phase_pointer_snapshot_is_exact_and_effect_source_starts_empty(
@@ -2425,26 +2359,14 @@ class ContractShapeTests(unittest.TestCase):
                 self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
             ):
                 implementation(report, 1, CARDS)
-        # CR-01: a tokenless implementation report is admitted when structurally
-        # classified as implementation, while a non-implementation role still refuses.
+        # CR-01: a tokenless implementation report is admitted by its content.
         tokenless = CONTRACT.ImplementationEvidence(
             report="docs/plumbrule/impl-guides/cheatboard-implementation-report-20261205-round1.md",
             guide=GUIDE,
             order=1,
             attempted_cards=CARDS,
-            report_role="implementation",
         )
-        self.assertEqual(tokenless.report_role, "implementation")
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "must have implementation role"
-        ):
-            CONTRACT.ImplementationEvidence(
-                report="docs/impl-guides/not-an-impl.md",
-                guide=GUIDE,
-                order=1,
-                attempted_cards=CARDS,
-                report_role="guide-goal-plan",
-            )
+        self.assertEqual(1, tokenless.order)
         with self.assertRaisesRegex(
             CONTRACT.EvidenceViolation, "exact Markdown identity"
         ):
@@ -6866,19 +6788,13 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         self.assertEqual(
             subject.required_implementation_cards(), frozenset({repair_card})
         )
-        bootstrap_repair = CONTRACT.plan_implementation_invocation(
-            route=CONTRACT.ImplementationRoute.REPAIR,
-            guide=FORWARD_GUIDE,
-            repair_cards=frozenset({repair_card}),
-            verification_feedback=FORWARD_INITIAL_VERIFY,
-            interface_gate_open=False,
-        )
         self.assertEqual(
-            bootstrap_repair.prelude,
-            f"Verification feedback: {FORWARD_INITIAL_VERIFY}",
-        )
-        self.assertEqual(
-            bootstrap_repair.command, f"/start-impl {FORWARD_GUIDE} IMPL-07"
+            CONTRACT.plan_implementation_invocation(
+                guide=FORWARD_GUIDE,
+                repair_cards=frozenset({repair_card}),
+                verification_feedback=FORWARD_INITIAL_VERIFY,
+            ),
+            f"/start-impl {FORWARD_GUIDE} IMPL-07 {FORWARD_INITIAL_VERIFY}",
         )
         admit_and_accept_implementation(
             subject,

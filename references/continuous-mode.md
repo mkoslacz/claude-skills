@@ -80,13 +80,13 @@ below admits it. From O(1) on, `observe` writes its row from the same state: rou
 and `success` are computed there, never taken from the caller.
 
 That check still replays the phases. The first committed ledger observation supplies historical
-cost; each linked pair must name the same Goal package, guide, attempted set, prior head and delivery
-round, and cover baseline + 1 through the ledger's current cost. A report correction explicitly
+cost; each linked pair must name the same Goal package, guide, attempted set and delivery
+round, a verification's previous head places the attempt it names, and the pairs cover baseline + 1 through the ledger's current cost. A report correction explicitly
 superseding an earlier report with the same attempted set and result commit is one attempt. Physical
 `docs/plumbrule/{audits,impl-guides}` paths and bare aliases share the guard's identity. Across a
 replan the
 predecessor head must end its guide (no later attempt or verification there, no second guide
-from it) and the ledger's Current guide runs must follow the chain; the replan is admitted from the
+with work from it) and the ledger's Current guide runs must follow the chain; the replan is admitted from the
 committed guide and its source head, never from caller facts. Naming the replan guide with its
 source head before its first attempt reconstructs that admission; `round_evidence.py
 repair-preflight` with the same inputs and all its cards then admits the attempt. Other guide

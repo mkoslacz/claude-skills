@@ -127,6 +127,20 @@ def succeeds(case: unittest.TestCase, *argv: str) -> dict[str, Any]:
     return dict(json.loads(out))
 
 
+def head_successor(root: Path, report: str, successor: str) -> None:
+    """The committed form of a previous-head correction, written by hand: the
+    same attempt, its head restated as `none`."""
+    text = (root / report).read_text()
+    text = subject._HEAD_SOURCE_LINE.sub(r"\1, `none`", text)
+    text = subject._HEAD_FIELD_LINE.sub(r"\1 `none`", text)
+    (root / successor).write_text(
+        text.rstrip("\n")
+        + f"\n\n{subject.SUPERSEDED_HEADING}\n\nThis report supersedes `{report}` "
+        "for the same delivery round and the same attempted card subset. It corrects "
+        "only its previous verification-chain head.\n"
+    )
+
+
 def machine_refusal(*, admitted: bool = False, **arguments: Any) -> str:
     """What the phase machine, which every launch still asks, refuses here.
 
@@ -6688,7 +6702,7 @@ class RoundCloseProgressTests(GitFixture):
         code, out, _ = drive(
             "progress", "--root", str(self.root), "--guide", self.REPLAN, "--json"
         )
-        self.assertEqual((1, True), (code, bool(json.loads(out)["contradictions"])))
+        self.assertEqual((0, True), (code, bool(json.loads(out)["contradictions"])))
         self.assertEqual(
             "unavailable", self.line(json.loads(out), "**Chain head:**").split()[2]
         )
@@ -7001,7 +7015,7 @@ class RoundCloseProgressTests(GitFixture):
         )
         rendered = json.loads(out)
         (entry,) = rendered["contradictions"]
-        self.assertEqual((1, True), (code, entry.startswith(f"{stamped}: ")))
+        self.assertEqual((0, True), (code, entry.startswith(f"{stamped}: ")))
         self.assertEqual("—", self.rows(rendered)["rounds"]["position"])
         # The verifications still follow their own walk.
         self.assertEqual({"verified": 1}, rendered["outcomes"])
@@ -8892,7 +8906,7 @@ class LedgerInitTests(GitFixture):
         self.assertEqual(
             [(self.SOURCE_REF,), (self.SOURCE_REF, identity("docs/audits/b.md"))] * 2,
             [
-                subject.goal_source_roots(value)
+                subject.source_entries(value)
                 for value in (
                     self.SOURCE_REF,
                     f"{self.SOURCE_REF}, {identity('docs/audits/b.md')}",

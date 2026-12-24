@@ -31,6 +31,7 @@ def read_reader_adjudications(
     artifact_path: str,
     loader: Callable[[str], Any] | None = None,
     allow_legacy: bool = False,
+    root: Path | None = None,
 ) -> dict[str, dict[str, str]]:
     """Read explicit bindings, or the finite expected-effect binding of immutable reports.
 
@@ -64,6 +65,18 @@ def read_reader_adjudications(
             )
         )
     )
+    goal = (_field(lines, "Goal doc") or "").strip("` ")
+    if root is not None and goal:
+        # The report's Goal roots bind its sources; its own field is not judged.
+        from tools.round_close import source_field
+
+        roots = source_field(
+            lifecycle_paths.read_artifact(
+                root, lifecycle_paths.physical_path(root, goal)
+            ),
+            "Source reports",
+        )
+        source_paths = list(dict.fromkeys([*map(canonical, roots), *source_paths]))
     if not guide or not source_paths:
         raise ReaderAdjudicationError(
             "reader adjudication needs its guide and Source reports"
@@ -235,7 +248,10 @@ def reader_adjudication_errors(
 
     try:
         read_reader_adjudications(
-            text, artifact_path=artifact_path, loader=load if root else None
+            text,
+            artifact_path=artifact_path,
+            loader=load if root else None,
+            root=root,
         )
         from tools.reader_dependencies import REPORT_HEADING, report_dependencies
 

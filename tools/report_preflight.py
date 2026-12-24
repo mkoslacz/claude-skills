@@ -2018,7 +2018,7 @@ def repair_invocation_errors(
 
 
 def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
-    """An implementation report's previous head against its own guide's chain.
+    """A report's previous head against its guide's chain, as the chain reader reads it.
 
     `source_errors` binds the cells to each other; this binds the value to the
     committed verification chain of the guide it names. The execution feedback a
@@ -2036,11 +2036,10 @@ def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]
 
     errors: list[str]
     try:
-        expected = round_close.expected_previous_head(
+        expected = round_close.chain_feeding_head(
             root,
-            guide=sources[0],
-            report=artifact_path,
-            lineage=round_close.attempt_lineage(root, text, artifact_path),
+            sources[0],
+            [artifact_path, *round_close.attempt_lineage(root, text, artifact_path)],
         )
     except round_close.RoundCloseError as error:
         errors = [str(error)]
@@ -2228,8 +2227,11 @@ def implementation_readiness_errors(
         return []
     from tools import round_close
 
-    errors = chain_head_errors(text, root=root, artifact_path=artifact_path)
-    errors.extend(source_reports_errors(text, root=root, artifact_path=artifact_path))
+    errors = []
+    if _guard()._committed_history(root, artifact_path) is not True:
+        # A committed report's head and `Source reports` are not judged.
+        errors += chain_head_errors(text, root=root, artifact_path=artifact_path)
+        errors += source_reports_errors(text, root=root, artifact_path=artifact_path)
     errors.extend(
         unadmitted_writer_errors(text, root=root, artifact_path=artifact_path)
     )
@@ -2238,7 +2240,7 @@ def implementation_readiness_errors(
         _guide_path, guide_text = round_close._committed_text(root, sources[0])
         guide_region = round_close._metadata_region(guide_text)
         # A standalone guide declares no Goal package, and resume never reads
-        # one (`_guide_links` runs only under `resume_machine`'s package); a
+        # one (only `resume_machine` reads a chain's packages); a
         # guide declaring any identity field is held to the whole tuple.
         if any(
             round_close._metadata_field(guide_region, field) is not None
@@ -2269,7 +2271,7 @@ def implementation_readiness_errors(
             from tools.reader_adjudications import read_reader_adjudications
 
             adjudications = read_reader_adjudications(
-                previous_text, artifact_path=previous_path
+                previous_text, artifact_path=previous_path, root=root
             )
             guard = _guard()
             artifact, _ = guard._artifact_from_text(artifact_path, text)
@@ -3448,12 +3450,11 @@ def draft_errors(
         from tools import round_close
 
         try:
+            # The canonical sentence is asked of a new report only.
             if (
-                root is not None
-                and _guard()._committed_history(root, artifact_path) is True
+                root is None
+                or _guard()._committed_history(root, artifact_path) is not True
             ):
-                round_close.committed_supersession(root, artifact_path, text)
-            else:
                 round_close.superseded_report(text, strict=True)
         except round_close.RoundCloseError as error:
             message = str(error)
