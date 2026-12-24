@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.14] - 2026-12-24
+
+Code reviews follow the calls made under a lock, count a defect over the whole repository and ask whether a skill starts at all; writers put no toolkit ids into a project's code and tests ([source](docs/audits/operator-findings-20261223-2215-consumer-quality-q.md) and its [second part](docs/audits/operator-findings-20261223-2255-full-gate-status-q.md), verifications [1](docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0119.md) and [2](docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0203.md), [outcome](docs/audits/outcome-review-operator-findings-20261223-2215-consumer-quality-q-20261224-0215.md), decisions [G-490](docs/audits/operator-decisions-20261223-2255-lane-q-gate-wording.md) and [G-491](docs/audits/operator-decisions-20261224-0025-lane-q-consent-rule-rejected.md)). Lane Q of the source-repair program. Text and tests only.
+
+### Changed
+- **Locks.** For every lock a review follows each call made while the lock is held to its end, stored callbacks included, and writes down where the calls end. A lock whose calls were not opened is "not followed", never "safe". On 2026-12-22 a review with Opus 5.5 praised the locking of a program that froze itself. Counting that review, the old text missed the deadlock three times out of three on that model; the new text found it twice out of twice. Opus 5.6 found it with both texts.
+- **Skills and agents.** A review asks for a test in which a request in the user's own words, without the command name, starts the right skill, and a similar request does not. The old text never asked: 0 of 2 reviews noticed the gap, now 2 of 2.
+- **Sweeps.** Every example in the report templates of the reviews and of `impl-verify` searches the whole repository instead of `src`. Authors copy the examples, and the counts looked complete when they were not.
+- **No toolkit ids in the project.** Ids from the toolkit's guides and reports (`IMPL-3`, `CR-07`, `UX-12`) stay out of code, tests and test names, also where earlier rounds left some; a test name says what the code does. The id stays in the commit message, the guide and the report. In a repository whose tests already carried ids, writers added 10 such lines per run before and none now. Existing ids are neither a finding nor a clean-up order.
+- **The project's full gate.** A review report gives its real exit status, or says "not run" and why. A smaller command never stands for it. What a review may run does not change and needs no new consent: a finding that asked for one came from an error in our brief, and the operator rejected it (`G-491`).
+- **Agent runs.** A review asks for one total ceiling of agents or spend per run, beside the limit of each loop.
+- **Cards** name the cause of a defect, the one owner of the logic and what the card deletes.
+- **Verification** looks for a repaired defect beyond the card's files, also when the source calls it `singular`.
+- **Grades.** The last grades outside critical, medium and low are gone.
+
+### Known limits
+- Each scenario ran twice: enough to see a clear change, not a rate. For the last four changes above and for the gate, agents already behaved this way in most runs; the text now asks for it.
+- Agents do not always follow the example sweeps. In the review and verification scenarios all eight reports searched the whole repository; in a side scenario four of eight still had one sweep over named directories. No missed instance is known.
+- The review skills have 167 bytes left under their context ceiling.
+
+### Verification
+- All four cards independently verified in two rounds. A fresh owner measured the effects: all eight at their targets, with no new finding.
+- The committed histories of 20 consumer repositories were read with 16.13.13 and with this code: 2,710 of 2,710 readings are equal.
+
+### Size
+- No byte changed in `tools/*.py` and `references/*.py`.
+
 ## [16.13.13] - 2026-12-23
 
 The guardian takes in, commissions and answers; the session that delivers a fix releases it; a repository can declare its own gate; and repairs start from the cause ([source](docs/audits/operator-findings-20261222-2140-source-repair-p1.md), verifications [1](docs/impl-guides/source-repair-p1-impl-guide-20261222-2230-verify-report-20261223-1444.md), [2](docs/impl-guides/source-repair-p1-impl-guide-20261222-2230-verify-report-20261223-1726.md) and [3](docs/impl-guides/source-repair-p1-impl-guide-20261222-2230-verify-report-20261223-1916.md), [outcome](docs/audits/outcome-review-operator-findings-20261222-2140-source-repair-p1-20261223-2000.md), decisions [G-473](docs/audits/operator-decisions-20261223-1055-undeclared-gate-class.md), [G-478](docs/audits/operator-decisions-20261223-1733-gate-limit-rejected.md) and [G-479](docs/audits/operator-decisions-20261223-1936-codex-close-gate.md) with its [source correction](docs/audits/operator-decisions-20261223-1941-g479-source-correction.md)). First package of the source-repair program.

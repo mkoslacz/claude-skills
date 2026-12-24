@@ -191,6 +191,10 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   reader of `.plumbrule/integration-gate.json`, and `tools/wave_driver.py::round_base` says at which commit a round began;
   the delivering session releases, and `toolkit-repair` starts from a diagnosis (`OP-01`..`OP-12`; `OP-10` rejected `G-478`,
   `OP-09` discharged `G-479`: a Codex final close still reads the gate at its own wave's base).
+  16.13.14: source-repair lane Q (`90501b99`..`824c9fd3`) — text and tests only: `references/review-areas.md` area 14 follows
+  the calls under a held lock, area 23 asks for an activation test, areas 17 and 20 for the full gate's status and one
+  ceiling per agent run; `references/convention-fit.md` keeps toolkit ids out of the target's code and tests; example
+  sweeps read the whole repository (`OP-01`..`OP-09`; `OP-03` rejected `G-491`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
