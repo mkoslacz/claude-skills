@@ -288,6 +288,35 @@ class BrainMemoryContractTests(unittest.TestCase):
         self.assertEqual(self.lines(result.stdout, "FAIL"), [])
         self.assertEqual(result.returncode, 0)
 
+    def test_the_skip_warning_names_the_first_files_and_counts_the_rest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            sessions = Path(directory) / "AI/Sessions"
+            shutil.copytree(FIXTURES / "unmatched-notes-vault/AI/Sessions", sessions)
+            for number in range(1, 8):
+                (sessions / f"luzna-{number}.md").write_text("x", encoding="utf-8")
+            result = subprocess.run(
+                [
+                    ISOLATED_YAML_PYTHON,
+                    str(SESSION_QUALITY),
+                    "validate",
+                    "--vault",
+                    directory,
+                    "--format",
+                    "doctor",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if "pominięto" in line],
+            [
+                "WARN sesje: pominięto 8 plik(ów) *.md niepasujących do wzorca nazwy "
+                "sesji (bez __manifest.md): luzna-1.md, luzna-2.md, luzna-3.md, "
+                "luzna-4.md, luzna-5.md i 3 więcej"
+            ],
+        )
+
     def test_unknown_contract_warns_and_skips_instead_of_failing(self) -> None:
         result = self.run_doctor("unknown-contract-vault")
         warnings = [
@@ -885,10 +914,9 @@ Przykład.
             if shutil.which(tool) is None:
                 raise unittest.SkipTest(f"doctor.sh needs {tool}")
 
-    def lint(
-        self, text: str, *, single: bool = True, manifest: str = MANIFEST
-    ) -> tuple[int, list[str], list[str]]:
-        """Return the exit status and the FAIL and WARN lines for one note."""
+    def run_lint(
+        self, text: str, *args: str, single: bool = True, manifest: str = MANIFEST
+    ) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             sessions = base / "vault/AI/Sessions"
@@ -916,9 +944,15 @@ Przykład.
             command.append("--session-quality")
             if single:
                 command.extend(("--note", self.NAME))
-            result = subprocess.run(
-                command, capture_output=True, text=True, check=False
+            return subprocess.run(
+                [*command, *args], capture_output=True, text=True, check=False
             )
+
+    def lint(
+        self, text: str, *, single: bool = True, manifest: str = MANIFEST
+    ) -> tuple[int, list[str], list[str]]:
+        """Return the exit status and the FAIL and WARN lines for one note."""
+        result = self.run_lint(text, single=single, manifest=manifest)
         lines = result.stdout.splitlines()
         return (
             result.returncode,
@@ -1016,6 +1050,35 @@ Przykład.
         self.assertEqual(
             self.lint(self.changed("AI/Rules/Core.md", "../home"))[1],
             [f"FAIL sesja {self.NAME}: artifacts: nie ma pliku vault:../home"],
+        )
+
+    def test_an_impossible_cutover_is_treated_like_a_malformed_one(self) -> None:
+        defective = self.changed("tool: claude", "tool: notatnik")
+        for cutover in ("jutro", "2026-12-24-2460", "2026-13-01-0000"):
+            manifest = self.MANIFEST.replace("2026-12-24-0000", cutover)
+            with self.subTest(cutover=cutover):
+                output = self.run_lint(defective, single=False, manifest=manifest)
+                self.assertEqual(output.returncode, 1, output.stdout)
+                self.assertEqual(
+                    [
+                        line
+                        for line in output.stdout.splitlines()
+                        if "session_contract_cutover" in line
+                    ],
+                    [
+                        "WARN sesje: niepoprawny session_contract_cutover: "
+                        f"{cutover}; traktuję jak brak"
+                    ],
+                )
+                self.assertEqual(
+                    sum("pole tool " in line for line in output.stdout.splitlines()), 1
+                )
+
+    def test_an_impossible_since_is_refused(self) -> None:
+        output = self.run_lint(self.NOTE, "--since", "2026-12-24-2460", single=False)
+        self.assertEqual(output.returncode, 1, output.stdout)
+        self.assertEqual(
+            output.stderr, "error: --since must be a valid YYYY-MM-DD-HHMM\n"
         )
 
     def test_antigravity_is_a_known_tool_in_format_4_only(self) -> None:

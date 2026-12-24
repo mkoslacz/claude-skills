@@ -20,6 +20,7 @@ SCHEMA = "brain-memory-session-quality-v1"
 SUPPORTED_CONTRACTS = {3, 4}
 SESSION_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-.+\.md$")
 CUTOVER = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}$")
+NAMED_UNMATCHED_FILES = 5
 LOCAL_REPO_REF = re.compile(
     r"^(?P<role>plan|report|change|verify):repo:"
     r"(?P<repo>[^@:\s]+)@(?P<revision>[^:\s]+)"
@@ -211,6 +212,16 @@ def _timestamp_text(value: object) -> str | None:
         return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).isoformat()
     except ValueError:
         return None
+
+
+def _is_stamp(value: str) -> bool:
+    if CUTOVER.fullmatch(value) is None:
+        return False
+    try:
+        dt.datetime.strptime(value, "%Y-%m-%d-%H%M")
+    except ValueError:
+        return False
+    return True
 
 
 def _string_list(value: object) -> bool:
@@ -823,9 +834,7 @@ def validate_vault(
         return report
     raw_cutover = manifest.frontmatter.get("session_contract_cutover")
     cutover = (
-        raw_cutover
-        if isinstance(raw_cutover, str) and CUTOVER.fullmatch(raw_cutover)
-        else None
+        raw_cutover if isinstance(raw_cutover, str) and _is_stamp(raw_cutover) else None
     )
     issues: list[dict[str, str]] = []
     if raw_cutover is not None and cutover is None:
@@ -921,8 +930,8 @@ def validate_vault(
         issues.extend(note_issues)
         provenance_counts[detail["provenance"]["state"]] += 1
         report["notes"].append(detail)
-    unmatched = sum(
-        1
+    unmatched = sorted(
+        path.name
         for path in session_dir.glob("*.md")
         if path.name != "__manifest.md" and not SESSION_NAME.fullmatch(path.name)
     )
@@ -943,11 +952,14 @@ def validate_vault(
             )
         )
     if unmatched and note_name is None:
+        named = ", ".join(unmatched[:NAMED_UNMATCHED_FILES])
+        if len(unmatched) > NAMED_UNMATCHED_FILES:
+            named += f" i {len(unmatched) - NAMED_UNMATCHED_FILES} więcej"
         issues.append(
             _issue(
                 "warn",
                 "unmatched-files",
-                f"pominięto {unmatched} plik(ów) *.md niepasujących do wzorca nazwy sesji (bez __manifest.md)",
+                f"pominięto {len(unmatched)} plik(ów) *.md niepasujących do wzorca nazwy sesji (bez __manifest.md): {named}",
             )
         )
     report["issues"] = issues
@@ -958,7 +970,7 @@ def validate_vault(
         "current_contract": current,
         "historical": historical,
         "legacy": legacy,
-        "unmatched": unmatched,
+        "unmatched": len(unmatched),
         "provenance": provenance_counts,
     }
     if any(issue["severity"] == "fail" for issue in issues):
@@ -1041,8 +1053,8 @@ def main(argv: list[str] | None = None) -> int:
     except argparse.ArgumentTypeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.since is not None and CUTOVER.fullmatch(args.since) is None:
-        print("error: --since must use YYYY-MM-DD-HHMM", file=sys.stderr)
+    if args.since is not None and not _is_stamp(args.since):
+        print("error: --since must be a valid YYYY-MM-DD-HHMM", file=sys.stderr)
         return 2
     result = validate_vault(
         args.vault, since=args.since, note_name=args.note, repo_roots=roots

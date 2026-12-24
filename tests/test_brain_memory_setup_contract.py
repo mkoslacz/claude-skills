@@ -614,9 +614,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                 check=False,
             )
             self.assert_applied(setup)
-        shared = self.home / ".config/plumbrule/config.json"
-        shared.parent.mkdir()
-        shared.write_text(json.dumps({"skills_root": str(ROOT)}), encoding="utf-8")
+        installed_skill = self.install_skill()
         post = self.claude_hook_script.with_name(
             "brain-memory-claude-session-post-write.sh"
         )
@@ -695,9 +693,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         env["BRAIN_MEMORY_PYTHON"] = str(self.base / "unavailable-python")
         self.assertEqual(hook(error_event), "")
         env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
-        shared.write_text(
-            json.dumps({"skills_root": str(self.base / "missing")}), encoding="utf-8"
-        )
+        installed_skill.unlink()
         self.assertEqual(hook(error_event), "")
         self.assertEqual(tree_state(vault), vault_before)
         settings["hooks"]["PostToolUse"] = [foreign]
@@ -736,8 +732,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         sessions.mkdir(parents=True)
         note = sessions / "2026-12-16-1000-claude-note with spaces.md"
         note.write_text("fixture", encoding="utf-8")
-        fake_root = self.base / "fake skills"
-        doctor = fake_root / "brain-memory/setup/doctor.sh"
+        doctor = self.home / ".claude/skills/brain-memory/setup/doctor.sh"
         doctor.parent.mkdir(parents=True)
         doctor.write_text(
             "#!/bin/bash\n"
@@ -749,12 +744,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         shared = self.home / ".config/plumbrule/config.json"
         shared.parent.mkdir(parents=True)
         shared.write_text(
-            json.dumps(
-                {
-                    "skills_root": str(fake_root),
-                    "brain_memory": {"vault_root": str(vault)},
-                }
-            ),
+            json.dumps({"brain_memory": {"vault_root": str(vault)}}),
             encoding="utf-8",
         )
         env = {**self.env, "HOME": str(self.home)}
@@ -817,6 +807,65 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                 "FAIL kontrola sesji: uruchom ponownie doctor.sh --session-quality --note "
                 "z nazwą tej notatki i sprawdź komunikat błędu."
             ],
+        )
+
+    def install_skill(self) -> Path:
+        """Link the skill the way the toolkit's installer does."""
+        link = self.home / ".claude/skills/brain-memory"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(ROOT / "brain-memory")
+        return link
+
+    def test_post_write_needs_only_the_installed_skill(self) -> None:
+        self.assert_applied(self.run_setup(agents="claude"))
+        self.install_skill()
+        vault = self.base / "format-4-vault"
+        sessions = vault / "AI/Sessions"
+        sessions.mkdir(parents=True)
+        (sessions / "__manifest.md").write_text(
+            "---\nsession_contract: 4\nsession_contract_cutover: 2026-12-24-0000\n---\n",
+            encoding="utf-8",
+        )
+        config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        config["vault_root"] = str(vault)
+        self.config_file.write_text(json.dumps(config), encoding="utf-8")
+        shared = self.home / ".config/plumbrule/config.json"
+        self.assertFalse(shared.exists(), "no config here may name a toolkit path")
+        summary = "semantic_summary: Wymyślone streszczenie.\n"
+        correct = (
+            "---\ntype: ai-session\nsession_contract: 4\n"
+            "occurred_at: 2026-12-24T19:00:00+01:00\ntool: claude\n"
+            "topic: wymyślony przykład\noutcome: done\n"
+            f"delivery_state: not-applicable\n{summary}---\n\n"
+            "## Cel\nPrzykład.\n\n## Co ustalono\n- Wynik.\n"
+        )
+        note = sessions / "2026-12-24-2000-claude-przyklad.md"
+        env = {**self.env, "HOME": str(self.home)}
+        # The interpreter comes from the config setup wrote, as in a real session.
+        env.pop("BRAIN_MEMORY_PYTHON")
+
+        def write(text: str) -> str:
+            note.write_text(text, encoding="utf-8")
+            result = subprocess.run(
+                [str(self.claude_post_script)],
+                input=json.dumps(
+                    {"tool_name": "Write", "tool_input": {"file_path": str(note)}}
+                ),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return result.stdout
+
+        self.assertEqual(write(correct), "")
+        feedback = write(correct.replace(summary, ""))
+        self.assertTrue(feedback, "the hook stayed silent about a defective note")
+        self.assertEqual(
+            json.loads(feedback)["hookSpecificOutput"]["additionalContext"],
+            f"FAIL sesja {note.name}: brak lub niepoprawne pole semantic_summary "
+            "(oczekiwano non-empty string)",
         )
 
     def test_post_write_refuses_to_replace_unowned_script(self) -> None:
@@ -1021,6 +1070,12 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
     @property
     def claude_hook_script(self) -> Path:
         return self.home / ".claude" / "hooks" / "brain-memory-claude-session-start.sh"
+
+    @property
+    def claude_post_script(self) -> Path:
+        return self.claude_hook_script.with_name(
+            "brain-memory-claude-session-post-write.sh"
+        )
 
     @property
     def codex_pointer(self) -> Path:
@@ -1271,9 +1326,14 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             path: path.read_bytes()
             for path in (self.claude_settings, self.codex_hooks_file)
         }
-        for script in (self.claude_hook_script, self.codex_hook_script):
+        post = self.claude_post_script.read_bytes()
+        for script, version in (
+            (self.claude_hook_script, 4),
+            (self.codex_hook_script, 4),
+            (self.claude_post_script, 1),
+        ):
             script.write_text(
-                "#!/bin/sh\n# brain-memory-managed: v4\necho STARY HOOK\n",
+                f"#!/bin/sh\n# brain-memory-managed: v{version}\necho STARY HOOK\n",
                 encoding="utf-8",
             )
         for pointer in (self.claude_pointer, self.codex_pointer):
@@ -1287,6 +1347,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         for agent, expected in fresh.items():
             with self.subTest(agent=agent):
                 self.assertEqual(self.session_texts(agent), expected)
+        self.assertEqual(self.claude_post_script.read_bytes(), post)
         for path, before in settings.items():
             self.assertEqual(path.read_bytes(), before)
         for pointer in (self.claude_pointer, self.codex_pointer):
