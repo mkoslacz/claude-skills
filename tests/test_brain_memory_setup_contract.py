@@ -836,8 +836,10 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             "---\ntype: ai-session\nsession_contract: 4\n"
             "occurred_at: 2026-12-24T19:00:00+01:00\ntool: claude\n"
             "topic: wymyślony przykład\noutcome: done\n"
-            f"delivery_state: not-applicable\n{summary}---\n\n"
-            "## Cel\nPrzykład.\n\n## Co ustalono\n- Wynik.\n"
+            f"delivery_state: not-applicable\n{summary}"
+            "retrieval: [wymyślony system, zmiana, wynik]\n---\n\n"
+            "## Cel\nPrzykład.\n\n## Co ustalono\n- Wynik.\n\n"
+            "## Dowody i źródła\n- Wymyślona próba.\n"
         )
         note = sessions / "2026-12-24-2000-claude-przyklad.md"
         env = {**self.env, "HOME": str(self.home)}
@@ -1296,6 +1298,13 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         for agent in ("claude", "codex"):
             with self.subTest(agent=agent):
                 hook, block = self.session_texts(agent)
+                self.assertEqual(
+                    block.count(
+                        "Gdy notatki nie da się zapisać, zgłoś to i podaj dokładną "
+                        "przyczynę."
+                    ),
+                    1,
+                )
                 # A fixture path is longer than a real one; count typical paths.
                 received = (hook + block).replace(str(self.home), "/Users/example")
                 received = received.replace(str(VAULT), "/Users/example/vaults/brain")
@@ -1880,17 +1889,12 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                     self.assertIn(phrase, text)
 
     @assertion_subject("prose-contract")
-    def test_both_skills_select_a_profile_only_after_qualification(self) -> None:
+    def test_both_skills_decide_the_length_only_after_qualification(self) -> None:
         for skill in self.SKILLS:
             text = self.normalized(self.read(f"{skill}/SKILL.md"))
             with self.subTest(skill=skill):
                 self.assertIn(
-                    "Apply the profile only after the qualification gate", text
-                )
-                self.assertIn(
-                    "If the task does not pass the qualification gate, write no "
-                    "receipt and select no profile.",
-                    text,
+                    "Decide how much it says only after the qualification gate", text
                 )
 
     @assertion_subject("prose-contract")

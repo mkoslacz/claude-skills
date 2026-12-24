@@ -897,6 +897,7 @@ topic: wymyślony przykład
 outcome: done
 delivery_state: not-applicable
 semantic_summary: "Wymyślone streszczenie wymyślonej pracy."
+retrieval: [wymyślony system, wymyślona zmiana, wymyślony wynik]
 artifacts: ["vault:AI/Rules/Core.md", "repo:nieznane@0000000:docs/brak.md"]
 supersedes: []
 ---
@@ -906,6 +907,9 @@ Przykład.
 
 ## Co ustalono
 - Wynik.
+
+## Dowody i źródła
+- Wymyślona próba: zielona.
 """
 
     @classmethod
@@ -915,7 +919,12 @@ Przykład.
                 raise unittest.SkipTest(f"doctor.sh needs {tool}")
 
     def run_lint(
-        self, text: str, *args: str, single: bool = True, manifest: str = MANIFEST
+        self,
+        text: str,
+        *args: str,
+        single: bool = True,
+        manifest: str = MANIFEST,
+        name: str = NAME,
     ) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -925,7 +934,7 @@ Przykład.
             for path in ("AI/__manifest.md", "AI/Rules/Core.md"):
                 (base / "vault" / path).write_text("# przykład\n", encoding="utf-8")
             (sessions / "__manifest.md").write_text(manifest, encoding="utf-8")
-            (sessions / self.NAME).write_text(text, encoding="utf-8")
+            (sessions / name).write_text(text, encoding="utf-8")
             config = base / "home/.config/brain-memory/config.json"
             config.parent.mkdir(parents=True)
             config.write_text(
@@ -943,21 +952,26 @@ Przykład.
             command = ["bash", str(DOCTOR), "--target-home", str(base / "home")]
             command.append("--session-quality")
             if single:
-                command.extend(("--note", self.NAME))
+                command.extend(("--note", name))
             return subprocess.run(
                 [*command, *args], capture_output=True, text=True, check=False
             )
 
     def lint(
-        self, text: str, *, single: bool = True, manifest: str = MANIFEST
+        self,
+        text: str,
+        *,
+        single: bool = True,
+        manifest: str = MANIFEST,
+        name: str = NAME,
     ) -> tuple[int, list[str], list[str]]:
         """Return the exit status and the FAIL and WARN lines for one note."""
-        result = self.run_lint(text, single=single, manifest=manifest)
+        result = self.run_lint(text, single=single, manifest=manifest, name=name)
         lines = result.stdout.splitlines()
         return (
             result.returncode,
             [line for line in lines if line.startswith("FAIL")],
-            [line for line in lines if line.startswith("WARN") and self.NAME in line],
+            [line for line in lines if line.startswith("WARN") and name in line],
         )
 
     def changed(self, old: str, new: str) -> str:
@@ -967,8 +981,8 @@ Przykład.
     def test_the_control_note_passes_without_the_sections_format_4_dropped(
         self,
     ) -> None:
-        # It has artifacts but no "Co powstało", no tables, no `review_after` and
-        # no `retrieval`, and its `repo:` ref cannot resolve anywhere.
+        # It has artifacts but no "Co powstało", no tables, no `review_after`, and
+        # its `repo:` ref names a repository this check does not know.
         for single in (True, False):
             with self.subTest(single=single):
                 self.assertEqual(self.lint(self.NOTE, single=single), (0, [], []))
@@ -1024,11 +1038,168 @@ Przykład.
             "outcome",
             "delivery_state",
             "semantic_summary",
+            "retrieval",
         ):
             with self.subTest(field=field):
                 empty = re.sub(rf"(?m)^{field}: .*$", f"{field}: []", self.NOTE)
                 self.assertEqual(self.lint(empty)[0], 1)
         self.assertEqual(self.lint(self.changed("## Cel\n", ""))[0], 1)
+
+    def test_a_note_without_its_evidence_section_fails(self) -> None:
+        for heading in ("## Dowody i źródła\n", "## Cel\n"):
+            with self.subTest(heading=heading):
+                self.assertEqual(
+                    self.lint(self.changed(heading, "")),
+                    (1, [f"FAIL sesja {self.NAME}: brak {heading.strip()}"], []),
+                )
+
+    def test_retrieval_needs_three_phrases(self) -> None:
+        phrases = "[wymyślony system, wymyślona zmiana, wymyślony wynik]"
+        for value in ("[jedna, druga]", "[jedna, druga, '']", "jedna druga trzecia"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.lint(self.changed(phrases, value)),
+                    (
+                        1,
+                        [
+                            f"FAIL sesja {self.NAME}: brak lub niepoprawne pole "
+                            "retrieval (oczekiwano list of at least 3 strings)"
+                        ],
+                        [],
+                    ),
+                )
+
+    def test_an_older_note_is_checked_by_its_own_format(self) -> None:
+        """An added line must not ask for a rewrite into the vault's newer format."""
+        older = "2026-12-20-1000-claude-starsza.md"
+        source = FIXTURES / "contract3-vault/AI/Sessions"
+        valid = (source / "2026-07-25-1000-claude-poprawna-v3.md").read_text("utf-8")
+        broken = (source / "2026-07-25-1200-codex-bez-routingu.md").read_text("utf-8")
+        retired = self.changed("session_contract: 4", "session_contract: 2")
+        undeclared = self.changed("session_contract: 4\n", "")
+        self.assertEqual(self.lint(valid, name=older), (0, [], []))
+        status, failures, _ = self.lint(broken, name=older)
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            failures.count(f"FAIL sesja {older}: brak ## Routing pamięci"), 1
+        )
+        self.assertEqual(self.lint(self.NOTE, name=older), (0, [], []))
+        self.assertEqual(
+            self.lint(self.changed("## Cel\n", ""), name=older),
+            (1, [f"FAIL sesja {older}: brak ## Cel"], []),
+        )
+        for text, declared in ((retired, 2), (undeclared, None)):
+            with self.subTest(declared=declared):
+                self.assertEqual(
+                    self.lint(text, name=older),
+                    (
+                        0,
+                        [],
+                        [
+                            f"WARN sesja {older}: starszy wpis deklaruje "
+                            f"session_contract: {declared}, którego ten linter nie "
+                            "sprawdza"
+                        ],
+                    ),
+                )
+
+    def test_only_a_note_from_before_a_valid_cutover_keeps_its_own_format(
+        self,
+    ) -> None:
+        valid = (
+            FIXTURES
+            / "contract3-vault/AI/Sessions/2026-07-25-1000-claude-poprawna-v3.md"
+        ).read_text("utf-8")
+        undated = self.MANIFEST.replace("2026-12-24-0000", "jutro")
+        for name, manifest, window in (
+            (self.NAME, self.MANIFEST, "2026-12-24-0000"),
+            ("2026-12-20-1000-claude-starsza.md", undated, None),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.lint(valid, name=name, manifest=manifest)[:2],
+                    (
+                        1,
+                        [
+                            f"FAIL sesja {name}: oczekiwany jest session_contract: 4 "
+                            f"(window={window}, note={name})"
+                        ],
+                    ),
+                )
+
+    def test_a_repo_ref_must_resolve_in_a_repository_the_check_knows(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo, commit = SessionQualityBehaviourTests.git_repo(root)
+            sessions = root / "vault/AI/Sessions"
+            sessions.mkdir(parents=True)
+            (sessions / "__manifest.md").write_text(self.MANIFEST, encoding="utf-8")
+            invented = "f" * 40
+            cases = {
+                f"repo:fixture@{commit}:docs/report.md": None,
+                f"repo:fixture@{commit}:docs/": None,
+                f"repo:fixture@{commit}": None,
+                f"change:repo:fixture@{commit}:docs/report.md": None,
+                f"repo:fixture@{invented}:docs/report.md": "invalid-git-object",
+                f"change:repo:fixture@{invented}": "invalid-git-object",
+                f"repo:fixture@{commit}:docs/brak.md": "missing-path",
+                f"repo:fixture@{commit}:../poza.md": "unsafe-path",
+                f"repo:nieznane@{invented}:docs/brak.md": None,
+                "repo:fixture:docs/bez-commita.md": None,
+                "host:wymyslony:/tmp/plik.md": None,
+            }
+            for field in ("artifacts", "supersedes"):
+                for ref, code in cases.items():
+                    text = re.sub(rf"(?m)^{field}: .*$", "", self.NOTE).replace(
+                        "retrieval:", f"{field}: [{json.dumps(ref)}]\nretrieval:"
+                    )
+                    text = text.replace('"vault:AI/Rules/Core.md", ', "")
+                    (sessions / self.NAME).write_text(text, encoding="utf-8")
+                    for single in (True, False):
+                        with self.subTest(field=field, ref=ref, single=single):
+                            result = subprocess.run(
+                                [
+                                    ISOLATED_YAML_PYTHON,
+                                    str(SESSION_QUALITY),
+                                    "validate",
+                                    "--vault",
+                                    str(root / "vault"),
+                                    "--repo-root",
+                                    f"fixture={repo}",
+                                    *(("--note", self.NAME) if single else ()),
+                                ],
+                                capture_output=True,
+                                text=True,
+                                check=False,
+                            )
+                            severity = "fail" if single else "warn"
+                            self.assertEqual(
+                                [
+                                    (issue["severity"], issue["code"], issue["message"])
+                                    for issue in json.loads(result.stdout)["issues"]
+                                ],
+                                []
+                                if code is None
+                                else [
+                                    (
+                                        severity,
+                                        "invalid-repo-ref",
+                                        f"{field}: nie znaleziono commita albo pliku "
+                                        f"({code}): {ref}",
+                                    )
+                                ],
+                            )
+                            self.assertEqual(
+                                result.returncode, int(single and code is not None)
+                            )
+
+    def test_the_doctor_checks_refs_into_the_toolkit_repository(self) -> None:
+        text = self.changed("repo:nieznane@0000000", f"repo:claude-skills@{'f' * 40}")
+        self.assertEqual(self.lint(text)[0], 1)
+
+    def test_format_4_ignores_a_receipt_profile(self) -> None:
+        text = self.changed("tool: claude", "tool: claude\nreceipt_profile: thin")
+        self.assertEqual(self.lint(text + "p" * 13_000 + "\n"), (0, [], []))
 
     def test_a_missing_vault_file_only_warns_in_a_whole_vault_review(self) -> None:
         for field, old, new in (
@@ -1697,11 +1868,11 @@ class ReceiptProfileContractTests(unittest.TestCase):
 
     Nothing here reads the operator's vault: every case writes a synthetic vault
     into a throwaway directory, points a throwaway home at it, and runs the real
-    `doctor.sh --session-quality` against it. The budgets are parsed out of
-    `brain-memory/SKILL.md`, `session-wrap-up/SKILL.md` and `doctor.sh` rather
-    than restated here, so the two writers and the linter cannot drift apart
-    without reddening a test.
+    `doctor.sh --session-quality` against it. Only format 3 notes have a declared
+    profile and a budget; the two skills no longer name either.
     """
+
+    BUDGETS = {"thin": 2_500, "durable": 12_000}
 
     MANIFEST = """---
 type: ai-memory
@@ -1727,31 +1898,12 @@ session_contract_cutover: 2026-07-24-1720
     def skill_text(skill: str) -> str:
         return (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
 
-    @staticmethod
-    def doctor_text() -> str:
-        return DOCTOR.read_text(encoding="utf-8")
-
-    def documented_budgets(self, text: str) -> dict[str, int]:
-        """Parse the profile budget rows out of a skill's own table."""
-        budgets: dict[str, int] = {}
-        for line in text.splitlines():
-            if not line.startswith("|"):
-                continue
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            if len(cells) != 4:
-                continue
-            name = cells[0].strip("`")
-            match = re.fullmatch(r"([\d,]+) B", cells[3])
-            if name in {"thin", "durable"} and match is not None:
-                budgets[name] = int(match.group(1).replace(",", ""))
-        return budgets
-
     def selection_rule(self, text: str) -> list[str]:
-        """The `durable` selection bullets, in order, exactly as written."""
+        """The bullets that ask for a full note, in order, exactly as written."""
         rule: list[str] = []
         inside = False
         for line in text.splitlines():
-            if "and `thin` otherwise:" in line:
+            if "a short one otherwise:" in line:
                 inside = True
                 continue
             if inside:
@@ -1876,7 +2028,7 @@ session_contract_cutover: 2026-07-24-1720
     def test_over_budget_thin_receipt_warns_and_names_the_note_and_the_budget(
         self,
     ) -> None:
-        budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]
+        budget = self.BUDGETS["thin"]
         name = "2026-07-26-0900-claude-gruby-thin.md"
         result = self.lint({name: self.note(profile="thin", padding=2 * budget)})
         warnings = [
@@ -1892,7 +2044,7 @@ session_contract_cutover: 2026-07-24-1720
     def test_thin_receipt_within_budget_draws_no_proportionality_warning(self) -> None:
         name = "2026-07-26-0900-claude-chudy.md"
         note = self.note(profile="thin")
-        budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]
+        budget = self.BUDGETS["thin"]
         self.assertLessEqual(
             len(note.encode("utf-8")),
             budget,
@@ -2004,7 +2156,7 @@ session_contract_cutover: 2026-07-24-1720
                 )
 
     def test_a_thin_and_a_durable_note_keep_the_pre_existing_exit_status(self) -> None:
-        budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]
+        budget = self.BUDGETS["thin"]
         thin = "2026-07-26-0900-claude-gruby-thin.md"
         durable = "2026-07-26-1000-claude-durable.md"
         result = self.lint(
@@ -2080,33 +2232,40 @@ session_contract_cutover: 2026-07-24-1720
 
     # --- the two writers and the linter cannot disagree ---------------------
 
-    def test_both_skills_state_the_same_profiles_selection_rule_and_budgets(
+    @assertion_subject("prose-contract")
+    def test_both_skills_state_the_same_rule_for_a_full_note_and_no_limit(
         self,
     ) -> None:
         brain = self.skill_text("brain-memory")
         wrapup = self.skill_text("session-wrap-up")
-        budgets = self.documented_budgets(brain)
-        self.assertEqual(set(budgets), {"thin", "durable"}, budgets)
-        self.assertLess(budgets["thin"], budgets["durable"])
-        self.assertEqual(self.documented_budgets(wrapup), budgets)
         rule = self.selection_rule(brain)
         self.assertGreaterEqual(len(rule), 3, rule)
         self.assertEqual(self.selection_rule(wrapup), rule)
         for text in (brain, wrapup):
-            self.assertIn("receipt_profile: thin", text)
-            self.assertIn("receipt_profile: durable", text)
+            self.assertNotIn("receipt_profile", text)
+            self.assertIn("a note has no size limit", " ".join(text.split()))
 
-    def test_the_linter_budgets_match_the_budgets_both_skills_publish(self) -> None:
-        documented = self.documented_budgets(self.skill_text("brain-memory"))
-        reader = SESSION_QUALITY.read_text(encoding="utf-8")
-        block = re.search(r"PROFILE_BUDGETS = \{([^\n]+)\}", reader)
-        self.assertIsNotNone(block, "session_quality.py carries no profile budget")
-        assert block is not None
-        implemented = {
-            name: int(value.replace("_", ""))
-            for name, value in re.findall(r'"(\w+)": ([\d_]+)', block.group(1))
-        }
-        self.assertEqual(implemented, documented)
+    def test_a_format_3_note_keeps_both_budgets(self) -> None:
+        for profile, budget in self.BUDGETS.items():
+            with self.subTest(profile=profile):
+                name = f"2026-07-26-0900-claude-{profile}.md"
+                result = self.lint({name: self.note(profile=profile, padding=budget)})
+                self.assertEqual(
+                    [
+                        line.split(" B,")[0]
+                        for line in self.warnings_about(result.stdout, name)
+                    ],
+                    [f"WARN sesja {name}: profil {profile} ma budżet {budget}"],
+                )
+
+    @assertion_subject("prose-contract")
+    def test_the_skill_asks_what_a_decision_covers_and_what_it_rejected(self) -> None:
+        text = " ".join(self.skill_text("brain-memory").split())
+        self.assertIn(
+            "Record a decision with its reason, what was rejected, whom and what it "
+            "applies to, and when to revisit it",
+            text,
+        )
 
     @assertion_subject("prose-contract")
     def test_the_profile_adds_no_record_type_or_delivery_state_value(self) -> None:
@@ -2120,17 +2279,12 @@ session_contract_cutover: 2026-07-24-1720
             )
 
     @assertion_subject("prose-contract")
-    def test_both_skills_apply_profiles_only_to_qualifying_tasks(self) -> None:
+    def test_both_skills_write_one_note_and_only_for_qualifying_tasks(self) -> None:
         for skill in ("brain-memory", "session-wrap-up"):
             with self.subTest(skill=skill):
                 text = " ".join(self.skill_text(skill).split())
                 self.assertIn(
                     "Each qualifying top-level task gets exactly one receipt.", text
-                )
-                self.assertIn(
-                    "If the task does not pass the qualification gate, write no "
-                    "receipt and select no profile.",
-                    text,
                 )
                 self.assertIn(
                     "Purely executional changes whose result and context are "

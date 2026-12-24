@@ -120,9 +120,9 @@ Po instalacji uruchom tylko do odczytu:
 | Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
 
 Walidator parsuje prawdziwy YAML (flow i block), odrzuca duplikaty kluczy, błędne typy i niebezpieczne
-konstruktory. W formacie 4 sprawdza pola i sekcje wymagane oraz to, czy istnieją pliki `vault:` z
-`artifacts` i `supersedes` (błąd przy `--note`, ostrzeżenie w przeglądzie całości); odwołań `repo:`
-nie czyta. W formacie 3 dla lokalnego repo rozróżnia brak repozytorium, błędny obiekt Git i brak raportu w
+konstruktory. W formacie 4 sprawdza pola i sekcje wymagane oraz odwołania `vault:` i `repo:` z
+`artifacts` i `supersedes` (błąd przy `--note`, ostrzeżenie w przeglądzie całości); o repozytorium,
+którego ścieżki nie zna, nic nie pisze. W formacie 3 dla lokalnego repo rozróżnia brak repozytorium, błędny obiekt Git i brak raportu w
 konkretnym commicie. `plan`/`report`/`verify` wymagają ścieżki artefaktu; sam commit `change` nie jest
 dowodem weryfikacji. Niedostępny dowód ma stan unresolved, nigdy verified.
 
@@ -132,7 +132,7 @@ odczytuje z frontmattera `AI/Sessions/__manifest.md` danego vaultu:
 - wpisy sprzed `session_contract_cutover:` są historyczne; błędy ich YAML pozostają ostrzeżeniami;
 - `--since` tylko zawęża okno — walidowane jest `max(cutover, --since)`;
 - `--note "YYYY-MM-DD-HHMM-codex-slug.md"` sprawdza dokładnie ten istniejący wpis,
-  także starszy; używaj go po zapisie notatki, żeby inne wpisy nie blokowały jej dostawy;
+  starszy według formatu z jego własnego nagłówka; używaj go po zapisie notatki, żeby inne wpisy nie blokowały jej dostawy;
 - `--note` i `--since` nie łączą się; brak wpisu lub ścieżka zamiast nazwy powoduje odmowę;
 - wpis po cutoverze bez zadeklarowanego bieżącego kontraktu jest błędem;
 - kontrakt, którego linter nie implementuje, kończy się ostrzeżeniem i pominięciem

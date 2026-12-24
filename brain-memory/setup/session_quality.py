@@ -26,6 +26,17 @@ LOCAL_REPO_REF = re.compile(
     r"(?P<repo>[^@:\s]+)@(?P<revision>[^:\s]+)"
     r"(?::(?P<path>[^#]*))?(?:#(?P<fragment>.*))?$"
 )
+INVALID_REF_STATUSES = {
+    "unsafe-repository",
+    "unsafe-revision",
+    "unsafe-path",
+    "invalid-git-object",
+    "missing-report",
+    "missing-report-path",
+    "missing-path",
+    "missing-vault-path",
+    "repository-not-git",
+}
 SAFE_REPO_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
 SAFE_REVISION = re.compile(r"^[0-9A-Fa-f]{7,40}$")
 PROFILE_BUDGETS = {"thin": 2_500, "durable": 12_000}
@@ -65,6 +76,7 @@ CONTRACT4_FIELDS: dict[str, str] = {
     "tool": BASE_FIELDS["tool"] + "|antigravity",
     "delivery_state": CONTRACT3_FIELDS["delivery_state"],
     "semantic_summary": CONTRACT3_FIELDS["semantic_summary"],
+    "retrieval": "list of at least 3 strings",
 }
 ALLOWED_STATES = {
     "implementation-guide": {"planned", "blocked", "superseded"},
@@ -256,6 +268,8 @@ def _valid_field(name: str, value: object, contract: int) -> bool:
         )
     if name in {"topic", "semantic_summary"}:
         return isinstance(value, str) and bool(value.strip())
+    if name == "retrieval" and contract == 4:
+        return isinstance(value, list) and len(value) >= 3 and _string_list(value)
     return _string_list(value)
 
 
@@ -482,19 +496,8 @@ def resolve_provenance(
         assert isinstance(value, str)
         vault_result = _resolve_vault_ref(value, vault)
         refs.append(vault_result or _resolve_repo_ref(value, repo_roots))
-    invalid_states = {
-        "unsafe-repository",
-        "unsafe-revision",
-        "unsafe-path",
-        "invalid-git-object",
-        "missing-report",
-        "missing-report-path",
-        "missing-path",
-        "missing-vault-path",
-        "repository-not-git",
-    }
     verified = sum(bool(item["verified"]) for item in refs)
-    if any(item["status"] in invalid_states for item in refs):
+    if any(item["status"] in INVALID_REF_STATUSES for item in refs):
         state = "invalid"
     elif verified == len(refs) and refs:
         state = "supported"
@@ -587,26 +590,6 @@ def _shape_failures(
 def _content_warnings(note: SessionNote, rules_home: str) -> list[dict[str, str]]:
     name = note.path.name
     issues: list[dict[str, str]] = []
-    profile = note.frontmatter.get("receipt_profile")
-    if profile is not None:
-        if not isinstance(profile, str) or profile not in PROFILE_BUDGETS:
-            issues.append(
-                _issue(
-                    "warn",
-                    "unknown-profile",
-                    f"nieznany receipt_profile: {profile}; pomijam budżet",
-                    note=name,
-                )
-            )
-        elif note.byte_count > PROFILE_BUDGETS[profile]:
-            issues.append(
-                _issue(
-                    "warn",
-                    "profile-over-budget",
-                    f"profil {profile} ma budżet {PROFILE_BUDGETS[profile]} B, a wpis ma {note.byte_count} B",
-                    note=name,
-                )
-            )
     if _has_backlog_dump(note.body):
         issues.append(
             _issue(
@@ -632,27 +615,41 @@ def _content_warnings(note: SessionNote, rules_home: str) -> list[dict[str, str]
 
 
 def _validate_note4(
-    note: SessionNote, vault: Path, *, single_note: bool
+    note: SessionNote, vault: Path, repo_roots: dict[str, Path], *, single_note: bool
 ) -> list[dict[str, str]]:
-    issues = _shape_failures(note, 4, CONTRACT4_FIELDS, ("## Cel", "## Co ustalono"))
+    issues = _shape_failures(
+        note,
+        4,
+        CONTRACT4_FIELDS,
+        ("## Cel", "## Co ustalono", "## Dowody i źródła"),
+    )
+    # A file or a commit may legitimately disappear after the note is written.
+    severity = "fail" if single_note else "warn"
     for field in ("artifacts", "supersedes"):
         value = note.frontmatter.get(field)
         for ref in value if isinstance(value, list) else [value]:
-            target = _resolve_vault_ref(ref, vault) if isinstance(ref, str) else None
-            if (
-                target is not None
-                and not target["verified"]
-                and not ("path" in target and (vault / target["path"]).is_dir())
-            ):
-                issues.append(
-                    _issue(
-                        # A file may legitimately disappear after the note is written.
-                        "fail" if single_note else "warn",
-                        "missing-vault-path",
-                        f"{field}: nie ma pliku {ref}",
-                        note=note.path.name,
-                    )
-                )
+            if not isinstance(ref, str):
+                continue
+            target = _resolve_vault_ref(ref, vault)
+            if target is not None:
+                if target["verified"] or (
+                    "path" in target and (vault / target["path"]).is_dir()
+                ):
+                    continue
+                code, message = "missing-vault-path", f"nie ma pliku {ref}"
+            else:
+                # Format 4 writes no role; `change` accepts a file, a directory or
+                # a bare commit.
+                status = _resolve_repo_ref(
+                    f"change:{ref}" if ref.startswith("repo:") else ref, repo_roots
+                )["status"]
+                if status not in INVALID_REF_STATUSES:
+                    continue
+                code = "invalid-repo-ref"
+                message = f"nie znaleziono commita albo pliku ({status}): {ref}"
+            issues.append(
+                _issue(severity, code, f"{field}: {message}", note=note.path.name)
+            )
     return issues + _content_warnings(note, "AI/Rules/")
 
 
@@ -727,6 +724,26 @@ def _validate_note3(
                 note=name,
             )
         )
+    profile = note.frontmatter.get("receipt_profile")
+    if profile is not None:
+        if not isinstance(profile, str) or profile not in PROFILE_BUDGETS:
+            issues.append(
+                _issue(
+                    "warn",
+                    "unknown-profile",
+                    f"nieznany receipt_profile: {profile}; pomijam budżet",
+                    note=name,
+                )
+            )
+        elif note.byte_count > PROFILE_BUDGETS[profile]:
+            issues.append(
+                _issue(
+                    "warn",
+                    "profile-over-budget",
+                    f"profil {profile} ma budżet {PROFILE_BUDGETS[profile]} B, a wpis ma {note.byte_count} B",
+                    note=name,
+                )
+            )
     issues.extend(_content_warnings(note, "AI/Working-Agreement"))
     provenance = resolve_provenance(note, vault, repo_roots)
     issues.extend(
@@ -737,18 +754,7 @@ def _validate_note3(
             note=name,
         )
         for result in provenance["refs"]
-        if result["status"]
-        in {
-            "unsafe-repository",
-            "unsafe-revision",
-            "unsafe-path",
-            "invalid-git-object",
-            "missing-report",
-            "missing-report-path",
-            "missing-path",
-            "missing-vault-path",
-            "repository-not-git",
-        }
+        if result["status"] in INVALID_REF_STATUSES
     )
     reuse = _reuse_evidence(note, known_refs)
     if reuse["state"] in {"invalid", "unresolved"}:
@@ -907,7 +913,22 @@ def validate_vault(
         note = parsed.get(path)
         if note is None:
             continue
-        if note.frontmatter.get("session_contract") != contract:
+        checked = contract
+        declared = note.frontmatter.get("session_contract")
+        if window is not None and stamp < window:
+            # Only --note reaches an older note: its own header names its format.
+            if not isinstance(declared, int) or declared not in SUPPORTED_CONTRACTS:
+                issues.append(
+                    _issue(
+                        "warn",
+                        "contract-unchecked",
+                        f"starszy wpis deklaruje session_contract: {declared}, którego ten linter nie sprawdza",
+                        note=path.name,
+                    )
+                )
+                continue
+            checked = declared
+        elif declared != contract:
             if window is not None or note_name is not None:
                 issues.append(
                     _issue(
@@ -920,10 +941,12 @@ def validate_vault(
             else:
                 legacy += 1
             continue
-        current += 1
-        if contract == 4:
+        current += checked == contract
+        if checked == 4:
             issues.extend(
-                _validate_note4(note, vault, single_note=note_name is not None)
+                _validate_note4(
+                    note, vault, repo_roots, single_note=note_name is not None
+                )
             )
             continue
         note_issues, detail = _validate_note3(note, vault, repo_roots, known_refs)

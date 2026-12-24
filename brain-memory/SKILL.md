@@ -132,20 +132,15 @@ The task qualifies when the session produced at least one of these:
 
 **Qualification gate.** Decisions, non-obvious outcomes, useful failure reasons, preferences and
 needed provenance qualify. Purely executional changes whose result and context are recoverable from
-the artifacts produce no note. If nothing qualifies, do not select a receipt profile and do not
-write under `AI/Sessions/`. If the gate passes, write exactly one note for the top-level task and
-follow the vault's current contract.
+the artifacts produce no note. If nothing qualifies, do not write under `AI/Sessions/`. If the gate
+passes, write exactly one note for the top-level task and follow the vault's current contract.
 
-### Receipt profiles: `thin` and `durable`
+### Short and full notes
 
-Each qualifying top-level task gets exactly one receipt. Apply the profile only after the
-qualification gate; it decides how much the receipt says. Declare it in the frontmatter as
-`receipt_profile: thin` or `receipt_profile: durable`. It is a discipline over sections and size
-and never extends the fields and values of the vault's own `AI/Sessions/__manifest.md`, which this
-repository does not own.
+Each qualifying top-level task gets exactly one receipt. Decide how much it says only after the
+qualification gate. The work decides, not how the session felt, and a note has no size limit.
 
-**Selection is keyed on the work, not on how the session felt.** Take `durable` when *any* of the
-following holds, and `thin` otherwise:
+Write a full note when *any* of the following holds, and a short one otherwise:
 
 - `artifacts:` is non-empty — something exists at a path that did not before;
 - a decision was settled;
@@ -153,25 +148,14 @@ following holds, and `thin` otherwise:
 - at least one item is routed to a canonical home;
 - something failed for a reason the next session would otherwise re-discover.
 
-If the task does not pass the qualification gate, write no receipt and select no profile. A
-qualifying task that meets none of the `durable` conditions is `thin`.
-
-| Profile | Sections | Refs | Budget |
-|---|---|---|---|
-| `thin` | only what the manifest requires | at most three, the strongest | 2,500 B |
-| `durable` | the full contract shape, each conditional section on its own condition | as many as the provenance needs | 12,000 B |
-
-Both budgets bound the whole file from above and neither is a floor: a short `durable` note is
-correct and is never warned about. A profile never removes a section the vault's contract requires;
-where the two disagree, the contract wins and the note is `durable`.
+A short note carries only what the manifest requires. A full note adds each optional section that
+has content, and as many refs as the provenance needs. Neither drops a section the manifest
+requires, nor a commit, file, link, number, date or person the next session will look for.
 
 **Never copy a lifecycle backlog or an open-finding dump into a receipt.** Cite the report path and
 the few IDs that matter. Four or more consecutive table rows whose first cell is a bare finding ref
-is a backlog dump — it belongs in the report that owns it, which is also what the budgets above are
-mostly defending against.
-
-`setup/doctor.sh --session-quality` warns — never fails — when a declared profile is over its
-budget, or when a note carries a backlog dump.
+is a backlog dump: it belongs in the report that owns it, and `setup/doctor.sh --session-quality`
+warns about it, never fails.
 
 ### Distil and route before writing
 
@@ -208,20 +192,21 @@ written.
 Follow that manifest's template literally: it owns the required fields, sections and allowed
 values. Name each durable item with its canonical home, or say why it stays session-only. Keep the
 delivery state honest: a plan is `planned`, not `verified`, and `deployed` needs evidence from the
-live system. Record a decision with its reason and revisit trigger, and a reusable lesson as
-trigger → do/avoid → why.
+live system. Record a decision with its reason, what was rejected, whom and what it applies to, and
+when to revisit it, and a reusable lesson as trigger → do/avoid → why.
 
 Claude Code checks writes and edits to direct session notes through a managed `PostToolUse` hook.
 In Codex, run the read-only exact-note check immediately after writing:
 `bash "<resolved-toolkit>/brain-memory/setup/doctor.sh" --session-quality --note "<new-session-basename.md>"`.
 Resolve `<resolved-toolkit>` from this skill's real path, not the target project's working
 directory. The exact-note check validates that receipt against the manifest's contract;
-other sessions cannot fail it. For an explicit corpus audit, omit `--note` and optionally use
-`--since YYYY-MM-DD-HHMM`: pre-window YAML errors remain diagnostics without failing the current
-window. An unknown future contract produces a warning instead of a failure.
+other sessions cannot fail it. A note named before the cutover is checked by the format in its own
+header, so never rewrite it to a newer one. For an explicit corpus audit, omit `--note` and
+optionally use `--since YYYY-MM-DD-HHMM`: pre-window YAML errors remain diagnostics without failing
+the current window. An unknown future contract produces a warning instead of a failure.
 
-The doctor refuses malformed YAML, duplicate keys, and missing or wrong required fields and
-sections. It does not judge whether cited evidence supports a claim: open the evidence and
+The doctor refuses malformed YAML, duplicate keys, missing or wrong required fields and sections,
+and a ref to a vault file, commit or path that does not exist where it can look. It does not judge whether cited evidence supports a claim: open the evidence and
 re-verify it before relying on a delivery state, and never turn an unresolved or differently
 scoped ref into an effective `verified`, `merged` or `deployed` claim.
 

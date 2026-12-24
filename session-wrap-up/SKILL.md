@@ -213,14 +213,9 @@ note. When none of the qualifying conditions applies, end this phase without wri
 brain memory. Once the gate passes, distil and route each durable item and write one note even when
 the only safe home for an item is `session-only`.
 
-**Receipt profiles: `thin` and `durable`.** Each qualifying top-level task gets exactly one receipt.
-Apply the profile only after the qualification gate; it decides how much the receipt says. Declare
-it in the frontmatter as `receipt_profile: thin` or `receipt_profile: durable`. It is a discipline
-over sections and size and never extends the fields and values of the vault's own
-`AI/Sessions/__manifest.md`, which this repository does not own.
-
-Selection is keyed on the work, not on how the session felt. Take `durable` when *any* of the
-following holds, and `thin` otherwise:
+**Short and full notes.** Each qualifying top-level task gets exactly one receipt. Decide how much
+it says only after the qualification gate. The work decides, not how the session felt, and a note
+has no size limit. Write a full note when *any* of the following holds, and a short one otherwise:
 
 - `artifacts:` is non-empty — something exists at a path that did not before;
 - a decision was settled;
@@ -228,20 +223,12 @@ following holds, and `thin` otherwise:
 - at least one item is routed to a canonical home;
 - something failed for a reason the next session would otherwise re-discover.
 
-If the task does not pass the qualification gate, write no receipt and select no profile. A
-qualifying task that meets none of the `durable` conditions is `thin`.
-
-| Profile | Sections | Refs | Budget |
-|---|---|---|---|
-| `thin` | only what the manifest requires | at most three, the strongest | 2,500 B |
-| `durable` | the full contract shape, each conditional section on its own condition | as many as the provenance needs | 12,000 B |
-
-Both budgets bound the whole file from above and neither is a floor: a short `durable` note is
-correct and is never warned about. A profile never removes a section the vault's contract requires;
-where the two disagree, the contract wins and the note is `durable`. **Never copy a lifecycle
-backlog or an open-finding dump into a receipt** — cite the report path and the few IDs that matter; four or more consecutive table rows
-whose first cell is a bare finding ref is a backlog dump. The linter in step 4 below warns on an
-over-budget profile and on a backlog dump, and a warning is not a failure.
+A short note carries only what the manifest requires. A full note adds each optional section that
+has content, and as many refs as the provenance needs. Neither drops a section the manifest
+requires, nor a commit, file, link, number, date or person the next session will look for.
+**Never copy a lifecycle backlog or an open-finding dump into a receipt** — cite the report path and
+the few IDs that matter; four or more consecutive table rows whose first cell is a bare finding ref
+is a backlog dump. The linter in step 4 below warns about it, and a warning is not a failure.
 
 **The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required sections. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes. Write the session note per `references/polish-output-profile.md` — idiomatic Polish prose, machine tokens verbatim.
 
@@ -275,7 +262,7 @@ over-budget profile and on a backlog dump, and a warning is not a failure.
 - **A single observation is not a preference.** Mark it as an observation. A preference is something the user stated or confirmed.
 - **Never write to `Drafts/`, `Quicknotes/` or `Dashboards/`** — those are the user's own surfaces.
 - **Write deliberately:** only the routed updates and the one note for a qualifying task, nothing exploratory.
-- Prefer portable artifact identifiers (`repo:project/file.md`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
+- Prefer portable artifact identifiers (`repo:name@commit:path`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
 
 When a note was written, report what you routed, where, and the linter result in one line each, so
 the user can see the note before it is buried in the log. When nothing qualified, report that no

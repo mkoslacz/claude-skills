@@ -7,6 +7,7 @@ topic: notatka spoza wzorca nazwy pliku sesji
 outcome: done
 delivery_state: not-applicable
 semantic_summary: "fixture; notatka zgodna z formatem 4 poza wzorcem nazwy"
+retrieval: [fixture, format 4, poza wzorcem nazwy]
 ---
 
 # Fixture — notatka poza wzorcem nazwy pliku
@@ -22,3 +23,6 @@ Sprawdzić, że linter ostrzega, gdy zgodna notatka nie pasuje do wzorca nazwy.
 ## Co ustalono
 - `check_session_quality` musi liczyć i zgłaszać pominięte pliki `*.md`,
   wykluczając `__manifest.md`.
+
+## Dowody i źródła
+- Ten plik: dane testowe.

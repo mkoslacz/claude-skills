@@ -29,7 +29,8 @@ vaultu ani nie uruchamia hooków. Numer kontraktu i moment cutoveru pochodzą z
 AI/Sessions/__manifest.md vaultu, nie z tego skryptu. Wpisy sprzed cutoveru są
 historyczne; błędy ich YAML pozostają ostrzeżeniami. --since zawęża okno walidacji do
 max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
---note sprawdza wyłącznie wskazany istniejący wpis, także sprzed cutoveru.
+--note sprawdza wyłącznie wskazany istniejący wpis; wpis sprzed cutoveru według
+formatu z jego własnego nagłówka.
 Przy zapisie notatki użyj --note; historyczne błędy innych wpisów jej nie blokują.
 Bez --network ten tryb sprawdza sam wpis, bez kontroli instalacji klientów i MCP.
 
