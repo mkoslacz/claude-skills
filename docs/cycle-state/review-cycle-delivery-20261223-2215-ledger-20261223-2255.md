@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | q-r1-w1 | launch:ce7d7214940c8f114b71f5402a407e3177551cc9c71ed4e57f38e05e227343f8 |
+| docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245.md | docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0119.md | 1 | 1 | repair | 1 | Agent 2 | q-r2-w1 | launch:f6e68c85475b00cd6fafebe9b2ef30b9c8437381754af2453dfeb8cc5302b828 |
