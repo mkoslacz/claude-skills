@@ -1053,6 +1053,20 @@ Przykład.
                     (1, [f"FAIL sesja {self.NAME}: brak {heading.strip()}"], []),
                 )
 
+    def test_an_empty_evidence_section_fails(self) -> None:
+        evidence = "- Wymyślona próba: zielona.\n"
+        failure = (
+            f"FAIL sesja {self.NAME}: ## Dowody i źródła jest puste; "
+            "podaj dowód albo napisz, dlaczego go nie ma"
+        )
+        for text in ("", "\n- \n", "\n## Otwarte\n- Kto i kiedy.\n"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self.lint(self.changed(evidence, text)), (1, [failure], [])
+                )
+        stated = self.changed(evidence, "Dowodu nie ma, bo to przykład.\n")
+        self.assertEqual(self.lint(stated), (0, [], []))
+
     def test_retrieval_needs_three_phrases(self) -> None:
         phrases = "[wymyślony system, wymyślona zmiana, wymyślony wynik]"
         for value in ("[jedna, druga]", "[jedna, druga, '']", "jedna druga trzecia"):

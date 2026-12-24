@@ -290,6 +290,16 @@ def _has_heading(body: str, heading: str) -> bool:
     return heading in {line.rstrip() for line in body.splitlines()}
 
 
+def _section_has_text(body: str, heading: str) -> bool:
+    inside = False
+    for line in body.splitlines():
+        if line.startswith("## "):
+            inside = line.rstrip() == heading
+        elif inside and re.search(r"\w", line):
+            return True
+    return False
+
+
 def _routing_rows(body: str) -> int:
     inside = False
     rows = 0
@@ -617,12 +627,22 @@ def _content_warnings(note: SessionNote, rules_home: str) -> list[dict[str, str]
 def _validate_note4(
     note: SessionNote, vault: Path, repo_roots: dict[str, Path], *, single_note: bool
 ) -> list[dict[str, str]]:
+    evidence = "## Dowody i źródła"
     issues = _shape_failures(
         note,
         4,
         CONTRACT4_FIELDS,
-        ("## Cel", "## Co ustalono", "## Dowody i źródła"),
+        ("## Cel", "## Co ustalono", evidence),
     )
+    if _has_heading(note.body, evidence) and not _section_has_text(note.body, evidence):
+        issues.append(
+            _issue(
+                "fail",
+                "empty-evidence",
+                f"{evidence} jest puste; podaj dowód albo napisz, dlaczego go nie ma",
+                note=note.path.name,
+            )
+        )
     # A file or a commit may legitimately disappear after the note is written.
     severity = "fail" if single_note else "warn"
     for field in ("artifacts", "supersedes"):
