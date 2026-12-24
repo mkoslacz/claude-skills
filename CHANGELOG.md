@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.16] - 2026-12-24
+
+Repairs 16.13.15, which lost five things when it made the shared memory simpler. Above all, a session note no longer had to name its evidence: a note about a delivery without a single commit passed the check. A comparison of the old and the new behaviour on the same notes found the losses; the green tests of 16.13.15 did not.
+
+### Fixed
+- **Evidence.** A format 4 note needs the section `## Dowody i źródła` with at least one line of text. "There is no evidence, because …" counts.
+- **Search phrases.** `retrieval` is required again, with at least three phrases.
+- **Commits and files.** A `repo:` reference in `artifacts` or `supersedes` to a commit or a path that does not exist fails the check of a single note and is a warning in the review of a whole vault. The check says nothing about a repository it does not know.
+- **Older notes.** The check of a single note named before the cutover follows the format in that note's own header. In 16.13.15 every edit of such a note gave a false "expected session_contract: 4", which invited a rewrite. A note in a format that is no longer checked gives one warning.
+- **Decisions.** `brain-memory` asks again whom and what a decision applies to, and what was rejected.
+- **A note that cannot be written.** The managed instruction block tells every session to report that with the exact reason.
+
+### Removed
+- `receipt_profile` with its `thin` and `durable` profiles, their size limits and the limit of three references for a short note, from `brain-memory` and `session-wrap-up`. They cut notes short, and the vault's manifest does not know the field. What belongs in a short and in a full note stays. In format 3 notes a declared profile is checked as before.
+
+### To do on each host
+- Run `brain-memory/setup/setup.sh` again with your present profile: the instruction block changed.
+
+### Known limits
+- References inside the text of the evidence section are not checked.
+
+### Verification
+- Each of the five losses has a test that fails on 16.13.15.
+- The check of a real vault in format 3 gives the same output as 16.13.15, line by line. Among 403 notes checked one by one, 400 false format errors are gone, and no note that was right before gets a new error.
+- The hook and the block together have 1,865 characters in Claude Code and 1,959 in Codex.
+
+### Size
+- No byte changed in `tools/*.py` and `references/*.py`.
+
 ## [16.13.15] - 2026-12-24
 
 Shared memory gets simpler: a shorter session note, no session index of its own, and session-start instructions less than half as long. An ordinary change without a review cycle, read by independent reviewers before the release.
