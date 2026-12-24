@@ -25,13 +25,50 @@ class ReaderAdjudicationError(ValueError):
     """The independent report does not establish an exact reader binding."""
 
 
+def bound_source_reports(lines: list[str], *, root: Path | None) -> list[str]:
+    """The reports a verification's reader findings may bind.
+
+    The report's Goal doc names them, with a replan guide's own Source beside the
+    Goal's roots; the report's `Source reports` field is then not judged. The field
+    is read only for a report without a Goal doc, or a draft without a repository.
+    """
+    goal = (_field(lines, "Goal doc") or "").strip("` ")
+    if root is None or not goal:
+        return list(
+            dict.fromkeys(
+                canonical_ref(path)
+                for path in re.findall(
+                    r"docs/[^\s`;,()]+\.md", _field(lines, "Source reports") or ""
+                )
+            )
+        )
+    from tools.round_close import RoundCloseError, accepted_source_reports, source_field
+
+    roots = source_field(
+        lifecycle_paths.read_artifact(root, lifecycle_paths.physical_path(root, goal)),
+        "Source reports",
+    )
+    moment = _guard()._section(lines, "## Verification moment")
+    try:
+        accepted = accepted_source_reports(
+            root, (_field(moment, "Impl guide") or "").strip("` ")
+        )
+    except RoundCloseError:
+        accepted = ()  # the readers that own the guide's package refuse it
+    return list(
+        dict.fromkeys(
+            map(canonical_ref, [*roots, *(path for item in accepted for path in item)])
+        )
+    )
+
+
 def read_reader_adjudications(
     text: str,
     *,
     artifact_path: str,
+    root: Path | None,
     loader: Callable[[str], Any] | None = None,
     allow_legacy: bool = False,
-    root: Path | None = None,
 ) -> dict[str, dict[str, str]]:
     """Read explicit bindings, or the finite expected-effect binding of immutable reports.
 
@@ -57,26 +94,7 @@ def read_reader_adjudications(
             _field(guard._section(lines, "## Verification moment"), "Impl guide") or ""
         ).strip("` ")
     )
-    source_paths = list(
-        dict.fromkeys(
-            canonical(path)
-            for path in re.findall(
-                r"docs/[^\s`;,()]+\.md", _field(lines, "Source reports") or ""
-            )
-        )
-    )
-    goal = (_field(lines, "Goal doc") or "").strip("` ")
-    if root is not None and goal:
-        # The report's Goal roots bind its sources; its own field is not judged.
-        from tools.round_close import source_field
-
-        roots = source_field(
-            lifecycle_paths.read_artifact(
-                root, lifecycle_paths.physical_path(root, goal)
-            ),
-            "Source reports",
-        )
-        source_paths = list(dict.fromkeys([*map(canonical, roots), *source_paths]))
+    source_paths = bound_source_reports(lines, root=root)
     if not guide or not source_paths:
         raise ReaderAdjudicationError(
             "reader adjudication needs its guide and Source reports"
@@ -279,6 +297,7 @@ def historical_measurement_corrections(
     supplement_path: str,
     guide_path: str,
     verification_path: str,
+    root: Path,
     artifact: Callable[[str], tuple[Any, str]],
     independent: Callable[[str, str], None],
     goal_text_loader: Callable[[str], str],
@@ -371,6 +390,7 @@ def historical_measurement_corrections(
         bindings = read_reader_adjudications(
             origin_text,
             artifact_path=origin.ref_path,
+            root=root,
             loader=lambda path: artifact(path)[0],
         )
         binding = bindings.get(iv.rpartition("#")[2])
@@ -751,6 +771,7 @@ def historical_adjudication_subject(
             artifact_path=draft.name
             if not draft.is_relative_to(root)
             else draft.relative_to(root).as_posix(),
+            root=root,
             loader=lambda path: artifact(path)[0],
         )
         if len(bindings) != 1 or any(

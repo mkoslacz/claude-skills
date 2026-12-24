@@ -675,8 +675,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   correction or `Source reports` restatement stays readable; no command writes a new one. See the
   attribution repair.
 - A stop is a state: `resume` prints `stop_reason` and no launch, and what follows the stop is read.
-  `observe` still writes no row after a stall while anything is owed, the launch checks admit
-  nothing after it, and `round_close.py terminal` attests it as that stop — never BOUND or SUCCESS,
+  `observe` writes no row under a stall in force (`stop_in_force`) while work is owed, the launch
+  checks read that stall, and `round_close.py terminal` attests it — never BOUND or SUCCESS,
   also with the budget spent. The chain reader joins reports by their card rows and explicit
   Source/`Source guide`/`Impl guide` link, knows a guide by its `### IMPL-nn:` card heading, follows
   exact target-IV replans both ways, and names a fork, cycle, foreign Goal package or unreadable

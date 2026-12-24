@@ -195,6 +195,7 @@ class ReaderAdjudicationTests(unittest.TestCase):
         return read_reader_adjudications(
             text,
             artifact_path=path,
+            root=None,
             loader=self.artifacts.__getitem__,
             allow_legacy=True,
         )
@@ -290,6 +291,7 @@ class ReaderAdjudicationTests(unittest.TestCase):
             read_reader_adjudications(
                 text,
                 artifact_path=path,
+                root=None,
                 loader=artifacts.__getitem__,
                 allow_legacy=True,
             )

@@ -75,7 +75,7 @@ SINGLE_LINE_SOURCE_READS = {
         "writer-contract validator: Handoff Source and Source reports must equal "
         "the strict `_tuple` the report itself carries"
     ),
-    ("tools/reader_adjudications.py", "read_reader_adjudications"): (
+    ("tools/reader_adjudications.py", "bound_source_reports"): (
         "a validated one-line Verification-moment item; its path pattern reads "
         "backticked, bare and comma forms alike"
     ),

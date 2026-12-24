@@ -569,6 +569,7 @@ def _reader_repairs_at(
             binding_cache[origin.ref_path] = read_reader_adjudications(
                 origin_text,
                 artifact_path=origin.ref_path,
+                root=root,
                 loader=lambda path: loader(path)[0],
                 allow_legacy=True,
             )

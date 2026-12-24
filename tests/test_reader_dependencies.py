@@ -49,7 +49,11 @@ class PreservedReaderDependencyTests(unittest.TestCase):
         self.text = package_texts()[PACKAGE_REPORT]
         self.guide = artifact(PACKAGE_GUIDE)
         self.rows = read_reader_adjudications(
-            self.text, artifact_path=PACKAGE_REPORT, loader=artifact, allow_legacy=True
+            self.text,
+            artifact_path=PACKAGE_REPORT,
+            root=None,
+            loader=artifact,
+            allow_legacy=True,
         )
         self.deps = subject.report_dependencies(self.text, PACKAGE_REPORT, self.guide)
         self.corrections = [

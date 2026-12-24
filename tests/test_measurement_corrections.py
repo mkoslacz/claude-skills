@@ -12,7 +12,12 @@ from tests import test_protected_runtime_record as protected_fixtures
 from tools import round_evidence as evidence
 from tools import round_close
 from tools import report_preflight
+from tools.lifecycle_paths import canonical_ref
 from tools.protected_runtime_record import produce_record
+from tools.reader_adjudications import (
+    bound_source_reports,
+    reader_adjudication_errors,
+)
 from tools.refusal_route import next_step
 
 
@@ -325,6 +330,61 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
     def repairs(self) -> tuple[dict[str, str], ...]:
         return evidence.repair_measurement_corrections(
             self.root, self.ORIGINAL, self.ADJUDICATION, self.SUPPLEMENT
+        )
+
+    def test_the_goal_binds_the_sources_in_place_of_the_report_s_field(self) -> None:
+        goal = "docs/impl-guides/alpha-goal.md"
+        self.write(goal, f"# Goal\n\n**Source reports:** `{self.SOURCE}`\n")
+        previous = self.ADJUDICATION
+        report = (self.root / previous).read_text()
+        # Committed reports are immutable, so the variant is its own report.
+        self.ADJUDICATION = "docs/impl-guides/alpha-verify-report-0601.md"
+        self.SUPPLEMENT = "docs/impl-guides/alpha-repair-measurement-goal.md"
+        report = report.replace(previous, self.ADJUDICATION).replace(
+            f"- **Source reports:** {self.SOURCE}",
+            f"- **Goal doc:** `{goal}`\n- **Source reports:** docs/audits/foreign.md",
+        )
+        self.write(self.ADJUDICATION, report)
+        self.write(
+            self.SUPPLEMENT, self.supplement.replace(previous, self.ADJUDICATION)
+        )
+        self.commit()
+        # A committed report: its IV row names the bare requirement, so both the
+        # legacy resolution and the adjudication table read the Goal's roots.
+        self.assertEqual(
+            self.repairs()[0]["source"], canonical_ref(f"{self.SOURCE}#OP-54")
+        )
+        # The check a draft gets before its publication.
+        self.assertEqual(
+            reader_adjudication_errors(
+                report, artifact_path=self.ADJUDICATION, root=self.root
+            ),
+            [],
+        )
+
+    def test_a_replan_guide_s_own_source_is_bound_beside_the_goal_roots(self) -> None:
+        goal = "docs/impl-guides/alpha-goal.md"
+        replan = "docs/impl-guides/alpha-replan-impl-guide.md"
+        feeder = "docs/audits/outcome-review.md"
+        self.write(goal, f"# Goal\n\n**Source reports:** `{self.SOURCE}`\n")
+        self.write(feeder, "# Outcome\n")
+        self.write(
+            replan,
+            f"# Replan\n\n**Goal doc:** `{goal}`\n**First guide:** `{self.ORIGINAL}`\n"
+            "**Parent cycle:** `docs/impl-guides/cycle.md`\n"
+            "**Severity floor:** medium\n**Start profile:** default\n"
+            f"**Source:** `{feeder}`\n",
+        )
+        self.commit()
+        lines = [
+            "## Verification moment",
+            f"- **Impl guide:** `{replan}`",
+            f"- **Goal doc:** `{goal}`",
+            "- **Source reports:** `docs/audits/foreign.md`",
+        ]
+        self.assertEqual(
+            bound_source_reports(lines, root=self.root),
+            [canonical_ref(self.SOURCE), canonical_ref(feeder)],
         )
 
     def test_adjudication_admits_dirty_reader_without_a_verified_correction_card(

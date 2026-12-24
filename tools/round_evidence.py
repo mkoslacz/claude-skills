@@ -2471,15 +2471,13 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
             if source_ref not in guard._extract_refs(row_text):
                 # Legacy reports name OP IDs against their Source reports tuple.
                 # Resolve this one finite binding; never search unrelated history.
-                source_lines = [
-                    line for line in adjudication_lines if "**Source reports:**" in line
-                ]
-                paths = re.findall(r"docs/[^\s`;,()]+\.md", " ".join(source_lines))
+                from tools.reader_adjudications import bound_source_reports
+
                 matching = []
-                for path in dict.fromkeys(paths):
+                for path in bound_source_reports(adjudication_lines, root=root):
                     candidate, _ = artifact(path)
                     if source.rpartition("#")[2] in candidate.findings:
-                        matching.append(canonical(path))
+                        matching.append(path)
                 if matching != [source_ref.rpartition("#")[0]] or source.rpartition(
                     "#"
                 )[2] not in guard._bare_ids(row_text):
@@ -2717,6 +2715,7 @@ def repair_measurement_corrections(
         adjudications = read_reader_adjudications(
             report_text,
             artifact_path=verification_path,
+            root=root,
             loader=lambda path: artifact(path)[0],
             allow_legacy=True,
         )
@@ -2791,6 +2790,7 @@ def repair_measurement_corrections(
                     adjudicated_reports[origin] = read_reader_adjudications(
                         origin_text,
                         artifact_path=origin_path,
+                        root=root,
                         loader=lambda path: artifact(path)[0],
                         allow_legacy=True,
                     )
@@ -2855,6 +2855,7 @@ def repair_measurement_corrections(
             supplement_path=supplement_path,
             guide_path=guide_path,
             verification_path=verification_path,
+            root=root,
             artifact=artifact,
             independent=independent,
             goal_text_loader=lambda path: _committed_text(root.resolve(), path)[1],
