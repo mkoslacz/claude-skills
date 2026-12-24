@@ -1647,6 +1647,7 @@ class ProgressStatusDisplayTests(unittest.TestCase):
                 window=2,
                 bound=1,
                 phase="implement",
+                stop=None,
                 guide=SimpleNamespace(ref=guide, path=guide),
                 open_targets=frozenset(),
                 settled=True,

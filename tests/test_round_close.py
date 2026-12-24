@@ -1081,6 +1081,7 @@ class RoundCloseObserveTests(GitFixture):
             window=2,
             bound=1,
             phase="verify",
+            stop=None,
             guide=SimpleNamespace(ref=identity(guide), path=guide),
             open_targets=frozenset(),
             settled=True,

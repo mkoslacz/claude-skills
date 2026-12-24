@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -1106,7 +1106,8 @@ class SameStateTests(unittest.TestCase):
                     ),
                 )
                 if not state.running:
-                    self.assertEqual(resumed["phase"], row[2])
+                    # A row that answers a stop records the phase behind it.
+                    self.assertEqual(replace(state, stop=None).phase, row[2])
         self.assertLessEqual(
             {
                 "nothing missing",
@@ -2409,6 +2410,52 @@ class ComputedRowTests(unittest.TestCase):
                 .endswith("| success |"),
             ),
         )
+
+    def test_a_row_follows_quiet_rows_that_are_no_stall_in_force(self) -> None:
+        roomy = "**Round bound:** 6"
+        finished_ = Package(self, {A: (OP_1,)}).finish()
+        finished_.row()
+        finished_.row()
+        # A later live row lifts a stall, and another round is verified.
+        lifted = Package(
+            self, edit=lambda _, text: text.replace("**Round bound:** 3", roomy)
+        )
+        lifted.verify("verified", "partial")
+        for _ in range(3):
+            lifted.row(OP_2)
+        lifted.delivery(2, {A: "not checked", B: "verified"}, touch=("src/2.py",))
+        lifted.row()
+        for cycle, outcomes_, card, number, delivery in (
+            (finished_, ("failed",), A, 4, 2),
+            (lifted, ("verified", "failed"), B, 5, 3),
+        ):
+            with self.subTest(number=number):
+                iv = f"| IV-01 | Gap | medium | `{card}` | src/1.py | broken | fix |\n"
+                cycle.verify(*outcomes_, ivs=iv)
+                status, _, err = self.observe(
+                    cycle,
+                    cycle.ledger,
+                    number,
+                    *("--delivery-round", str(delivery), "--terminator", "none"),
+                )
+                self.assertEqual(0, status, err)
+                cycle.commit("the computed row")
+                # The machine a launch asks ends at the first quiet run: `resume`
+                # names that launch no more and says why.
+                status, state, _ = cycle.resume_()
+                self.assertEqual(
+                    (0, None, None, None),
+                    (
+                        status,
+                        state["stop_reason"],
+                        state["next_attempt"],
+                        state["repair_invocation"],
+                    ),
+                )
+                self.assertTrue(
+                    state["next_action"].startswith("the next launch is refused: ")
+                    and "stall stop" in state["next_action"]
+                )
 
 
 def cycle_phase(ledger: Path) -> str:

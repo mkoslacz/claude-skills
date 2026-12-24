@@ -2511,9 +2511,14 @@ def _measured_head(state: State, source: str) -> Document | None:
 def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
     """R1, R1a, R3: what a closing outcome still lacks or may not measure."""
     cycle, record = state.cycle, event.record
-    if record.mode != "closing":
-        return
     source = record.source_report or ""
+    if record.mode != "closing":
+        yield from (
+            f"{ref}: without a `**Mode:** closing` line this outcome measures "
+            "nothing and the finding stays owed; add that line"
+            for ref in _owed_by(state, source)
+        )
+        return
     head = _measured_head(state, source)
     if head is None:
         yield (
@@ -2615,7 +2620,9 @@ def refusals(state: State, event: Document) -> list[str]:
     if _restatement(state.cycle.facts, event):
         return []
     rules = {OUTCOME: _outcome_refusals, VERIFICATION: _verification_refusals}
-    rule = rules.get(event.record.role or "")
+    # A draft that lost its Mode line has no role; its Source report gives it one.
+    role = event.record.role or (OUTCOME if event.record.source_report else "")
+    rule = rules.get(role)
     return list(rule(state, event)) if rule else []
 
 
@@ -2624,10 +2631,22 @@ def draft_refusals(root: Path, path: str, text: str) -> list[str]:
     facts = read(root, draft={path: text})
     event = facts.drafts[canonical_ref(path)]
     closing = facts.documents.get(event.record.closing_report or "")
+    source, citing = event.record.source_report, []
+    if source and event.record.mode != "closing":
+        # Such a draft may name no verification: a guide citing its source will do.
+        citing = [
+            ref
+            for ref, document in facts.documents.items()
+            for card in document.artifact.cards
+            if any(
+                canonical_ref(cited).startswith(f"{source}#") for cited in card.sources
+            )
+        ]
     for ref in (
         *event.record.links,
         *sorted(event.guides),
         *sorted(closing.guides if closing else ()),
+        *sorted(citing, key=facts.order, reverse=True),
     ):
         guide = facts.documents.get(ref)
         if guide is None or not guide.artifact.cards:

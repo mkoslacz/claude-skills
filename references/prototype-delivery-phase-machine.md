@@ -310,14 +310,14 @@ Print the exact identities in all four sets; counts never replace them. A legacy
 in `O(n-1)` remains visible and outside target planning. A newly entered legacy ref fires the scope
 gate before carding and ends the run as `blocked` unless the operator explicitly changes scope.
 
-From O(1) on the public `round_close.py observe` writer computes its row from the state
+From O(1) on `round_close.py observe` computes its row from the state
 (`tools/cycle_fold.py`) and the preceding snapshot: round, phase, `left`, `entered`, and as target
 subset every open target of the cycle. It writes `success` only over a complete state (otherwise
 `none`, with what is owed printed) and `stall` once quiet rows reach the stall window. A typed
 value that differs is reported on stderr and not used; round cost, gate, progress and a stop made
-by hand are written as typed. A contradiction writes nothing, and no row follows a stall while
-anything is owed: the stall ends the cycle for every launch. O(0) keeps the first guide's source
-checks.
+by hand are written as typed. A contradiction writes nothing; no row follows a stall in force
+while work is owed. A launch ends at the first quiet run; `resume` says so.
+O(0) keeps the first guide's source checks.
 
 Observe and resume share one counted `finding_guard.py open` reader. A successful
 `open findings: 0 / N` with `N > 0` and a consistent empty table is a confirmed zero; a command

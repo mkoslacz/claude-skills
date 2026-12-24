@@ -149,8 +149,14 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             / f"{self.helper.ledger.stem}-open-refs-2.json"
         )
         result = fixture.succeeds(self, *second)
-        self.assertEqual((3, "3"), (result["iteration"], self.row()[0]))
+        # The row answers the typed stop, so its phase is not `blocked`; it is the
+        # second quiet row, so it says `stall`.
+        self.assertEqual(
+            (3, "3", "verify dirty", "stall"),
+            (result["iteration"], self.row()[0], self.row()[2], self.row()[11]),
+        )
         self.helper.commit()
+        self.assertEqual("done", fixture.succeeds(self, *second)["ledger"]["state"])
         third = list(second)
         third[third.index("--iter") + 1] = "4"
         third[third.index("--previous") + 1] = result["snapshot"]

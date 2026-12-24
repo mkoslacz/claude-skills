@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_round_close import (
     LEDGER,
@@ -2213,6 +2214,80 @@ class DecidedInCycleClosingTests(unittest.TestCase):
                         if "no closing outcome" in entry
                     ],
                 )
+
+    def test_a_draft_without_the_closing_mode_is_refused_only_while_owed(self):
+        closing = "**Mode:** closing\n"
+        for line, anchored in (("", True), ("**Mode:** scoped\n", True), ("", False)):
+            with (
+                self.subTest(line=line, anchored=anchored),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                fixture = DecidedInCycleFixture(Path(directory), ("rejected",))
+                text = fixture.measuring((self.first,)).replace(closing, line)
+                if not anchored:
+                    text = re.sub(r"\*\*Closing report:\*\*.*\n", "", text)
+                reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+                state = fixture.close(text)
+                owed = [
+                    entry.partition(": ")[0]
+                    for entry in state["owed"]
+                    if "no closing outcome" in entry
+                ]
+                self.assertEqual(
+                    ([identity(self.first)], [identity(self.first)], False),
+                    (
+                        [reason.partition(": ")[0] for reason in reasons],
+                        owed,
+                        state["cycle_complete"],
+                    ),
+                )
+                self.assertTrue(closing.strip() in reasons[0])
+                # Once a closing outcome measures it, the same draft owes nothing.
+                fixture.write(DRAFT_PATH, fixture.measuring((self.first,)))
+                fixture.commit("measure the first root")
+                self.assertEqual(
+                    [], cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+                )
+
+    def test_a_row_not_achieved_on_a_finding_nobody_owes_needs_an_effect(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = DecidedInCycleFixture(Path(directory), ("rejected",))
+            text = fixture.measuring((self.first, self.decided))
+            row = next(
+                line
+                for line in text.splitlines()
+                if line.startswith(f"| `{self.decided}`")
+            )
+            reasons = cycle_fold.draft_refusals(
+                fixture.root,
+                fixture.outcome,
+                text.replace(row, row.replace("achieved", "not read")),
+            )
+        self.assertEqual(
+            [identity(self.decided)], [r.partition(": ")[0] for r in reasons]
+        )
+
+    def test_a_draft_at_a_head_its_source_is_not_measured_at_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+            text = fixture.closing_outcome_text(achieved=True)
+            later = "docs/impl-guides/first-guide-verify-report-20260101-1400.md"
+            again = (
+                (fixture.root / fixture.verification)
+                .read_text()
+                .replace(fixture.admission("verification"), fixture.admission("second"))
+                .replace("head:** `none", f"head:** `{fixture.verification}")
+                .replace(
+                    f"{fixture.impl}`, `none",
+                    f"{fixture.impl}`, `{fixture.verification}",
+                )
+            )
+            fixture.write(later, again)
+            fixture.commit("measure it again")
+            reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
+        self.assertEqual(
+            [identity(fixture.sources[0])], [r.partition(": ")[0] for r in reasons]
+        )
 
 
 if __name__ == "__main__":

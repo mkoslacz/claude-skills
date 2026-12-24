@@ -1633,7 +1633,9 @@ def observe(
         if state.running:
             real_round, real_phase = completed + 1, str(contract.Phase.IMPLEMENT)
         else:
-            real_round, real_phase = completed, state.phase
+            # This row answers an earlier stop; its own stop is the Terminator.
+            behind = state if state.stop is None else replace(state, stop=None)
+            real_round, real_phase = completed, behind.phase
             # A replanned guide without an attempt: the launch check places an
             # `implement` row only beside an attempt.
             if real_phase == contract.Phase.IMPLEMENT and completed > baseline:
@@ -1663,10 +1665,7 @@ def observe(
         if cells[11] == "none":
             from tools import cycle_fold
 
-            live = tuple(dict(zip(columns, row, strict=False)) for row in rows[:number])
-            quiet = cycle_fold.Ledger(
-                str(ledger), (*live, dict(zip(columns, cells, strict=False)))
-            )
+            quiet = _ledger_on_disk(columns, (*rows[:number], cells))
             if cycle_fold.stop_in_force(quiet, state.window or 2) == "stall":
                 cells = (*cells[:11], "stall", *cells[12:])
         return cells, real_guide
@@ -1804,20 +1803,28 @@ def observe(
     }
 
 
+def _ledger_on_disk(columns: Sequence[str], rows: Sequence[Any]) -> Any:
+    """The rows as `resume` would read them, uncommitted ones included."""
+    from tools import cycle_fold
+
+    live = tuple(dict(zip(columns, row, strict=False)) for row in rows)
+    return cycle_fold.Ledger("", live)
+
+
 def _refuse_after_stall(
     columns: Sequence[str], rows: Sequence[Any], state: Any
 ) -> None:
-    """Until launches read the state (W2), the phase machine ends a cycle at its first
-    stall: with a later row it admits no launch and `terminal` attests nothing."""
-    left, quiet = columns.index("exact left(n)"), 0
-    for row in () if state.settled else rows[1:]:
-        quiet = 0 if "#" in row[left] else quiet + 1
-        if quiet >= state.window:
-            raise RoundCloseError(
-                f"observe: the cycle stalled at O({row[0]}) and no row may follow; the "
-                "operator decides how the work goes on, and `terminal` attests the "
-                f"stall only where its replay accepts it; {next_step(NEXT_TERMINAL)}"
-            )
+    """No row follows a stall in force (R14) while work is owed."""
+    from tools import cycle_fold
+
+    ledger = _ledger_on_disk(columns, rows)
+    stop = cycle_fold.stop_in_force(ledger, state.window or 2)
+    if stop == "stall" and not state.settled:
+        raise RoundCloseError(
+            f"observe: the cycle stalled at O({rows[-1][0]}) and no row may follow; "
+            "the operator decides how the work goes on, and `terminal` attests the "
+            f"stall only where its replay accepts it; {next_step(NEXT_TERMINAL)}"
+        )
 
 
 class StageSkip(NamedTuple):
