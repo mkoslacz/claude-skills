@@ -32,20 +32,18 @@ def bound_source_reports(lines: list[str], *, root: Path | None) -> list[str]:
     Goal's roots; the report's `Source reports` field is then not judged. The field
     is read only for a report without a Goal doc, or a draft without a repository.
     """
-    goal = (_field(lines, "Goal doc") or "").strip("` ")
-    if root is None or not goal:
-        return list(
-            dict.fromkeys(
-                canonical_ref(path)
-                for path in re.findall(
-                    r"docs/[^\s`;,()]+\.md", _field(lines, "Source reports") or ""
-                )
-            )
-        )
+    # `none`, with a remark or without, is no Goal.
+    goal = re.match(r"`?(docs/[^\s`;,()]+\.md)", _field(lines, "Goal doc") or "")
+    if root is None or goal is None:
+        declared = _field(lines, "Source reports") or ""
+        paths = re.findall(r"docs/[^\s`;,()]+\.md", declared)
+        return list(dict.fromkeys(map(canonical_ref, paths)))
     from tools.round_close import RoundCloseError, accepted_source_reports, source_field
 
     roots = source_field(
-        lifecycle_paths.read_artifact(root, lifecycle_paths.physical_path(root, goal)),
+        lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, goal[1])
+        ),
         "Source reports",
     )
     moment = _guard()._section(lines, "## Verification moment")

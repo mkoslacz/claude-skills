@@ -17,9 +17,9 @@ When a guide inherits such a correction, record it in that guide's `## Measureme
 `finding_guard` identities/outcomes and protected-admission validation: evidence must be committed
 unchanged, the original and successor must retain the same source, and the named report must
 independently verify the correction card. That card must source the exact adjudicating IV; its row
-must bind the unchanged source (an exact ref, or a legacy OP ID unambiguously resolved by that
-report's Source reports tuple). Both independent reports need valid protected admission. Reader excerpts bind the limited replacement to those
-cards; a writer's claim or merely newer timestamp supplies no authority. Ordinary independent
+must bind the unchanged source (an exact ref, or a legacy OP ID unambiguously resolved in that
+report's sources). Both independent reports need valid protected admission. Reader excerpts bind the limited replacement to those
+cards; a writer's claim or newer timestamp has no authority. Ordinary independent
 review still checks that this measurement preserves the source requirement. These rows import no
 card verdict and close no source finding; the successor needs its own current verification.
 
@@ -40,15 +40,16 @@ The independent verifier emits one binding per `Probe defect` before publishing 
 | exact own IV ref | exact unchanged source finding ref | exact guide card ref | verbatim IV Location | source requirement; at_target; all other acceptance conjuncts |
 
 `report_preflight` validates this table while the report is editable. The source must resolve in
-the report's declared Source reports and belong to that exact card; the IV must name the same card
+the report's sources (its Goal's roots and a replan guide's Source; without a Goal, its Source
+reports) and belong to that exact card; the IV must name the same card
 and reader. The entire Findings Recommendation remains the adopted reading, including any surviving
 product work. No order of identifiers in Problem grants permission.
 
-Committed immutable legacy reports need no rewrite. The compatibility reader uses the exact IV's
+Committed legacy reports need no rewrite. The compatibility reader uses the exact IV's
 Expected effects row only when its Observable names one source ID and its Read how `--op` selector
-names that same ID, resolved uniquely across the declared source reports and retained by the card.
-An ambiguous source, foreign source, missing effect or conflicting selector refuses. A filename or
-an arbitrary mention of an OP is insufficient. New reports cannot use this compatibility route.
+names that ID, resolved uniquely across those sources and retained by the card.
+An ambiguous or foreign source, missing effect or conflicting selector refuses. A filename or
+mere mention of an OP is insufficient. New reports cannot use this compatibility route.
 
 The inherited table above imports an **already verified** reader correction. It is not the admission
 rule for creating a correction in the first place. When the current admitted independent verification

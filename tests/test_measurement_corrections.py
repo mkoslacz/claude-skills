@@ -362,6 +362,18 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
             [],
         )
 
+    def test_a_report_without_a_goal_keeps_its_own_sources(self) -> None:
+        for goal in ("none", "`none`", "none — see docs/impl-guides/old.md"):
+            with self.subTest(goal=goal):
+                lines = [
+                    f"- **Goal doc:** {goal}",
+                    f"- **Source reports:** `{self.SOURCE}`",
+                ]
+                self.assertEqual(
+                    bound_source_reports(lines, root=self.root),
+                    [canonical_ref(self.SOURCE)],
+                )
+
     def test_a_replan_guide_s_own_source_is_bound_beside_the_goal_roots(self) -> None:
         goal = "docs/impl-guides/alpha-goal.md"
         replan = "docs/impl-guides/alpha-replan-impl-guide.md"
