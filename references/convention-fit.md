@@ -22,14 +22,14 @@ Run each check over every type, constant, enum case, helper, service and module 
 every inline literal it adds whose value a token or constant holds (including spacing, size, font
 size or colour), and every other inline literal check 4 reads.
 Read the repository outside the subject's module first: a module that already diverges is never the
-rule, and the host code outside it is, with one exception. Never put an id of this toolkit's cards
-or findings (`IMPL-`, `OP-`, `CR-`, `LCR-`, `IV-` or `EFF-` with a number), in any spelling such as
-`test_impl_1_…`, into the target's code, comments, tests, test names, docstrings, labels or
-messages. This also holds where the host already has such ids, and it wins over matching the
-existing style. A test name says what the code does; the trace to the card stays in the commit
-message, the guide and the report. An id the change adds is a miss, unless it is the program's own
-data, as in a tool that reads these reports; existing lines with such ids are neither a clean-up
-order nor a finding.
+rule, and the host code outside it is, with one exception. Never put an id from this toolkit's
+guides or reports (e.g. `IMPL-`, `OP-`, `CR-`, `UX-` or `PROD-` with a number), however spelled
+(`test_impl_1_…`), into the target's code, comments, tests, test names, docstrings, labels or
+messages. This holds even where the host has such ids, and wins over the existing style; a host
+tracker's ticket that looks alike follows that style. A test name says what the code does; the trace
+to the card stays in the commit message, guide and report. An added id is a miss, unless it is the
+program's own data, as in a tool reading these reports; existing ids are neither a clean-up order
+nor a finding.
 Judge and record a tree's layout under `references/canonical-layout.md`, never against the tree
 itself. That reference's severity rule governs layout departures; this file's `## Recording`
 severity applies to every other miss.
