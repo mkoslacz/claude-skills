@@ -6638,12 +6638,17 @@ def resume_machine(
             terminal_context=context,
         )
 
-    # R14 has one reader: quiet rows without a target, or with a live row after
-    # them, are no stall in force and stop no launch.
+    # R14 has one reader: the machine stops at the row where the stall in force
+    # began, and at no other quiet run.
     columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
-    seen = _ledger_on_disk(columns, [cells for _, cells in rows])
-    stalled = cycle_fold.stop_in_force(seen, stall_window) == "stall"
-    machine.GLOBAL_STALL_WINDOW = stall_window if stalled else len(rows) + 1
+    seen = sorted((cells for _, cells in rows), key=lambda cells: int(cells[0]))
+    stalled = [
+        cycle_fold.stop_in_force(_ledger_on_disk(columns, seen[:end]), stall_window)
+        == "stall"
+        for end in range(1, len(seen) + 1)
+    ]
+    stalled_at = next((n for n in range(len(seen)) if all(stalled[n:])), None)
+    machine.GLOBAL_STALL_WINDOW = len(seen) + 1
     observation_commit = None
     # Each guide's own card -> Source mapping, read once for the card closures.
     segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}
@@ -6813,6 +6818,8 @@ def resume_machine(
                 segment_sources[where] = {
                     card.key: card.sources for card in guide_cards.cards
                 }
+            if observation["iteration"] == stalled_at:
+                machine.GLOBAL_STALL_WINDOW = 0
             try:
                 handover = machine.record_iteration(
                     snapshot,

@@ -158,6 +158,17 @@ class TerminalEffectBranchTests(unittest.TestCase):
             set(metadata["protected_dispatch"]["source_paths"]),
         )
 
+    def stalled_branch(self) -> None:
+        """A dirty effect branch whose two newest rows leave its target open."""
+        fixture = self.fixture
+        fixture.add_effect_guide()
+        fixture.add_effect_attempt()
+        fixture.add_effect_verification(clean=False)
+        held = {fixture.effect}
+        fixture.record_observation(5, 2, held, set(), held, guide=fixture.effect_guide)
+        fixture.commit("a second quiet observation")
+        self.bind()
+
     def resumed_branch(self):
         fixture = self.fixture
         return round_close.resume_machine(
@@ -314,10 +325,7 @@ class TerminalEffectBranchTests(unittest.TestCase):
         )
 
     def test_dirty_effect_verification_cannot_become_success(self):
-        self.fixture.add_effect_guide()
-        self.fixture.add_effect_attempt()
-        self.fixture.add_effect_verification(clean=False)
-        self.bind()
+        self.stalled_branch()
         machine, summary = self.resumed_branch()
         self.assertEqual((summary["spent_rounds"], summary["round_bound"]), (2, 2))
         self.assertEqual(summary["dirty"], [self.fixture.effect_guide + "#IMPL-8"])
@@ -343,10 +351,7 @@ class TerminalEffectBranchTests(unittest.TestCase):
         self.assert_terminal_stop_with_replayed_outcomes("round bound")
 
     def test_operator_gate_on_a_derived_stall_is_still_refused(self):
-        self.fixture.add_effect_guide()
-        self.fixture.add_effect_attempt()
-        self.fixture.add_effect_verification(clean=False)
-        self.bind()
+        self.stalled_branch()
         metadata = json.loads(self.context.read_text())
         metadata["terminal_owner"]["operator_gate"] = {
             "schema": "consumed-measurement-authorization-v1"
