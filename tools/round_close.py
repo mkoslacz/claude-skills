@@ -4098,9 +4098,8 @@ def chain_closing_evidence(
     at_head: bool = False,
     accounting: Mapping[str, Any] | None = None,
 ) -> tuple[tuple[str, ...], Mapping[str, Any] | None]:
-    """The committed closing outcomes and the accounting an effect chain replays: those
-    of each effect segment, with ``at_head`` also those an effect replan starts from.
-    Without a given accounting HEAD must retain a single cumulative one."""
+    """The committed closing outcomes an effect chain replays, with ``at_head`` also
+    those a new effect replan starts from, and the accounting given or kept at HEAD."""
     root = root.resolve()
     try:
         guide, guide_text = _committed_text(root, guide)
@@ -4119,19 +4118,22 @@ def chain_closing_evidence(
         )
     except RoundCloseError:
         return (), None
-    found: dict[str, tuple[int, str]] = {}
+
+    def rank(item: tuple[str, str]) -> tuple[int, str]:
+        source = canonical_ref(_unquoted(_field(item[1], "Source report")) or "")
+        return roots.index(source) if source in roots else len(roots), item[0]
+
+    found: dict[str, str] = {}
     heads = [segment.source_head for segment in segments if segment.source_outcome]
     heads += [canonical_ref(verification)] * at_head
-    for head in filter(None, heads):
-        for path, text in _committed_closing_outcomes(root, head).items():
-            source = canonical_ref(_unquoted(_field(text, "Source report")) or "")
-            found[path] = (roots.index(source) if source in roots else len(roots), text)
-    outcomes = tuple(sorted(found, key=lambda path: (found[path][0], path)))
+    for head in filter(None, heads):  # in chain order, at one head in root order
+        found |= sorted(_committed_closing_outcomes(root, head).items(), key=rank)
+    outcomes = tuple(found)
     guard = report_preflight._guard()
     emitted = {
         f"{canonical_ref(path)}#{finding}"
-        for path in outcomes
-        for finding in guard._artifact_from_text(path, found[path][1])[0].findings
+        for path, text in found.items()
+        for finding in guard._artifact_from_text(path, text)[0].findings
     }
     if not emitted or accounting is not None:
         return outcomes, accounting if emitted else None
@@ -5371,7 +5373,6 @@ def replay_chain(
     verification: str,
     ledger: Path,
     budget_amendments: Sequence[str] = (),
-    **closing: Any,
 ) -> tuple[Any, dict[str, Any]]:
     """The one context-free replay: the chain's closing evidence, then `resume_machine`."""
     outcomes, accounting = chain_closing_evidence(
@@ -5379,7 +5380,6 @@ def replay_chain(
         guide=guide,
         verification=verification,
         budget_amendments=budget_amendments,
-        **closing,
     )
     return resume_machine(
         root=root,
@@ -7389,14 +7389,12 @@ def _launch_refusal(
     amendments = given["budget_amendments"]
     try:
         if step in {"outcome", "effect"}:
-            owed = (*state.outcome_pending, *state.unread_effects)[0]
             if not state.ledger.targets(-1, "exact target subset"):
                 accounting = None  # the launch asks for it only beside open targets
             wave_driver._validate_outcome_observation(
                 root,
                 state.cycle.facts.head,
                 ledger,
-                source=owed.partition("#")[0],
                 guide=guide,
                 verification=head,
                 outcome_accounting=accounting,
@@ -7404,26 +7402,27 @@ def _launch_refusal(
                 budget_amendments=amendments,
             )
             return None
-        if step == "replan":
-            _, summary = replay_chain(
-                root,
-                guide=guide,
-                verification=head,
-                ledger=ledger,
-                budget_amendments=amendments,
-                at_head=not state.replan_due,
-                accounting=accounting,
-            )
-            stop = summary["stop_reason"]
-            return stop and f"the replay of this cycle stops: {stop}"
-        cards = sorted(state.repair_selection or state.guide.record.cards)
         found, kept = chain_closing_evidence(
             root,
             guide=guide,
             verification=head,
             budget_amendments=amendments,
+            at_head=step == "replan" and not state.replan_due,
             accounting=accounting,
         )
+        if step == "replan":
+            _, summary = resume_machine(
+                root=root,
+                guide=guide,
+                verification=head,
+                ledger=ledger,
+                outcomes=found,
+                outcome_accounting=kept,
+                budget_amendments=amendments,
+            )
+            stop = summary["stop_reason"]
+            return stop and f"the replay of this cycle stops: {stop}"
+        cards = sorted(state.repair_selection or state.guide.record.cards)
         admitted = round_evidence.repair_preflight(
             root,
             guide,
@@ -7572,7 +7571,7 @@ def resume(
         if refusal is not None:
             action = f"the next launch is refused: {_without_commands(refusal)}"
             summary["next_attempt"] = None
-        elif step == "repair" and state.repair_selection:
+        elif step == "repair" and state.head and state.repair_selection:
             summary["repair_invocation"] = _repair_command(
                 _phase_contract(),
                 root,

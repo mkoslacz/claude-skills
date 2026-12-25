@@ -255,9 +255,9 @@ def _record(path: str, text: str) -> Record:
         },
         checks=checks,
         # What another reader takes from the text: a version that says it otherwise
-        # must not pass for the one first committed. Evidence counts as there or not.
+        # must not pass for the one first committed.
         corrections=tuple(
-            (*(_refs(cell) or cell for cell in row[:-1]), bool(row[-1].strip(" `—-.")))
+            tuple(_refs(cell) or cell for cell in row)
             for title in ("Repair measurement", "Reader dependency")
             for line in report_preflight._section(visible, f"## {title} verification")
             if (row := guard._cells(line))
@@ -1057,8 +1057,10 @@ def _rounds(
     fed: Callable[[str | None], str | None],
     faults: list[str],
     unproven: list[str],
+    given: str | None,
 ) -> tuple[Round, ...]:
-    """The attempts on one guide, one for each feedback and pre-verify act (R13).
+    """The attempts on one guide, one for each feedback and pre-verify act (R13). An
+    act stops the attempt it binds once a report or the caller (``given``) names it.
 
     What fed an attempt is the previous head of the verification that names it; the
     report's own cell counts only while no verification does.
@@ -1119,8 +1121,8 @@ def _rounds(
             found.setdefault(keys[start], None)
     stopped = {
         original(resumed.stopped)
-        for key in found
-        if (resumed := _act(facts, str(key.context))) is not None
+        for name in (given, *(key.context for key in found))
+        if (resumed := _act(facts, str(name))) is not None
     }
     measured = {original(ref) for check in checks for ref in check.record.reports}
     rounds = []
@@ -1161,7 +1163,9 @@ def _rounds(
     )
 
 
-def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
+def chain(
+    facts: Facts, guides: Mapping[str, Document], act: str | None = None
+) -> Chain:
     """The one reader of a chain: guides in replan order, verifications by their
     previous heads, attempts by what fed them, and everything that fits nowhere."""
     faults: list[str] = []
@@ -1293,6 +1297,7 @@ def chain(facts: Facts, guides: Mapping[str, Document]) -> Chain:
             fed,
             faults,
             unproven,
+            act,
         )
     return Chain(
         segments=tuple(
@@ -2486,6 +2491,12 @@ class State:
         rounds = self.chain.segments[-1].rounds
         return bool(rounds) and rounds[-1].check is None and not rounds[-1].stopped
 
+    @property
+    def begun(self) -> bool:
+        """The guide has a verification, or an act continues its newest attempt."""
+        rounds = self.chain.segments[-1].rounds
+        return self.head is not None or bool(rounds) and rounds[-1].stopped
+
     @cached_property
     def closing(self) -> tuple[Document, ...]:
         """The closing outcomes that count, in the order of the roots they measure."""
@@ -2561,7 +2572,7 @@ class State:
     @cached_property
     def repair_selection(self) -> tuple[str, ...]:
         """The exact card set of the next attempt on this guide after a dirty head."""
-        if self.head is None or self.replan_due or not self.cards.dirty:
+        if not self.begun or self.replan_due or not self.cards.dirty:
             return ()
         cards = self.guide.record.cards
         failing = self.cards.failing & cards.keys() | self.cards.dirty & cards.keys()
@@ -2595,7 +2606,7 @@ class State:
         phase = round_close._phase_contract().Phase
         if self.stop is not None:
             return str(phase.BLOCKED)
-        if self.head is None:
+        if not self.begun:
             return str(phase.IMPLEMENT)
         if self.dirty_work:
             return str(phase.VERIFY_DIRTY)
@@ -2641,7 +2652,17 @@ class State:
                 "request)"
             )
         if self.running:
-            return None, "the newest attempt waits for its independent verification"
+            from tools import global_gate_resumption
+
+            acts = [
+                f"; `--global-gate-resumption {act}` continues it"
+                for report in self.chain.segments[-1].rounds[-1].reports
+                for act in global_gate_resumption.binding_acts(
+                    self.cycle.facts.clean, report.path
+                )
+            ]
+            waits = "the newest attempt waits for its independent verification"
+            return None, waits + "".join(acts)
         if not self.described:
             number = int(self.ledger.rows[-1]["Iter"]) + 1 if self.ledger else 0
             return None, (
@@ -2663,7 +2684,7 @@ class State:
             clean and (self.outcome_pending or self.unread_effects)
         ):
             return "budget", bound
-        if self.head is None:
+        if not self.begun:
             part = self.chain.segments[-1]
             kind = (
                 "admitted EFF replan"
@@ -2698,7 +2719,7 @@ class State:
             return "outcome", (
                 "after the committed post-verification O(n) observation, launch "
                 f"/outcome-review {self.outcome_pending[0]} "
-                f"{self.head.path} with wave_driver.py launch-outcome --collection "
+                f"{self.head and self.head.path} with wave_driver.py launch-outcome --collection "
                 "<each close-round collect.json of --guide's own waves> --collection "
                 "<launch-verify collect-final.json>"
             )
@@ -2845,7 +2866,7 @@ def fold(
             f"state: HEAD holds no guide that names {goal} as its Goal doc"
             f"; {next_step()}"
         )
-    links = chain(facts, guides)
+    links = chain(facts, guides, act)
     wrong = [f"{guide.path}: cannot be read: {guide.fault}" for guide in faulty]
     wrong += [*links.faults, *links.unproven]
     first = links.segments[0].guide

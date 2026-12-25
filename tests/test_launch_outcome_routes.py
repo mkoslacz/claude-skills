@@ -449,7 +449,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         self.assertIn("--integration-only", collect["argv"])
 
     def test_a_stop_in_force_ends_the_outcome_launch(self):
-        from tests.test_cycle_fold import GUIDE, SOURCE, Package, git
+        from tests.test_cycle_fold import GUIDE, Package, git
 
         def answer(cycle):
             try:
@@ -457,7 +457,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                     cycle.root,
                     git(cycle.root, "rev-parse", "HEAD"),
                     cycle.ledger,
-                    source=SOURCE,
                     guide=GUIDE,
                     verification=str(cycle.head),
                 )
@@ -534,13 +533,12 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
 
     def observed(self, cycle, **options):
         """What the outcome launch reads of one cycle's newest row, or its refusal."""
-        from tests.test_cycle_fold import GUIDE, SOURCE, git
+        from tests.test_cycle_fold import GUIDE, git
 
         return wave_driver._validate_outcome_observation(
             cycle.root,
             git(cycle.root, "rev-parse", "HEAD"),
             cycle.ledger,
-            source=SOURCE,
             guide=GUIDE,
             verification=str(cycle.head),
             **options,

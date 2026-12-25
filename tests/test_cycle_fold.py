@@ -7,6 +7,7 @@ launch asks until W2, and `progress` to `resume`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1762,6 +1763,7 @@ class PlacingTests(unittest.TestCase):
                 with self.subTest(path=path, rewrite=name):
                     self.held(before, self.rewritten(cycle, path, other))
             reached |= seen
+        self.assertLessEqual({"corrections", "holistic", "round_after_act"}, reached)
         # A field added to the record needs a rewrite here that reaches it.
         self.assertEqual({item.name for item in fields(cycle_fold.Record)}, reached)
 
@@ -2752,6 +2754,58 @@ class ResumeOutputTests(unittest.TestCase):
             cycle.row(guide=EFFECT_GUIDE)
             reading = "fresh independent closing outcome required for the verified "
             self.assertEqual({f"{reading}effect branch"}, due(cycle))
+
+    def test_effects_of_effects_replay_in_the_order_of_the_chain(self) -> None:
+        # The later outcome's name sorts before the earlier one's.
+        def wider(_: str, text: str) -> str:
+            return re.sub(r"(Round bound:\*\* |\*\* \d of )3", r"\g<1>6", text)
+
+        cycle = Package(self, {A: (OP_1,)}, wider)
+        cycle.verify("verified")
+        cycle.row()
+        guide, ref, source, rows = GUIDE, OP_1, SOURCE, []
+        for turn, name in enumerate(("source", "z", "a"), 1):
+            path = f"docs/audits/outcome-review-{name}-20260101-1{turn + 5}00.md"
+            cycle.measure(
+                ref,
+                source=source,
+                path=path,
+                owner=name,
+                effect=ref,
+                classification="not read",
+            )
+            row = next(x for x in cycle.text(path).splitlines() if "| EFF-01 |" in x)
+            source, ref = path, f"{path}#EFF-01"
+            seen = {
+                "path": path,
+                "sha256": hashlib.sha256((cycle.root / path).read_bytes()).hexdigest(),
+                "supports": ["subject", "prior_cycle_count", "current_cycle_cost"],
+                "reason": "fixture",
+            }
+            rows.append(
+                {
+                    "ref": ref,
+                    "subject": row.strip("| ").partition(" | ")[2],
+                    "prior_cycle_count": turn - 1,
+                    "current_cycle_cost": turn,
+                    "provenance": [seen],
+                }
+            )
+            cycle.put(
+                "docs/cycle-state/evidence/accounting.json",
+                json.dumps({"schema": subject.ACCOUNTING_SCHEMA, "rows": rows}),
+            )
+            cycle.row(ref, guide=guide)
+            with self.subTest(turn=turn):
+                self.assertEqual(
+                    "plan the remaining emitted effects; success is not established",
+                    json.loads(base.drive(*cycle.argv())[1])["next_action"],
+                )
+            guide = f"docs/impl-guides/effect-{turn}-guide.md"
+            cycle.replan(path, ref, guide=guide)
+            cycle.sources = {f"{guide}#IMPL-1": (ref,)}
+            cycle.verify("verified", guide=guide)
+            cycle.row(guide=guide)
 
     def test_a_due_repair_prints_the_command_its_check_admits(self) -> None:
         cycle = waiting(self, row=True, card=False)
@@ -4071,7 +4125,12 @@ class ReaderCorrectionTests(unittest.TestCase):
         return f"| `{source}` | `{card}` | `{iv}` | {self.READER} | {keep} |"
 
     def corrected(
-        self, *, row: str | None = None, checked: bool = True, card: str = B
+        self,
+        *,
+        row: str | None = None,
+        checked: bool = True,
+        card: str = B,
+        evidence: str = "read the window",
     ) -> Package:
         """Round 1 adjudicates the reader of ``card``, round 2 repairs with a supplement."""
         iv, finding = f"{closures.VERIFY_1}#IV-01", OP_2 if card == B else OP_1
@@ -4113,7 +4172,7 @@ class ReaderCorrectionTests(unittest.TestCase):
                     "Repair measurement verification",
                     "| Adjudication | Outcome | Evidence |",
                     "|---|---|---|",
-                    f"| `{iv}` | checked | read the window |",
+                    f"| `{iv}` | checked | {evidence} |",
                 )
             return text
 
@@ -4160,6 +4219,11 @@ class ReaderCorrectionTests(unittest.TestCase):
         )
         said = cycle.state().contradictions
         self.assertEqual({identity(closures.VERIFY_2)}, set(named(said)))
+        self.assertIn(": corrections changed since its first version", said[0])
+        # The reader asks for evidence and would take a dash for it.
+        cycle = self.corrected(evidence="")
+        cycle.rework(closures.VERIFY_2, "| checked |  |", "| checked | — |")
+        said = cycle.state().contradictions
         self.assertIn(": corrections changed since its first version", said[0])
 
     def test_a_supplement_changed_or_lost_after_the_end_is_named(self) -> None:

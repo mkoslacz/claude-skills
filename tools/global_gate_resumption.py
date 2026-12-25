@@ -319,7 +319,8 @@ ACT_PATTERNS = (
 
 
 def binding_acts(root: Path, report: str) -> list[str]:
-    """Every committed act `read` admits that binds ``report``'s path and digest.
+    """Every committed act `read` admits that binds ``report``, by path and digest:
+    a blocked verification, or the attempt a gate stopped before one.
 
     Only a refusal's `Next:` route reads this, to name the act to pass; it admits
     nothing, since a continuation still reads the one act its caller passes.
@@ -337,7 +338,7 @@ def binding_acts(root: Path, report: str) -> list[str]:
                 act = read(root, ref)
             except close.RoundCloseError:
                 continue
-            if act["report"] == blocked:
+            if (act["report"] or act["implementation_report"]) == blocked:
                 refs.append(ref)
     return refs
 

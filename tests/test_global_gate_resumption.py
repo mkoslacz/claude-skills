@@ -1084,6 +1084,25 @@ class PreVerifyResumptionTests(TestCase):
         values = {"failed": PRE_VERIFY_CHECKS, "ledger": TERMINAL, **values}
         return chain.act(stamp, 1, impl=IMPL2, **values)
 
+    def assert_the_act_makes_the_repair_due(self, common, act) -> None:
+        """`resume` names the repair with the act, and the act where nobody gives it."""
+        for given in (act, ()):
+            code, out, err = cli(round_close, "resume", *common, *given)
+            self.assertEqual(0, code, err)
+            state = json.loads(out)
+            phase_, action = state["phase"], state["next_action"]
+            if given:
+                self.assertEqual("verify dirty", phase_)
+                self.assertEqual(
+                    "same-guide selective repair", action.partition(";")[0]
+                )
+            else:
+                waits, _, named = action.partition("; ")
+                self.assertEqual(
+                    "the newest attempt waits for its independent verification", waits
+                )
+                self.assertEqual(f"`{' '.join(act)}` continues it", named)
+
     def test_the_act_reader_returns_the_pre_verify_record(self) -> None:
         chain, _ = self.stopped()
         stated = f"**{global_gate_resumption.BLOCKED_LABEL}:** "
@@ -1269,6 +1288,7 @@ class PreVerifyResumptionTests(TestCase):
         self.assertEqual(identity(VERIFY1), machine.pointers.verification_chain_head)
         paths = ("--root", chain.root, "--ledger", chain.ledger)
         common = (*paths, "--guide", GUIDE, "--verification", VERIFY1)
+        self.assert_the_act_makes_the_repair_due(common, act)
         pre = ("repair-preflight", *common, "--cards", "IMPL-2,IMPL-3")
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
@@ -1346,6 +1366,7 @@ class PreVerifyResumptionTests(TestCase):
         self.assertIsNone(machine.pointers.verification_chain_head)
         self.assertEqual({}, dict(machine.cumulative_outcomes))
         common = (*paths, "--guide", GUIDE, "--verification", "none")
+        self.assert_the_act_makes_the_repair_due(common, act)
         pre = ("repair-preflight", *common, "--cards", "IMPL-1,IMPL-2,IMPL-3")
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
