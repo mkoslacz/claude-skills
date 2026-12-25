@@ -148,70 +148,27 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
    informational rows (`OK` / no action needed).
 5. If a severity filter was provided, create cards only above the threshold and record the filter.
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
-6. **Triage each finding that clears the severity filter above: a card, a proposed rejection, or a
-   proposed `landed` row — never silent prose.** A finding you judge not worth doing is proposed to
-   the operator, in this conversation, with its reason and its `Revisit when` trigger; an `IV-nn`
-   whose `Reach:` is `synthetic` or `none` is proposed `rejected` by default, its declared trigger
-   as `Revisit when`. An `IV-nn` with `Reach:` `pipeline` is proposed a decision row routing it to
-   the next release's source report (`Revisit when` that release), never a repair card. A finding whose work already went in as a direct commit is proposed as a
-   `landed` row instead — but only after you run that finding's own observable yourself, now, and
-   record the commit, the command and what it printed; a number recalled from a report is not a
-   reading. Neither proposal reaches a finding an active card plans: name that card, add no card.
-   `impl-guide` never writes a `## Finding decisions` row itself — write one, in the shape
-   `references/review-lifecycle.md` already defines and this file does not restate, only for what
-   the operator explicitly confirms right here. Save confirmed rows in a new
-   `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff, and cite
-   that report's path from the guide's own triage notes. An unconfirmed proposal gets no row and no
-   card (a target-IV replan cards it instead): it stays open and the guide reports it as open, same
-   as a finding nobody triaged. This merit judgment is not a second filter: rows the filter excludes
-   stay open and unproposed.
-7. **Count the cycles this finding's subject spent on an attempt that did not land, before it
-   becomes a card.** A finding carries an identity; a subject does not — so a subject that has
-   already eaten three rounds under three different IDs arrives looking like three first attempts,
-   and no open-set measurement can say otherwise. Walk the source report's lineage and write one
-   line per prior cycle that named the same subject: what that cycle changed, and what it emitted
-   about the subject afterwards, and — the cell the count is derived from — the exact card ref a
-   guide wrote for it together with the outcome a report recorded for that card, or `not attempted`
-   and why. **An attempted cycle is one in which a card for this subject was written into a guide,
-   executed, and had an outcome recorded, and the subject still did not close.** A round that
-   recorded the subject as prose, declined to card it, planned a card nobody executed, or only
-   decided about it in a decision report is *not attempted*: it gets its line and counts zero.
-   Convergence measures work that was tried and did not land, never work nobody tried. Convergence clears the count. **A cycle
-   that closed the findings it named is a converged cycle even when the wider subject later grew a
-   fresh one** — that growth is the next cycle's attempt to count, not a retroactive failure of the
-   one that closed. An attempt blocked by a defect of the toolkit rather than by the subject still
-   counts, because the cost was still paid; the line says which it was, so the operator answers on
-   what actually happened. **Three or more attempted cycles, or two attempted cycles that each
-   ended with a fresh finding about the same subject, stops the loop and asks the operator whether
-   to attempt it again at all** — before a card for it is written. That is an operator gate of the
-   same class as a proposed rejection, a version bump, or a scope change: state the attempted
-   count, the per-cycle lines it was derived from, and the cost they add up to, then wait for an
-   answer in this conversation. What the count is evidence of is that **the subject is not
-   converging** — not that the next cycle will land it, and not that the work does not matter. The
-   accumulated cost is the consequence; nothing here scores a finding on impact or value. **The
-   operator's answer is a ratification and it holds until the attempted count grows.** It is a
-   ratification window that no calendar and no paperwork resets, only a new attempt. Record it in
-   the guide's own triage notes as `ratified at attempted={N}` beside the lines that produced `{N}`;
-   while the count is still `{N}` the subject is carded like any other and this gate does not fire
-   on it again. It fires again the first time an attempt takes the count to `{N} + 1`, and that
-   answer records the new number. Nothing else clears it, nothing expires it, and a subject that
-   closes leaves the lineage and stops being counted at all.
-8. **Paperwork spinning is the second gate here, and it is never the first one's verdict.** It
-   reads the *what that cycle changed* half of the lines you just wrote and nothing else, and it is
-   a count of paths rather than a judgment of worth: a cycle counts toward it only when every path
-   it changed exists to produce or check this lineage's own artifacts, so one changed test, tool, or
-   product file breaks the run. Call such a cycle a paperwork cycle. **Two consecutive paperwork
-   cycles stops the loop and asks whether to attempt this subject, drop it, or keep writing about
-   it** — a different question with a different answer, so it is reported under its own name and
-   never folded into the gate above: it fires on subjects with zero attempted cycles, and a subject
-   that resists implementation is often spinning no paperwork at all. Two consecutive such cycles
-   is a shape this family has already paid for: a lineage that spent six rounds on the accuracy of
-   its own reports. The first two arms cannot see it, because that lineage converged every subject
-   it named. This gate is self-clearing and takes no ratification: one cycle that changes a test, tool
-   or product file for the subject ends the run, and the count starts again from zero.
-9. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
+6. **Triage each finding that clears the severity filter above: a fresh agent sorts them, you do
+   not.** It gets every finding that `finding_guard.py open` lists as `unplanned`, except outcomes the
+   operator asked for. Launch it by `references/judgment-routing.md` → `## Triage before a plan`; in a
+   Review Cycle the coordinator already has. Copy its table, source blocks and counts unchanged under
+   `## Triage`. A `repair` row becomes a card. A source block becomes one card that cites every
+   finding it covers and whose Scope names the place that owns the decision. A `known limitation`
+   gets no card, stays open and is listed to the operator, whose word restores it. Until a target-IV
+   replan can leave an `IV-nn` uncarded, propose that row to him as `rejected` instead, or card it;
+   a `Reach:` of `synthetic` or `none` is evidence for the agent, no verdict of its own. An `IV-nn`
+   with `Reach:` `pipeline` skips the agent: it is proposed a decision row routing it to the next
+   release's source report (`Revisit when` that release), never a repair card. A row saying that the
+   fault is already repaired is proposed as a `landed` row — but only after you run that finding's own
+   observable yourself, now, and record the commit, the command and what it printed. `impl-guide`
+   never writes a `## Finding decisions` row itself — write one, in the shape
+   `references/review-lifecycle.md` already defines and this file does not restate, only for what the
+   operator explicitly confirms right here, in a new
+   `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff. An
+   unconfirmed proposal stays open and the guide reports it as open.
+7. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
-10. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
+8. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
    for every open recurrence (`finding_guard.py open` lists them) — skip ones closed by verification.
 
 ### Step 2: Understand the project context
@@ -233,7 +190,8 @@ as lifecycle/routing authority.
 
 ### Step 3: Generate implementation cards
 
-For each finding that is not a confirmed rejection (Step 1), create a card (format below).
+For each finding that is neither a known limitation nor a confirmed rejection (Step 1), create a card
+(format below).
 Proportionality matters:
 - **Small fix** = 3-5 lines of description. Context + what to do + DoD.
 - **Large feature** = more context, scope breakdown, architecture notes. But still direction, not dictation.

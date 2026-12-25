@@ -153,7 +153,7 @@ Scope contains all OP and original review refs, but never package traces.
 ## Package-only and package-plus-review completion
 
 For package-only, the emitted OP report is the only source that reaches the normal
-severity, triage, subject-cycle, card, round, and guide-Handoff steps. For
+severity, triage, card, round, and guide-Handoff steps. For
 package-plus-reviews, use the same emitted OP report plus every named active review;
 preserve every original review finding ref and apply ordinary lossless selection to
 it. Package concern coverage remains exactly once across package-derived OP rows;
