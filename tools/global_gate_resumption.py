@@ -75,33 +75,6 @@ def _field_values(section: str, label: str) -> list[str]:
     return re.findall(rf"^\*\*{re.escape(label)}:\*\* (.+)$", section, re.MULTILINE)
 
 
-def pre_verify_stopped_implementation(root: Path, ref: str) -> str | None:
-    """The report one canonical pre-verify `## RESUME-nn` act names; display only."""
-    from tools.round_close import canonical_ref
-
-    path, _, identifier = ref.rpartition("#")
-    if not (re.fullmatch(r"RESUME-\d+", identifier) and re.fullmatch(ACT_PATH, path)):
-        return None
-    try:
-        text = lifecycle_paths.read_artifact(
-            root, lifecycle_paths.physical_path(root, path), encoding="utf-8"
-        )
-    except (OSError, UnicodeError, ValueError):
-        return None
-    sections = _act_sections(text, identifier)
-    if len(sections) != 1:
-        return None
-    latest = _field_values(sections[0], "Latest implementation")
-    blocked = _field_values(sections[0], BLOCKED_LABEL)
-    if (
-        len(latest) != 1
-        or re.fullmatch(r"`[^`\n]+`", latest[0]) is None
-        or blocked not in ([], [PRE_VERIFY], [f"`{PRE_VERIFY}`"])
-    ):
-        return None
-    return canonical_ref(latest[0][1:-1])
-
-
 def read(root: Path, ref: str) -> dict[str, Any]:
     """Validate the immutable act and the exact committed reports it names."""
     from tools import round_close as close

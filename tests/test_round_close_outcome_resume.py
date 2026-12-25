@@ -24,7 +24,7 @@ from tests.test_round_close import (
     git,
     machine_refusal,
 )
-from tools import cycle_fold, report_preflight
+from tools import cycle_fold, report_preflight, wave_driver
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
 from tools.refusal_route import next_step, untail
@@ -99,6 +99,7 @@ class OutcomeResumeFixture:
     sources = ("docs/audits/source.md", "docs/audits/second.md")
     outcome = "docs/audits/outcome-review-source-20260101-1200.md"
     second_outcome = "docs/audits/outcome-review-second-20260101-1300.md"
+    parent = "none — standalone goal"
 
     def __init__(
         self, root: Path, *, achieved: bool = False, with_closing: bool = True
@@ -110,9 +111,13 @@ class OutcomeResumeFixture:
         git(root, "config", "user.name", "Outcome fixture")
         self.package = (
             f"**Goal doc:** `{self.goal}`\n**First guide:** `{self.guide}`\n"
-            "**Parent cycle:** `none — standalone goal`\n**Severity floor:** medium\n"
+            f"**Parent cycle:** `{self.parent}`\n**Severity floor:** medium\n"
             "**Start profile:** default\n"
         )
+        if self.parent.endswith(".md"):
+            self.write(
+                self.parent, "# Cycle plan\n\n" + self.package + "**Round bound:** 2\n"
+            )
         self.write(
             self.goal,
             "# Goal\n\n"
@@ -276,7 +281,7 @@ class OutcomeResumeFixture:
         )
         self.previous_opened = opened
         self.ledger.write_text(
-            "**Cycle plan:** `none — standalone goal`\n\n"
+            f"**Cycle plan:** `{self.parent}`\n\n"
             + LEDGER.replace(
                 "\n## A prose section",
                 "\n" + "\n".join(self.rows) + "\n\n## A prose section",
@@ -625,6 +630,131 @@ class WorkflowRouteFixture(OutcomeResumeFixture):
         }
 
 
+class ParentCycleOutcomeFixture(OutcomeResumeFixture):
+    parent = "docs/impl-guides/review-cycle-plan.md"
+
+
+class ClosingDecisionRegisterTests(unittest.TestCase):
+    def test_refused_decisions_of_this_cycle_block_resume_and_observe(self):
+        register = "docs/audits/operator-decisions-20260101-1400.md"
+        foreign = "docs/audits/foreign.md"
+        for case, report, word, diagnostic in (
+            (
+                "missing implementation finding",
+                "impl",
+                "rejected",
+                "missing decided finding",
+            ),
+            ("missing plan finding", "parent", "rejected", "missing decided finding"),
+            ("invalid decision", "impl", "waived", "invalid decision"),
+            ("wrong heading", "impl", "rejected", "Handoff Scope exact refs differ"),
+            ("fenced table", "impl", "rejected", "lifecycle content is quoted"),
+            (
+                "fenced table, no Scope refs",
+                "impl",
+                "rejected",
+                "lifecycle content is quoted",
+            ),
+            ("fenced foreign table", None, "rejected", ""),
+            ("fenced foreign table, missing report", None, "rejected", ""),
+            ("fenced foreign table, cross-cycle reason", None, "rejected", ""),
+            ("ordinary note", "impl", "rejected", ""),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                fixture = ParentCycleOutcomeFixture(Path(directory), achieved=True)
+                fixture.add_outcome(second=True)
+                self.assertEqual((0, True, [], 0), fixture.said(second=True))
+                if report is None:
+                    ref = f"{foreign}#OP-01"
+                    if case != "fenced foreign table, missing report":
+                        fixture.write(foreign, REPORT.format(name="foreign.md"))
+                else:
+                    ref = f"{getattr(fixture, report)}#IV-01"
+                text = decision_report(ref, fixture.observation_head, word=word)
+                if case == "wrong heading":
+                    text = text.replace("## Finding decisions", "## Finding Decisions")
+                elif case.startswith("fenced"):
+                    text = text.replace(
+                        "## Finding decisions\n", "## Finding decisions\n\n```\n"
+                    )
+                    if case == "fenced foreign table, cross-cycle reason":
+                        text = text.replace(
+                            "the IV's fix landed as a direct commit",
+                            f"compare with `{fixture.impl}` for context",
+                        )
+                elif case == "ordinary note":
+                    body, handoff = text.split("## Handoff", 1)
+                    text = (
+                        f"# Budget note\n\n```markdown\n{body}```\n\n"
+                        "## Discussion\n\n| Finding | Decision |\n|---|---|\n"
+                        f"| `{ref}` | discuss next cycle |\n\n## Handoff{handoff}"
+                    )
+                if case in {"fenced table, no Scope refs", "ordinary note"}:
+                    text = text.replace(f"- Scope: `{ref}`", "- Scope: none")
+                fixture.write(register, text)
+                fixture.commit(case)
+                status, out, err = fixture.cli(second=True)
+                state = json.loads(out)
+                observe, _, error = drive(
+                    "observe",
+                    "--root",
+                    str(fixture.root),
+                    "--ledger",
+                    str(fixture.ledger),
+                    "--guide",
+                    fixture.guide,
+                    "--iter",
+                    "2",
+                    "--delivery-round",
+                    "1",
+                    "--phase",
+                    "outcome",
+                    "--round-cost",
+                    "1",
+                    "--progress",
+                    "measured",
+                    "--gate",
+                    "PASS",
+                    "--terminator",
+                    "success",
+                    "--previous",
+                    str(
+                        fixture.root
+                        / subject.EVIDENCE_ROOT
+                        / "round-1/ledger-open-refs-1.json"
+                    ),
+                    "--outcome",
+                    fixture.outcome,
+                    "--outcome",
+                    fixture.second_outcome,
+                )
+                self.assertEqual(
+                    (int(bool(diagnostic)),) * 2,
+                    (status, observe),
+                    (state["contradictions"], err, error),
+                )
+                self.assertIs(state["cycle_complete"], not diagnostic)
+                if diagnostic:
+                    contradictions = state["contradictions"]
+                    self.assertEqual(
+                        {register}, {line.partition(": ")[0] for line in contradictions}
+                    )
+                    self.assertIn(diagnostic, "\n".join(contradictions))
+                    self.assertIn(diagnostic, error)
+                    if case in {
+                        "missing implementation finding",
+                        "missing plan finding",
+                        "invalid decision",
+                    }:
+                        self.assertIn(ref, "\n".join(contradictions))
+                    self.assertEqual(
+                        fixture.historical_bytes, fixture.ledger.read_bytes()
+                    )
+                else:
+                    ledger = cycle_fold.read_ledger(fixture.ledger.read_text())
+                    self.assertEqual("success", ledger.rows[-1]["Terminator"])
+
+
 class OutcomeResumeTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -799,6 +929,84 @@ class OutcomeResumeTests(unittest.TestCase):
             "with wave_driver.py launch-outcome --collection <each close-round collect.json of --guide's own waves> "
             "--collection <launch-verify collect-final.json>",
             result["next_action"],
+        )
+
+    def test_resume_drains_pending_roots_before_recording_a_current_effect(self):
+        fixture = self.fixture
+        status, out, err = fixture.cli()
+        state = json.loads(out)
+        self.assertEqual((0, ""), (status, err))
+        self.assertEqual([fixture.sources[1]], state["outcome_pending"])
+        self.assertEqual([fixture.effect], state["effect_pending"][0]["refs"])
+        self.assertEqual(1, state["ledger_iteration"])
+        self.assertIn(f"/outcome-review {fixture.sources[1]}", state["next_action"])
+        self.assertEqual(
+            1,
+            wave_driver._validate_outcome_observation(
+                fixture.root,
+                git(fixture.root, "rev-parse", "HEAD"),
+                fixture.ledger,
+                guide=fixture.guide,
+                verification=fixture.verification,
+            )["iteration"],
+        )
+        fixture.add_outcome(second=True)
+        status, out, err = fixture.cli(second=True)
+        state = json.loads(out)
+        self.assertEqual((0, ""), (status, err))
+        self.assertEqual([], state["outcome_pending"])
+        self.assertEqual([fixture.effect], state["effect_pending"][0]["refs"])
+        self.assertTrue(
+            state["next_action"].startswith("write O(2)"), state["next_action"]
+        )
+        fixture.observation(2, 1, {fixture.effect}, set())
+        fixture.commit("observe after both closing outcomes")
+        status, out, err = fixture.cli(second=True)
+        state = json.loads(out)
+        self.assertEqual((0, ""), (status, err))
+        self.assertEqual([fixture.effect], state["effect_pending"][0]["refs"])
+        self.assertEqual(2, state["ledger_iteration"])
+        self.assertIn("plan the remaining emitted effects", state["next_action"])
+
+    def test_an_already_recorded_effect_target_still_blocks_the_second_root(self):
+        fixture = self.fixture
+        fixture.observation(2, 1, {fixture.effect}, set())
+        head = fixture.commit("observe the effect before the second outcome")
+        with self.assertRaisesRegex(
+            wave_driver.WaveDriverError, r"O\(2\) has a non-empty exact target subset"
+        ):
+            wave_driver._validate_outcome_observation(
+                fixture.root,
+                head,
+                fixture.ledger,
+                guide=fixture.guide,
+                verification=fixture.verification,
+            )
+
+    def test_an_effect_from_an_earlier_verification_still_owes_an_observation(self):
+        fixture = self.fixture
+        previous = fixture.verification
+        text = (fixture.root / previous).read_text()
+        fixture.verification = previous.replace("-1100.md", "-1210.md")
+        fixture.write(
+            fixture.verification,
+            text.replace(f"`{fixture.impl}`, `none`", f"`{fixture.impl}`, `{previous}`")
+            .replace(
+                "**Previous verification-chain head:** `none`",
+                f"**Previous verification-chain head:** `{previous}`",
+            )
+            .replace(
+                fixture.admission("verification"), fixture.admission("remeasurement")
+            ),
+        )
+        fixture.commit("independently measure the same attempt at a new head")
+        status, out, err = fixture.cli()
+        state = json.loads(out)
+        self.assertEqual(0, status, (err, state["contradictions"]))
+        self.assertEqual(list(fixture.sources), state["outcome_pending"])
+        self.assertEqual([fixture.effect], state["effect_pending"][0]["refs"])
+        self.assertTrue(
+            state["next_action"].startswith("write O(2)"), state["next_action"]
         )
 
     def test_resume_refuses_a_committed_scoped_outcome_by_name(self):
@@ -1625,6 +1833,39 @@ class ClosingOutcomeOwnerPreflightTests(unittest.TestCase):
                     ),
                 )
 
+    def test_preflight_refuses_a_missing_implementation_report_finding(self):
+        fixture = self.fixture
+        ref = f"{fixture.impl}#IV-01"
+        text = fixture.draft_text(owner="fresh")
+        row = next(
+            line
+            for line in text.splitlines()
+            if line.startswith(f"| `{fixture.refs[1]}`")
+        )
+        draft = fixture.root / ".git" / "draft.md"
+        draft.write_text(
+            text.replace(row, f"{row}\n{row.replace(fixture.refs[1], ref)}", 1)
+        )
+        status, out, err = drive(
+            "preflight",
+            "--role",
+            "outcome",
+            "--root",
+            str(fixture.root),
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            DRAFT_PATH,
+        )
+        self.assertEqual(
+            (1, [ref]),
+            (
+                status,
+                [reason.partition(": ")[0] for reason in json.loads(out)["errors"]],
+            ),
+            err,
+        )
+
     def test_a_head_that_cannot_be_read_is_an_error_not_a_pass(self):
         unreadable = "closing outcome owner freshness cannot be checked: "
         fixture = self.fixture
@@ -1958,6 +2199,24 @@ class LandedOutsideLineageClosingTests(unittest.TestCase):
         self.assertIn(
             "refuses a finding of any other report, so exclude its `landed` row.",
             " ".join(bullet.split()),
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_inline_repair_only_requires_closing_measurements_for_this_cycle(self):
+        reference = (
+            Path(__file__).resolve().parents[1] / "references" / "inline-repair.md"
+        )
+        rule = (
+            reference.read_text().split("- **Independence.**", 1)[1].split("\n- ", 1)[0]
+        )
+        self.assertEqual(
+            "The orchestrator never marks a card `verified`. A fresh independent verification "
+            "re-measures each card whose declared scope the commit touched, and the closing outcome "
+            "re-reads every inline `landed` row for a finding of this cycle. For a finding of another "
+            "report, its decision row closes it and the closing outcome does not measure it. An inline "
+            "repair committed after the last closing outcome owes one closing-outcome pass over its "
+            "row before the cycle completes if its finding belongs to this cycle.",
+            " ".join(rule.split()),
         )
 
 

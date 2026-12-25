@@ -317,18 +317,31 @@ class Document:
     def ruled_on(self) -> frozenset[str]:
         """Every ref a decision row of this document names, cell by cell from the row's
         text: a row the guard cannot take is in no field. A bare ID stands for itself.
-        The refs and documents of the Handoff's Source and Scope say whose it is."""
-        guard = report_preflight._guard()
-        if guard.DECISION_HEADING not in self.text:
+        The Handoff's Source and Scope say whose it is. Behind a fence, only
+        document paths from those fields and the row's first cell count."""
+        guard, handoff = report_preflight._guard(), self.artifact.handoff
+        state = handoff.get("State", "")
+        if guard.DECISION_HEADING not in self.text and "decided" not in state:
             return frozenset()
         rows = report_preflight._section(
             report_preflight._visible(self.text), guard.DECISION_HEADING
         )
         cells = [guard._cells(line)[0] for line in rows if guard._cells(line)]
-        said = [self.artifact.handoff.get(name, "") for name in ("Source", "Scope")]
-        paths = map(canonical_ref, OPENED.findall(" ".join(said)))
+        names = ("Source", "Scope")
+        said = [handoff.get(name, "") for name in names]
+        paths = OPENED.findall(" ".join(said))
+        if not handoff:
+            lines = self.text.splitlines()
+            hidden = guard.Artifact(self.path)
+            guard._parse_handoff(lines, hidden)
+            rows = guard._section(lines, guard.DECISION_HEADING)
+            quoted = [row[0] for line in rows if (row := guard._cells(line))]
+            quoted.extend(hidden.handoff.get(name, "") for name in names)
+            paths += OPENED.findall(" ".join(quoted))
         refs = map(_refs, [*cells, *said])
-        return frozenset(paths).union(*map(guard._bare_ids, cells), *refs)
+        return frozenset(map(canonical_ref, paths)).union(
+            *map(guard._bare_ids, cells), *refs
+        )
 
     @cached_property
     def guides(self) -> frozenset[str]:
@@ -1357,6 +1370,15 @@ class Cycle:
         )
 
     @cached_property
+    def own(self) -> frozenset[str]:
+        """This cycle's documents: its roots, plan, chain and outcomes."""
+        guides = self.chain.guides.values()
+        plans = {guide.record.package.get("Parent cycle", "") for guide in guides}
+        outcomes = {outcome.ref for outcome in self.outcomes}
+        chain = self.chain.placed | self.chain.standing.keys()
+        return chain.union(self.roots, plans, outcomes)
+
+    @cached_property
     def goals(self) -> frozenset[str]:
         """The Goal doc this cycle's guides name; a guide outside a package names none."""
         named = {
@@ -1493,9 +1515,7 @@ def unmeasured_effects(cycle: Cycle) -> list[str]:
 def uncarded_findings(cycle: Cycle) -> list[str]:
     """R2: open findings with neither a card nor a decision, of the root sources and,
     whatever their prefix, of the cycle's own documents."""
-    own = {*cycle.roots, *cycle.chain.placed, *cycle.chain.standing}
-    own |= {outcome.ref for outcome in cycle.outcomes}
-    own |= {
+    own = cycle.own | {
         ref
         for ref, document in cycle.facts.documents.items()
         if document.ruled_on and concerns(cycle, document)
@@ -2217,10 +2237,7 @@ def refused_here(cycle: Cycle, unsaid: list[str]) -> Iterator[str]:
 
 def concerns(cycle: Cycle, document: Document) -> bool:
     """Whether a document states a fact of this cycle."""
-    record, own = document.record, {*cycle.chain.standing, *cycle.roots}
-    own |= cycle.chain.guides.keys()
-    own |= {outcome.ref for outcome in cycle.outcomes}
-    own |= {report.ref for report in cycle.chain.adjudications}
+    record, own = document.record, cycle.own
     return bool(
         document.ref in own
         or document.guides & cycle.chain.guides.keys()
@@ -2623,9 +2640,17 @@ class State:
         """The newest ledger row already states this state's round and targets."""
         if self.ledger is None or not self.ledger.rows:
             return False
-        targets = self.ledger.targets()
+        targets, cycle = self.ledger.targets(), self.cycle
+        # An effect of this head needs no row while another root is unread.
+        read = {
+            outcome.ref
+            for root in cycle.roots
+            for outcome in cycle.measuring(root, self.head)
+            if self.outcome_pending
+        }
+        needed = {ref for ref in self.open_targets if ref.partition("#")[0] not in read}
         return (
-            self.open_targets <= targets <= self.cycle.opened
+            needed <= targets <= cycle.opened
             and self.ledger.spent(-1) >= self.ledger.spent(0) + self.completed
         )
 
