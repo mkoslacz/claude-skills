@@ -47,8 +47,8 @@ whose output is a subtraction.
 - **It prices before it judges.** A finding that cannot name what the thing costs and what removing
   it would break is not a finding.
 - **It reads the recorded justification first.** Most meta-machinery in a mature repository exists
-  because a named failure happened. Something whose measured failure is on record is out of scope
-  for removal; it may still be priced.
+  because a named failure happened. A measured failure on record is evidence, not a veto: the
+  proposal names the test that would catch its return, and that test stays.
 - **It never breaks immutability.** A committed report, guide, or verification report is immutable
   and its refs must keep resolving. A deletion that would break one is refused outright.
 - **It proposes; it does not delete.** This skill writes a report. Removal is delivery work and goes
@@ -86,8 +86,9 @@ against: commit messages (`git log -S` on the identifier), `CLAUDE.md`, and exis
 guides discovered through the lifecycle reader authority. Quote what you find, or state that you
 searched and what you searched.
 
-**A measured failure on record ends the removal question.** The row becomes `⚠️ med.` with the price
-attached, or nothing at all. Downgrading a recorded justification to "I could not see why this is
+**A measured failure on record raises the proof; it does not end the question.** Quote it and name
+the test that would catch its return. Where none exists, the proposal begins with writing it and the
+row is at most `⚠️ med.` with the price attached. Downgrading a recorded justification to "I could not see why this is
 here" is the single failure mode that would make this skill destructive.
 
 ### Step 4 — assess breakage
@@ -172,7 +173,7 @@ A finding with no admissible expected effect is a defect of the finding, per
 
 | Subject | Price | Why it stays | Evidence |
 |---|---|---|---|
-| `tools/probe_runner.py` | 430 LOC | recorded measured failure: five probes reported `mismatch` without measuring anything | `CLAUDE.md` Gotchas |
+| `tools/probe_runner.py` | 430 LOC | five probes reported `mismatch` without measuring anything, and no test would catch its return | `CLAUDE.md` Gotchas |
 
 ## Additive recommendations found and dropped
 
@@ -197,8 +198,8 @@ as what it proposed.
 
 ## Edge cases
 
-- **A guard whose measured failure is recorded.** Out of scope for removal. Price it, quote the
-  record, and stop — an overpriced guard with a real recorded failure is at most a `⚠️` row.
+- **A guard whose measured failure is recorded.** Price it, quote the record and name the test that
+  would catch its return. Without such a test it is at most a `⚠️` row.
 - **A repository with no tests.** The ratio question is a reading, never a licence to demand tests;
   asking for them is an addition and belongs to the code-review lens.
 - **A deletion that would break an immutable artifact reference.** Refuse and record the refusal in

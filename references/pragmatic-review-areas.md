@@ -26,9 +26,9 @@ name what the thing costs and what removing it would break is not a finding; dro
 
 ## Three refusals
 
-- **A recorded measured failure is out of scope for removal.** If the thing exists because a named
-  defect happened and was measured, it stays. You may still price it, and an overpriced guard with a
-  real measured failure is a `⚠️` with the number attached — never a `❌`.
+- **A recorded measured failure is evidence, not a veto.** Quote it and name the test that would
+  catch its return; that test stays. Where none exists, the proposal begins with writing it — the
+  one addition this lens asks for — and the row is a `⚠️` with the number attached, never a `❌`.
 - **A deletion that breaks an immutable artifact reference is refused outright.** Committed reports,
   guides, and verification reports are immutable and their refs must keep resolving. Immutability is
   not negotiable and no saving is worth breaking it.
