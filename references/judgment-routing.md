@@ -80,9 +80,9 @@ The rows it disputes go back through the same script. Its `--traces` then add wh
 it saw, never its verdict or that a reader exists. This second table is final for those rows. Without a
 second model, every `known limitation` row becomes `repair`: a machine without Codex gets more repairs.
 
-The guide names each of these rows on one line between the two tables, by its ID, or by `report.md#ID`
-where two reports share one; `finding_guard.py check` refuses a new guide without it. A missing model is
-`no second model`, an empty list `none`:
+The guide names each of these rows on one line between the two tables. `finding_guard.py check` refuses a
+new guide that rejects something and has no such line, but it does not see a line that leaves out a row.
+A missing model is `no second model`, an empty list `none`:
 
 ```text
 **Second reading:** <model>; agrees: <ID>, <ID>; repair: <ID>

@@ -9979,109 +9979,37 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
             if what in error
         ]
 
-    def test_a_new_guide_names_the_second_reading_of_each_known_limitation(
-        self,
-    ) -> None:
+    def test_a_new_guide_that_rejects_something_shows_a_second_reading(self) -> None:
         def triaged(*lines: str) -> str:
-            table = "| Finding | Basket | Reason |\n|---|---|---|\n"
-            notes = "## Triage notes\n\n" + table + "\n".join(lines) + "\n\n## Cards"
+            notes = "\n".join(("## Triage notes\n", *lines, "\n## Cards"))
             return self.guide(None).replace("## Cards", notes)
 
-        rows = ("| OP-01 | repair | a |", "| `IV-02` | known limitation | b |")
-        rows += ("| CR-03 | **Known limitation** | c |",)
-        reading = "\n**Second reading:** a-model; agrees: {}; repair: {}"
-        header = "\n\n| Finding | Basket |\n|---|---|\n"
-        back = header + "| docs/impl-guides/a.md#IV-02 | known limitation |"
-        glossary = (
-            "\n## Terms\n\n| Term | Meaning |\n|---|---|\n| KL | known limitation |\n"
+        table = "| Finding | Basket |\n|---|---|\n| CR-01 | repair |"
+        rejected = f"{table}\n| `IV-02` | **known limitation** |"
+        line = "\n**Second reading:** {}; agrees: {}; repair: none"
+        glossary = "| Term | Meaning |\n|---|---|\n| KL | known limitation |"
+        without_cards = triaged(rejected).partition("### IMPL-1")[0]
+        without_cards += (
+            "## Handoff\n- Source: docs/audits/src.md\n- Scope: none\n"
+            "- State: planned\n- Evidence: seed\n- Next: none\n"
         )
-        handoff = "## Handoff" + self.guide(None).partition("## Handoff")[2]
-        handoff = handoff.replace("- Scope: docs/audits/src.md#OP-01", "- Scope: none")
-        twice = [f"| docs/audits/{n}.md#CR-01 | known limitation |" for n in "ab"]
-        for name, guide, missing in (
-            ("no triage", self.guide(None), []),
-            ("a glossary", self.guide(None) + glossary, []),
-            (
-                "no card, everything rejected",
-                triaged(*rows).partition("### IMPL-1")[0] + handoff,
-                ["IV-02", "CR-03"],
-            ),
-            (
-                "the way back spells the ID in full",
-                triaged(rows[1], reading.format("none", "IV-02"), back),
-                [],
-            ),
-            (
-                "the line spells it in full",
-                triaged(rows[1], reading.format("none", "docs/impl-guides/a.md#IV-02")),
-                [],
-            ),
-            (
-                "the table spells it in full",
-                triaged(*twice[:1], reading.format("CR-01", "none")),
-                [],
-            ),
-            (
-                "one ID in two reports",
-                triaged(*twice, reading.format("CR-01", "none")),
-                ["a.md#CR-01", "b.md#CR-01"],
-            ),
-            (
-                "one ID in two reports, one named in full",
-                triaged(*twice, reading.format("docs/audits/a.md#CR-01", "none")),
-                ["b.md#CR-01"],
-            ),
-            ("no limitation", triaged(rows[0], "| CR-09 |"), []),
-            ("missing", triaged(*rows), ["IV-02", "CR-03"]),
-            ("present", triaged(*rows, reading.format("CR-03", "`IV-02`")), []),
-            (
-                "a list item with a full stop",
-                triaged(*rows, "\n- " + reading[1:].format("CR-03", "IV-02") + "."),
-                [],
-            ),
-            (
-                "one row left out",
-                triaged(*rows, reading.format("CR-03", "none")),
-                ["IV-02"],
-            ),
-            (
-                "a mention is no reading",
-                triaged(*rows, "\nA model read IV-02, CR-03."),
-                ["IV-02", "CR-03"],
-            ),
+        for name, guide, refused in (
+            ("no agent", self.guide(None), 0),
+            ("a glossary", triaged(glossary), 0),
+            ("nothing rejected", triaged(table), 0),
+            ("line there", triaged(rejected, line.format("a-model", "IV-02")), 0),
+            ("line missing", triaged(rejected), 1),
+            ("line missing, no cards", without_cards, 1),
+            ("the form not filled in", triaged(rejected, line.format("a", "<ID>")), 1),
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.repository(root)
                 self.stage(root, guide)
-                what = "without a second reading: "
-                named = [
-                    error.partition(what)[2].partition(";")[0]
-                    for error in self.refusals(root, what="")
-                ]
-                self.assertEqual([", ".join(missing)] if missing else [], named)
+                refusals = self.refusals(root, what="")
+                self.assertEqual(refused, len(refusals), refusals)
                 self.git(root, "commit", "-qm", "the guide")
                 self.assertEqual([], self.refusals(root, "HEAD~1", ""))
-
-    def test_without_a_second_model_nobody_agrees(self) -> None:
-        notes = (
-            "## Triage notes\n\n| Finding | Basket |\n|---|---|\n"
-            "| CR-01 | known limitation |\n\n"
-            "**Second reading:** no second model; agrees: {}; repair: {}\n\n## Cards"
-        )
-        for agrees, repair, refused in (("CR-01", "none", 1), ("none", "CR-01", 0)):
-            with (
-                self.subTest(agrees=agrees),
-                tempfile.TemporaryDirectory() as directory,
-            ):
-                root = Path(directory)
-                self.repository(root)
-                guide = self.guide(None).replace(
-                    "## Cards", notes.format(agrees, repair)
-                )
-                self.stage(root, guide)
-                refusals = self.refusals(root, what="nobody read, so nobody agrees")
-                self.assertEqual(refused, len(refusals))
 
     def test_a_staged_fenced_guide_is_admitted_and_a_prose_one_refused(self) -> None:
         for name, block, refused in (

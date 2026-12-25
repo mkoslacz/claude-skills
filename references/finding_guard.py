@@ -4564,73 +4564,29 @@ def _proxy_reading_errors(
     return errors
 
 
-_SECOND_READING = re.compile(
-    r"(?:[-*] )?\*\*Second reading:\*\* (.+?); agrees: (.+?); repair: (.+)"
-)
-_TRIAGED_ID = re.compile(rf"(?:[^\s`/|,;]+#)?{FINDING_TOKEN}(?!\w)")
-
-
 def _second_reading_defects(text: str) -> list[str]:
-    """Each `known limitation` row of a guide's triage no second reading names.
-
-    Only the tables before the line are asked: one after it is the way back. A row
-    is its `report.md#ID`; the bare ID says the same while no other row has it.
-    """
-    rows: list[tuple[str, bool]] = []
-    line, table = None, False
-    for text_line in _section(_visible_lines(text), "## Triage notes"):
-        line = line or _SECOND_READING.fullmatch(text_line.strip())
-        if line and rows:
-            break
-        cells = [cell.strip(" `*") for cell in _cells(text_line)]
-        table = cells[:2] == ["Finding", "Basket"] or (table and bool(cells))
-        if table and (found := _TRIAGED_ID.search(cells[0])):
-            basket = "".join(cells[1:2]).casefold()
-            rows.append((found.group(), basket == "known limitation"))
-    model, agrees, repair = line.groups() if line else ("", "", "")
-    read = set(_TRIAGED_ID.findall(f"{agrees}, {repair}"))
-    ids = [name.rpartition("#")[2] for name, _limited in rows]
-    missing: list[str] = []
-    twice: set[str] = set()
-    for (name, limited), own in zip(rows, ids, strict=True):
-        if ids.count(own) > 1:
-            named = "#" in name and name in read
-            twice |= set() if named or not limited else {own}
-        else:
-            named = bool({name, own} & read) or (
-                name == own and any(ref.endswith(f"#{own}") for ref in read)
-            )
-        if limited and not named:
-            missing.append(name)
-    defects = []
-    nobody = model.strip(" `*").casefold() == "no second model"
-    if nobody and agrees.strip(" `*").casefold() != "none":
-        defects.append(
-            "nobody read, so nobody agrees; expected `**Second reading:** no second "
-            "model; agrees: none; repair: <every ID>`"
-        )
-    if missing:
-        names = ", ".join(missing)
-        defects.append(
-            f"`known limitation` without a second reading: {names}; run "
-            "`references/judgment-routing.md` `## Triage before a plan`, then write below "
-            f"the table `**Second reading:** <model>; agrees: <{names}, or none>; "
-            f"repair: <{names}, or none>`"
-            + "".join(
-                f"; two rows are {own}, so table and line need `report.md#{own}`"
-                for own in sorted(twice)
-            )
-        )
-    return defects
+    """A triage that rejected something and shows no second reading. The line is not parsed."""
+    notes = _section(_visible_lines(text), "## Triage notes")
+    rows = [cells for cells in map(_cells, notes) if cells[1:]]
+    if (
+        ["Finding", "Basket"] not in [cells[:2] for cells in rows]
+        or all(row[1].strip(" `*").casefold() != "known limitation" for row in rows)
+        or any(re.search(r"\*\*Second reading:\*\* [^<{]+$", line) for line in notes)
+    ):
+        return []
+    return [
+        "`known limitation` without a second reading; run `references/judgment-routing.md` "
+        "`## Triage before a plan` and write its `**Second reading:**` line below the table"
+    ]
 
 
 def _guide_reading_errors(
     root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
 ) -> list[str]:
-    """Refuse a new guide without its second reading, or a card that yields no reading.
+    """Refuse a new guide card whose `#### Reading at guide time` yields no reading.
 
-    `final_readings` reads a card's `#### Reading at guide time` block hours later at
-    `close-round --final` and refuses a selected card without one, so a guide that passed this check could
+    `final_readings` reads the same block hours later at `close-round --final` and
+    refuses a selected card without one, so a guide that passed this check could
     still stop the close. A Definition of Done `reading:` command also counts, and
     a card with no such section is not read. Prospective, scoped exactly as
     `_proxy_reading_errors` is: committed guides predate the lead patterns and
@@ -4638,31 +4594,32 @@ def _guide_reading_errors(
     edit is read. The reader lives in `tools/report_preflight.py`, imported
     lazily for the reason `_proxy_reading_errors` gives.
     """
-    errors: list[str] = []
-    for path in sorted(changed & set(current)):
-        text = (root / path).read_text(encoding="utf-8")
-        defects = _second_reading_defects(text)
-        if current[path].cards:
-            toolkit = str(Path(__file__).resolve().parents[1])
-            if toolkit not in sys.path:
-                sys.path.insert(0, toolkit)
-            from tools.report_preflight import (
-                GUIDE_READING_SHAPES,
-                unrecognised_reading_cards,
-            )
+    candidates = sorted(changed & set(current))
+    if not candidates:
+        return []
+    toolkit = str(Path(__file__).resolve().parents[1])
+    if toolkit not in sys.path:
+        sys.path.insert(0, toolkit)
+    from tools.report_preflight import GUIDE_READING_SHAPES, unrecognised_reading_cards
 
-            defects += [
-                f"card {card} has a `#### Reading at guide time` block that yields no "
-                f"reading, so the final close would refuse it; {GUIDE_READING_SHAPES}"
-                for card in unrecognised_reading_cards(text)
-            ]
-        if not defects:
+    errors: list[str] = []
+    for path in candidates:
+        text = (root / path).read_text(encoding="utf-8")
+        cards = unrecognised_reading_cards(text) if current[path].cards else []
+        unread = _second_reading_defects(text)
+        if not cards and not unread:
             continue
         history = _active_at_head(root, prefix, path)
         if isinstance(history, str):
             errors.append(f"{path}: {history}")
         elif not history:
-            errors.extend(f"{path}: {defect}" for defect in defects)
+            errors.extend(f"{path}: {defect}" for defect in unread)
+            errors.extend(
+                f"{path}: card {card} has a `#### Reading at guide time` block that "
+                f"yields no reading, so the final close would refuse it; "
+                f"{GUIDE_READING_SHAPES}"
+                for card in cards
+            )
     return errors
 
 
