@@ -66,11 +66,11 @@ add those rows. After a Claude agent that reader is Codex: take the binary and t
 `launch_preconditions.py codex-preflight` and the pair from `rung`; `tools/codex exec` refuses this class.
 
 ```text
-PLUMBRULE_DELEGATED_SESSION=1 <binary> exec --cd <triage copy>/repo --ignore-user-config --model <model> -c model_reasoning_effort=<effort> -c web_search=disabled --sandbox read-only --output-last-message <answer file> - < <filled question>
+<triage copy>/second-reader <binary> <model> <effort> <answer file> < <filled question>
 ```
 
-The script's sandbox cannot start inside this one, so it runs no `probe`. After a Codex agent, a Claude
-agent reads under the same limits.
+Its commands read the copy and the system's tools, write nothing and have no network; it runs no `probe`.
+After a Codex agent, a Claude agent reads under the same limits.
 
 The rows it disputes go back through the same script. Its `--traces` then add what the reader ran and what
 it saw, never its verdict or that a reader exists. This second table is final for those rows. Without a

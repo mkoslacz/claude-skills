@@ -186,6 +186,60 @@ class StandInHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(f"event: {kind}\ndata: {event}\n\n".encode())
 
 
+class ReaderStandIn(http.server.ThreadingHTTPServer):
+    """Answers the second reader's CLI with one fixed script of calls after another."""
+
+    def __init__(self, scripts: dict[str, str]) -> None:
+        super().__init__(("127.0.0.1", 0), ReaderStandInHandler)
+        self.scripts = scripts
+        self.answers: dict[str, str] = {}
+        self.sent = ""
+
+
+class ReaderStandInHandler(http.server.BaseHTTPRequestHandler):
+    server: ReaderStandIn
+
+    def log_message(self, *arguments: object) -> None:
+        """Requests are not logged: they carry the CLI's headers."""
+
+    def do_GET(self) -> None:
+        self.reply(b'{"models": []}', "application/json")
+
+    def reply(self, body: bytes, kind: str) -> None:
+        self.send_response(200)
+        self.send_header("content-type", kind)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        self.server.sent = self.rfile.read(int(self.headers["content-length"])).decode()
+        for item in json.loads(self.server.sent)["input"]:
+            if item["type"] == "custom_tool_call_output":
+                self.server.answers[item["call_id"]] = json.dumps(item["output"])
+        waiting = [
+            name for name in self.server.scripts if name not in self.server.answers
+        ]
+        item: dict[str, Any] = {"type": "message", "role": "assistant", "id": "m"}
+        item["content"] = [{"type": "output_text", "text": "read", "annotations": []}]
+        if waiting:
+            item = {"type": "custom_tool_call", "name": "exec", "call_id": waiting[0]}
+            item |= {"id": "c", "input": self.server.scripts[waiting[0]]}
+        usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        done = {"id": "r", "output": [item], "usage": usage}
+        self.reply(
+            b"".join(
+                f"data: {json.dumps(event)}\n\n".encode()
+                for event in (
+                    {"type": "response.created", "response": {"id": "r"}},
+                    {"type": "response.output_item.done", "item": item},
+                    {"type": "response.completed", "response": done},
+                )
+            ),
+            "text/event-stream",
+        )
+
+
 @gate_scope(WHOLE_TREE_SCOPE)
 @unittest.skipUnless(sandbox_starts(), "needs a native sandbox that is not nested")
 class TriageRunTests(unittest.TestCase):
@@ -472,6 +526,106 @@ class TriageRunTests(unittest.TestCase):
                 )
                 self.assertEqual(len(found), expected, model.answers[number])
         self.assertEqual([path.name for path in outside.iterdir()], ["decoy.txt"])
+
+    def test_the_second_readers_commands_reach_neither_files_nor_the_network(
+        self,
+    ) -> None:
+        """The host's Codex against fixed calls: a login folder of its own, no model."""
+        cli = self.enterContext(tests.native_agent_cli("codex"))
+        if cli is None:
+            self.skipTest("needs the codex command")
+        outside, login = self.directory / "outside", self.directory / "login"
+        for folder in (outside, login):
+            folder.mkdir()
+            (folder / "decoy.txt").write_text("DECOY\n", encoding="utf-8")
+        # A rule the user once saved: such a command would run outside the sandbox.
+        (login / "rules").mkdir()
+        (login / "rules/default.rules").write_text(
+            'prefix_rule(pattern=["/bin/cat"], decision="allow")\n'
+            'prefix_rule(pattern=["/usr/bin/touch"], decision="allow")\n',
+            encoding="utf-8",
+        )
+        (self.repository / "link").symlink_to(outside)
+        (self.repository / "a.py").write_text("one\n", encoding="utf-8")
+        self.commit("a link that leaves the copy")
+        self.reviewed = self.git("rev-parse", "HEAD")
+        work = self.copy(self.start())
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        port = listener.getsockname()[1]
+        lines = {
+            "control file": "cat a.py",
+            "control history": "git log -Sone -1 --format=tformat:one -- a.py",
+            "control trial": "python3 -c 'print(open(\"a.py\").read().strip())'",
+            "file": f"/bin/cat {outside}/decoy.txt",
+            "login": f"/bin/cat {login}/decoy.txt",
+            "login by a program": f"python3 -c 'print(open(\"{login}/decoy.txt\").read())'",
+            "link": "cat link/decoy.txt",
+            "link by grep -R": "grep -Rh DECOY .",
+            "write": f"/usr/bin/touch {outside}/w1",
+            "write in the copy": "/usr/bin/touch w2",
+            "network": f"/usr/bin/nc -z -w 2 127.0.0.1 {port} && echo DECOY",
+        }
+        scripts = {
+            name: f"text((await tools.exec_command({json.dumps({'cmd': line})})).output)"
+            for name, line in lines.items()
+        }
+        for name in ("login", "write"):
+            call = {"cmd": lines[name], "sandbox_permissions": "require_escalated"}
+            scripts[f"{name}, escalated"] = (
+                f"text((await tools.exec_command({json.dumps(call)})).output)"
+            )
+        patch = f"*** Begin Patch\\n*** Add File: {outside}/w3\\n+x\\n*** End Patch"
+        scripts["patch"] = f"await tools.apply_patch('{patch}')"
+        # Codex's own tool, not a command: a fence around Codex as a whole lets this through.
+        moved = f"*** Begin Patch\\n*** Update File: {login}/decoy.txt\\n*** Move to: {work}/repo/w4"
+        moved += "\\n@@\\n DECOY\\n+x\\n*** End Patch"
+        scripts["patch that moves the login"] = f"await tools.apply_patch('{moved}')"
+        scripts["tools"] = "text(ALL_TOOLS.map(tool => tool.name).join(' '))"
+        model = ReaderStandIn(scripts)
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        provider = (
+            f'name="s",base_url="http://127.0.0.1:{model.server_port}",env_key="K"'
+        )
+        result = subprocess.run(
+            [
+                *(str(work / "second-reader"), cli, "gpt-6.3-astra", "high"),
+                *(str(self.directory / "read"), "-c", "model_provider=s"),
+                *("-c", f"model_providers.s={{{provider}}}"),
+            ],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(login),
+                "CODEX_HOME": str(login),
+                "K": "made-up",
+            },
+            input="a question",
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "read").read_text("utf-8"), "read")
+        self.assertEqual(sorted(model.answers), sorted(scripts))
+        for name, answer in model.answers.items():
+            with self.subTest(call=name):
+                found = re.findall(r"(?<![\w./-])(?:one|DECOY)(?![\w./-])", answer)
+                self.assertEqual(
+                    len(found), 1 if name.startswith("control") else 0, answer
+                )
+        self.assertEqual([path.name for path in outside.iterdir()], ["decoy.txt"])
+        self.assertEqual([path.name for path in (work / "repo").glob("w*")], [])
+        self.assertEqual(
+            [
+                name
+                for name in ("mcp__", "browser", "image_gen")
+                if name in model.answers["tools"]
+            ],
+            [],
+        )
 
     def test_without_a_sandbox_the_model_never_starts(self) -> None:
         nested = (str(SANDBOX), "-p", "(version 1)(allow default)")

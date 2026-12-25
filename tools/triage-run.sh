@@ -74,7 +74,25 @@ if /bin/ls /Users >/dev/null 2>&1; then
 fi
 exec "\$@"
 PROBE
-chmod +x "$work/fence" "$work/probe"
+# The second reader, started by hand after the answer. Codex keeps its login and its network; its
+# commands get a closed profile instead: the copy and the system's tools to read, nothing to write,
+# no network. No saved rule, approval or connected service leads around it. `--sandbox` would
+# switch the profile off. A fence around Codex as a whole does not hold: Codex may read its login,
+# so its own patch tool could move that file into the copy.
+cat >"$work/second-reader" <<READER
+#!/bin/bash
+# Usage: second-reader <codex binary> <model> <effort> <answer file> [codex options] <question
+set -euo pipefail
+run=("\$1" exec --model "\$2" -c "model_reasoning_effort=\$3" --output-last-message "\$4")
+shift 4
+PLUMBRULE_DELEGATED_SESSION=1 exec "\${run[@]}" --cd "$work/repo" --ignore-user-config --ignore-rules \\
+	-c approval_policy=never -c web_search=disabled -c project_doc_max_bytes=0 -c allow_login_shell=false \\
+	-c default_permissions=reader -c 'permissions.reader.filesystem={":minimal"="read","/opt/homebrew"="read","$(/usr/bin/xcode-select -p)"="read","/tmp"="deny","/private/tmp"="deny","/private/var/folders"="deny","$work"="read"}' \\
+	-c 'shell_environment_policy={inherit="none",set={HOME="$work/home",PATH="$work/bin:/opt/homebrew/bin:/usr/bin:/bin",LANG="en_US.UTF-8"}}' \\
+	--no-subagents --disable multi_agent_v2 --disable apps --disable plugins --disable hooks \\
+	--disable image_generation --disable browser_use --disable computer_use "\$@" -
+READER
+chmod +x "$work/fence" "$work/probe" "$work/second-reader"
 # Asked of the live sandbox, never assumed: it starts, and it keeps the home directories shut.
 if ! "$work/fence" "$work/probe /usr/bin/true" >/dev/null; then
 	refuse "TRIAGE_SANDBOX_MISSING: the native sandbox does not start or does not hold here"
