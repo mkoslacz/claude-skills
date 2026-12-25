@@ -1,0 +1,117 @@
+#!/bin/bash
+# Start the triage agent of references/finding-triage.md on a copy of one commit.
+# Usage: triage-run.sh --root <repository> --commit <SHA> --model <id> --effort <level>
+#        --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
+# Small trials run in a native sandbox: they write only in one empty folder, have no
+# network and read neither home directories nor other temporary work. Without that sandbox
+# this script refuses; `references/judgment-routing.md` names the route without trials.
+# Nothing is deleted: the copy stays at the printed path for whoever reads the evidence.
+set -euo pipefail
+
+refuse() {
+	echo "$1; Next: references/judgment-routing.md, ## Triage before a plan" >&2
+	exit 2
+}
+
+root='' commit='' model='' effort='' out='' traces='' refs=()
+while [[ $# -gt 1 ]]; do
+	case $1 in
+	--root) root=$2 ;;
+	--commit) commit=$2 ;;
+	--model) model=$2 ;;
+	--effort) effort=$2 ;;
+	--out) out=$2 ;;
+	--traces) traces=$2 ;;
+	--ref) refs+=(--request "$2") ;;
+	*) refuse "TRIAGE_USAGE: unknown argument $1" ;;
+	esac
+	shift 2
+done
+if [[ $# -ne 0 || -z $root || -z $commit || -z $model || -z $effort || -z $out || ${#refs[@]} -eq 0 ]]; then
+	refuse "TRIAGE_USAGE: --root, --commit, --model, --effort, --out and at least one --ref are required"
+fi
+[[ -z $traces || -e $traces ]] || refuse "TRIAGE_USAGE: no traces at $traces"
+command -v claude >/dev/null || refuse "TRIAGE_CLI_MISSING: no claude command on PATH"
+[[ $(uname -s) == Darwin && -x /usr/bin/sandbox-exec ]] || refuse "TRIAGE_SANDBOX_MISSING: this host has no native sandbox"
+
+tools=$(cd -- "$(dirname -- "$0")" && pwd -P)
+root=$(git -C "$root" rev-parse --show-toplevel)
+commit=$(git -C "$root" rev-parse --verify "$commit^{commit}")
+work=$(mktemp -d "${TMPDIR:-/private/tmp}/triage.XXXXXX")
+work=$(cd -- "$work" && pwd -P)
+mkdir "$work/home"
+echo "triage copy: $work"
+
+cat >"$work/profile.sb" <<PROFILE
+(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath "$work/home") (literal "/dev/null") (literal "/dev/tty"))
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp"))
+(allow file-read* (subpath "$work"))
+PROFILE
+# The pipe keeps a trial's output away from a log file the sandbox may not touch.
+cat >"$work/probe" <<PROBE
+#!/bin/bash
+set -o pipefail
+cd "$work/home" || exit 1
+/usr/bin/sandbox-exec -f "$work/profile.sb" /usr/bin/env -i HOME="$work/home" TMPDIR="$work/home" \\
+	PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 "\$@" 2>&1 | /bin/cat
+PROBE
+chmod +x "$work/probe"
+# Asked of the live profile, never assumed: a trial starts, and the home stays unreadable.
+if ! "$work/probe" /usr/bin/true >/dev/null || "$work/probe" /bin/ls /Users >/dev/null; then
+	refuse "TRIAGE_SANDBOX_MISSING: the native sandbox does not start or does not hold here"
+fi
+
+# A plain copy with the history up to the commit; hooks and large-file filters stay off.
+copy=(git -c core.hooksPath=/dev/null -c filter.lfs.required=false -c filter.lfs.smudge= -c filter.lfs.process=)
+"${copy[@]}" init -q --template= "$work/repo"
+"${copy[@]}" -C "$work/repo" fetch -q --no-tags "$root" "$commit"
+"${copy[@]}" -C "$work/repo" checkout -q --detach "$commit"
+
+# The original rows, decoded from the existing exact reader.
+"${PLUMBRULE_PYTHON:-python3}" "$tools/context_packet.py" build --root "$work/repo" --commit "$commit" "${refs[@]}" >"$work/packet.json" ||
+	refuse "TRIAGE_FINDINGS_UNREADABLE: $(cat "$work/packet.json")"
+"${PLUMBRULE_PYTHON:-python3}" -I - "$work/packet.json" >"$work/findings.md" <<'ROWS'
+import base64, json, sys
+
+for anchor in json.load(open(sys.argv[1], encoding="utf-8"))["anchors"]:
+    print(f"{anchor['artifact_path']} {anchor['heading']}")
+    print(base64.b64decode(anchor["bytes_b64"]).decode("utf-8"))
+ROWS
+if [[ -n $traces ]]; then
+	cp -R "$traces" "$work/traces"
+else
+	echo "No traces outside the repository were prepared." >"$work/traces"
+fi
+
+prompt=$(cat "$tools/../references/finding-triage.md")
+prompt=${prompt//'{repository_root}'/$work/repo}
+prompt=${prompt//'{commit}'/$commit}
+prompt=${prompt//'{date}'/$(git -C "$work/repo" log -1 --format=%cs)}
+prompt=${prompt//'{findings}'/every table row in $work/findings.md}
+prompt=${prompt//'{usage_traces}'/$work/traces and whatever the repository itself holds (saved runs, reports, stored data, documented use, callers)}
+prompt=${prompt//'{repair_history}'/git log, git show and git blame in the repository}
+cat >"$work/prompt.md" <<PROMPT
+$prompt
+
+To run a small trial, start the command with \`$work/probe\`, for example \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src .\`. It works in the empty folder $work/home, may write only there, and has no network, so it reaches no live data.
+PROMPT
+
+mkdir "$out"
+out=$(cd -- "$out" && pwd -P)
+cd -- "$work/repo"
+claude -p --safe-mode --strict-mcp-config --permission-mode dontAsk --model "$model" --effort "$effort" --add-dir "$work" \
+	--allowedTools 'Bash(git log:*)' 'Bash(git show:*)' 'Bash(git grep:*)' 'Bash(git blame:*)' 'Bash(git diff:*)' "Bash($work/probe:*)" \
+	--output-format json <"$work/prompt.md" >"$out/run.json" 2>"$out/run.err"
+"${PLUMBRULE_PYTHON:-python3}" -I - "$out/run.json" >"$out/triage.md" <<'ANSWER'
+import json, sys
+
+run = json.load(open(sys.argv[1], encoding="utf-8"))
+if run.get("is_error") or not str(run.get("result") or "").strip():
+    sys.exit("TRIAGE_NO_ANSWER: the run ended without a table; read run.json and run.err")
+print(run["result"])
+ANSWER
+echo "triage answer: $out/triage.md"
