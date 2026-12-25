@@ -5972,7 +5972,8 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         skills = sorted(
             relative
             for relative, message in refused.items()
-            if message and relative.endswith("SKILL.md")
+            if message
+            and relative.endswith(("SKILL.md", "references/toolkit-defect-report.md"))
         )
         # Non-vacuity. Without this, a `_swallowed_lifecycle` that returned ""
         # for everything would satisfy both assertions above with zero
@@ -5985,7 +5986,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.assertEqual(
             sorted(relative for relative, message in refused.items() if message),
             skills,
-            "a non-SKILL.md file is newly refused; check it is not an artifact",
+            "a file without a report template is refused; check it is not an artifact",
         )
 
 
