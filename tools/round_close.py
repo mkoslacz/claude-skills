@@ -1534,19 +1534,16 @@ def observe(
             f"vocabulary {list(admitted)}"
             f"; {next_step(NEXT_OBSERVE.replace('<n>', str(iteration)).replace('<terminator>', '|'.join(admitted)))}"
         )
+    from tools import cycle_fold
+
     root = root.resolve()
-    _, _, held_rows = _register_rows(
-        ledger.read_text(encoding="utf-8").splitlines(),
-        LEDGER_HEADER,
-        step="observe/ledger",
-    )
-    rows = [cells for _, cells in held_rows]
+    read = cycle_fold.read_ledger(ledger.read_text("utf-8"), str(ledger))
+    rows, name = read.rows, "O(n) digest + cardinality"
     # O(0) is written before the package is committed: there is no state to read.
     bootstrap = iteration == 0 and previous is None and len(rows) <= 1
     if previous is None and not bootstrap:
-        number = max(iteration, len(rows))
         raise RoundCloseError(
-            f"observe/previous: iteration {number} has no predecessor snapshot; "
+            f"observe/previous: iteration {max(iteration, len(rows))} has no predecessor snapshot; "
             f"round {delivery_round - 1}'s close retained one under "
             f"`{(EVIDENCE_ROOT / f'round-{delivery_round - 1}').as_posix()}/` and "
             "`--previous` must name it. Only iteration 0 may carry "
@@ -1599,6 +1596,18 @@ def observe(
             )
         for outcome in outcomes:
             _committed_input(state.cycle.facts, outcome, "the outcome")
+        if columns.count(name) != 1:
+            raise RoundCloseError(
+                f"observe/previous: {ledger} has no single `{name}` column, so no "
+                "predecessor can be checked against it"
+                f"; {next_step()}"
+            )
+    # The state judges the committed ledger; this one may hold newer rows. Only
+    # the table of O(0) may still be empty.
+    if len(read.faults) > (bootstrap and not rows):
+        raise RoundCloseError(
+            f"observe/ledger: {'; '.join(read.faults)}; {next_step()}"
+        )
 
     def bound_cells(guide_ref: str) -> tuple[str, ...]:
         if columns[12:] != (BOUND_COLUMN,):
@@ -1616,8 +1625,10 @@ def observe(
     number = iteration
     notices: list[str] = []
 
-    def computed(number: int) -> tuple[tuple[str, ...], str]:
-        """The row of O(number) as the state gives it, and its guide."""
+    def computed(
+        before: Sequence[dict[str, str]], number: int
+    ) -> tuple[tuple[str, ...], str]:
+        """The row of O(number) after the rows ``before``, and its guide."""
         assert state is not None
         baseline = state.ledger.spent(0)
         completed = baseline + state.completed
@@ -1654,9 +1665,8 @@ def observe(
             *bound_cells(real_guide),
         )
         if cells[11] == "none":
-            from tools import cycle_fold
-
-            quiet = _ledger_on_disk(columns, (*rows[:number], cells))
+            row = dict(zip(columns, cells, strict=False))
+            quiet = cycle_fold.Ledger("", (*before, row))
             if cycle_fold.stop_in_force(quiet, state.window or 2) == "stall":
                 cells = (*cells[:11], "stall", *cells[12:])
         return cells, real_guide
@@ -1677,34 +1687,34 @@ def observe(
             terminator,
             *bound_cells(guide),
         )
-        _check_first_observation(root, ledger, cells, current, budget_amendments)
+        _check_first_observation(root, ledger, rows, cells, current, budget_amendments)
     else:
-
-        def follows(number: int) -> None:
-            recorded = _recorded_observation(ledger, number - 1)
-            if recorded != held:
-                raise RoundCloseError(
-                    f"observe/previous: `{previous}` holds {held}, but this ledger's "
-                    f"O({number - 1}) is {recorded or 'not recorded'}; pass the "
-                    "snapshot that observation retained"
-                    f"; {next_step(NEXT_OBSERVE)}"
-                )
-
         # A retry names the row it wrote: the same iteration and predecessor.
         retry = (
-            0 < iteration == len(rows) - 1
-            and _recorded_observation(ledger, iteration - 1) == held
+            len(rows) > 1
+            and int(rows[-1]["Iter"]) == iteration
+            and rows[-2][name] == held
+            and computed(rows[:-1], iteration)[0] == tuple(rows[-1].values())
         )
-        number = iteration if retry else len(rows)
+        newest = rows[-1]
+        number = iteration if retry else int(newest["Iter"]) + 1
         if not retry:
-            _refuse_after_stall(columns, rows, state)
-            follows(number)
-        cells, real_guide = computed(number)
-        if retry and list(cells) != rows[number]:
-            number = len(rows)
-            _refuse_after_stall(columns, rows, state)
-            follows(number)
-            cells, real_guide = computed(number)
+            # No row follows a stall in force (R14) while work is owed.
+            stop = cycle_fold.stop_in_force(read, state.window or 2)
+            if stop == "stall" and not state.settled:
+                raise RoundCloseError(
+                    f"observe: the cycle stalled at O({newest['Iter']}) and no row "
+                    "may follow; the operator decides how the work goes on, and "
+                    "`terminal` attests the stall only where its replay accepts it"
+                    f"; {next_step(NEXT_TERMINAL)}"
+                )
+            if newest[name] != held:
+                raise RoundCloseError(
+                    f"observe/previous: `{previous}` holds {held}, but this ledger's "
+                    f"O({newest['Iter']}) is {newest[name]}; pass the snapshot that "
+                    f"observation retained; {next_step(NEXT_OBSERVE)}"
+                )
+        cells, real_guide = computed(rows[:-1] if retry else rows, number)
         # A row listing a target outside O(n) is one no launch can place.
         contract.IterationSnapshot.derive(
             iteration=0,
@@ -1794,30 +1804,6 @@ def observe(
     }
 
 
-def _ledger_on_disk(columns: Sequence[str], rows: Sequence[Any]) -> Any:
-    """The rows as `resume` would read them, uncommitted ones included."""
-    from tools import cycle_fold
-
-    live = tuple(dict(zip(columns, row, strict=False)) for row in rows)
-    return cycle_fold.Ledger("", live)
-
-
-def _refuse_after_stall(
-    columns: Sequence[str], rows: Sequence[Any], state: Any
-) -> None:
-    """No row follows a stall in force (R14) while work is owed."""
-    from tools import cycle_fold
-
-    ledger = _ledger_on_disk(columns, rows)
-    stop = cycle_fold.stop_in_force(ledger, state.window or 2)
-    if stop == "stall" and not state.settled:
-        raise RoundCloseError(
-            f"observe: the cycle stalled at O({rows[-1][0]}) and no row may follow; "
-            "the operator decides how the work goes on, and `terminal` attests the "
-            f"stall only where its replay accepts it; {next_step(NEXT_TERMINAL)}"
-        )
-
-
 class StageSkip(NamedTuple):
     """Why a ledger has no stage table a row may join; `foreign` names another plan's."""
 
@@ -1905,6 +1891,7 @@ def _closing_stage_row(
 def _check_first_observation(
     root: Path,
     ledger: Path,
+    rows: Sequence[Mapping[str, str]],
     cells: tuple[str, ...],
     current: frozenset[str],
     budget_amendments: Sequence[str],
@@ -1920,13 +1907,8 @@ def _check_first_observation(
             + (": " + "; ".join(artifact.errors) if artifact.errors else "")
             + f"; {next_step()}"
         )
-    _, _, rows = _register_rows(
-        ledger.read_text(encoding="utf-8").splitlines(),
-        LEDGER_HEADER,
-        step="observe/lineage",
-    )
-    existing = [row for _, row in rows if row[0] == cells[0]]
-    if existing and existing != [list(cells)]:
+    existing = [tuple(row.values()) for row in rows if row["Iter"] == cells[0]]
+    if existing and existing != [cells]:
         raise RoundCloseError(
             f"observe/ledger: O({cells[0]}) already exists with different metadata"
             f"; {next_step()}"
@@ -1955,34 +1937,6 @@ def _check_first_observation(
         target_subset=snapshot.target_subset,
         prior_targets=targets,
     )
-
-
-def _recorded_observation(ledger: Path, iteration: int) -> str | None:
-    """The `O(n) digest + cardinality` cell this ledger recorded for `iteration`."""
-
-    name = "O(n) digest + cardinality"
-    lines = ledger.read_text(encoding="utf-8").splitlines()
-    columns = _table_columns(ledger, LEDGER_HEADER, step="observe/previous")
-    if columns.count(name) != 1:
-        raise RoundCloseError(
-            f"observe/previous: {ledger} has no single `{name}` column, so no "
-            "predecessor can be checked against it"
-            f"; {next_step()}"
-        )
-    column = columns.index(name)
-    _, _, rows = _register_rows(lines, LEDGER_HEADER, step="observe/previous")
-    cells = []
-    for position, row in rows:
-        if row[0] != str(iteration):
-            continue
-        if len(row) != len(columns):
-            raise RoundCloseError(
-                f"observe/previous: {ledger} line {position + 1} has {len(row)} "
-                f"cells for {len(columns)} columns"
-                f"; {next_step()}"
-            )
-        cells.append(row[column])
-    return cells[-1] if cells else None
 
 
 def _require_stage_status(value: str, *, column: str) -> None:
@@ -5979,6 +5933,11 @@ def _handover_route(
         return NEXT_BUDGET_AMENDMENT.format(command=command)
     if blocked.route != contract.HandoverRoute.GLOBAL_GATE_RESUMPTION or not report:
         return None
+    return _act_route(command, root, report)
+
+
+def _act_route(command: str, root: Path, report: str) -> str:
+    """``command`` with the one act binding ``report``, or how to get or pick one."""
     from tools import global_gate_resumption as resumption
 
     acts = resumption.binding_acts(root, report)
@@ -7541,7 +7500,17 @@ def resume(
             set(re.findall(r'"path":"([^"]+)"', canonical_json(outcome_accounting)))
         )
     step, action = state.next_step()
-    if step is not None:
+    command = _own_command(
+        *("resume", "--root", root, "--guide", state.guide.path),
+        *("--verification", state.head.path if state.head else verification),
+        *("--ledger", ledger),
+        *(part for outcome in outcomes for part in ("--outcome", outcome)),
+    ) + _budget_flags(budget_amendments)
+    if step == "budget":
+        action += "; " + next_step(NEXT_BUDGET_AMENDMENT.format(command=command))
+    elif step == "gate":
+        action += "; " + next_step(_act_route(command, root, state.head.path))
+    elif step is not None:
         refusal = _launch_refusal(
             step,
             state,

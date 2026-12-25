@@ -52,7 +52,7 @@ from tools import (
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 
 class LandedTargetIVResumeTests(unittest.TestCase):
@@ -1945,7 +1945,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         )
         self.assertEqual(
             "BOUND: no further attempt without an operator-approved budget",
-            result["next_action"],
+            untail(result["next_action"])[0],
         )
         self.assertEqual([f"{identity(paths['g1'])}#IMPL-4"], result["dirty"])
         # A spent bound keeps the admitted selection as data but publishes no
@@ -3342,6 +3342,8 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                 "--ledger",
                 str(self.helper.ledger),
             )
+        # The next command names the caller's own root; two histories have two.
+        out = out.replace(str(self.root), "ROOT")
         return code, json.loads(out) if out else err.strip()
 
     def progress(self, paths: Mapping[str, str]) -> tuple[int, Any]:

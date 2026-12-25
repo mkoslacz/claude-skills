@@ -46,7 +46,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         self, helper: Any, paths: dict[str, str], verification: str
     ) -> tuple[int, str, str]:
         with patch.object(subject, "validate_record_bytes", return_value=[]):
-            return drive(
+            code, out, err = drive(
                 "resume",
                 "--root",
                 str(helper.root),
@@ -57,6 +57,8 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                 "--ledger",
                 str(helper.ledger),
             )
+        # The next command names the caller's own root; two histories have two.
+        return code, out.replace(str(helper.root), "ROOT"), err
 
     def restate(self, helper: Any, report: str, successor: str, value: str) -> None:
         """The committed form of a `Source reports` correction, written by hand."""

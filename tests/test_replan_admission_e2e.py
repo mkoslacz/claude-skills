@@ -441,7 +441,7 @@ class RecardReplanCell(ReplanAdmissionFixture):
         )
         self.assertEqual(
             (0, "BOUND: no further attempt without an operator-approved budget"),
-            resumed(),
+            (lambda status, action: (status, untail(action)[0]))(*resumed()),
         )
 
         # Prepare reads the same admission once its request names the approval.

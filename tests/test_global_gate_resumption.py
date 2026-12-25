@@ -742,9 +742,10 @@ class ObservedGlobalGateTests(TestCase):
         state = self.chain.resume(self.act)[1]
         observed = (state["ledger_iteration"], state["ledger_observed_spent_rounds"])
         self.assertEqual((1, 1), observed)
+        first = round_close._checked_ledger(self.chain.ledger.read_text(), "test").rows
         self.assertEqual(
             f"`{round_close.open_set_digest(self.chain.ops)}` · 8",
-            round_close._recorded_observation(self.chain.ledger, 0),
+            first[0]["O(n) digest + cardinality"],
         )
 
     def test_the_phase_contract_owns_the_recovery_set(self) -> None:
