@@ -316,6 +316,13 @@ Record the result verbatim on the report's `- **Concurrent-pair collisions:**` l
 A repair commit touching two cards that ran in **different** waves is not a collision and is not
 reported; neither is one touching two cards the same agent ran in sequence.
 
+### Step 7 — did the same place come back for repair
+
+For each place this cycle repaired, read `git log` of that place from 30 days before the first repair
+commit up to now, and answer one question: was the same decision repaired there before, or again after
+that commit? Record it on the report's `- **Came back for repair:**` line: `no`, or `yes` with the
+commits and the decision. The answer emits no finding and blocks nothing; the next triage reads it.
+
 ## Detection classes
 
 ### Class A — effect not achieved
@@ -446,6 +453,7 @@ prospective card plus the independent verification ref required by the shared li
   card tags`, or a measured run: `0 collisions` or the count and one line per collision, followed by
   the `corpus:`, `shared-file arm:` and `subject arm:` figures; where both arm figures are `0`, add
   that neither arm could fire over this range}
+- **Came back for repair:** {Step 7's answer: `no`, or `yes` with the commits and the decision}
 - **Cost vector:** {independent tokens, spend, wall clock, coordination; runtime-only token/spend
   may be literal `unavailable`; retain local counts, timings, and prompt/context bytes}
 
