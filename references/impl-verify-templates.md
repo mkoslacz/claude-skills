@@ -101,6 +101,28 @@ The report's `## Holistic audit` section, one subsection per Step 3 area:
 [findings...]
 ```
 
+## What should go
+
+One pass over the diff from the implementation base to the verified commit, removed tests included;
+at most five rows, no second round and no further run of a whole suite. Look for two mechanisms with
+one job, an exception beside an older exception, code or text nothing reaches, and tests that only pin
+wording.
+
+For each candidate, and for everything the diff removed, run the old and the new version on the same
+real inputs: commands, records and files this repository holds, never invented ones. Run a removed
+test against the new version, or name what catches its fault now. Explain each difference as intended,
+naming the card, or as a loss. The table stands under the report's `### Implementation cleanliness`:
+
+| Thing | Remove or join | Same inputs | Old | New | Verdict |
+|---|---|---|---|---|---|
+
+The verdict is `blocks` or `proposal`. `blocks` needs proof and an `IV-nn`: for a patch on a patch, the
+commits that show a third repair of one decision within 30 days, an exception beside an older one, or
+a repair of a same-day repair; for a loss, the two readings that show a function, data, a warning or a
+required refusal gone. Everything else is a `proposal`: it stays in this table, mints no ID and blocks
+nothing. Without a real input or a way to run the old version, write `not compared` and why; that
+blocks nothing either.
+
 ## Suggested updates
 
 The report's sub-sections after `## Suggested CLAUDE.md Updates`' own line, then its memory section:

@@ -384,6 +384,9 @@ implementation problems.
 
 #### 3d. Implementation cleanliness
 - Check debug/WIP, commented code, ticketed TODOs, docs, and reversible migrations.
+- **What should go:** in one pass name up to five things to remove or join, per
+  `references/impl-verify-templates.md` → `## What should go`. Only a proven patch on a patch, or a
+  lost function, data, warning or required refusal, becomes an `IV-nn`.
 
 #### 3e. Quality metrics
 If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
