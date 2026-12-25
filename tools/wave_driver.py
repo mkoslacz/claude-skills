@@ -10000,62 +10000,31 @@ def _validate_outcome_observation(
     outcome_accounting_supplied: bool = False,
     budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
-    from tools import report_preflight, round_close
+    from tools import cycle_fold, report_preflight, round_close
 
     ledger = ledger_path if ledger_path.is_absolute() else root / ledger_path
     try:
         relative = ledger.resolve().relative_to(root.resolve()).as_posix()
-        lines = ledger.read_text(encoding="utf-8").splitlines()
-        columns = round_close._table_columns(
-            ledger, round_close.LEDGER_HEADER, step="launch-outcome/ledger"
+        read = cycle_fold.read_ledger(
+            ledger.read_text(encoding="utf-8"),
+            relative,
+            needed=("exact target subset", "O(n) digest + cardinality"),
         )
-        _start, _end, rows = round_close._register_rows(
-            lines, round_close.LEDGER_HEADER, step="launch-outcome/ledger"
-        )
-    except (OSError, ValueError, round_close.RoundCloseError) as error:
+    except (OSError, ValueError) as error:
         detail, route = untail(
             error, f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
         )
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
         ) from error
-    if len(set(columns)) != len(columns) or not {
-        "Iter",
-        "exact target subset",
-        "O(n) digest + cardinality",
-    } <= set(columns):
-        raise WaveDriverError(
-            "WAVE_DRIVER_OUTCOME: --ledger has no valid O(n) columns; "
-            + next_step(
-                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
-            )
-        )
-    records: list[dict[str, str]] = []
-    try:
-        for _line, cells in rows:
-            if len(cells) != len(columns):
-                raise ValueError(
-                    "an observation row differs from the ledger schema; "
-                    + next_step(
-                        f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
-                    )
-                )
-            records.append(dict(zip(columns, cells, strict=True)))
-        records.sort(key=lambda row: int(row["Iter"]))
-    except (KeyError, TypeError, ValueError) as error:
-        detail, route = untail(
-            error, f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
-        )
-        raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
-        ) from error
-    iterations = [int(row["Iter"]) for row in records]
-    if not iterations or iterations != list(range(iterations[-1] + 1)):
+    iterations = [int(row["Iter"]) for row in read.rows]
+    if read.faults or iterations != list(range(len(iterations))):
         raise WaveDriverError(
             "WAVE_DRIVER_OUTCOME: ledger observations must be continuous O(0)..O(n); "
+            + "".join(f"{fault}; " for fault in read.faults)
             + next_step()
         )
-    latest = records[-1]
+    latest = read.rows[-1]
     iteration = iterations[-1]
     latest_refs = round_close._ledger_refs(latest["exact target subset"])
     if latest_refs:
@@ -10107,9 +10076,12 @@ def _validate_outcome_observation(
                 f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
             )
         )
+    # The stop is read as `resume` reads it. Without a replay, only one the newest
+    # row names: quiet rows list targets, which are refused here.
+    window = len(read.rows)
     if outcome_accounting_supplied:
         try:
-            machine, _summary = round_close.resume_machine(
+            machine, summary = round_close.resume_machine(
                 root=root,
                 guide=guide,
                 verification=verification,
@@ -10134,6 +10106,7 @@ def _validate_outcome_observation(
             raise WaveDriverError(
                 f"round close blocked: {detail}" + "; " + next_step(route)
             ) from error
+        window = summary.get("stall_window", window)
         if latest_refs and not latest_refs <= effect_refs:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset; "
@@ -10141,6 +10114,11 @@ def _validate_outcome_observation(
                     f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
                 )
             )
+    if stop := cycle_fold.stop_in_force(read, window):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: the stop `{stop}` is in force at O({iteration}); "
+            + next_step()
+        )
     return {
         "iteration": iteration,
         "first_commit": first_commit,

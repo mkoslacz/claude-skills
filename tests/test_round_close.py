@@ -33,7 +33,7 @@ from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
 from tools.lifecycle_paths import physical_path
-from tools import report_preflight
+from tools import cycle_fold, report_preflight
 from tools.refusal_route import next_step, untail
 from tools import inner_redispatch as redispatch_routes, wave_driver
 
@@ -1171,23 +1171,25 @@ class RoundCloseObserveTests(GitFixture):
         first = self.observe(0)
         text = self.ledger.read_text(encoding="utf-8")
         row = next(line for line in text.splitlines() if line.startswith("| 0 |"))
+        cut = text.replace(row, "| 0 | 0 | verify |", 1)
         cases = (
             (
                 text.replace("| O(n) digest + cardinality |", "| O(n) |", 1),
-                "has no single `O(n) digest + cardinality` column, so no "
-                "predecessor can be checked against it",
+                f"observe/previous: {self.ledger} has no single "
+                "`O(n) digest + cardinality` column, so no predecessor can be "
+                "checked against it",
             ),
             (
-                text.replace(row, "| 0 | 0 | verify |", 1),
-                f"line {text.splitlines().index(row) + 1} has 3 cells for 12 columns",
+                cut,
+                "observe/ledger: "
+                + "; ".join(cycle_fold.read_ledger(cut, str(self.ledger)).faults),
             ),
         )
         for damaged, detail in cases:
             with self.subTest(detail=detail):
                 self.ledger.write_text(damaged, encoding="utf-8")
                 self.assertEqual(
-                    f"round close blocked: observe/previous: {self.ledger} {detail}"
-                    f"{tail()}\n",
+                    f"round close blocked: {detail}{tail()}\n",
                     refuses(
                         self, *self.observe_argv(1, "--previous", first["snapshot"])
                     ),

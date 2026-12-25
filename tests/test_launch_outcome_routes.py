@@ -447,6 +447,33 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         collect = next(call for call in fixture.calls() if call["argv"][0] == "collect")
         self.assertIn("--integration-only", collect["argv"])
 
+    def test_a_stop_in_force_ends_the_outcome_launch(self):
+        from tests.test_cycle_fold import GUIDE, SOURCE, Package, git
+
+        def answer(cycle):
+            try:
+                wave_driver._validate_outcome_observation(
+                    cycle.root,
+                    git(cycle.root, "rev-parse", "HEAD"),
+                    cycle.ledger,
+                    source=SOURCE,
+                    guide=GUIDE,
+                    verification=str(cycle.head),
+                )
+            except wave_driver.WaveDriverError:
+                return "refused"
+            return "admitted"
+
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        answers = [answer(cycle)]
+        for stop in ("stall", "operator gate", "none"):
+            cycle.row(terminator=stop)
+            answers.append(answer(cycle))
+        # A later live row lifts a stop.
+        self.assertEqual(["admitted", "refused", "refused", "admitted"], answers)
+
     def test_a_decision_closed_target_ref_needs_its_later_observation(self):
         fixture = self.launch_fixture()
         self.decided_source(fixture)

@@ -1635,11 +1635,33 @@ def changed_rows(facts: Facts, path: str) -> list[str]:
             )
         ]
     stem = f"/{PurePosixPath(path).stem}-open-refs-"
+    # The history knows a document by its shared identity, the tree by its path.
+    held = {str(canonical_ref(name)): blob for name, blob in facts.tree.items()}
     return wrong + [
         f"{ref}: this retained snapshot changed since its first version"
+        if ref in held
+        else f"{changes[-1].path}: HEAD lost this retained snapshot; restore it there"
         for ref, changes in facts.history.items()
-        if stem in ref and facts.tree.get(ref, changes[0].after) != changes[0].after
+        if stem in ref and held.get(ref) != changes[0].after
     ]
+
+
+def unretained(facts: Facts, ledger: Ledger | None) -> tuple[str, ...]:
+    """The line for a newest row whose snapshot no commit ever held, a squash's
+    trace; it blocks nothing."""
+    if ledger is None or not ledger.rows:
+        return ()
+    number = int(ledger.rows[-1]["Iter"])
+    name = f"{PurePosixPath(ledger.path).stem}-open-refs-{number}.json"
+    if any(ref.endswith(f"/{name}") for ref in facts.history):
+        return ()
+    folder = round_close.EVIDENCE_ROOT / f"round-{ledger.spent(-1)}"
+    return (
+        f"{(folder / name).as_posix()}: no commit ever held this snapshot of "
+        f"O({number}); when what `finding_guard.py open` prints at the commit that "
+        "wrote that row has the row's digest and count, a file with exactly these "
+        "`refs` is the `--previous` of the next observe, which checks the digest itself",
+    )
 
 
 def _spellings(guides: Mapping[str, Document]) -> set[str]:
@@ -2571,7 +2593,7 @@ def fold(
         window=window,
         owed=tuple(owed),
         contradictions=tuple(dict.fromkeys(wrong)),
-        gaps=gaps,
+        gaps=(*gaps, *unretained(facts, ledger)),
         notes=tuple(notes),
     )
 

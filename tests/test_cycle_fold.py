@@ -1856,11 +1856,59 @@ class LostReferenceTests(unittest.TestCase):
         (path,) = (cycle.root / subject.EVIDENCE_ROOT).glob(f"*/{name}")
         return path
 
-    def test_a_ledger_that_retained_no_snapshot_is_lawful(self) -> None:
+    def said(self, cycle: Package, path: str) -> list[str]:
+        """The gap lines that start with ``path``, as `resume` and `progress` print them."""
+        status, state, _ = cycle.resume_()
+        self.assertEqual(0, status)
+        lines = [gap for gap in state["gaps"] if gap.startswith(f"{path}: ")]
+        shown = subject.render_progress(cycle.root, GUIDE)
+        for gap in lines:
+            self.assertIn(gap, json.dumps(shown, ensure_ascii=False))
+        return lines
+
+    def test_a_retained_snapshot_head_lost_is_named(self) -> None:
         cycle = finished(self)
-        self.snapshot(cycle).unlink()
-        cycle.commit("no snapshot of the newest row")
+        there = self.snapshot(cycle).relative_to(cycle.root).as_posix()
+        # The other shared root holds it too: nothing is lost.
+        moved = there.replace("docs/", "docs/plumbrule/", 1)
+        cycle.move(there, moved)
         self.assertEqual(COMPLETE, verdict(cycle.state()))
+        (cycle.root / moved).unlink()
+        cycle.commit("drop the snapshot")
+        status, state, _ = cycle.resume_()
+        self.assertEqual(
+            (1, False, [moved]),
+            (
+                status,
+                state["cycle_complete"],
+                [entry.partition(": ")[0] for entry in state["contradictions"]],
+            ),
+        )
+
+    def test_a_snapshot_no_commit_held_is_said_beside_complete(self) -> None:
+        # One squash commit: the newest row never had a snapshot in this history.
+        cycle = finished(self)
+        path = self.snapshot(cycle).relative_to(cycle.root).as_posix()
+        self.assertEqual([], self.said(cycle, path))
+        cycle.squash(path, None)
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        self.assertEqual(1, len(self.said(cycle, path)))
+
+    def test_a_snapshot_no_commit_held_changes_no_route(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        path = self.snapshot(cycle).relative_to(cycle.root).as_posix()
+        routed = ("cycle_complete", "next_action", "next_attempt", "owed")
+        before = cycle.resume_()[1]
+        git(cycle.root, "reset", "--quiet", "--soft", "HEAD~1")
+        (cycle.root / path).unlink()
+        cycle.commit("the row without its snapshot")
+        after = cycle.resume_()[1]
+        self.assertEqual(
+            [before[key] for key in routed], [after[key] for key in routed]
+        )
+        self.assertEqual(1, len(self.said(cycle, path)))
 
     def test_a_row_its_snapshot_outlived_is_named(self) -> None:
         # The newest row holds a stop; without it the cycle would read complete.
@@ -2878,6 +2926,61 @@ class ComputedRowTests(unittest.TestCase):
             ),
         )
 
+    def shuffled(self, rounds: int, *order: int) -> Package:
+        """Three cards, a repair that is quiet for two rows and, with ``rounds`` of
+        three, lifted by O(4); the ledger holds its rows in ``order``."""
+        cycle = Package(
+            self,
+            {A: (OP_1,), B: (OP_2,), C: (OP_3,)},
+            reworded("", "**Round bound:** 3", "**Round bound:** 6"),
+        )
+        cycle.verify("verified", "partial", "partial")
+        for _ in range(3):
+            cycle.row(OP_2, OP_3)
+        if rounds == 3:
+            cycle.delivery(
+                2,
+                {A: "not checked", B: "verified", C: "partial"},
+                touch=("src/2.py",),
+            )
+            cycle.row(OP_3)
+            cycle.delivery(
+                3,
+                {A: "not checked", B: "not checked", C: "partial"},
+                touch=("src/3.py",),
+            )
+        cycle.reorder(*order)
+        return cycle
+
+    def test_a_stall_in_force_stops_observe_in_any_order_of_the_rows(self) -> None:
+        cycle = self.shuffled(1, 0, 2, 3, 1)
+        ledger = cycle.ledger.read_bytes()
+        status, out, _ = self.observe(cycle, cycle.ledger, 4, "--terminator", "none")
+        self.assertEqual(
+            (1, "", ledger, "stall"),
+            (status, out, cycle.ledger.read_bytes(), cycle.resume_()[1]["stop_reason"]),
+        )
+
+    def test_a_lifted_stall_holds_observe_back_in_no_order_of_the_rows(self) -> None:
+        cycle = self.shuffled(3, 0, 1, 4, 2, 3)
+        status, out, err = self.observe(cycle, cycle.ledger, 5, "--terminator", "none")
+        self.assertEqual(
+            (0, 5), (status, json.loads(out or "{}").get("iteration")), err
+        )
+
+    def test_a_row_after_a_gap_takes_the_next_number(self) -> None:
+        cycle = finished(self)
+        row, old = cycle.rows[-1], LostReferenceTests.snapshot(cycle)
+        cycle.rework("ledger.md", row, row.replace("| 1 |", "| 4 |", 1))
+        new = old.with_name("ledger-open-refs-4.json")
+        new.write_text(old.read_text())
+        cycle.commit("O(4) after O(0)")
+        cycle.verify("verified", "partial")
+        status, out, err = self.observe(cycle, cycle.ledger, 5, "--terminator", "none")
+        self.assertEqual(
+            (0, 5), (status, json.loads(out or "{}").get("iteration")), err
+        )
+
     def test_a_row_follows_quiet_rows_that_are_no_stall_in_force(self) -> None:
         roomy = "**Round bound:** 6"
         finished_ = Package(self, {A: (OP_1,)}).finish()
@@ -2916,6 +3019,130 @@ class ComputedRowTests(unittest.TestCase):
             (4, [identity(C)]), (state["next_attempt"], state["repair_selection"])
         )
         self.assertIn("IMPL-3", state["repair_invocation"])
+
+
+class GuardedClauseTests(unittest.TestCase):
+    """Five conditions, each the only thing between its history and "complete"."""
+
+    LOW = f"| IV-01 | Gap | low | `{A}` | src/1.py | broken again | repair |\n"
+
+    def test_a_second_root_keeps_its_finding(self) -> None:
+        # R1a: a report this cycle does not hold closes nothing of a root.
+        cycle = two_roots(self)
+        other = GUIDE.replace("guide.md", "other.md")
+        late = other.replace(".md", "-late.md")
+        report = closures.VERIFY_1.replace("guide-verify", "late-verify")
+        cycle.closed_elsewhere("verified")
+        cycle.put(
+            late,
+            cycle.text(other).replace(OP_1, f"{ROOT_2}#OP-01").replace(SOURCE, ROOT_2),
+        )
+        text = cycle.text(closures.VERIFY_1).replace(GUIDE, late)
+        cycle.put(report, text.replace("| verified |", "| partial |"))
+        cycle.put(report, text)
+        state = cycle.state()
+        self.assertEqual(
+            (False, [identity(f"{ROOT_2}#OP-01")]),
+            (state.complete, named(state.contradictions)),
+        )
+
+    def test_a_carried_iv_keeps_the_card_it_names_dirty(self) -> None:
+        # R6
+        cycle = Package(self)
+        cycle.verify("verified", "verified", ivs=self.LOW)
+        cycle.row()
+        kept, iv = cycle.edit, f"{closures.VERIFY_1}#IV-01"
+        carried = (
+            "\n## Carried target IVs\n\n| Finding | Card |\n|---|---|\n"
+            f"| `{iv}` | `{A}` |\n\n## Handoff"
+        )
+        cycle.edit = lambda path, text: kept(
+            path,
+            text.replace("\n## Handoff", carried, 1)
+            if path == closures.VERIFY_2
+            else text,
+        )
+        cycle.verify("failed", "verified", ivs=self.LOW.replace("IV-01", "IV-02"))
+        cycle.edit = kept
+        cycle.rejects(f"{closures.VERIFY_2}#IV-02")
+        cycle.measure(OP_1, OP_2)
+        state = cycle.state()
+        self.assertEqual(
+            (False, {identity(iv)}), (state.complete, set(state.target_ivs))
+        )
+
+    def test_a_guide_of_another_goal_is_no_guide_of_this_package(self) -> None:
+        # R8: a replan of this cycle's verification that names another Goal.
+        other = "docs/impl-guides/other-goal.md"
+
+        def edit(path: str, text: str) -> str:
+            if "effect-guide" in path:
+                # The replan guide still names this Goal's file in its text.
+                text = text.replace(GOAL, other)
+                return text.replace("## Cards", "After guide-goal.md.\n\n## Cards")
+            if path == closures.VERIFY_1:
+                return text.replace("full regression | PASS", "full regression | FAIL")
+            return text
+
+        cycle = Package(self, edit=edit)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        first = str(cycle.head)
+        cycle.put(other, cycle.text(GOAL).replace(GOAL, other))
+        cycle.replan(first, OP_1)
+        cycle.sources = {f"{EFFECT_GUIDE}#IMPL-1": (OP_1,)}
+        cycle.verify("verified", guide=EFFECT_GUIDE)
+        cycle.measure(OP_1, OP_2)
+        state = cycle.state()
+        self.assertEqual(
+            (False, [folded(GUIDE)]),
+            (state.complete, [folded(ref) for ref in state.chain.guides]),
+        )
+
+    def test_verifications_that_follow_each_other_in_a_circle_are_named(self) -> None:
+        # R10, as one commit: neither of the two later reports is the first.
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        cycle.verify("failed", "verified")
+        cycle.row(OP_1)
+        cycle.verify("failed", "verified")
+        second, third = closures.VERIFY_2, closures.VERIFY_2.replace("1230", "1330")
+        for path, old, new in (
+            (second, closures.VERIFY_1, third),
+            (third, second, second),
+        ):
+            implementation = path.replace("verify-report", "impl-report")
+            implementation = implementation.replace("30.md", "00.md")
+            text = cycle.text(path).replace(old, new)
+            (cycle.root / path).write_text(
+                text.replace(implementation, closures.IMPL_1)
+            )
+            (cycle.root / implementation).unlink()
+        cycle.commit("a circle")
+        cycle.head = closures.VERIFY_1
+        cycle.measure(OP_1, OP_2)
+        cycle.row()
+        git(cycle.root, "update-ref", "-d", "HEAD")
+        cycle.commit("one commit")
+        self.assertEqual((False, 1), verdict(cycle.state())[::2])
+
+    def test_a_terminal_ledger_is_never_the_live_one(self) -> None:
+        # R14: a newer register that says success may not hide the operator gate.
+        cycle = finished(self)
+        cycle.row(terminator="operator gate")
+        cycle.put(
+            "docs/cycle-state/x-ledger-20270101-0000.md",
+            cycle.text("ledger.md")
+            .replace(
+                "**Cycle plan:**",
+                "**Live register:** `ledger.md`\n**Cycle plan:**",
+                1,
+            )
+            .replace("| none | operator gate |", "| none | success |"),
+        )
+        state = cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
+        self.assertEqual((False, "operator gate"), (state.complete, state.stop))
 
 
 def cycle_phase(ledger: Path) -> str:
