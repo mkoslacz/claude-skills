@@ -74,7 +74,7 @@ After a Codex agent, a Claude agent reads under the same limits.
 
 The rows it disputes go back through the same script. Its `--traces` then add what the reader ran and what
 it saw, never its verdict or that a reader exists. This second table is final for those rows. Without a
-second model, every `known limitation` row becomes `repair`.
+second model, every `known limitation` row becomes `repair`: a machine without Codex gets more repairs.
 
 The guide names each of these rows, as the table writes it, on one line; `finding_guard.py check` refuses
 a new guide without it. A missing model is `no second model`, an empty list `none`:
