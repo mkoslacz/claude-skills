@@ -59,9 +59,25 @@ An open target `IV-nn` of a replan goes through it too.
 `--traces` names places, never conclusions: logs, stored data and settings that Git does not hold.
 The script refuses where its sandbox is missing. When it refuses or may not start, give
 `references/finding-triage.md` to an ordinary no-history agent and forbid trials: what needs one stays
-`repair`. The prompt was examined with trials, so that route rejects less. While the agent is a pilot,
-a second model reads its `known limitation` rows once; a row it refutes with evidence goes back to the
-agent, which issues its table again. Give the planner the result unchanged.
+`repair`. The prompt was examined with trials, so that route rejects less.
+
+A second model reads the `known limitation` rows before the planner starts or the operator is asked:
+
+- **Rows of a review**, while the agent is a pilot: once. A row it refutes with evidence goes back to
+  the agent, which issues its table again.
+- **`IV-nn` rows, always:** a fresh no-history reader of the same class, from the other model family.
+  It answers one question: do ordinary actions lead to this effect, also by another way than the
+  finding describes? A row for which it shows a way that it ran is `repair`, without an arbiter; so is
+  one whose way it could not run for want of a trial. Without such a reader every `IV-nn` row is
+  `repair`: a missing reader never lets a rejection through.
+
+After a Claude agent that reader is `tools/codex exec --cd <triage copy>/repo --sandbox read-only`,
+with the pair the `rung` command gives for Codex; after a Codex agent, an ordinary Claude agent. It gets
+the same copy, whose path the script prints. The script's sandbox cannot start inside its own, so it
+runs no `probe` and no trial that writes, and it is told to open nothing outside the copy.
+
+Give the planner the table unchanged. Below it goes one line per `IV-nn` row the second reader read:
+the finding, both verdicts and the way it ran. Where they differ, its `repair` counts.
 
 ## Native protected launch inputs
 
