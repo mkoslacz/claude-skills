@@ -9990,11 +9990,55 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
         rows = ("| OP-01 | repair | a |", "| `IV-02` | known limitation | b |")
         rows += ("| CR-03 | **Known limitation** | c |",)
         reading = "\n**Second reading:** a-model; agrees: {}; repair: {}"
+        header = "\n\n| Finding | Basket |\n|---|---|\n"
+        back = header + "| docs/impl-guides/a.md#IV-02 | known limitation |"
+        glossary = (
+            "\n## Terms\n\n| Term | Meaning |\n|---|---|\n| KL | known limitation |\n"
+        )
+        handoff = "## Handoff" + self.guide(None).partition("## Handoff")[2]
+        handoff = handoff.replace("- Scope: docs/audits/src.md#OP-01", "- Scope: none")
+        twice = [f"| docs/audits/{n}.md#CR-01 | known limitation |" for n in "ab"]
         for name, guide, missing in (
             ("no triage", self.guide(None), []),
-            ("no limitation", triaged(rows[0]), []),
+            ("a glossary", self.guide(None) + glossary, []),
+            (
+                "no card, everything rejected",
+                triaged(*rows).partition("### IMPL-1")[0] + handoff,
+                ["IV-02", "CR-03"],
+            ),
+            (
+                "the way back spells the ID in full",
+                triaged(rows[1], reading.format("none", "IV-02"), back),
+                [],
+            ),
+            (
+                "the line spells it in full",
+                triaged(rows[1], reading.format("none", "docs/impl-guides/a.md#IV-02")),
+                [],
+            ),
+            (
+                "the table spells it in full",
+                triaged(*twice[:1], reading.format("CR-01", "none")),
+                [],
+            ),
+            (
+                "one ID in two reports",
+                triaged(*twice, reading.format("CR-01", "none")),
+                ["a.md#CR-01", "b.md#CR-01"],
+            ),
+            (
+                "one ID in two reports, one named in full",
+                triaged(*twice, reading.format("docs/audits/a.md#CR-01", "none")),
+                ["b.md#CR-01"],
+            ),
+            ("no limitation", triaged(rows[0], "| CR-09 |"), []),
             ("missing", triaged(*rows), ["IV-02", "CR-03"]),
             ("present", triaged(*rows, reading.format("CR-03", "`IV-02`")), []),
+            (
+                "a list item with a full stop",
+                triaged(*rows, "\n- " + reading[1:].format("CR-03", "IV-02") + "."),
+                [],
+            ),
             (
                 "one row left out",
                 triaged(*rows, reading.format("CR-03", "none")),
@@ -10010,15 +10054,34 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
                 root = Path(directory)
                 self.repository(root)
                 self.stage(root, guide)
+                what = "without a second reading: "
                 named = [
-                    re.findall(r"row (\S+) has", error)
-                    for error in self.refusals(root, what="has no second reading")
+                    error.partition(what)[2].partition(";")[0]
+                    for error in self.refusals(root, what=what)
                 ]
-                self.assertEqual([[row] for row in missing], named)
+                self.assertEqual([", ".join(missing)] if missing else [], named)
                 self.git(root, "commit", "-qm", "the guide")
-                self.assertEqual(
-                    [], self.refusals(root, "HEAD~1", "has no second reading")
+                self.assertEqual([], self.refusals(root, "HEAD~1", what))
+
+    def test_without_a_second_model_nobody_agrees(self) -> None:
+        notes = (
+            "## Triage notes\n\n| Finding | Basket |\n|---|---|\n"
+            "| CR-01 | known limitation |\n\n"
+            "**Second reading:** no second model; agrees: {}; repair: {}\n\n## Cards"
+        )
+        for agrees, repair, refused in (("CR-01", "none", 1), ("none", "CR-01", 0)):
+            with (
+                self.subTest(agrees=agrees),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.repository(root)
+                guide = self.guide(None).replace(
+                    "## Cards", notes.format(agrees, repair)
                 )
+                self.stage(root, guide)
+                refusals = self.refusals(root, what="nobody read, so nobody agrees")
+                self.assertEqual(refused, len(refusals))
 
     def test_a_staged_fenced_guide_is_admitted_and_a_prose_one_refused(self) -> None:
         for name, block, refused in (

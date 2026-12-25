@@ -4565,32 +4565,63 @@ def _proxy_reading_errors(
 
 
 _SECOND_READING = re.compile(
-    r"\*\*Second reading:\*\* .+?; agrees: (.+?); repair: (.+)"
+    r"(?:[-*] )?\*\*Second reading:\*\* (.+?); agrees: (.+?); repair: (.+)"
 )
+_TRIAGED_ID = re.compile(rf"(?:[^\s`/|,;]+#)?{FINDING_TOKEN}(?!\w)")
 
 
 def _second_reading_defects(text: str) -> list[str]:
-    """Each `known limitation` row of a guide's triage no second reading names."""
-    lines = [line.strip() for line in _visible_lines(text)]
-    read = {
-        name.strip(" `*")
-        for line in lines
-        if (match := _SECOND_READING.fullmatch(line))
-        for names in match.groups()
-        for name in names.split(",")
-    }
-    unread = [
-        cells[0].strip(" `*")
-        for cells in map(_cells, lines)
-        if cells[1:] and cells[1].strip(" `*").casefold() == "known limitation"
-    ]
-    return [
-        f"`known limitation` row {name} has no second reading; run "
-        "`references/judgment-routing.md` `## Triage before a plan` and name the row in "
-        "`**Second reading:** <model>; agrees: <IDs or none>; repair: <IDs or none>`"
-        for name in dict.fromkeys(unread)
-        if name not in read
-    ]
+    """Each `known limitation` row of a guide's triage no second reading names.
+
+    Only the tables before the line are asked: one after it is the way back. A row
+    is its `report.md#ID`; the bare ID says the same while no other row has it.
+    """
+    rows: list[tuple[str, bool]] = []
+    line, table = None, False
+    for text_line in _section(_visible_lines(text), "## Triage notes"):
+        line = line or _SECOND_READING.fullmatch(text_line.strip())
+        if line and rows:
+            break
+        cells = [cell.strip(" `*") for cell in _cells(text_line)]
+        table = cells[:2] == ["Finding", "Basket"] or (table and bool(cells))
+        if table and (found := _TRIAGED_ID.search(cells[0])):
+            basket = "".join(cells[1:2]).casefold()
+            rows.append((found.group(), basket == "known limitation"))
+    model, agrees, repair = line.groups() if line else ("", "", "")
+    read = set(_TRIAGED_ID.findall(f"{agrees}, {repair}"))
+    ids = [name.rpartition("#")[2] for name, _limited in rows]
+    missing: list[str] = []
+    twice: set[str] = set()
+    for (name, limited), own in zip(rows, ids, strict=True):
+        if ids.count(own) > 1:
+            named = "#" in name and name in read
+            twice |= set() if named or not limited else {own}
+        else:
+            named = bool({name, own} & read) or (
+                name == own and any(ref.endswith(f"#{own}") for ref in read)
+            )
+        if limited and not named:
+            missing.append(name)
+    defects = []
+    nobody = model.strip(" `*").casefold() == "no second model"
+    if nobody and agrees.strip(" `*").casefold() != "none":
+        defects.append(
+            "nobody read, so nobody agrees; expected `**Second reading:** no second "
+            "model; agrees: none; repair: <every ID>`"
+        )
+    if missing:
+        names = ", ".join(missing)
+        defects.append(
+            f"`known limitation` without a second reading: {names}; run "
+            "`references/judgment-routing.md` `## Triage before a plan`, then write below "
+            f"the table `**Second reading:** <model>; agrees: <{names}, or none>; "
+            f"repair: <{names}, or none>`"
+            + "".join(
+                f"; two rows are {own}, so table and line need `report.md#{own}`"
+                for own in sorted(twice)
+            )
+        )
+    return defects
 
 
 def _guide_reading_errors(
@@ -4607,26 +4638,24 @@ def _guide_reading_errors(
     edit is read. The reader lives in `tools/report_preflight.py`, imported
     lazily for the reason `_proxy_reading_errors` gives.
     """
-    candidates = [
-        path
-        for path in sorted(changed)
-        if (artifact := current.get(path)) is not None and artifact.cards
-    ]
-    if not candidates:
-        return []
-    toolkit = str(Path(__file__).resolve().parents[1])
-    if toolkit not in sys.path:
-        sys.path.insert(0, toolkit)
-    from tools.report_preflight import GUIDE_READING_SHAPES, unrecognised_reading_cards
-
     errors: list[str] = []
-    for path in candidates:
+    for path in sorted(changed & set(current)):
         text = (root / path).read_text(encoding="utf-8")
-        defects = _second_reading_defects(text) + [
-            f"card {card} has a `#### Reading at guide time` block that yields no "
-            f"reading, so the final close would refuse it; {GUIDE_READING_SHAPES}"
-            for card in unrecognised_reading_cards(text)
-        ]
+        defects = _second_reading_defects(text)
+        if current[path].cards:
+            toolkit = str(Path(__file__).resolve().parents[1])
+            if toolkit not in sys.path:
+                sys.path.insert(0, toolkit)
+            from tools.report_preflight import (
+                GUIDE_READING_SHAPES,
+                unrecognised_reading_cards,
+            )
+
+            defects += [
+                f"card {card} has a `#### Reading at guide time` block that yields no "
+                f"reading, so the final close would refuse it; {GUIDE_READING_SHAPES}"
+                for card in unrecognised_reading_cards(text)
+            ]
         if not defects:
             continue
         history = _active_at_head(root, prefix, path)

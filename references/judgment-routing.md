@@ -57,27 +57,32 @@ a replan's target `IV-nn` included. Leave out outcomes the operator asked for an
 
 `--traces` names places, never conclusions: logs, stored data and settings that Git does not hold.
 When the script refuses or may not start, give `references/finding-triage.md` to an ordinary no-history
-agent and forbid trials: what needs one stays `repair`. The prompt was examined with trials, so that
-route rejects less.
+agent and forbid trials: what needs one stays `repair`. Then there is no copy and no `second-reader`, so
+no second reading: every rejected finding goes back to `repair`, as without a second model.
 
 A second model, of the other family, reads the `known limitation` rows once, before the planner starts or
 the operator is asked. Fill `references/triage-second-reader.md` with the paths of the printed copy and
-add those rows. After a Claude agent that reader is Codex: take the binary and the catalogue from
-`launch_preconditions.py codex-preflight` and the pair from `rung`; `tools/codex exec` refuses this class.
+add those rows. After a Claude agent that reader is Codex. The first command takes a Codex pair of
+`references/runtime-execution.md` → `### Advisory calibration` and prints the `binary`; the second prints
+the `model` and `effort` for the third. `tools/codex exec` refuses this class.
 
 ```text
+python3 <resolved-toolkit>/tools/launch_preconditions.py codex-preflight --model <model> --effort <effort> > <catalogue>
+python3 <resolved-toolkit>/tools/launch_preconditions.py rung --task-class "semantic review" --runtime codex --selectors model,effort --catalogue <catalogue>
 <triage copy>/second-reader <binary> <model> <effort> <answer file> < <filled question>
 ```
 
 Its commands read the copy and the system's tools, write nothing and have no network; it runs no `probe`.
-After a Codex agent, a Claude agent reads under the same limits.
+After a Codex agent a Claude agent reads, without this fence: add "Open nothing outside {copy}." to the
+question.
 
 The rows it disputes go back through the same script. Its `--traces` then add what the reader ran and what
 it saw, never its verdict or that a reader exists. This second table is final for those rows. Without a
 second model, every `known limitation` row becomes `repair`: a machine without Codex gets more repairs.
 
-The guide names each of these rows, as the table writes it, on one line; `finding_guard.py check` refuses
-a new guide without it. A missing model is `no second model`, an empty list `none`:
+The guide names each of these rows on one line between the two tables, by its ID, or by `report.md#ID`
+where two reports share one; `finding_guard.py check` refuses a new guide without it. A missing model is
+`no second model`, an empty list `none`:
 
 ```text
 **Second reading:** <model>; agrees: <ID>, <ID>; repair: <ID>
