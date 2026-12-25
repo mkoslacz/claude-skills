@@ -2,9 +2,9 @@
 # Start the triage agent of references/finding-triage.md on a copy of one commit.
 # Usage: triage-run.sh --root <repository> --commit <SHA> --model <id> --effort <level>
 #        --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
-# Small trials run in a native sandbox: they write only in one empty folder, have no
-# network and read neither home directories nor other temporary work. Without that sandbox
-# this script refuses; `references/judgment-routing.md` names the route without trials.
+# Its commands, Git included, run in a native sandbox: they write only in one empty folder,
+# have no network and read neither home directories nor other temporary work. Without that
+# sandbox this script refuses; `references/judgment-routing.md` names the route without trials.
 # Nothing is deleted: the copy stays at the printed path for whoever reads the evidence.
 set -euo pipefail
 
@@ -39,7 +39,9 @@ root=$(git -C "$root" rev-parse --show-toplevel)
 commit=$(git -C "$root" rev-parse --verify "$commit^{commit}")
 work=$(mktemp -d "${TMPDIR:-/private/tmp}/triage.XXXXXX")
 work=$(cd -- "$work" && pwd -P)
-mkdir "$work/home"
+mkdir "$work/home" "$work/bin"
+# Apple's git is a shim that writes a cache the sandbox denies; link the real one.
+ln -s "$(/usr/bin/xcrun -f git 2>/dev/null || command -v git)" "$work/bin/git"
 echo "triage copy: $work"
 
 cat >"$work/profile.sb" <<PROFILE
@@ -51,13 +53,13 @@ cat >"$work/profile.sb" <<PROFILE
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp"))
 (allow file-read* (subpath "$work"))
 PROFILE
-# The pipe keeps a trial's output away from a log file the sandbox may not touch.
+# The pipe keeps a command's output away from a log file the sandbox may not touch.
 cat >"$work/probe" <<PROBE
 #!/bin/bash
 set -o pipefail
 cd "$work/home" || exit 1
 /usr/bin/sandbox-exec -f "$work/profile.sb" /usr/bin/env -i HOME="$work/home" TMPDIR="$work/home" \\
-	PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 "\$@" 2>&1 | /bin/cat
+	PATH="$work/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 "\$@" 2>&1 | /bin/cat
 PROBE
 chmod +x "$work/probe"
 # Asked of the live profile, never assumed: a trial starts, and the home stays unreadable.
@@ -93,18 +95,25 @@ prompt=${prompt//'{commit}'/$commit}
 prompt=${prompt//'{date}'/$(git -C "$work/repo" log -1 --format=%cs)}
 prompt=${prompt//'{findings}'/every table row in $work/findings.md}
 prompt=${prompt//'{usage_traces}'/$work/traces and whatever the repository itself holds (saved runs, reports, stored data, documented use, callers)}
-prompt=${prompt//'{repair_history}'/git log, git show and git blame in the repository}
+prompt=${prompt//'{repair_history}'/the Git history of the repository, read with the command named at the end}
 cat >"$work/prompt.md" <<PROMPT
 $prompt
 
-To run a small trial, start the command with \`$work/probe\`, for example \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src .\`. It works in the empty folder $work/home, may write only there, and has no network, so it reaches no live data.
+Open files with Read. Start every command with \`$work/probe\`, Git and small trials alike; no other command is allowed:
+- history: \`$work/probe git -C $work/repo log\`, and the same for show, blame, diff and grep;
+- a trial: \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src .\`;
+- a pipe goes inside: \`$work/probe bash -c '... | head'\`.
+It works in the empty folder $work/home, may write only there, and has no network, so it reaches no live data.
 PROMPT
 
 mkdir "$out"
 out=$(cd -- "$out" && pwd -P)
 cd -- "$work/repo"
-claude -p --safe-mode --strict-mcp-config --permission-mode dontAsk --model "$model" --effort "$effort" --add-dir "$work" \
-	--allowedTools 'Bash(git log:*)' 'Bash(git show:*)' 'Bash(git grep:*)' 'Bash(git blame:*)' 'Bash(git diff:*)' "Bash($work/probe:*)" \
+# The findings and the code are untrusted text. Only two tools exist: Read, which --restricted
+# confines to the copy's directory, and Bash, which may start the probe. The refused git is
+# the one the CLI would otherwise run by itself, unsandboxed, as a read-only command.
+claude -p --safe-mode --restricted --strict-mcp-config --permission-mode dontAsk --model "$model" --effort "$effort" --add-dir "$work" \
+	--tools 'Bash,Read' --allowedTools "Bash($work/probe *)" --disallowedTools 'Bash(git *)' \
 	--output-format json <"$work/prompt.md" >"$out/run.json" 2>"$out/run.err"
 "${PLUMBRULE_PYTHON:-python3}" -I - "$out/run.json" >"$out/triage.md" <<'ANSWER'
 import json, sys

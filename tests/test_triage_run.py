@@ -161,6 +161,19 @@ class TriageRunTests(unittest.TestCase):
         arguments = (self.directory / "arguments").read_text("utf-8").splitlines()
         self.assertEqual(arguments[arguments.index("--model") + 1], "model-x")
         self.assertEqual(arguments[arguments.index("--effort") + 1], "high")
+        # What the agent may reach: two tools, the probe as the only command, no own Git.
+        self.assertEqual(arguments[arguments.index("--tools") + 1], "Bash,Read")
+        self.assertEqual(
+            [value for value in arguments if value.startswith("Bash(")],
+            [f"Bash({work}/probe *)", "Bash(git *)"],
+        )
+        self.assertEqual(
+            arguments[arguments.index("--disallowedTools") + 1], "Bash(git *)"
+        )
+        self.assertEqual(
+            {"--safe-mode", "--restricted", "--strict-mcp-config"} - set(arguments),
+            set(),
+        )
         self.assertEqual(
             (self.directory / "out/triage.md").read_text("utf-8"),
             "| Finding | Basket |\n",
@@ -198,6 +211,53 @@ class TriageRunTests(unittest.TestCase):
             outside = subprocess.run(connect, capture_output=True, timeout=30)
             self.assertEqual(outside.returncode, 0)
             self.assertNotEqual(trial(*connect), 0)
+
+    def test_git_reads_the_copy_and_nothing_else(self) -> None:
+        work = self.copy(self.start())
+        # This checkout is a file tree of the user that the copy does not hold.
+        private = str(SCRIPT)
+        outside = self.directory / "written-outside"
+
+        def git(*arguments: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [str(work / "probe"), "git", "-C", str(work / "repo"), *arguments],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+        self.assertEqual(git("log", "--format=%s").stdout, "reviewed\n")
+        self.assertEqual(git("show", "HEAD:a.py").stdout, "one\n")
+        self.assertEqual(git("grep", "-n", "one", "--", "a.py").stdout, "a.py:1:one\n")
+        self.assertEqual(git("blame", "-s", "a.py").stdout.split(")")[1].strip(), "one")
+        line = "Start the triage agent"
+        for name, arguments in {
+            "diff": ("diff", "--no-index", "/dev/null", private),
+            "grep": ("-C", "/", "grep", "--no-index", "-h", line, "--", private[1:]),
+        }.items():
+            with self.subTest(foreign_file=name):
+                # Without the sandbox Git prints the file, which is why it runs inside.
+                unconfined = subprocess.run(
+                    ["git", *arguments],
+                    cwd=work / "repo",
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(unconfined.stdout.count(line), 1)
+                confined = git(*arguments)
+                self.assertNotEqual(confined.returncode, 0)
+                self.assertEqual(confined.stdout.count(line), 0)
+        for arguments in (("log",), ("show",), ("diff", "HEAD")):
+            with self.subTest(written=arguments[0]):
+                result = git(arguments[0], f"--output={outside}", *arguments[1:])
+                self.assertNotEqual(result.returncode, 0)
+                # The refusal is the sandbox's, not a mistyped command's.
+                self.assertEqual(result.stdout.count("Operation not permitted"), 1)
+                self.assertEqual(git(*arguments).returncode, 0)
+        self.assertEqual(outside.exists(), False)
 
     def test_without_a_sandbox_the_model_never_starts(self) -> None:
         nested = (str(SANDBOX), "-p", "(version 1)(allow default)")
