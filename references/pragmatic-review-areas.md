@@ -33,7 +33,8 @@ name what the thing costs and what removing it would break is not a finding; dro
   guides, and verification reports are immutable and their refs must keep resolving. Immutability is
   not negotiable and no saving is worth breaking it.
 - **This lens never recommends addition.** "Add a test", "extract an abstraction", "document this"
-  are out of scope by construction — other skills own them. A run that produces only additive
+  are out of scope by construction — other skills own them. The one exception is the test that the
+  first refusal asks for. A run that produces only additive
   recommendations has found nothing and says so.
 
 ## Areas

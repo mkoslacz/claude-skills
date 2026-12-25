@@ -118,7 +118,8 @@ naming the card, or as a loss. The table stands under the report's `### Implemen
 
 The verdict is `blocks` or `proposal`. `blocks` needs proof and an `IV-nn`: for a patch on a patch, the
 commits that show a third repair of one decision within 30 days, an exception beside an older one, or
-a repair of a same-day repair; for a loss, the two readings that show a function, data, a warning or a
+a repair of a same-day repair, but never a repair the plan's triage marked `source` or one that removes
+the earlier patch; for a loss, the two readings that show a function, data, a warning or a
 required refusal gone. Everything else is a `proposal`: it stays in this table, mints no ID and blocks
 nothing. Without a real input or a way to run the old version, write `not compared` and why; that
 blocks nothing either.

@@ -149,20 +149,27 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
 5. If a severity filter was provided, create cards only above the threshold and record the filter.
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
 6. **Triage each finding that clears the severity filter above: a fresh agent sorts them, you do
-   not.** It gets every finding that `finding_guard.py open` lists as `unplanned`, except outcomes the
-   operator asked for; for a finding an active card plans, name that card and add none. Launch it by
-   `references/judgment-routing.md` → `## Triage before a plan`; in a Review Cycle the coordinator
-   already has. Copy its table, source blocks and counts unchanged under `## Triage`, with the second
-   reader's lines below them; where they differ, its `repair` counts. A `repair` row becomes a card.
-   A source block becomes one card that cites every finding it covers and whose Scope names the place that owns the decision. A `known limitation`
-   gets no card, stays open and is listed to the operator, whose word restores it. Until a target-IV
-   replan can leave an `IV-nn` uncarded, propose that row to him as `rejected` instead, or card it;
-   a `Reach:` of `synthetic` or `none` is evidence for the agent, no verdict of its own. An `IV-nn`
-   with `Reach:` `pipeline` skips the agent: it is proposed a decision row routing it to the next
-   release's source report (`Revisit when` that release), never a repair card. A row saying that the
-   fault is already repaired is proposed as a `landed` row — but only after you run that finding's own
-   observable yourself, now, and record the commit, the command and what it printed. `impl-guide`
-   never writes a `## Finding decisions` row itself — write one, in the shape
+   not.** It gets the findings of this plan's source reports that `finding_guard.py open` lists as
+   `unplanned`, except outcomes the operator asked for and `EFF-nn` rows, which are carded as they are.
+   Launch it by `references/judgment-routing.md` → `## Triage before a plan`; in a Review Cycle the
+   coordinator already has. Copy its table, source blocks and counts unchanged under
+   `## Triage notes`, with the second reader's lines below them; where they differ, its `repair` counts.
+   - **`repair`:** one card.
+   - **`source`:** one card per source block. It cites every finding the block covers, and its Scope
+     names the place that owns the decision.
+   - **`known limitation`:** no card; it stays open and is listed to the operator, whose word restores
+     it. Until a target-IV replan can leave an `IV-nn` uncarded, propose that row to him as `rejected`
+     instead, or card it.
+   - **Already repaired:** propose a `landed` row — but only after you run that finding's own observable
+     yourself, now, and record the commit, the command and what it printed.
+   - **`IV-nn` with `Reach:` `pipeline`:** skips the agent. Propose a decision row routing it to the next
+     release's source report (`Revisit when` that release), never a repair card. `synthetic` or `none`
+     is evidence for the agent, no verdict of its own.
+   - **Planned by an active card:** name that card, add none.
+
+   Name every ref left without a card in one paragraph of `## Triage notes` that opens with
+   `**Deliberately not carded here, and named so the absence is not read as completion.**` on one line.
+   `impl-guide` never writes a `## Finding decisions` row itself — write one, in the shape
    `references/review-lifecycle.md` already defines and this file does not restate, only for what the
    operator explicitly confirms right here, in a new
    `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff that the

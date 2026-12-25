@@ -47,9 +47,10 @@ or global model switch is needed. This policy governs new launches, not historic
 
 ## Triage before a plan
 
-Before the planner starts, launch one fresh owner of class `semantic review` on every unplanned
-finding above the severity filter, in one run. Never hand it an outcome the operator asked for, or an
-`EFF-nn`, which measured a missing effect already.
+Before the planner starts, launch one fresh owner of class `semantic review`, in one run, on the
+findings of the plan's own source reports that clear the severity filter and are open as `unplanned`.
+Never hand it an outcome the operator asked for, or an `EFF-nn`, which measured a missing effect
+already.
 An open target `IV-nn` of a replan goes through it too.
 
 ```text
@@ -71,10 +72,18 @@ A second model reads the `known limitation` rows before the planner starts or th
   one whose way it could not run for want of a trial. Without such a reader every `IV-nn` row is
   `repair`: a missing reader never lets a rejection through.
 
-After a Claude agent that reader is `tools/codex exec --cd <triage copy>/repo --sandbox read-only`,
-with the pair the `rung` command gives for Codex; after a Codex agent, an ordinary Claude agent. It gets
-the same copy, whose path the script prints. The script's sandbox cannot start inside its own, so it
-runs no `probe` and no trial that writes, and it is told to open nothing outside the copy.
+After a Claude agent that reader is Codex, on the same copy, whose path the script prints. Take the
+binary and the catalogue from `launch_preconditions.py codex-preflight` and the pair from `rung` for
+this class; `tools/codex exec` serves only writers, probes and protected verifiers.
+
+```text
+<binary> exec --cd <triage copy>/repo --ignore-user-config --model <model> -c model_reasoning_effort=<effort> -c web_search=disabled --sandbox read-only --output-last-message <answer file> - < <question file>
+```
+
+The question file holds the question above, the path of the copy's `findings.md` and the rows to read.
+The script's sandbox cannot start inside this one, so the reader runs no `probe` and no trial that
+writes, and it is told to open nothing outside the copy. After a Codex agent, an ordinary Claude agent
+reads under the same limits.
 
 Give the planner the table unchanged. Below it goes one line per `IV-nn` row the second reader read:
 the finding, both verdicts and the way it ran. Where they differ, its `repair` counts.
