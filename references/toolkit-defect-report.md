@@ -10,14 +10,11 @@ overwrite an older one. `N` follows the highest number of this series and of
 Resolve the directory once and use it for the file, its own refs, the Handoff and the commands, in place
 of the template's `docs/audits/`; existing source paths stay as they are. Show the report and its path.
 
-- `❌ crit.` means the cost is being paid now and the breakage assessment is clean, never "delete
-  urgently".
-- `Read how` never names a line range in a file the fix will edit: the removal moves the lines, and the
-  same range then reads as if the fix had not landed.
-- The two lists after the effects are never left out or empty: write `none`. A deletion refused because
-  it would break a committed report's ref goes into `## Priced and kept`.
-- When nothing survives the gate, save the report with `Scope: none` and `Next: none`; the kept list is
-  then its result.
+- `❌ crit.`: the cost is being paid now and the breakage assessment is clean, never "delete urgently".
+- `Read how` never names a line range in a file the fix will edit.
+- The two lists after the effects are never empty: write `none`. A deletion refused because it would
+  break a committed report's ref goes into the first.
+- When nothing survives the gate, save the report with `Scope: none` and `Next: none`.
 
 ```markdown
 # Toolkit defect — v{N}
@@ -58,7 +55,7 @@ of the template's `docs/audits/`; existing source paths stay as they are. Show t
 
 ## Additive recommendations found and dropped
 
-{One line each, or `none`. They are named so the reader can route them, never carried as findings.}
+{One line each, or `none`; never carried as findings.}
 
 ## Handoff
 - Source: `operator request`

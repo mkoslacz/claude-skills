@@ -48,45 +48,40 @@ or global model switch is needed. This policy governs new launches, not historic
 ## Triage before a plan
 
 Before the planner starts, launch one fresh owner of class `semantic review`, in one run, on the
-findings of the plan's own source reports that clear the severity filter and are open as `unplanned`.
-Never hand it an outcome the operator asked for, or an `EFF-nn`, which measured a missing effect
-already.
-An open target `IV-nn` of a replan goes through it too.
+findings of the plan's own source reports that clear the severity filter and are open as `unplanned`,
+a replan's target `IV-nn` included. Leave out outcomes the operator asked for and every `EFF-nn`.
 
 ```text
-<resolved-toolkit>/tools/triage-run.sh --root <repository> --commit <HEAD> --model <resolved model> --effort <resolved effort> --out <new evidence directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
+<resolved-toolkit>/tools/triage-run.sh --root <repository> --commit <HEAD> --model <model> --effort <effort> --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
 ```
 
 `--traces` names places, never conclusions: logs, stored data and settings that Git does not hold.
-The script refuses where its sandbox is missing. When it refuses or may not start, give
-`references/finding-triage.md` to an ordinary no-history agent and forbid trials: what needs one stays
-`repair`. The prompt was examined with trials, so that route rejects less.
+When the script refuses or may not start, give `references/finding-triage.md` to an ordinary no-history
+agent and forbid trials: what needs one stays `repair`. The prompt was examined with trials, so that
+route rejects less.
 
 A second model reads the `known limitation` rows before the planner starts or the operator is asked:
 
 - **Rows of a review**, while the agent is a pilot: once. A row it refutes with evidence goes back to
   the agent, which issues its table again.
 - **`IV-nn` rows, always:** a fresh no-history reader of the same class, from the other model family.
-  It answers one question: do ordinary actions lead to this effect, also by another way than the
-  finding describes? A row for which it shows a way that it ran is `repair`, without an arbiter; so is
-  one whose way it could not run for want of a trial. Without such a reader every `IV-nn` row is
-  `repair`: a missing reader never lets a rejection through.
+  Its question: do ordinary actions lead to this effect, also by another way than the finding
+  describes? Where it shows a way that it ran, or names one it could not run without a trial, the row is
+  `repair`, without an arbiter. Without such a reader every `IV-nn` row is `repair`.
 
-After a Claude agent that reader is Codex, on the same copy, whose path the script prints. Take the
-binary and the catalogue from `launch_preconditions.py codex-preflight` and the pair from `rung` for
-this class; `tools/codex exec` serves only writers, probes and protected verifiers.
+After a Claude agent that reader is Codex. Take the binary and the catalogue from
+`launch_preconditions.py codex-preflight` and the pair from `rung`; `tools/codex exec` refuses this class.
 
 ```text
 <binary> exec --cd <triage copy>/repo --ignore-user-config --model <model> -c model_reasoning_effort=<effort> -c web_search=disabled --sandbox read-only --output-last-message <answer file> - < <question file>
 ```
 
-The question file holds the question above, the path of the copy's `findings.md` and the rows to read.
-The script's sandbox cannot start inside this one, so the reader runs no `probe` and no trial that
-writes, and it is told to open nothing outside the copy. After a Codex agent, an ordinary Claude agent
-reads under the same limits.
+The question file holds the question, the path of the copy's `findings.md` and the rows. The script's
+sandbox cannot start inside this one, so the reader runs no `probe` and no trial that writes, and it is
+told to open nothing outside the copy. After a Codex agent, a Claude agent reads under the same limits.
 
-Give the planner the table unchanged. Below it goes one line per `IV-nn` row the second reader read:
-the finding, both verdicts and the way it ran. Where they differ, its `repair` counts.
+Give the planner the table unchanged. Below it goes one line per `IV-nn` row read: the finding, both
+verdicts and the way. Where they differ, the reader's `repair` counts.
 
 ## Native protected launch inputs
 

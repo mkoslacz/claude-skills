@@ -103,10 +103,9 @@ The report's `## Holistic audit` section, one subsection per Step 3 area:
 
 ## What should go
 
-One pass over the diff from the implementation base to the verified commit, removed tests included;
-at most five rows, no second round and no further run of a whole suite. Look for two mechanisms with
-one job, an exception beside an older exception, code or text nothing reaches, and tests that only pin
-wording.
+One pass over the diff from the implementation base to the verified commit, removed tests included; at
+most five rows and no further run of a whole suite. Look for two mechanisms with one job, an exception
+beside an older one, code or text nothing reaches, and tests that only pin wording.
 
 For each candidate, and for everything the diff removed, run the old and the new version on the same
 real inputs: commands, records and files this repository holds, never invented ones. Run a removed
@@ -121,8 +120,8 @@ commits that show a third repair of one decision within 30 days, an exception be
 a repair of a same-day repair, but never a repair the plan's triage marked `source` or one that removes
 the earlier patch; for a loss, the two readings that show a function, data, a warning or a
 required refusal gone. Everything else is a `proposal`: it stays in this table, mints no ID and blocks
-nothing. Without a real input or a way to run the old version, write `not compared` and why; that
-blocks nothing either.
+nothing. Without a real input or a way to run the old version, write `not compared` and why; it is no
+`blocks`.
 
 ## Suggested updates
 
