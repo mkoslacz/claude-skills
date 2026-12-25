@@ -1649,6 +1649,10 @@ ADDED = (
     "## Resolved prior IVs\n\n| Finding | Cards | Evidence |\n|---|---|---|\n"
     f"| `{ADJUDICATION}#IV-01` | `{A}` | read |",
     f"**Measurement repair supplement:** `{SOURCE}`",
+    "## Repair measurement verification\n\n| Adjudication | Outcome | Evidence |\n"
+    f"|---|---|---|\n| `{ADJUDICATION}#IV-01` | checked | read |",
+    "**Global-gate resumption:** `docs/audits/operator-decisions-1.md#RESUME-01`\n\n"
+    "**Delivery round:** 2 of 3",
     "## Finding decisions\n\n| Finding | Decision | Confirmed by | Reason | Revisit "
     f"when |\n|---|---|---|---|---|\n| `{OP_1}` | rejected | operator | none | never |",
     f"## Measurements\n\n| Finding | Class |\n|---|---|\n| `{OP_1}` | achieved |",
@@ -1711,6 +1715,7 @@ class PlacingTests(unittest.TestCase):
                 [line.replace(".md", "-x.md")],
                 [re.sub("verified|failed|open|achieved|not read", "partial", line)],
                 [line.replace("| low |", "| medium |").replace("PASS", "FAIL")],
+                [re.sub(r"(\| low \|) `[^`]+`", r"\1 holistic", line)],
             )
             for other in others:
                 yield "\n".join([*lines[:number], *other, *lines[number + 1 :], ""])
@@ -2697,6 +2702,57 @@ class ResumeOutputTests(unittest.TestCase):
             (count, state["next_attempt"], state["next_action"]),
         )
 
+    def test_the_plan_the_repair_and_the_reading_of_an_effect_are_due_launches(
+        self,
+    ) -> None:
+        # Each asks the check of its own launch, also where the budget is spent, with
+        # the outcomes and the accounting named or only read from HEAD.
+        for bound in (3, 2):
+            cycle = Package(
+                self,
+                {A: (OP_1,)},
+                lambda _, text, bound=bound: re.sub(
+                    r"(Round bound:\*\* |Delivery round:\*\* \d of )3",
+                    rf"\g<1>{bound}",
+                    text,
+                ),
+            )
+            cycle.verify("verified")
+            cycle.row()
+            outcome, accounting = cycle.add_effect_outcome()
+            effect, first = f"{outcome}#EFF-01", str(cycle.head)
+            kept = cycle.root / ".git/accounting.json"
+            kept.write_text(json.dumps(accounting))
+            cycle.row(effect)
+
+            given = ["--outcome", outcome, "--outcome-accounting", str(kept)]
+
+            def due(cycle: Package, *head: str, given: Any = given) -> set[str]:
+                argv = cycle.argv()
+                if head:
+                    argv[argv.index("--verification") + 1] = head[0]
+                answers = [base.drive(*argv, *more) for more in ([], given)]
+                self.assertEqual([0, 0], [status for status, _, _ in answers])
+                return {json.loads(out)["next_action"] for _, out, _ in answers}
+
+            plan = "plan the remaining emitted effects; success is not established"
+            # Neither given nor kept at HEAD: the launch would miss it too.
+            asked = due(cycle)
+            self.assertIn(plan, asked)
+            (refused,) = asked - {plan}
+            self.assertIn("no committed entering-ref accounting", refused)
+            evidence = "docs/cycle-state/evidence/accounting.json"
+            cycle.put(evidence, json.dumps(accounting))
+            self.assertEqual({plan}, due(cycle))
+            cycle.replan(outcome, effect)
+            attempt = "admitted EFF replan: first attempt of the new guide"
+            self.assertEqual({attempt}, due(cycle, first))
+            cycle.sources = {f"{EFFECT_GUIDE}#IMPL-1": (effect,)}
+            cycle.verify("verified", guide=EFFECT_GUIDE)
+            cycle.row(guide=EFFECT_GUIDE)
+            reading = "fresh independent closing outcome required for the verified "
+            self.assertEqual({f"{reading}effect branch"}, due(cycle))
+
     def test_a_due_repair_prints_the_command_its_check_admits(self) -> None:
         cycle = waiting(self, row=True, card=False)
         _, state = self.asked(cycle)
@@ -3597,14 +3653,47 @@ class NamedAloudTests(unittest.TestCase):
                 text[at] = f"| `{ref}` | {row}\n"
                 body = "".join(text).replace(f"`{SOURCE}#OP-09`", f"`{ref}`")
                 self.contradicts(cycle.squash(DECISION, body), DECISION)
-        # The same fault about a finding of another report is that report's.
-        cycle = finished(self)
-        cycle.put("docs/audits/old.md", base.REPORT.format(name="old.md"))
-        cycle.rejects("docs/audits/old.md#OP-01")
-        text = cycle.text(DECISION).replace("| rejected |", "| waived |")
-        cycle.squash(DECISION, text)
-        self.assertNotEqual({}, cycle.state().cycle.facts.refused)
-        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        # The same fault about a finding of another report is that report's, unless the
+        # Scope names something of this cycle; no row borrows the path of another.
+        old, foreign = "docs/audits/old.md", "docs/audits/foreign.md#OP-01"
+
+        def cite(path: str, text: str) -> str:
+            """Card 1 also takes a finding of a report that is no root."""
+            if path != GUIDE:
+                return text
+            text = text.replace("- Scope: ", f"- Scope: `{foreign}`, ")
+            return text.replace(
+                f"**Source:** `{OP_1}`", f"**Source:** `{OP_1}`, `{foreign}`"
+            )
+
+        for name, word, row, scope, said in (
+            ("another report", "waived", "", f"{old}#OP-07", []),
+            ("our card", "waived", "", f"{GUIDE}#IMPL-1", [identity(DECISION)]),
+            ("our guide", "waived", "", GUIDE, [identity(DECISION)]),
+            ("our Goal", "waived", "", GOAL, [identity(DECISION)]),
+            ("a finding our card takes", "waived", "", foreign, [identity(DECISION)]),
+            ("a short row", "rejected", "#OP-01", "OP-07", [identity(DECISION)]),
+        ):
+            with self.subTest(name):
+                cycle = finished(self, cite)
+                other = base.REPORT.format(name="old.md").replace("OP-01", "OP-07")
+                cycle.put(old, other)
+                cycle.put(
+                    foreign.partition("#")[0], base.REPORT.format(name="foreign.md")
+                )
+                cycle.rejects(f"{old}#OP-07")
+                text = cycle.text(DECISION).replace("| rejected |", f"| {word} |")
+                line = next(line for line in text.splitlines() if "| `" in line)
+                if row:
+                    text = text.replace(
+                        line, f"{line}\n{line.replace(f'{old}#OP-07', row)}"
+                    )
+                text = re.sub("(?m)^- Scope: .*$", f"- Scope: `{scope}`", text)
+                state = cycle.squash(DECISION, text).state()
+                self.assertNotEqual({}, state.cycle.facts.refused)
+                lines = state.gaps if row else state.contradictions
+                self.assertEqual(said, sorted(set(named(lines))))
+                self.assertEqual(not said or bool(row), state.complete)
 
     def test_a_decision_row_with_a_bare_id_closes_nothing(self) -> None:
         row = "rejected | operator | because | turns |"
@@ -3777,6 +3866,17 @@ class NamedAloudTests(unittest.TestCase):
                 cycle.measure(OP_1, OP_2)
                 self.contradicts(cycle, f"{closures.VERIFY_1}#IV-01")
 
+    def test_a_fault_repaired_in_the_committed_report_stays_named(self) -> None:
+        # The document says it rightly now; what was committed first still counts.
+        iv = "| IV-01 | Gap | low | src/1.py | src/1.py | broken | repair |\n"
+        cycle = Package(self)
+        cycle.verify("verified", "verified", ivs=iv)
+        cycle.row()
+        cycle.measure(OP_1, OP_2)
+        self.contradicts(cycle, f"{closures.VERIFY_1}#IV-01")
+        cycle.rework(closures.VERIFY_1, "low | src/1.py", "low | holistic")
+        self.contradicts(cycle, closures.VERIFY_1, f"{closures.VERIFY_1}#IV-01")
+
     def test_a_dirty_card_no_launch_takes_up_gets_a_step_that_ends_it(self) -> None:
         cycle = Package(self)
         iv = "| IV-01 | Gap | medium | holistic | src/1.py | broken | repair |\n"
@@ -3872,6 +3972,18 @@ class ResumptionActTests(unittest.TestCase):
                 self.assertEqual({}, state.cycle.acts)
                 self.assertIn(folded(act), named(state.contradictions))
                 self.assertFalse(state.complete)
+
+    def test_a_round_corrected_after_its_commit_stays_named(self) -> None:
+        chain, _ = self.resumed()
+        path = chain.root / gates.VERIFY2
+        good = path.read_text()
+        path.write_text(good.replace("**Delivery round:** 2", "**Delivery round:** 1"))
+        git(chain.root, "commit", "--quiet", "--all", "--amend", "--no-edit")
+        wrong = self.state(chain)
+        path.write_text(good)
+        git(chain.root, "commit", "--quiet", "--all", "--message", "correct the round")
+        for state in (wrong, self.state(chain)):
+            self.assertIn(folded(gates.VERIFY2), folded(str(state.contradictions)))
 
     def test_both_reports_of_an_attempt_name_one_act(self) -> None:
         for role in ("impl", "verify"):
@@ -4036,6 +4148,19 @@ class ReaderCorrectionTests(unittest.TestCase):
                 cycle = self.corrected(**options)
                 state = NamedAloudTests.asked(self, cycle)
                 self.assertIn(identity(path), named(state.contradictions))
+
+    def test_a_table_added_to_a_committed_verification_checks_nothing(self) -> None:
+        cycle = self.corrected(checked=False)
+        rows = "| Adjudication | Outcome | Evidence |\n|---|---|---|\n"
+        rows += f"| `{closures.VERIFY_1}#IV-01` | checked | read the window |"
+        cycle.rework(
+            closures.VERIFY_2,
+            "\n## Protected",
+            f"\n## Repair measurement verification\n\n{rows}\n\n## Protected",
+        )
+        said = cycle.state().contradictions
+        self.assertEqual({identity(closures.VERIFY_2)}, set(named(said)))
+        self.assertIn(": corrections changed since its first version", said[0])
 
     def test_a_supplement_changed_or_lost_after_the_end_is_named(self) -> None:
         for name in ("changed", "lost"):

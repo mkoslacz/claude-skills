@@ -86,6 +86,9 @@ class Record:
     resolved: Mapping[str, frozenset[str]]
     decisions: Mapping[str, str]
     checks: tuple[bool, ...] | str | None
+    corrections: tuple[tuple[Any, ...], ...]
+    holistic: frozenset[str]
+    round_after_act: tuple[str, ...]
     measured: Mapping[str, frozenset[str]]
     effects: Mapping[str, frozenset[str]]
     admission: str | None
@@ -205,6 +208,7 @@ def _record(path: str, text: str) -> Record:
     except round_close.RoundCloseError:
         act = None
     superseded = round_close.superseded_report(text)
+    turn = round_close.DELIVERY_ROUND_FIELD.search(text) if act else None
     return Record(
         role=role,
         package=round_close._package_identity(text),
@@ -250,6 +254,20 @@ def _record(path: str, text: str) -> Record:
             for ref in artifact.decisions
         },
         checks=checks,
+        # What another reader takes from the text: a version that says it otherwise
+        # must not pass for the one first committed. Evidence counts as there or not.
+        corrections=tuple(
+            (*(_refs(cell) or cell for cell in row[:-1]), bool(row[-1].strip(" `—-.")))
+            for title in ("Repair measurement", "Reader dependency")
+            for line in report_preflight._section(visible, f"## {title} verification")
+            if (row := guard._cells(line))
+        ),
+        holistic=frozenset(
+            finding
+            for finding in artifact.findings
+            if guard.finding_is_holistic(artifact, finding)
+        ),
+        round_after_act=turn.groups() if turn else (),
         measured=measured,
         effects={
             row[0]: _refs(row[3])
@@ -297,9 +315,9 @@ class Document:
 
     @cached_property
     def ruled_on(self) -> frozenset[str]:
-        """Every ref a decision row of this document names, from the row's text: a row
-        the guard cannot take is in no field. A bare ID stands for itself; whose it
-        is, the refs and documents of the Handoff's Source and Scope say."""
+        """Every ref a decision row of this document names, cell by cell from the row's
+        text: a row the guard cannot take is in no field. A bare ID stands for itself.
+        The refs and documents of the Handoff's Source and Scope say whose it is."""
         guard = report_preflight._guard()
         if guard.DECISION_HEADING not in self.text:
             return frozenset()
@@ -307,11 +325,10 @@ class Document:
             report_preflight._visible(self.text), guard.DECISION_HEADING
         )
         cells = [guard._cells(line)[0] for line in rows if guard._cells(line)]
-        named: set[str] = guard._bare_ids(" ".join(cells))
         said = [self.artifact.handoff.get(name, "") for name in ("Source", "Scope")]
-        whose = " ".join(said) if named else ""
-        paths = map(canonical_ref, OPENED.findall(whose))
-        return _refs(" ".join([*cells, whose])) | named | {*paths}
+        paths = map(canonical_ref, OPENED.findall(" ".join(said)))
+        refs = map(_refs, [*cells, *said])
+        return frozenset(paths).union(*map(guard._bare_ids, cells), *refs)
 
     @cached_property
     def guides(self) -> frozenset[str]:
