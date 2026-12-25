@@ -1,25 +1,26 @@
 # Toolkit defect report
 
 The report of `toolkit-repair` step 4, and of no other route. Resolve `{audit-directory}` with
-`references/artifact-roots.md`, save as `{audit-directory}/pragmatic-review-report-v{N}.md` with the next
-free number in both roots, and never overwrite an older one. `references/review-lifecycle.md` owns
-identities, Handoff and the lossless check; `references/finding-class.md` owns the clauses.
+`references/artifact-roots.md`, save as `{audit-directory}/toolkit-defect-report-v{N}.md`, and never
+overwrite an older one. `N` follows the highest number of this series and of
+`pragmatic-review-report-v*.md`, which held these reports before, in both roots.
+`references/review-lifecycle.md` owns identities, Handoff and the lossless check;
+`references/finding-class.md` owns the clauses.
 
 ```markdown
-# Pragmatic Review — v{N}
+# Toolkit defect — v{N}
 
 ## Review moment
 - **Date:** YYYY-MM-DD HH:MM:SS
 - **Branch:** {branch}
 - **Commit:** {SHA} — {message}
-- **Scope:** {whole project, or the exact subtree}
-- **Reviewer:** Claude (pragmatic-review skill)
+- **Scope:** {the diagnosed cause; the consumer, its version and its exact command}
+- **Reviewer:** Claude (toolkit-repair skill)
 - **Toolkit version:** {version from version.txt}
 
 ## Summary
 
-3-5 sentences: what the machinery costs, what is carrying its weight, and what the largest honest
-subtraction would be.
+3-5 sentences: which fact the toolkit decided wrongly, what that cost, and what the repair deletes.
 
 ## Findings
 
@@ -33,9 +34,9 @@ subtraction would be.
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/pragmatic-review-report-v{N}.md#CR-01` | deprecated exporter modules | `git grep -l "@deprecated" -- '*exporter.ts'` | 3 instances: `src/legacy/exporter.ts`, `src/legacy/csv-exporter.ts`, `scripts/xml-exporter.ts`; target: 0 |
-| `docs/audits/pragmatic-review-report-v{N}.md#CR-02` | null-region branches | `git grep -n "region === null" -- '*.ts'` | 3 instances: `src/api/retry.ts:44`, `src/api/region.ts:19`, `scripts/fallback.ts:8`; target: 0 |
-| `docs/audits/pragmatic-review-report-v{N}.md#CR-03` | eager parser imports | `git grep -n "import .*parser" -- '*.ts'` | 3 instances: `src/index.ts:4`, `src/index.ts:8`, `scripts/cli.ts:13`; target: 0 |
+| `docs/audits/toolkit-defect-report-v{N}.md#CR-01` | deprecated exporter modules | `git grep -l "@deprecated" -- '*exporter.ts'` | 3 instances: `src/legacy/exporter.ts`, `src/legacy/csv-exporter.ts`, `scripts/xml-exporter.ts`; target: 0 |
+| `docs/audits/toolkit-defect-report-v{N}.md#CR-02` | null-region branches | `git grep -n "region === null" -- '*.ts'` | 3 instances: `src/api/retry.ts:44`, `src/api/region.ts:19`, `scripts/fallback.ts:8`; target: 0 |
+| `docs/audits/toolkit-defect-report-v{N}.md#CR-03` | eager parser imports | `git grep -n "import .*parser" -- '*.ts'` | 3 instances: `src/index.ts:4`, `src/index.ts:8`, `scripts/cli.ts:13`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.
@@ -55,7 +56,7 @@ A finding with no admissible expected effect is a defect of the finding, per
 - Scope: `CR-01`, `CR-02`, `CR-03`
 - State: `reviewed`
 - Evidence: `{reviewed commit SHA}` or `uncommitted`
-- Next: `/impl-guide docs/audits/pragmatic-review-report-v{N}.md`
+- Next: `/impl-guide docs/audits/toolkit-defect-report-v{N}.md`
 ```
 
 When a row's `First found by` word is `consumer`, it also carries at least one `Prior fix:` clause, as

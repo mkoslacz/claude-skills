@@ -1,4 +1,4 @@
-"""Count first-found-by origins in pragmatic review reports."""
+"""Count first-found-by origins in toolkit defect reports, under both names they carry."""
 
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ from tools.lifecycle_paths import physical_path, read_artifact
 from tools.report_preflight import CLASS_ROW_PREFIXES
 
 WORDS = ("consumer", "matrix", "review", "differential")
-REPORT_PATTERN = re.compile(r"pragmatic-review-report-v(?P<number>\d+)\.md\Z")
+REPORT_NAME = r"(?:pragmatic-review|toolkit-defect)-report"
+REPORT_PATTERN = re.compile(REPORT_NAME + r"-v(?P<number>\d+)\.md\Z")
 RELEASE_PATTERN = re.compile(r"^## \[(?P<release>\d+(?:\.\d+)*)\]")
 CLAUSE_PATTERN: re.Pattern[str] = re.compile(r"First found by: ([a-z]+)")
 
@@ -215,7 +216,7 @@ def _class_rows(text: str) -> Iterator[tuple[str, str]]:
 
 def _reports(root: Path) -> list[tuple[int, str]]:
     reports = []
-    for path in (root / "docs/audits").glob("pragmatic-review-report-v*.md"):
+    for path in (root / "docs/audits").glob("*-report-v*.md"):
         match = REPORT_PATTERN.fullmatch(path.name)
         if match is not None and (number := int(match["number"])) >= 130:
             reports.append((number, path.relative_to(root).as_posix()))
@@ -238,7 +239,7 @@ def _release_map(root: Path, reports: Sequence[tuple[int, str]]) -> dict[str, st
     releases = {}
     for number, report in reports:
         version = f"v{number}"
-        citation = re.compile(rf"pragmatic-review-report-{version}\.md|\b{version}\b")
+        citation = re.compile(rf"{REPORT_NAME}-{version}\.md|\b{version}\b")
         cited = [
             release for release, section in release_sections if citation.search(section)
         ]

@@ -44,7 +44,7 @@ STEPS = (
     "intake",
     "copy and reproduce",
     "diagnosis",
-    "scoped /pragmatic-review",
+    "the defect report",
     "/add-to-cycle",
     "the fix",
     "the whole suite",
@@ -129,7 +129,7 @@ STEP_OBLIGATIONS = {
         "`prior fix: none found —`",
         "census command",
     ),
-    "scoped /pragmatic-review": (
+    "the defect report": (
         "subtractive order",
         "demote `refuse` to `warn`",
         "five hard invariants",
@@ -282,15 +282,15 @@ def step_obligation_defects(text: str) -> list[str]:
 
 
 def prior_fix_placement_defects(text: str) -> list[str]:
-    """IMPL-9: the `Prior fix:` clause is written in the diagnosis, before the review."""
+    """IMPL-9: the `Prior fix:` clause is written in the diagnosis, before the report."""
     labels = [label for _, label, _ in steps(text)]
     carrying = [label for _, label, item in steps(text) if "Prior fix:" in item]
     if carrying != ["diagnosis"]:
         return [f"the `Prior fix:` clause is written in {carrying}, not the diagnosis"]
-    if "scoped /pragmatic-review" not in labels or labels.index(
-        "diagnosis"
-    ) > labels.index("scoped /pragmatic-review"):
-        return ["the diagnosis does not precede the scoped review"]
+    if "the defect report" not in labels or labels.index("diagnosis") > labels.index(
+        "the defect report"
+    ):
+        return ["the diagnosis does not precede the defect report"]
     return []
 
 

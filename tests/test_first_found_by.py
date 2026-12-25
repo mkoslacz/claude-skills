@@ -85,6 +85,25 @@ class CensusTests(unittest.TestCase):
             )
             self.assertEqual({"16.12.38": Counter({"matrix": 1})}, census(root))
 
+    def test_both_names_of_the_series_count_and_no_other_report_does(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = "| CR-01 | Finding. First found by: consumer |\n"
+            new = "docs/audits/toolkit-defect-report-v998.md"
+            _write_report(root, new, row)
+            _write_report(root, "docs/audits/pragmatic-review-report-v999.md", row)
+            _write_report(root, "docs/audits/code-review-report-v997.md", row)
+            (root / "CHANGELOG.md").write_text(
+                f"## [16.12.38] - release\n{new}\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                {
+                    "16.12.38": Counter({"consumer": 1}),
+                    "uncited": Counter({"consumer": 1}),
+                },
+                census(root),
+            )
+
     def test_unseeded_valid_clause_counts_and_doubled_clause_refuses_by_key(
         self,
     ) -> None:

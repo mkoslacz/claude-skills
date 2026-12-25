@@ -165,7 +165,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "toolkit-repair/SKILL.md": (
         8,
-        "3b7a893039cb83cf898de85b80d688936988cafdd0bd7b014b7a9189aee6bc3f",
+        "747b48a2645ea3b4a1e2ab8f3a491226e1b38ff1085033166346e3c51985f48b",
     ),
     "ux-review/SKILL.md": (
         2,

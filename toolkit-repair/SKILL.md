@@ -4,7 +4,7 @@ description: >
   Owns the route a toolkit defect takes from report to release, by ten fixed steps instead of an
   improvised route. Trigger: a consumer session reporting a toolkit defect — a refusal that blocks
   a lawful step, a crash, a contract contradiction — or a toolkit defect met during delivery in
-  this repository. Intake, copy and reproduce, diagnosis, scoped pragmatic review, admission,
+  this repository. Intake, copy and reproduce, diagnosis, defect report, admission,
   repair, whole suite, pre-release replay, release, and the exact commands the consumer resumes from;
   plus a ten-line consumer side. Trigger for "toolkit defect", "the toolkit refused",
   "a consumer reported a toolkit bug", "repair the toolkit", "hotfix the toolkit", "błąd
@@ -29,8 +29,8 @@ existing tool or an operator act, and the route's state is the artifacts those a
 
 Each rule is written once, here or in the place its bullet names, with its register path.
 
-- **G-162** — the precedent: a scoped `/pragmatic-review`, an `/add-to-cycle` verdict, then a
-  release made without asking again
+- **G-162** — the precedent: a scoped review, an `/add-to-cycle` verdict, then a release made
+  without asking again; the review is step 4's defect report today
   (`docs/audits/operator-decisions-20261104-0040-v49-admission-and-release-authority.md`).
 - **G-426** — blocker mode; its two clauses are `## Blocker mode`
   (`docs/audits/operator-decisions-20261201-1920-ldr-cycle-and-consumer-queue.md`).
@@ -97,16 +97,17 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    of a class opens the source lane of step 6: until the cause is gone, no feature lands in that
    area. A first-time defect gets a simple fix, with no lane and no extra step. The class clause is
    `references/finding-class.md`'s. Stops when: the wrongly decided fact is not named.
-4. **Scoped `/pragmatic-review`.** Owner: `/pragmatic-review`, run by the resolved judgment owner,
-   scoped to the diagnosed cause and quoting the intake with its source and time. For every false
+4. **The defect report.** Owner: the resolved judgment owner. Write
+   `references/toolkit-defect-report.md`'s report, scoped to the diagnosed cause and quoting the intake
+   with its source and time; each row passes the admission gate of
+   `references/pragmatic-review-areas.md`. For every false
    refusal that blocked a consumer, evaluate remedies in subtractive order first: (A) delete the
    check or demote `REFUSE` to `WARN` when it protects none of the five hard invariants in
    `tools/refusal_route.py`, (B) delete the duplicate reader, or (C) add logic only when one of
-   those five invariants cannot hold without it. That skill answers in the conversation; this step
-   saves its rows as the source report `references/toolkit-defect-report.md` specifies. Stops when:
-   nothing survives its admission gate — the report saves `Scope: none` and the hand-back says no
+   those five invariants cannot hold without it. Stops when:
+   nothing survives that gate — the report saves `Scope: none` and the hand-back says no
    toolkit change follows.
-5. **`/add-to-cycle`.** Owner: `/add-to-cycle`, which admits, queues or refuses the review. Stops
+5. **`/add-to-cycle`.** Owner: `/add-to-cycle`, which admits, queues or refuses the report. Stops
    when: it refuses or queues — the fix waits for the condition that verdict names.
 6. **The fix.** Owner: the commissioned session, else the coordinator. Two lanes. *Unblock*: a
    small patch may ship, marked as temporary, with an open root finding. *Source*: a separate
