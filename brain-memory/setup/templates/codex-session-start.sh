@@ -1,5 +1,5 @@
 #!/bin/sh
-# brain-memory-managed: v4
+# brain-memory-managed: v5
 # Codex SessionStart hook. Reads only the local, machine-specific config.
 # Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem pamięci.
 
@@ -32,11 +32,7 @@ if [ -z "$VAULT" ]; then
 fi
 [ -f "$VAULT/AI/__manifest.md" ] || exit 0
 
-CONTEXT="Wspólna pamięć operacyjna Mateusza jest w $VAULT/AI/. Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, przeczytaj AI/__manifest.md, AI/Working-Agreement.md i AI/Owner-Profile.md; przed zaczynaniem od zera przeszukaj AI/Sessions/.  Przed zakończeniem świadomie destyluj i zrutuj wiedzę: preferencję do AI/Working-Agreement, trwały fakt do AI/Owner-Profile lub AI/Environment, bieżącą decyzję/zobowiązanie do AI/Current-State lub projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz też stan dostawy, dokładny dowód/ref i granicę live/deploy. Notatkę zapisuj dla kwalifikującego się zadania: gdy zapadła decyzja lub korekta, powstał nieoczywisty wynik albo następna sesja potrzebuje provenance, którego nie odzyska z samego artefaktu. Dla takiego zadania zapisz dokładnie jedną notatkę według AI/Sessions/__manifest.md z ## Routing pamięci. Czysto wykonawcza zmiana, której wynik da się odczytać z artefaktów, nie tworzy notatki. Notatka jest zwięzłym mostem, więc nie kopiuj treści artefaktu ani streamu. Decyzję zapisz z uzasadnieniem, lekcję z triggerem tylko gdy zmienia przyszłą pracę. Zapis nie jest zautomatyzowany; nie zapisuj transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję."
-LOCAL_RECEIPT_CONTEXT="Kwalifikujący się receipt V3 Codexa zapisujesz bezpośrednio lokalnie w $VAULT/AI/Sessions/: OpenClaw, openclaw_memory, host bota ani slot admission nie są warunkiem. Nie używaj Bot/Inbox, pipeline’u ani zastępczego dispatchu; gdy lokalny zapis jest niemożliwy, zgłoś dokładną przyczynę."
-CONTEXT="$CONTEXT $LOCAL_RECEIPT_CONTEXT"
-
-CONTEXT="$CONTEXT Bezpośrednio po zapisie notatki uruchom brain-memory/setup/doctor.sh --session-quality --note <basename>. Podstawowy MCP brain-vault udostępnia search_memory, read_memory_source, list_recent_sessions i memory_status. Opcjonalnie, gdy dostępny jest tylko starszy MCP openclaw_memory, użyj kanonicznego indeksu main do wyszukiwania znaczeniowego po vaulcie i finalnych artefaktach; do odczytu podawaj wyłącznie zwrócony uchwyt artifact://docs/..., nigdy ścieżkę workspace. Gdy żaden MCP nie jest dostępny, pracuj na lokalnym vaulcie."
+CONTEXT="Wspólna pamięć AI Mateusza: $VAULT/AI/. Zasady są w sekcji „Wspólna pamięć operacyjna” globalnej instrukcji, procedura w skillu brain-memory."
 
 jq -nc --arg ctx "$CONTEXT" \
   '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'

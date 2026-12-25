@@ -336,7 +336,7 @@ write_config() {
 pointer_block() {
   local tool="$1" reminder=""
   if [ "$tool" = Codexa ]; then
-    reminder='Bezpośrednio po zapisie notatki uruchom `brain-memory/setup/doctor.sh --session-quality --note <basename>`.'
+    reminder='Po zapisie notatki uruchom `brain-memory/setup/doctor.sh --session-quality --note <basename>`.'
   fi
   cat <<EOF
 <!-- brain-memory:start -->
@@ -344,15 +344,15 @@ pointer_block() {
 
 Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem pamięci.
 
-Lokalna ścieżka vaultu jest w \`$MEMORY_CONFIG_PATH\` (\`brain_memory.vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
+Ścieżka vaultu: \`brain_memory.vault_root\` w \`$MEMORY_CONFIG_PATH\`. Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, przeczytaj \`AI/__manifest.md\` i \`AI/Owner-Profile.md\`. Zanim zaczniesz coś od zera, przeszukaj \`AI/Sessions/\` przez MCP \`brain-vault\`, a gdy nie działa, przez \`rg\`.
 
-Podstawowy MCP \`brain-vault\` udostępnia \`search_memory\`, \`read_memory_source\`, \`list_recent_sessions\` i \`memory_status\`. Jeżeli dostępny jest tylko starszy MCP \`openclaw_memory\`, użyj kanonicznego indeksu \`main\` do wyszukiwania znaczeniowego po całym vaulcie i finalnych artefaktach; przekazuj do odczytu wyłącznie zwrócone uchwyty \`artifact://docs/...\`, nigdy ścieżkę workspace. Gdy żaden MCP nie jest dostępny, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dowody z refem lub commitem i granicę live/deploy. Notatkę zapisuj dla kwalifikującego się zadania: gdy zapadła decyzja lub korekta, powstał nieoczywisty wynik albo następna sesja potrzebuje provenance, którego nie odzyska z samego artefaktu. Dla takiego zadania zapisz dokładnie jedną notatkę według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\`. Czysto wykonawcza zmiana, której wynik da się odczytać z artefaktów, nie tworzy notatki. Notatka jest zwięzłym mostem między sesjami: nie kopiuj treści artefaktu ani streamu, nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+Reguły są w \`AI/Rules/\`: Core i Code masz już wczytane (jeśli nie, otwórz je), Design i Reports otwórz do pasującego zadania. \`AI/Working-Agreement.md\` otwieraj tylko po uzasadnienie reguły.
 
-Dla Codexa i Claude Code kwalifikujący się wpis V3 zapisujesz **bezpośrednio lokalnie** w \`<vault_root>/AI/Sessions/\`: OpenClaw, \`openclaw_memory\`, host bota ani slot admission nie są warunkiem tego zapisu. Nie wysyłaj receiptu do \`Bot/Inbox\`, nie czekaj na pipeline i nie twórz zastępczego dispatchu. Reguły pipeline’u dotyczą wyłącznie aktora OpenClaw; gdy lokalny vault nie jest dostępny do zapisu, zgłoś dokładnie ten stan.
+Notatkę zapisuj dla kwalifikującego się zadania: gdy zapadła decyzja lub korekta, powstał nieoczywisty wynik albo następna sesja potrzebuje provenance, którego nie odzyska z samego artefaktu. Wtedy zapisz dokładnie jedną notatkę, bezpośrednio lokalnie w \`AI/Sessions/\`, według \`AI/Sessions/__manifest.md\`; dla wdrożenia podaj dowód i granicę live/deploy. Czysto wykonawcza zmiana nie tworzy notatki. Trwałą wiedzę zapisz też u źródła: preferencję w \`AI/Rules/<temat>.md\`, fakt w \`AI/Owner-Profile.md\` lub \`AI/Environment/\`, bieżącą decyzję w \`AI/Current-State.md\` albo w projekcie, lekcję we właściwej procedurze. W notatce nie kopiuj treści artefaktu ani streamu i nie uznawaj pojedynczej obserwacji za preferencję. Gdy notatki nie da się zapisać, zgłoś to i podaj dokładną przyczynę. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
 
 $reminder
 
-Ta sekcja jest zarządzana przez \`brain-memory/setup/setup.sh\` dla $tool. Zmieniaj ją przez ponowne uruchomienie setupu, nie ręcznie.
+Blokiem zarządza \`brain-memory/setup/setup.sh\`; nie zmieniaj go ręcznie.
 <!-- brain-memory:end -->
 EOF
 }

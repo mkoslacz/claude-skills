@@ -1,5 +1,5 @@
 #!/bin/bash
-# brain-memory-managed: v1
+# brain-memory-managed: v2
 [ "${PLUMBRULE_DELEGATED_SESSION:-}" != 1 ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -18,8 +18,7 @@ parent="$(CDPATH= cd -- "$(dirname -- "$path")" 2>/dev/null && pwd -P)" || exit 
 name="$(basename -- "$path")"
 case "$name" in __manifest.md|__index.md) exit 0 ;; esac
 [ -f "$path" ] && [ ! -L "$path" ] || exit 0
-skills_root="$(jq -er '.skills_root | strings | select(startswith("/"))' "$shared" 2>/dev/null)" || exit 0
-doctor="$skills_root/brain-memory/setup/doctor.sh"
+doctor="$HOME/.claude/skills/brain-memory/setup/doctor.sh"
 [ -r "$doctor" ] || exit 0
 output="$(bash "$doctor" --session-quality --note "$name" 2>&1)" && exit 0
 case "$?" in 69|126|127) exit 0 ;; esac

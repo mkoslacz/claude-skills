@@ -15,21 +15,11 @@ CHECK_NETWORK=false
 CHECK_SESSION_QUALITY=false
 QUALITY_SINCE=""
 QUALITY_NOTE=""
-RETRIEVE_QUERY=""
-RETRIEVE_MAX_RESULTS=5
-RETRIEVE_MAX_BYTES=12000
-RUN_RETRIEVE=false
-RUN_BENCHMARK=false
-REFRESH_INDEX=false
-INDEX_ARGS=()
 
 usage() {
   cat <<'EOF'
 Użycie:
   ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM | --note BASENAME]]
-  ./doctor.sh [--target-home PATH] --retrieve QUERY [--max-results N] [--max-bytes N]
-  ./doctor.sh [--target-home PATH] --refresh-index [--if-stale] [--dry-run]
-  ./doctor.sh [--target-home PATH] --benchmark
 
 Bez --network sprawdza wyłącznie lokalną instalację i raportuje stan MCP
 oddzielnie jako skonfigurowany, pominięty lub network-unverified.
@@ -39,13 +29,10 @@ vaultu ani nie uruchamia hooków. Numer kontraktu i moment cutoveru pochodzą z
 AI/Sessions/__manifest.md vaultu, nie z tego skryptu. Wpisy sprzed cutoveru są
 historyczne; błędy ich YAML pozostają ostrzeżeniami. --since zawęża okno walidacji do
 max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
---note sprawdza wyłącznie wskazany istniejący wpis, także sprzed cutoveru.
+--note sprawdza wyłącznie wskazany istniejący wpis; wpis sprzed cutoveru według
+formatu z jego własnego nagłówka.
 Przy zapisie notatki użyj --note; historyczne błędy innych wpisów jej nie blokują.
 Bez --network ten tryb sprawdza sam wpis, bez kontroli instalacji klientów i MCP.
-
---retrieve uruchamia ograniczony odczyt przez interpreter zapisany przez setup.
-Jeśli parser później zniknie, zwraca jawnie częściowy, leksykalny fallback bez
-oceny provenance ani supersession. --benchmark wymaga działającego parsera.
 
 Aby sprawdzić inny vault (np. fixture w testach), przygotuj osobny katalog domowy
 z .config/plumbrule/config.json i wskaż go przez --target-home albo
@@ -59,12 +46,6 @@ while [ "$#" -gt 0 ]; do
     --session-quality) CHECK_SESSION_QUALITY=true; shift ;;
     --since) QUALITY_SINCE="${2:-}"; shift 2 ;;
     --note) QUALITY_NOTE="${2:-}"; [ -n "$QUALITY_NOTE" ] || { echo "--note wymaga nazwy wpisu." >&2; exit 64; }; shift 2 ;;
-    --retrieve) RUN_RETRIEVE=true; RETRIEVE_QUERY="${2:-}"; shift 2 ;;
-    --max-results) RETRIEVE_MAX_RESULTS="${2:-}"; shift 2 ;;
-    --max-bytes) RETRIEVE_MAX_BYTES="${2:-}"; shift 2 ;;
-    --refresh-index) REFRESH_INDEX=true; shift ;;
-    --if-stale|--dry-run) INDEX_ARGS+=("$1"); shift ;;
-    --benchmark) RUN_BENCHMARK=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Nieznana opcja: $1" >&2; exit 64 ;;
   esac
@@ -74,27 +55,6 @@ case "$TARGET_HOME" in /*) ;; *) echo "--target-home musi być ścieżką absolu
 [ -z "$QUALITY_NOTE" ] || [ "$CHECK_SESSION_QUALITY" = true ] || { echo "--note wymaga --session-quality." >&2; exit 64; }
 [ -z "$QUALITY_NOTE" ] || [ -z "$QUALITY_SINCE" ] || { echo "Wybierz --note albo --since." >&2; exit 64; }
 [ -z "$QUALITY_SINCE" ] || [[ "$QUALITY_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]] || { echo "--since musi mieć format YYYY-MM-DD-HHMM." >&2; exit 64; }
-[[ "$RETRIEVE_MAX_RESULTS" =~ ^[1-9][0-9]*$ ]] || { echo "--max-results musi być dodatnią liczbą całkowitą." >&2; exit 64; }
-[[ "$RETRIEVE_MAX_BYTES" =~ ^[1-9][0-9]*$ ]] || { echo "--max-bytes musi być dodatnią liczbą całkowitą." >&2; exit 64; }
-[ "$RETRIEVE_MAX_RESULTS" -le 20 ] || { echo "--max-results musi być między 1 a 20." >&2; exit 64; }
-[ "$RETRIEVE_MAX_BYTES" -ge 256 ] && [ "$RETRIEVE_MAX_BYTES" -le 65536 ] || { echo "--max-bytes musi być między 256 a 65536." >&2; exit 64; }
-if { [ "$RUN_RETRIEVE" = true ] || [ "$RUN_BENCHMARK" = true ]; } && { [ "$CHECK_NETWORK" = true ] || [ "$CHECK_SESSION_QUALITY" = true ]; }; then
-  echo "--retrieve/--benchmark nie łączą się z --network ani --session-quality." >&2
-  exit 64
-fi
-[ "$RUN_RETRIEVE" = false ] || [ -n "$RETRIEVE_QUERY" ] || { echo "--retrieve wymaga niepustego QUERY." >&2; exit 64; }
-[ "$RUN_RETRIEVE" = false ] || [ "$RUN_BENCHMARK" = false ] || { echo "Wybierz --retrieve albo --benchmark." >&2; exit 64; }
-
-if [ "$REFRESH_INDEX" = true ]; then
-  if [ "$CHECK_NETWORK" = true ] || [ "$CHECK_SESSION_QUALITY" = true ] || [ "$RUN_RETRIEVE" = true ] || [ "$RUN_BENCHMARK" = true ]; then
-    echo "--refresh-index wymaga osobnego uruchomienia." >&2
-    exit 64
-  fi
-elif [ "${#INDEX_ARGS[@]}" -gt 0 ]; then
-  echo "--if-stale i --dry-run wymagają --refresh-index." >&2
-  exit 64
-fi
-
 ok=true
 pass() { printf 'OK   %s\n' "$*"; }
 warn() { printf 'WARN %s\n' "$*"; }
@@ -126,7 +86,7 @@ fi
 
 if [ "$SHARED_STATE" != namespaced ]; then
   if [ -f "$LEGACY_CONFIG" ]; then
-    if [ "$CHECK_SESSION_QUALITY" != true ] && [ "$RUN_RETRIEVE" != true ] && [ "$RUN_BENCHMARK" != true ] && [ "$REFRESH_INDEX" != true ]; then
+    if [ "$CHECK_SESSION_QUALITY" != true ]; then
       fail "brak namespaced brain_memory w $CONFIG — uruchom setup.sh z jawnym --profile (legacy config nie wybiera transportu)"
     fi
     CONFIG="$LEGACY_CONFIG"
@@ -170,74 +130,6 @@ else
 fi
 
 QUALITY_PYTHON="$(brain_memory_python "$CONFIG")"
-TOOLKIT_ROOT="$(CDPATH= cd -- "$SETUP_DIR/../.." && pwd -P)"
-
-lexical_retrieve() {
-  local session_dir="$VAULT/AI/Sessions" file base refs_json
-  local refs=()
-  if [ ! -d "$session_dir" ]; then
-    jq -n --arg vault "$VAULT" '{
-      schema: "brain-memory-session-quality-v1",
-      operation: "retrieve",
-      status: "blocked",
-      route: "lexical-fallback",
-      reason: "sessions-unavailable",
-      vault: $vault
-    }'
-    return 1
-  fi
-  while IFS= read -r -d '' file; do
-    base="$(basename "$file")"
-    [[ "$base" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-.+\.md$ ]] || continue
-    if grep -Fqi -- "$RETRIEVE_QUERY" "$file"; then
-      refs+=("vault:AI/Sessions/$base")
-      [ "${#refs[@]}" -ge "$RETRIEVE_MAX_RESULTS" ] && break
-    fi
-  done < <(find "$session_dir" -maxdepth 1 -type f -name '*.md' -print0)
-  if [ -n "${refs[0]:-}" ]; then
-    refs_json="$(jq -n --args '$ARGS.positional' "${refs[@]}")"
-  else
-    refs_json="[]"
-  fi
-  jq -n \
-    --arg vault "$VAULT" \
-    --arg query "$RETRIEVE_QUERY" \
-    --argjson max_results "$RETRIEVE_MAX_RESULTS" \
-    --argjson max_bytes "$RETRIEVE_MAX_BYTES" \
-    --argjson refs "$refs_json" \
-    '{
-      ref: null,
-      answer_status: "unresolved",
-      freshness: {state: "unavailable"},
-      supersession: {state: "unavailable"},
-      provenance: {state: "unavailable"}
-    } as $shape |
-    (reduce $refs[] as $ref ({answers: [], bytes: 0, omitted: 0};
-      ($shape + {ref: $ref}) as $item |
-      ($item | tojson | utf8bytelength) as $size |
-      if .bytes + $size <= $max_bytes then
-        .answers += [$item] | .bytes += $size
-      else .omitted += 1 end
-    )) as $bounded |
-    {
-      schema: "brain-memory-session-quality-v1",
-      operation: "retrieve",
-      status: "partial",
-      route: "lexical-fallback",
-      reason: "configured-yaml-runtime-unavailable",
-      vault: $vault,
-      query: $query,
-      limits: {
-        max_results: $max_results,
-        max_content_bytes: $max_bytes,
-        returned_content_bytes: $bounded.bytes,
-        content_scope: "sum of compact UTF-8 JSON answer objects, including metadata",
-        omitted_by_content_budget: $bounded.omitted
-      },
-      active_answers: $bounded.answers,
-      excluded_superseded: []
-    }'
-}
 
 check_session_quality() {
   local interpreter root status
@@ -262,35 +154,6 @@ check_session_quality() {
   set -e
   [ "$status" -eq 0 ] || ok=false
 }
-
-if [ "$REFRESH_INDEX" = true ]; then
-  if ! brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
-    echo "FAIL indeks: brak skonfigurowanego runtime PyYAML" >&2
-    exit 1
-  fi
-  exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" refresh-index --vault "$VAULT" ${INDEX_ARGS[@]+"${INDEX_ARGS[@]}"}
-fi
-
-if [ "$RUN_RETRIEVE" = true ]; then
-  if brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
-    exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" retrieve \
-      --vault "$VAULT" --query "$RETRIEVE_QUERY" \
-      --max-results "$RETRIEVE_MAX_RESULTS" --max-bytes "$RETRIEVE_MAX_BYTES" \
-      --repo-root "plumbrule=$TOOLKIT_ROOT" \
-      --repo-root "claude-skills=$TOOLKIT_ROOT" \
-      --repo-root "github.com/mkoslacz/claude-skills=$TOOLKIT_ROOT"
-  fi
-  lexical_retrieve
-  exit $?
-fi
-
-if [ "$RUN_BENCHMARK" = true ]; then
-  if ! brain_memory_session_quality_ready "$QUALITY_PYTHON"; then
-    echo "Brak skonfigurowanego runtime PyYAML; benchmark nie ma leksykalnego odpowiednika." >&2
-    exit 1
-  fi
-  exec "$QUALITY_PYTHON" -I "$SESSION_QUALITY_PY" benchmark
-fi
 
 if [ "$CHECK_SESSION_QUALITY" = true ] && [ -n "$QUALITY_NOTE" ] && [ "$CHECK_NETWORK" = false ]; then
   check_session_quality || exit "$?"

@@ -192,7 +192,7 @@ For each candidate memory, ask: **Would this be useful if the user started a bra
 
 ## Phase 3c: Route to the shared brain memory (only if configured)
 
-Project memory and global memory are Claude's own. The **shared brain memory** is a vault the user also reaches from other tools (Codex, an assistant bot), so it is the only layer where a durable result becomes visible outside this client.
+Project memory and global memory are Claude's own. The **shared brain memory** is a vault the user also reaches from other tools (such as Codex), so it is the only layer where a durable result becomes visible outside this client.
 
 **Detection — skip this phase silently when it does not apply.** Read
 `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` and its
@@ -213,47 +213,32 @@ note. When none of the qualifying conditions applies, end this phase without wri
 brain memory. Once the gate passes, distil and route each durable item and write one note even when
 the only safe home for an item is `session-only`.
 
-**Receipt profiles: `thin` and `durable`.** Each qualifying top-level task gets exactly one receipt.
-Apply the profile only after the qualification gate; it decides how much the receipt says. Declare
-it in the frontmatter as `receipt_profile: thin` or `receipt_profile: durable`. It is a discipline
-over sections and size, **not** a `record_type`: that vocabulary and its `delivery_state` pairs are
-enumerated by the vault's own `AI/Sessions/__manifest.md`, which this repository does not own and
-this field never extends.
-
-Selection is keyed on the work, not on how the session felt. Take `durable` when *any* of the
-following holds, and `thin` otherwise:
+**Short and full notes.** Each qualifying top-level task gets exactly one receipt. Decide how much
+it says only after the qualification gate. The work decides, not how the session felt, and a note
+has no size limit. Write a full note when *any* of the following holds, and a short one otherwise:
 
 - `artifacts:` is non-empty — something exists at a path that did not before;
-- a decision was settled, so `decision_ids:` is non-empty and `## Decyzje` is warranted;
-- `record_type` is one that carries a delivery state (`implementation-guide`, `implementation-report`, `implementation`, `verification`, `release`, `configuration`);
-- the routing table routes at least one item to a canonical home;
+- a decision was settled;
+- the work carries a delivery state (a guide, report, implementation, verification, release or configuration);
+- at least one item is routed to a canonical home;
 - something failed for a reason the next session would otherwise re-discover.
 
-If the task does not pass the qualification gate, write no receipt and select no profile. A
-qualifying task that meets none of the `durable` conditions is `thin`.
+A short note carries only what the manifest requires. A full note adds each optional section that
+has content, and as many refs as the provenance needs. Neither drops a section the manifest
+requires, nor a commit, file, link, number, date or person the next session will look for.
+**Never copy a lifecycle backlog or an open-finding dump into a receipt** — cite the report path and
+the few IDs that matter; four or more consecutive table rows whose first cell is a bare finding ref
+is a backlog dump. The linter in step 4 below warns about it, and a warning is not a failure.
 
-| Profile | Sections | Refs | Budget |
-|---|---|---|---|
-| `thin` | frontmatter, `## Cel`, `## Co ustalono`, `## Routing pamięci` | at most three, the strongest | 2,500 B |
-| `durable` | the full contract shape, each conditional section on its own condition | as many as the provenance needs | 12,000 B |
-
-Both budgets bound the whole file from above and neither is a floor: a short `durable` note is
-correct and is never warned about. `## Routing pamięci` is never dropped on either profile. A
-profile never removes a section the vault's contract requires; where the two disagree, the contract
-wins and the note is `durable`. **Never copy a lifecycle backlog or an open-finding dump into a
-receipt** — cite the report path and the few IDs that matter; four or more consecutive table rows
-whose first cell is a bare finding ref is a backlog dump. The linter in step 4 below warns on an
-over-budget profile and on a backlog dump, and a warning is not a failure.
-
-**The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes. Write the session note per `references/polish-output-profile.md` — idiomatic Polish prose, machine tokens verbatim.
+**The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required sections. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes. Write the session note per `references/polish-output-profile.md` — idiomatic Polish prose, machine tokens verbatim.
 
 **Procedure — distil, route, then record. In that order.**
 
 1. **Distil and qualify.** Decide what from this session is durable, in the user's terms. Not a transcript, not a list of tool calls, not a changelog — the toolkit already has `CHANGELOG.md` for that. Apply the qualification gate above; when nothing qualifies, stop this phase without a shared-memory write.
 2. **Route each durable item to its canonical home first**, and update that home:
-   - a preference or a correction about how to work → `AI/Working-Agreement.md`
+   - a preference or a correction about how to work → `AI/Rules/<topic>.md`
    - a stable fact about the user, their role or their organisation → `AI/Owner-Profile.md`
-   - a machine, path, tool or infrastructure fact → `AI/Environment.md`
+   - a machine, path, tool or infrastructure fact → `AI/Environment/<topic>.md`
    - a live decision or commitment → `AI/Current-State.md`, or the project's own note
    - a reusable lesson → the procedure or document it should change
    An item that genuinely belongs nowhere is `session-only` **with the reason written down**.
@@ -276,8 +261,8 @@ over-budget profile and on a backlog dump, and a warning is not a failure.
 - **Never auto-summarize the raw transcript into the vault.** Conscious distillation only — that is the whole point of the contract.
 - **A single observation is not a preference.** Mark it as an observation. A preference is something the user stated or confirmed.
 - **Never write to `Drafts/`, `Quicknotes/` or `Dashboards/`** — those are the user's own surfaces.
-- **The vault may be watched.** An assistant bot can be triggered by file changes there, so write deliberately: only the routed updates and the one note for a qualifying task, nothing exploratory.
-- Prefer portable artifact identifiers (`repo:project/file.md`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
+- **Write deliberately:** only the routed updates and the one note for a qualifying task, nothing exploratory.
+- Prefer portable artifact identifiers (`repo:name@commit:path`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
 
 When a note was written, report what you routed, where, and the linter result in one line each, so
 the user can see the note before it is buried in the log. When nothing qualified, report that no
