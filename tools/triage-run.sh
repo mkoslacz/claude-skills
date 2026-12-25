@@ -22,7 +22,7 @@ while [[ $# -gt 1 ]]; do
 	--effort) effort=$2 ;;
 	--out) out=$2 ;;
 	--traces) traces=$2 ;;
-	--ref) refs+=(--request "$2") ;;
+	--ref) refs+=("$2") ;;
 	*) refuse "TRIAGE_USAGE: unknown argument $1" ;;
 	esac
 	shift 2
@@ -86,16 +86,32 @@ copy=(git -c core.hooksPath=/dev/null -c filter.lfs.required=false -c filter.lfs
 "${copy[@]}" -C "$work/repo" fetch -q --no-tags "$root" "$commit"
 "${copy[@]}" -C "$work/repo" checkout -q --detach "$commit"
 
-# The original rows, decoded from the existing exact reader.
-"${PLUMBRULE_PYTHON:-python3}" "$tools/context_packet.py" build --root "$work/repo" --commit "$commit" "${refs[@]}" >"$work/packet.json" ||
-	refuse "TRIAGE_FINDINGS_UNREADABLE: $(cat "$work/packet.json")"
-"${PLUMBRULE_PYTHON:-python3}" -I - "$work/packet.json" >"$work/findings.md" <<'ROWS'
-import base64, json, sys
+# The rows asked for and no others, with their column names, by the lifecycle's own parser.
+PYTHONSAFEPATH=1 "${PLUMBRULE_PYTHON:-python3}" - "$tools/../references" "$work/repo" "${refs[@]}" >"$work/findings.md" 2>"$work/findings.err" <<'ROWS' ||
+import pathlib, sys
 
-for anchor in json.load(open(sys.argv[1], encoding="utf-8"))["anchors"]:
-    print(f"{anchor['artifact_path']} {anchor['heading']}")
-    print(base64.b64decode(anchor["bytes_b64"]).decode("utf-8"))
+sys.path.insert(0, sys.argv[1])
+import finding_guard as guard
+
+root, reports = pathlib.Path(sys.argv[2]), {}
+for ref in sys.argv[3:]:
+    path = ref.rpartition("#")[0]
+    if path not in reports:
+        if not (root / path).is_file():
+            sys.exit(f"{path} is not in this commit")
+        text = (root / path).read_text(encoding="utf-8")
+        reports[path] = guard.parse_artifact(root, root / path), guard._visible_lines(text)
+    artifact, lines = reports[path]
+    finding, effect = guard.finding_rows(root, [artifact], ref)
+    if not finding:
+        sys.exit(f"{ref} is no finding of an active report")
+    print(f"## {ref}\n")
+    for cells in filter(None, (finding, effect)):
+        at = next(n for n, line in enumerate(lines) if guard._cells(line) == cells)
+        rule = max(n for n in range(at) if lines[n][:1] == "|" and not set(lines[n]) - set("|-: "))
+        print(lines[rule - 1], lines[rule], lines[at], "", sep="\n")
 ROWS
+	refuse "TRIAGE_FINDINGS_UNREADABLE: $(tail -n 1 "$work/findings.err")"
 if [[ -n $traces ]]; then
 	cp -R "$traces" "$work/traces"
 else
@@ -106,29 +122,46 @@ prompt=$(cat "$tools/../references/finding-triage.md")
 prompt=${prompt//'{repository_root}'/$work/repo}
 prompt=${prompt//'{commit}'/$commit}
 prompt=${prompt//'{date}'/$(git -C "$work/repo" log -1 --format=%cs)}
-prompt=${prompt//'{findings}'/every table row in $work/findings.md}
+prompt=${prompt//'{findings}'/the first table under each heading of $work/findings.md, one finding each; the second table there is its expected effect}
 prompt=${prompt//'{usage_traces}'/$work/traces and whatever the repository itself holds (saved runs, reports, stored data, documented use, callers)}
 prompt=${prompt//'{repair_history}'/the Git history of the repository, read with git log, git show and git blame}
 cat >"$work/prompt.md" <<PROMPT
 $prompt
 
-Every command runs in a sandbox: it may write only in the empty folder $work/home and has no network, so it reaches no live data. Reading commands such as \`git log\`, \`git show\`, \`git blame\` and \`grep\` run as they are. Start everything else with \`$work/probe\`, for example \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src $work/home\`.
+Every command runs in a sandbox: it may write only in the empty folder $work/home and has no network, so it reaches no live data. Reading commands such as \`git log\`, \`git show\`, \`git blame\`, \`git ls-tree\` and \`grep\` run as they are. Start everything else with \`$work/probe\`, for example \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src $work/home\`.
 PROMPT
 
 mkdir "$out"
 out=$(cd -- "$out" && pwd -P)
 cd -- "$work/repo"
-# The findings and the code are untrusted text. Bash runs behind the fence. Read is confined to
+# The findings and the code are untrusted text. Bash runs behind the fence, so Git may read with
+# every option; the CLI alone would ask before `git log -S` or `-L`. Read is confined to
 # the copy's directory by --restricted, which also ignores the user's own allowances.
 CLAUDE_CODE_SHELL_PREFIX="$work/fence" claude -p --safe-mode --restricted --strict-mcp-config --permission-mode dontAsk \
-	--model "$model" --effort "$effort" --add-dir "$work" --tools 'Bash,Read' --allowedTools "Bash($work/probe *)" \
-	--output-format json <"$work/prompt.md" >"$out/run.json" 2>"$out/run.err"
-"${PLUMBRULE_PYTHON:-python3}" -I - "$out/run.json" >"$out/triage.md" <<'ANSWER'
-import json, sys
+	--model "$model" --effort "$effort" --add-dir "$work" --tools 'Bash,Read' \
+	--allowedTools "Bash($work/probe *)" 'Bash(git log *)' 'Bash(git show *)' 'Bash(git blame *)' 'Bash(git ls-tree *)' \
+	--output-format json <"$work/prompt.md" >"$out/run.json" 2>"$out/run.err" || {
+	echo "TRIAGE_RUN_FAILED: claude ended with status $?; read run.json and run.err in $out" >&2
+	exit 1
+}
+"${PLUMBRULE_PYTHON:-python3}" -I - "$out/run.json" "${refs[@]}" >"$out/triage.md" <<'ANSWER'
+import json, re, sys
 
 run = json.load(open(sys.argv[1], encoding="utf-8"))
 if run.get("is_error") or not str(run.get("result") or "").strip():
     sys.exit("TRIAGE_NO_ANSWER: the run ended without a table; read run.json and run.err")
 print(run["result"])
+# A finding the table skips would vanish without a trace. A bare ID names one of two reports.
+asked = sys.argv[2:]
+bare = [ref.rpartition("#")[2] for ref in asked]
+first = "\n".join(line.split("|")[1] for line in run["result"].splitlines() if line.startswith("|"))
+lost = [
+    ref
+    for ref, name in zip(asked, bare)
+    if ref.rpartition("/")[2] not in first
+    and (bare.count(name) > 1 or not re.search(rf"(?<![\w#-]){name}(?!\w)", first))
+]
+if lost:
+    sys.exit(f"TRIAGE_ROWS_MISSING: {', '.join(lost)}; the incomplete answer is in triage.md")
 ANSWER
 echo "triage answer: $out/triage.md"
