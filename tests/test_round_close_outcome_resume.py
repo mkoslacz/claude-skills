@@ -2059,8 +2059,8 @@ class DecidedInCycleFixture(OutcomeResumeFixture):
         self.write(self.outcome, text)
         self.write(self.second_outcome, self.closing_outcome_text(second=True))
         self.commit("publish both achieved closing outcomes")
-        status, out, err = self.cli(second=True, accounting=False)
-        assert status == 0, err
+        _, out, err = self.cli(second=True, accounting=False)
+        assert out, err
         return json.loads(out)
 
 

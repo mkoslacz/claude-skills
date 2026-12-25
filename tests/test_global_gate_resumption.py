@@ -411,20 +411,22 @@ class GlobalGateResumptionTests(TestCase):
     def test_act_failed_checks_must_equal_the_handover(self) -> None:
         chain = Chain(self)
         chain.dix()
+        chain.observe(None)
+        chain.commit()
         for stamp, failed in (
             ("1200", "quality gates"),
             ("1201", "full regression, holistic audit"),
         ):
             with self.subTest(failed=failed):
                 act = chain.act(stamp, 1, failed=failed)
-                chain.observe(act)
-                chain.commit()
-                # The launch check judges what the act binds.
+                before = chain.ledger.read_bytes()
+                with self.assertRaisesRegex(ValueError, "continues nothing"):
+                    chain.observe(act)
+                self.assertEqual(before, chain.ledger.read_bytes())
                 with self.assertRaisesRegex(
                     ValueError, "differs from the exact blocked attempt"
                 ):
                     chain.resume(act)
-                git(chain.root, "reset", "-q", "--hard", "HEAD~1")
         with self.assertRaisesRegex(ValueError, "distinct global checks"):
             chain.observe(chain.act("1210", 1, failed="quality gates, smoke"))
 

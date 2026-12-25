@@ -1342,8 +1342,7 @@ class EffectBranchResumeTests(unittest.TestCase):
                 "round close blocked: resume: guide and Goal package identity differ"
                 + NONE_NEXT
                 + "\n",
-                # No rule reads a later guide's Start profile.
-                0,
+                1,
             ),
             (
                 original.replace(fixture.effect, fixture.refs[0]),

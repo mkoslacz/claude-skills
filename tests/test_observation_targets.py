@@ -105,7 +105,6 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual(("**empty**", "**empty**"), (right[4], right[5]))
         closed = f"{self.helper.fixture.SOURCE}#OP-01"
         for option, value, notice in (
-            ("--iter", "7", unused("--iter", 7, 2)),
             ("--delivery-round", "3", unused("--delivery-round", 3, 4)),
             ("--delivery-round", "5", unused("--delivery-round", 5, 4)),
             (
@@ -457,14 +456,24 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             ),
         )
 
-    def test_a_held_iv_cannot_leave_only_because_it_is_missing_from_the_reading(
-        self,
-    ) -> None:
+    def test_the_row_takes_its_open_set_and_its_targets_from_one_reading(self) -> None:
+        # A second reading that lost the held IV cannot make it leave.
         with patch.object(subject, "open_refs", return_value=(self.op,)):
-            self.assertEqual(
-                "round close blocked: target subset must be a subset of O(n)\n",
-                self.refused_without_mutation(self.op),
-            )
+            row, _ = self.observed(*self.arguments(self.op, self.iv))
+        refs = sorted(map(identity, (self.op, self.iv)))
+        self.assertEqual(subject._ref_cell(refs), row[6])
+        self.assertEqual("**empty**", row[4])
+
+    def test_a_typed_number_that_is_not_the_next_is_refused(self) -> None:
+        # O(1) stands with its own cost and gate text; O(7) would leave a gap.
+        for number, said in (("1", "is already written: | 1 | "), ("7", "O(1)")):
+            with self.subTest(number):
+                argv = [*self.arguments(self.op, self.iv)]
+                argv[argv.index("--iter") + 1] = number
+                with patch.object(self, "arguments", return_value=argv):
+                    refused = self.refused_without_mutation()
+                self.assertIn(said, refused)
+                self.assertIn("the next row is O(2)", refused)
 
 
 if __name__ == "__main__":

@@ -399,7 +399,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         )
         self.append_row({self.op}, {self.iv}, {self.op})
         self.helper.commit()
-        error = self.refused([self.iv])
+        error = self.refused([self.iv], contradicted=True)
         self.assertEqual(
             (error[:35], "defaced" in error),
             ("round close blocked: observe/open: ", True),
@@ -411,7 +411,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         )
         self.append_row({self.op}, {self.iv}, {self.op})
         self.helper.commit()
-        error = self.refused([self.iv])
+        error = self.refused([self.iv], contradicted=True)
         self.assertEqual(
             (error[:35], "so this section closes nothing" in error),
             ("round close blocked: observe/open: ", True),
@@ -1142,6 +1142,14 @@ def replan_route(head: str) -> str:
     return f"/impl-guide {head} medium --goal"
 
 
+def merged(helper: base.RoundCloseResumeTests) -> None:
+    """Commit the helper's tree as a merge, the one commit that may renumber a row."""
+    helper.commit()
+    parents = [part for end in ("~1", "~2") for part in ("-p", f"HEAD{end}")]
+    commit = git(helper.root, "commit-tree", "HEAD^{tree}", *parents, "-m", "merge")
+    git(helper.root, "update-ref", "HEAD", commit)
+
+
 class RoundCloseReplanResumeTests(unittest.TestCase):
     """Public resume across an authorized target-IV replan (Asystent rounds 17 → 18)."""
 
@@ -1820,7 +1828,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         row, newline, tail = rest.partition("\n")
         stall = _ledger_row(3, 4, "verify-complete", still_open, set(), set(), g0)
         ledger.write_text(head + marker + row + "\n" + stall + newline + tail)
-        helper.commit()
+        merged(helper)
         return paths
 
     def test_a_raised_stall_window_resumes_past_two_quiet_observations(self) -> None:
@@ -2580,7 +2588,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             for number in (5, 6)
         )
         ledger.write_text(head + marker + row + "\n" + quiet + newline + tail)
-        self.helper.commit()
+        merged(self.helper)
         state = self.lifted_stall(paths["g1"], paths["v6"])
         self.assertEqual(6, state["spent_rounds"])
 
@@ -3354,17 +3362,18 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         return code, json.loads(out) if out else err.strip()
 
     def launch_refusal(self, paths: Mapping[str, str]) -> tuple[int, str]:
-        """The machine's refusal of a history `resume` reads as the canonical one.
+        """The machine's refusal of a history whose attempts `resume` reads as the
+        canonical one, naming every report that claims to correct another in vain.
 
         A verification's own previous head places the attempt it names, whatever the
         report, or a correction of it, says.
         """
         code, state = self.resume(paths)
         self.assertEqual(
-            (0, [], 6, None, [f"{identity(paths['g1'])}#IMPL-4"]),
+            (1, True, 6, None, [f"{identity(paths['g1'])}#IMPL-4"]),
             (
                 code,
-                state["contradictions"],
+                all("does not prove it" in entry for entry in state["contradictions"]),
                 state["spent_rounds"],
                 state["next_attempt"],
                 state["dirty"],

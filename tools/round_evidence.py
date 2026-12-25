@@ -3282,6 +3282,15 @@ def committed_parked_cards(
     return list(parked.values())
 
 
+def _comparable(context: Mapping[str, Any]) -> str:
+    """An attempt context as two toolkit versions both write it: up to 16.13.16 the
+    machine's summary also held `cycle_complete`, which only the state says since."""
+    summary = context.get("state")
+    if isinstance(summary, dict):
+        summary = {k: v for k, v in summary.items() if k != "cycle_complete"}
+    return canonical_json({**context, "state": summary})
+
+
 def repair_preflight(
     root: Path,
     guide: str,
@@ -3742,7 +3751,7 @@ def repair_dispatch_context(
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
-            if canonical_json(fresh) != canonical_json(value):
+            if _comparable(fresh) != _comparable(value):
                 raise ValueError(
                     "attempt context is stale or altered; repeat repair-preflight"
                 )

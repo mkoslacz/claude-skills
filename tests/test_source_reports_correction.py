@@ -135,7 +135,8 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         guard = report_preflight._guard()
         # It restates nothing, so it stands as a second chain end (R10).
         status, out, _ = self.public(helper, paths, v6)
-        (fork,) = json.loads(out)["contradictions"]
+        fork, *others = json.loads(out)["contradictions"]
+        self.assertTrue(all(correction in entry or v6 in entry for entry in others))
         self.assertEqual(
             (
                 [
