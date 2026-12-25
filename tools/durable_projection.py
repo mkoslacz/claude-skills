@@ -782,12 +782,6 @@ def project_artifact(root: Path, artifact_path: str, commit: str) -> dict[str, A
     return projection
 
 
-# Short aliases make the read-only API convenient for callers without creating
-# a second implementation or a stateful object.
-project = project_artifact
-validate_receipt = validate_runtime_cost_receipt
-
-
 def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("artifact_positional", nargs="?")

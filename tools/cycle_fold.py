@@ -313,19 +313,21 @@ class Document:
             return "; ".join(self.artifact.errors)
         return None if self.artifact.active else "its Handoff is incomplete"
 
-    @cached_property
+    @property
     def ruled_on(self) -> frozenset[str]:
+        """What a document with a decision table rules on."""
+        ruled = report_preflight._guard().DECISION_HEADING in self.text
+        return self.named if ruled else frozenset()
+
+    @cached_property
+    def named(self) -> frozenset[str]:
         """Every ref a decision row of this document names, cell by cell from the row's
         text: a row the guard cannot take is in no field. A bare ID stands for itself.
         The Handoff's Source and Scope say whose it is. Behind a fence, only
         document paths from those fields and the row's first cell count."""
         guard, handoff = report_preflight._guard(), self.artifact.handoff
-        state = handoff.get("State", "")
-        if guard.DECISION_HEADING not in self.text and "decided" not in state:
-            return frozenset()
-        rows = report_preflight._section(
-            report_preflight._visible(self.text), guard.DECISION_HEADING
-        )
+        heading = guard.DECISION_HEADING
+        rows = report_preflight._section(report_preflight._visible(self.text), heading)
         cells = [guard._cells(line)[0] for line in rows if guard._cells(line)]
         names = ("Source", "Scope")
         said = [handoff.get(name, "") for name in names]
@@ -334,7 +336,7 @@ class Document:
             lines = self.text.splitlines()
             hidden = guard.Artifact(self.path)
             guard._parse_handoff(lines, hidden)
-            rows = guard._section(lines, guard.DECISION_HEADING)
+            rows = guard._section(lines, heading)
             quoted = [row[0] for line in rows if (row := guard._cells(line))]
             quoted.extend(hidden.handoff.get(name, "") for name in names)
             paths += OPENED.findall(" ".join(quoted))
@@ -2224,7 +2226,7 @@ def refused_here(cycle: Cycle, unsaid: list[str]) -> Iterator[str]:
         ruled = document.ruled_on if document else frozenset()
         if (
             document is None
-            or concerns(cycle, document)
+            or concerns(cycle, document, "/operator-decisions-" in ref)
             or any("#" in on and on.partition("#")[0] not in held for on in ruled)
         ):
             for error in errors:
@@ -2235,8 +2237,9 @@ def refused_here(cycle: Cycle, unsaid: list[str]) -> Iterator[str]:
             ]
 
 
-def concerns(cycle: Cycle, document: Document) -> bool:
-    """Whether a document states a fact of this cycle."""
+def concerns(cycle: Cycle, document: Document, register: bool = False) -> bool:
+    """Whether a document states a fact of this cycle; a refused ``register`` does
+    whatever its heading."""
     record, own = document.record, cycle.own
     return bool(
         document.ref in own
@@ -2249,7 +2252,7 @@ def concerns(cycle: Cycle, document: Document) -> bool:
         and record.closing_report in own
         or any(
             ref in cycle.carded or ref.partition("#")[0] in own | cycle.goals
-            for ref in document.ruled_on
+            for ref in (document.named if register else document.ruled_on)
         )
     )
 

@@ -7612,7 +7612,6 @@ WAVE_FIELD = re.compile(r"\*\*Wave:\*\*\s*(\d+)")
 DELIVERY_ROUND_FIELD = re.compile(r"\*\*Delivery round:\*\*\s*(\d+)\s+of\s+(\d+)")
 REPORT_STAMP = re.compile(r"-(\d{8}-\d{4})\.md$")
 CARD_REF_ROW = re.compile(r"^\| `([^`]+#IMPL-\d+)` \|", re.MULTILINE)
-REF_TOKEN = re.compile(r"docs/[^`\s|]+\.md#[A-Z]+-\d+")
 BACKTICKED = re.compile(r"`([^`]+)`")
 
 

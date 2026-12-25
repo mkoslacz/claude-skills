@@ -671,8 +671,9 @@ class ClosingDecisionRegisterTests(unittest.TestCase):
                 else:
                     ref = f"{getattr(fixture, report)}#IV-01"
                 text = decision_report(ref, fixture.observation_head, word=word)
+                text = text.replace("- State: `decided`", "- State: `reviewed`")
                 if case == "wrong heading":
-                    text = text.replace("## Finding decisions", "## Finding Decisions")
+                    text = text.replace("## Finding decisions", "## Decisions")
                 elif case.startswith("fenced"):
                     text = text.replace(
                         "## Finding decisions\n", "## Finding decisions\n\n```\n"
@@ -753,6 +754,22 @@ class ClosingDecisionRegisterTests(unittest.TestCase):
                 else:
                     ledger = cycle_fold.read_ledger(fixture.ledger.read_text())
                     self.assertEqual("success", ledger.rows[-1]["Terminator"])
+
+    def test_a_plain_decision_record_may_leave_a_finished_cycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ParentCycleOutcomeFixture(Path(directory), achieved=True)
+            fixture.add_outcome(second=True)
+            record = "docs/audits/operator-decisions-20260101-1400.md"
+            fixture.write(
+                record,
+                "# Decision record\n\nThe operator said yes.\n"
+                + fixture.handoff(fixture.impl, "decided"),
+            )
+            fixture.commit("record an answer")
+            self.assertEqual((0, True, [], 0), fixture.said(second=True))
+            (fixture.root / record).unlink()
+            fixture.commit("remove the record")
+            self.assertEqual((0, True, [], 0), fixture.said(second=True))
 
 
 class OutcomeResumeTests(unittest.TestCase):
