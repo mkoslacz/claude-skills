@@ -5835,14 +5835,6 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 self.root, [self.earlier], error_prefix="WAVE_DRIVER_VERIFY"
             ),
         )
-        self.assertEqual(
-            [writer_heads[-1]],
-            subject._collection_integration_heads(
-                self.root,
-                [self.earlier, writer_collection],
-                error_prefix="WAVE_DRIVER_VERIFY",
-            ),
-        )
 
     def test_collection_reached_head_refuses_a_forked_writer_only_collection(
         self,

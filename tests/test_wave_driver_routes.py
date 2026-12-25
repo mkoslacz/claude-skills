@@ -103,7 +103,6 @@ class WaveDriverRouteTests(unittest.TestCase):
         for path in ("src/app.py", "src/my folder", "2026"):
             with self.subTest(path=path):
                 line = f"SANDBOX_READ_EPERM: {path}"
-                self.assertTrue(subject.classify_worker_sandbox_eperm(line))
                 self.assertEqual({1: path}, subject._sentinel_paths(f"note\n{line}"))
         self.assertEqual(
             {3: "src", 8: "src/a.py"},
@@ -140,7 +139,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             "FAILED tests/test_example.py",
         ):
             with self.subTest(message=message):
-                self.assertFalse(subject.classify_worker_sandbox_eperm(message))
+                self.assertEqual({}, subject._sentinel_paths(message))
 
     def test_the_coordinator_confirms_a_read_inside_its_own_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

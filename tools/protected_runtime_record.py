@@ -3082,29 +3082,6 @@ def preflight(inventory: object, *, selected_call: str | None = None) -> dict[st
     return preflight_launch(inventory, selected_call=selected_call)
 
 
-def emit_record(
-    runtime: str,
-    native_path: Path,
-    admitted_state: Mapping[str, Any],
-    *,
-    writer_runtime: str | Sequence[str] | None = None,
-    writer_native_path: Path | Sequence[Path] | None = None,
-    dispatch_calls_path: Path | None = None,
-    judgment_context: Mapping[str, Any] | None = None,
-) -> str:
-    """Compatibility name for the native producer entry point."""
-
-    return produce_record(
-        runtime,
-        native_path,
-        admitted_state,
-        writer_runtime=writer_runtime,
-        writer_native_path=writer_native_path,
-        dispatch_calls_path=dispatch_calls_path,
-        judgment_context=judgment_context,
-    )
-
-
 def _cli(argv: list[str] | None = None) -> int:
     from tools.inner_redispatch import InnerRedispatchError
 

@@ -4924,9 +4924,6 @@ class ScratchWorkspace:
         self._external_temp_created = False
 
 
-ManagedProbeWorktree = ScratchWorkspace
-
-
 def _owner_closeout(
     workspace: ScratchWorkspace, *, allocation_created: bool | None = None
 ) -> OwnerCloseoutEvidence:
