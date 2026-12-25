@@ -4,9 +4,7 @@ Shared reference for `pragmatic-review`. `extended-code-review` cites it conditi
 bytes stay off that skill's mandatory path.
 
 Every other review lens in this toolkit asks whether a thing is *well made*. This one asks whether
-it should be there at all. The two questions have opposite failure modes, which is why they are not
-one checklist: a quality lens that finds nothing wrong with a module has said nothing about whether
-the module earns its keep, and the canonical 24-area checklist never names removal as a remedy.
+it should be there at all.
 
 For each area: rate ✅ earns its keep | ⚠️ overpriced | ❌ propose removal. Give location
 (`file:line` or exact path) and the concrete subtraction.
