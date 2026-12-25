@@ -8,10 +8,12 @@ launch asks until W2, and `progress` to `resume`.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
@@ -510,6 +512,16 @@ class ConditionTests(unittest.TestCase):
         )
         reports = [identity(closures.IMPL_1), identity(closures.VERIFY_1)]
         self.reads(cycle.finish(), contradictions=reports)
+
+    def test_the_newest_row_names_a_guide_of_this_package(self) -> None:
+        # Nobody but the row says that this readable guide of another Goal was current.
+        cycle = Package(self)
+        text = cycle.text(GUIDE).replace("guide-goal.md", "other-goal.md")
+        cycle.put(self.OTHER, text.replace(GUIDE, self.OTHER))
+        cycle.verify("verified", "verified")
+        cycle.row(guide=self.OTHER)
+        cycle.measure(OP_1, OP_2)
+        self.reads(cycle, contradictions=[identity(self.OTHER)])
 
     def test_a_previous_head_that_is_no_verification_is_a_contradiction(self) -> None:
         cycle = Package(self, edit=reworded("-verify-", "`none`", f"`{self.FOREIGN}`"))
@@ -3575,7 +3587,6 @@ class NamedAloudTests(unittest.TestCase):
             ("unknown word", OP_1, "waived | operator | because | turns |"),
             ("four cells", OP_1, "rejected | operator | because |"),
             ("no reason", OP_1, "rejected | operator | | turns |"),
-            ("bare ID", "OP-01", "rejected | operator | because | turns |"),
             ("lost report", gone, "rejected | operator | because | turns |"),
         ):
             with self.subTest(name):
@@ -3594,6 +3605,87 @@ class NamedAloudTests(unittest.TestCase):
         cycle.squash(DECISION, text)
         self.assertNotEqual({}, cycle.state().cycle.facts.refused)
         self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_a_decision_row_with_a_bare_id_closes_nothing(self) -> None:
+        row = "rejected | operator | because | turns |"
+        old = "docs/audits/old.md"
+
+        def ruled(
+            cycle: Package,
+            bare: str,
+            *,
+            source: str = old,
+            scope: str = "",
+            beside: str = "",
+        ) -> cycle_fold.State:
+            cycle.rejects(f"{SOURCE}#OP-09")
+            head, _, tail = cycle.text(DECISION).partition(f"| `{SOURCE}#OP-09` |")
+            text = f"{head}| `{bare}` | {row}\n{beside}{tail.partition(chr(10))[2]}"
+            for name, value in (("Source", source), ("Scope", scope or bare)):
+                text = re.sub(rf"(?m)^- {name}: .*$", f"- {name}: `{value}`", text)
+            return cycle.squash(DECISION, text).state()
+
+        # Its number is one of this cycle: said. One of another report: not here.
+        for bare, said in (("OP-01", [identity(DECISION)]), ("OP-07", [])):
+            with self.subTest(bare):
+                cycle = finished(self)
+                other = base.REPORT.format(name="old.md").replace("OP-01", "OP-07")
+                cycle.put(old, other)
+                state = ruled(cycle, bare)
+                self.assertIn(f"{old}#OP-07", state.cycle.opened)
+                self.assertEqual(COMPLETE, verdict(state))
+                self.assertEqual(said, sorted(set(named(state.gaps))))
+        # Another row, or the Handoff, ties the register to this cycle: whose the bare
+        # row is, is known, and the register is missed when it goes.
+        ties: dict[str, dict[str, str]] = {
+            "a row": {"beside": f"| `{OP_2}` | {row}\n", "scope": OP_2},
+            "Scope, a finding": {"scope": OP_1},
+            "Scope, a card": {"scope": f"{GUIDE}#IMPL-1"},
+            "Scope, the guide": {"scope": GUIDE},
+            "Scope, the Goal": {"scope": GOAL},
+            "Source, the report": {"source": SOURCE},
+            "Source, a verification": {"source": closures.VERIFY_1},
+        }
+        for tie, fields_ in ties.items():
+            with self.subTest(tie):
+                cycle = finished(self)
+                state = ruled(cycle, "OP-01", **fields_)
+                self.assertIn(identity(DECISION), named(state.contradictions))
+                (cycle.root / DECISION).unlink()
+                cycle.commit("drop the register")
+                lost = named(cycle.state().contradictions)
+                self.assertIn(identity(DECISION), lost)
+        # The finding it meant stays open, and so does the cycle.
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        state = ruled(cycle, "OP-02")
+        self.assertIn(OP_2, state.cycle.opened)
+        self.assertFalse(state.complete)
+
+    def test_a_copy_a_killed_process_left_goes_with_the_next_one(self) -> None:
+        cycle = finished(self)
+        ended = subprocess.run(
+            [sys.executable, "-c", "import os; print(os.getpid())"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        with tempfile.TemporaryDirectory() as scratch:
+            folders = [
+                Path(scratch) / f"{cycle_fold.COPY}{name}"
+                for name in (f"{ended}-a", f"{ended}-b")
+                + (f"{os.getpid()}-c", f"{9**40}-d", "2026-12-25", "20261225", "mine")
+            ]
+            for folder in folders:
+                (folder / ".git").mkdir(parents=True)
+                (folder / ".git/commondir").touch()
+            (folders[1] / ".git/commondir").unlink()  # not a copy this module made
+            (cycle.root / "docs/audits/new.md").write_text("not committed\n")
+            with patch.object(tempfile, "tempdir", scratch):
+                self.assertNotEqual(
+                    cycle.root, cycle_fold.read(cycle.root, ledger=cycle.ledger).clean
+                )
+            self.assertEqual([False] + [True] * 6, [f.exists() for f in folders])
 
     def test_what_the_guard_refuses_is_read_at_head(self) -> None:
         # Neither a refused row nor its repair counts before its commit.
@@ -3632,7 +3724,7 @@ class NamedAloudTests(unittest.TestCase):
             (step, identity(said.partition(" ")[0])),
         )
 
-    def test_a_package_field_that_says_otherwise_is_named_and_a_missing_one_printed(
+    def test_a_package_field_that_says_otherwise_is_named_and_a_missing_one_is_not(
         self,
     ) -> None:
         def replanned(edit: Callable[[str, str], str]) -> Package:
@@ -3658,7 +3750,7 @@ class NamedAloudTests(unittest.TestCase):
                 self.assertIn(identity(self.REPLAN), named(state.contradictions))
         state = replanned(reworded(self.REPLAN, floor, "")).state()
         self.assertEqual(COMPLETE, verdict(state))
-        self.assertEqual([identity(self.REPLAN)], named(state.gaps))
+        self.assertEqual((), state.gaps)
 
     def test_a_link_to_another_guides_attempt_is_named(self) -> None:
         cycle, other = finished(self), closures.IMPL_1.replace("/guide", "/other")

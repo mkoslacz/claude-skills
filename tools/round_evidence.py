@@ -1086,7 +1086,7 @@ def full_gate_run(
     checkout is clean before and after; ``log`` is outside the repository. ``exit``
     is recorded even when non-zero, selector values go to
     ``<log>.environment.json``, and outside argv files are recorded as executables.
-    Class and limit: the declaration at HEAD, or at its ancestor ``declared_at``.
+    Its class: the declaration at HEAD, or at its ancestor ``declared_at``.
     """
     root = Path(os.path.realpath(root))
     gate_names = list(gates)

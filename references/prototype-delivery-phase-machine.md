@@ -313,8 +313,8 @@ gate before carding and ends the run as `blocked` unless the operator explicitly
 From O(1) on `round_close.py observe` computes its row from the state
 (`tools/cycle_fold.py`) and the preceding snapshot: round, phase, `left`, `entered`, and as target
 subset every open target of the cycle. It writes `success` only over a complete state (otherwise
-`none`, with what is owed printed) and `stall` once quiet rows reach the stall window. A typed
-value that differs is reported on stderr and not used; round cost, gate, progress and a stop made
+`none`, with what is owed printed) and `stall` once quiet rows reach the stall window. A wrong
+`--iter` is refused; a value that differs is not used; round cost, gate, progress and a stop made
 by hand are written as typed. A contradiction writes nothing; no row follows a stall in force
 while work is owed. Every launch check reads the same stall. O(0) keeps the first guide's
 source checks.

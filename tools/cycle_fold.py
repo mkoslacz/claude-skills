@@ -13,6 +13,7 @@ The rules are R1 to R15 of
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -51,6 +52,8 @@ REFERENCES = (
     *("links", "sources", "reports", "feedback", "supersedes", "supplement"),
     *("source_report", "closing_report", "cards", "carried", "resolved"),
 )
+#: The start of the name of a temporary copy; the id of its process follows.
+COPY = "plumbrule-head-"
 #: A path where a reader opens a lifecycle document.
 OPENED = re.compile(r"docs/(?:plumbrule/)?(?:audits|impl-guides)/[^\s`|,;()#]+\.md")
 
@@ -295,7 +298,8 @@ class Document:
     @cached_property
     def ruled_on(self) -> frozenset[str]:
         """Every ref a decision row of this document names, from the row's text: a row
-        the guard cannot take is in no field. A bare ID stands for itself alone."""
+        the guard cannot take is in no field. A bare ID stands for itself; whose it
+        is, the refs and documents of the Handoff's Source and Scope say."""
         guard = report_preflight._guard()
         if guard.DECISION_HEADING not in self.text:
             return frozenset()
@@ -303,7 +307,11 @@ class Document:
             report_preflight._visible(self.text), guard.DECISION_HEADING
         )
         cells = [guard._cells(line)[0] for line in rows if guard._cells(line)]
-        return _refs(" ".join(cells)) or frozenset(guard._bare_ids(" ".join(cells)))
+        named: set[str] = guard._bare_ids(" ".join(cells))
+        said = [self.artifact.handoff.get(name, "") for name in ("Source", "Scope")]
+        whose = " ".join(said) if named else ""
+        paths = map(canonical_ref, OPENED.findall(whose))
+        return _refs(" ".join([*cells, whose])) | named | {*paths}
 
     @cached_property
     def guides(self) -> frozenset[str]:
@@ -559,6 +567,20 @@ def _stage_table(ledger: str) -> str | None:
     return f"{head}-stages-{tail}" if found else None
 
 
+def _sweep() -> None:
+    """Remove the copies of HEAD's documents that a killed process left behind."""
+    for left in Path(tempfile.gettempdir()).glob(f"{COPY}*"):
+        owner = re.fullmatch(rf"{COPY}([0-9]+)-[^-]+", left.name)
+        if owner is None or not (left / ".git/commondir").is_file():
+            continue
+        try:
+            os.kill(int(owner[1]), 0)
+        except ProcessLookupError:
+            shutil.rmtree(left, ignore_errors=True)
+        except (OSError, OverflowError):
+            continue  # alive, not ours to ask, or no id at all
+
+
 def read(
     root: Path,
     draft: Mapping[str, str] | None = None,
@@ -646,7 +668,9 @@ def read(
 
     clean = root
     if changed or shown - set(paths):
-        clean = Path(tempfile.mkdtemp(prefix="plumbrule-head-")).resolve()
+        _sweep()
+        prefix = f"{COPY}{os.getpid()}-"
+        clean = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
         shared = _git(
             root, "rev-parse", "--path-format=absolute", "--git-common-dir"
         ).decode()
@@ -746,8 +770,8 @@ def act_faults(
         ]
         yield from other
         unsaid += [
-            f"{act.decision}: HEAD holds the documents this act approves, but none of "
-            "the commits it names, so its reader cannot judge the rest of it"
+            f"{act.decision}: HEAD holds the documents this act names, but none of its "
+            "commits, so the approval itself was not judged"
         ] * (not other)
     blocked = facts.documents.get(act.report or "")
     if blocked is not None:
@@ -2006,33 +2030,15 @@ def misplaced(cycle: Cycle) -> list[str]:
 
 def misstated(cycle: Cycle, part: Segment, wrong: list[str], unsaid: list[str]) -> None:
     """R8: what a guide or a report of the chain says about its own place that is not
-    so, and what it leaves unsaid; a field may be younger than a report without it."""
+    so. A field it leaves out is no fault: it may be younger than the report."""
     guide, first = part.guide, cycle.chain.segments[0].guide
     package = first.record.package
     if other := round_close._other_package(package, guide.record.package):
         wrong.append(
             f"{guide.path}: it names another {', '.join(other)} than {first.path}"
         )
-    accepted = round_close.source_report_tuples(
-        cycle.roots, () if guide is first else guide.record.sources
-    )
-    reports = [report for item in part.rounds for report in item.reports]
     held = cycle.facts.documents
-    # A proven correction restates its report, the Source reports cell aside.
-    corrected = {
-        held[ref].record.supersedes
-        for ref, stands in cycle.chain.standing.items()
-        if ref != stands
-    }
-    for item in (guide, *reports, *part.checks):
-        if left := [label for label in package if label not in item.record.package]:
-            unsaid.append(f"{item.path}: it names no {', '.join(left)}")
-        if item is guide:
-            continue
-        if item.ref not in corrected and round_close.source_reports_refusal(
-            item.text, accepted
-        ):
-            unsaid.append(f"{item.path}: its Source reports are not its guide's")
+    for item in (*(held[ref] for ref in part.turns), *part.checks):
         if item.artifact.results and item.artifact.verifications:
             wrong.append(f"{item.path}: it has rows of Card results and verification")
         if item.record.role == IMPLEMENTATION and not item.artifact.results:
@@ -2052,9 +2058,7 @@ def misstated(cycle: Cycle, part: Segment, wrong: list[str], unsaid: list[str]) 
     for check in part.checks:
         source = next(round_close._source_tuples(check.text), [])
         said = None if source[2:] in ([], ["none"]) else canonical_ref(source[2])
-        if len(source) != 3:
-            unsaid.append(f"{check.path}: its Source is not guide, report and head")
-        elif said != check.record.previous:
+        if len(source) == 3 and said != check.record.previous:
             wrong.append(
                 f"{check.path}: its Source names {said} as the previous head, its field "
                 f"{check.record.previous}"
@@ -2166,28 +2170,27 @@ def decided_before(cycle: Cycle, ref: str, report: Document) -> bool:
     )
 
 
-def refused_here(cycle: Cycle) -> list[str]:
+def refused_here(cycle: Cycle, unsaid: list[str]) -> Iterator[str]:
     """What the guard refuses in a document that states a fact of this cycle, or that
-    rules on a report nobody holds: whose that was, HEAD no longer says."""
-    facts = cycle.facts
-
-    def ours(ref: str) -> bool:
-        document = facts.documents.get(ref)
-        return (
+    rules on a report nobody holds: whose that was, HEAD no longer says. A bare ID
+    closes nothing; where nothing else ties its document to this cycle it is said."""
+    held = cycle.facts.documents
+    roots = {ref for ref in cycle.opened if ref.partition("#")[0] in cycle.roots}
+    numbers = {ref.rpartition("#")[2] for ref in cycle.carded | roots}
+    for ref, errors in cycle.facts.refused.items():
+        document = held.get(ref)
+        ruled = document.ruled_on if document else frozenset()
+        if (
             document is None
             or concerns(cycle, document)
-            or any(
-                "#" in ruled and ruled.partition("#")[0] not in facts.documents
-                for ruled in document.ruled_on
-            )
-        )
-
-    return [
-        f"{error}; restore what it names, or the row as it was committed"
-        for ref, errors in facts.refused.items()
-        if ours(ref)
-        for error in errors
-    ]
+            or any("#" in on and on.partition("#")[0] not in held for on in ruled)
+        ):
+            for error in errors:
+                yield f"{error}; restore what it names, or the row as it was committed"
+        elif numbers & ruled:
+            unsaid += [
+                f"{error}; it closes no finding of this cycle" for error in errors
+            ]
 
 
 def concerns(cycle: Cycle, document: Document) -> bool:
@@ -2206,9 +2209,7 @@ def concerns(cycle: Cycle, document: Document) -> bool:
         or record.role == OUTCOME
         and record.closing_report in own
         or any(
-            ref in cycle.carded or ref.rpartition("#")[0] in own
-            if "#" in ref
-            else any(held.endswith(f"#{ref}") for held in cycle.carded)
+            ref in cycle.carded or ref.partition("#")[0] in own | cycle.goals
             for ref in document.ruled_on
         )
     )
@@ -2962,23 +2963,6 @@ def fold(
             f"{package['First guide']}: the First guide of this package does not name "
             f"{goal} as its Goal doc"
         )
-    own = (
-        *chained,
-        *(facts.documents[root] for root in roots if root in facts.documents),
-    )
-    wrong += [
-        f"{item.path}: its Scope names {', '.join(sorted(lost))} and no row of it can "
-        "be read"
-        for item in own
-        if (lost := _lost_rows(item.artifact))
-    ]
-    held = {card for guide in links.guides.values() for card in guide.record.cards}
-    wrong += [
-        f"{check.path}: it measures {card}, a card its guide does not hold"
-        for check in checked
-        for card in sorted(map(canonical_ref, check.record.outcomes))
-        if card.rpartition("#")[0] in links.guides and card not in held
-    ]
     wrong += [
         f"{root}: this source report of the Goal cannot be read at HEAD"
         for root in roots
@@ -2987,7 +2971,7 @@ def fold(
     told = "; ".join(wrong)
     wrong += [
         error
-        for error in refused_here(cycle)
+        for error in refused_here(cycle, unsaid)
         if error.partition(": ")[2].rpartition("; ")[0] not in told
     ]
     cards = card_states(cycle)
