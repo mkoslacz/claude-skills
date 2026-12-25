@@ -9968,14 +9968,57 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
         self.write(root, self.PATH, text)
         self.git(root, "add", self.PATH)
 
-    def refusals(self, root: Path, base: str = "HEAD") -> list[str]:
+    def refusals(
+        self, root: Path, base: str = "HEAD", what: str = "yields no reading"
+    ) -> list[str]:
         analysis = GUARD.analyze(root)
         self.assertEqual(analysis.errors, [])
         return [
             error
             for error in GUARD.guard_changes(root, base, analysis)
-            if "yields no reading" in error
+            if what in error
         ]
+
+    def test_a_new_guide_names_the_second_reading_of_each_known_limitation(
+        self,
+    ) -> None:
+        def triaged(*lines: str) -> str:
+            table = "| Finding | Basket | Reason |\n|---|---|---|\n"
+            notes = "## Triage notes\n\n" + table + "\n".join(lines) + "\n\n## Cards"
+            return self.guide(None).replace("## Cards", notes)
+
+        rows = ("| OP-01 | repair | a |", "| `IV-02` | known limitation | b |")
+        rows += ("| CR-03 | **Known limitation** | c |",)
+        reading = "\n**Second reading:** a-model; agrees: {}; repair: {}"
+        for name, guide, missing in (
+            ("no triage", self.guide(None), []),
+            ("no limitation", triaged(rows[0]), []),
+            ("missing", triaged(*rows), ["IV-02", "CR-03"]),
+            ("present", triaged(*rows, reading.format("CR-03", "`IV-02`")), []),
+            (
+                "one row left out",
+                triaged(*rows, reading.format("CR-03", "none")),
+                ["IV-02"],
+            ),
+            (
+                "a mention is no reading",
+                triaged(*rows, "\nA model read IV-02, CR-03."),
+                ["IV-02", "CR-03"],
+            ),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.stage(root, guide)
+                named = [
+                    re.findall(r"row (\S+) has", error)
+                    for error in self.refusals(root, what="has no second reading")
+                ]
+                self.assertEqual([[row] for row in missing], named)
+                self.git(root, "commit", "-qm", "the guide")
+                self.assertEqual(
+                    [], self.refusals(root, "HEAD~1", "has no second reading")
+                )
 
     def test_a_staged_fenced_guide_is_admitted_and_a_prose_one_refused(self) -> None:
         for name, block, refused in (

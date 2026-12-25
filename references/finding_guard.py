@@ -4564,13 +4564,42 @@ def _proxy_reading_errors(
     return errors
 
 
+_SECOND_READING = re.compile(
+    r"\*\*Second reading:\*\* .+?; agrees: (.+?); repair: (.+)"
+)
+
+
+def _second_reading_defects(text: str) -> list[str]:
+    """Each `known limitation` row of a guide's triage no second reading names."""
+    lines = [line.strip() for line in _visible_lines(text)]
+    read = {
+        name.strip(" `*")
+        for line in lines
+        if (match := _SECOND_READING.fullmatch(line))
+        for names in match.groups()
+        for name in names.split(",")
+    }
+    unread = [
+        cells[0].strip(" `*")
+        for cells in map(_cells, lines)
+        if cells[1:] and cells[1].strip(" `*").casefold() == "known limitation"
+    ]
+    return [
+        f"`known limitation` row {name} has no second reading; run "
+        "`references/judgment-routing.md` `## Triage before a plan` and name the row in "
+        "`**Second reading:** <model>; agrees: <IDs or none>; repair: <IDs or none>`"
+        for name in dict.fromkeys(unread)
+        if name not in read
+    ]
+
+
 def _guide_reading_errors(
     root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
 ) -> list[str]:
-    """Refuse a new guide card whose `#### Reading at guide time` yields no reading.
+    """Refuse a new guide without its second reading, or a card that yields no reading.
 
-    `final_readings` reads the same block hours later at `close-round --final` and
-    refuses a selected card without one, so a guide that passed this check could
+    `final_readings` reads a card's `#### Reading at guide time` block hours later at
+    `close-round --final` and refuses a selected card without one, so a guide that passed this check could
     still stop the close. A Definition of Done `reading:` command also counts, and
     a card with no such section is not read. Prospective, scoped exactly as
     `_proxy_reading_errors` is: committed guides predate the lead patterns and
@@ -4592,19 +4621,19 @@ def _guide_reading_errors(
 
     errors: list[str] = []
     for path in candidates:
-        cards = unrecognised_reading_cards((root / path).read_text(encoding="utf-8"))
-        if not cards:
+        text = (root / path).read_text(encoding="utf-8")
+        defects = _second_reading_defects(text) + [
+            f"card {card} has a `#### Reading at guide time` block that yields no "
+            f"reading, so the final close would refuse it; {GUIDE_READING_SHAPES}"
+            for card in unrecognised_reading_cards(text)
+        ]
+        if not defects:
             continue
         history = _active_at_head(root, prefix, path)
         if isinstance(history, str):
             errors.append(f"{path}: {history}")
         elif not history:
-            errors.extend(
-                f"{path}: card {card} has a `#### Reading at guide time` block that "
-                f"yields no reading, so the final close would refuse it; "
-                f"{GUIDE_READING_SHAPES}"
-                for card in cards
-            )
+            errors.extend(f"{path}: {defect}" for defect in defects)
     return errors
 
 
