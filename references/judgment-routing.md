@@ -47,23 +47,21 @@ or global model switch is needed. This policy governs new launches, not historic
 
 ## Triage before a plan
 
-Before the planner starts, launch one fresh owner of class `semantic review` with
-`references/finding-triage.md`: every unplanned finding above the severity filter in one run, never
-an outcome the operator asked for, and no `EFF-nn`, which measured a missing effect already.
+Before the planner starts, launch one fresh owner of class `semantic review` on every unplanned
+finding above the severity filter, in one run. Never hand it an outcome the operator asked for, or an
+`EFF-nn`, which measured a missing effect already.
 An open target `IV-nn` of a replan goes through it too.
 
 ```text
 <resolved-toolkit>/tools/triage-run.sh --root <repository> --commit <HEAD> --model <resolved model> --effort <resolved effort> --out <new evidence directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
 ```
 
-The script copies the commit, takes the original rows, fills the prompt and sets up a sandbox for
-small trials; it refuses where that sandbox is missing. Name places, never conclusions: `--traces`
-holds logs, stored data and settings that Git does not have. The repair history is Git's. When the
-script refuses or may not start, give the same text to an ordinary no-history agent and forbid
-trials; what needs a trial then stays `repair`. The prompt was examined with trials, so that route
-rejects less. While the agent is a pilot, a second model reads its `known limitation` rows once. A
-row it refutes with evidence goes back to the agent, which issues its table again. Give the planner
-the result unchanged.
+`--traces` names places, never conclusions: logs, stored data and settings that Git does not hold.
+The script refuses where its sandbox is missing. When it refuses or may not start, give
+`references/finding-triage.md` to an ordinary no-history agent and forbid trials: what needs one stays
+`repair`. The prompt was examined with trials, so that route rejects less. While the agent is a pilot,
+a second model reads its `known limitation` rows once; a row it refutes with evidence goes back to the
+agent, which issues its table again. Give the planner the result unchanged.
 
 ## Native protected launch inputs
 
