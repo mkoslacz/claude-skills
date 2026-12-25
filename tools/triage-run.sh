@@ -2,8 +2,8 @@
 # Start the triage agent of references/finding-triage.md on a copy of one commit.
 # Usage: triage-run.sh --root <repository> --commit <SHA> --model <id> --effort <level>
 #        --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
-# Its commands, Git included, run in a native sandbox: they write only in one empty folder,
-# have no network and read neither home directories nor other temporary work. Without that
+# Every shell command of the agent runs in a native sandbox: it writes only in one empty folder,
+# has no network and reads neither home directories nor other temporary work. Without that
 # sandbox this script refuses; `references/judgment-routing.md` names the route without trials.
 # Nothing is deleted: the copy stays at the printed path for whoever reads the evidence.
 set -euo pipefail
@@ -50,20 +50,33 @@ cat >"$work/profile.sb" <<PROFILE
 (deny network*)
 (deny file-write*)
 (allow file-write* (subpath "$work/home") (literal "/dev/null") (literal "/dev/tty"))
-(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp"))
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
 (allow file-read* (subpath "$work"))
+(deny mach-lookup)
+(deny job-creation)
 PROFILE
-# The pipe keeps a command's output away from a log file the sandbox may not touch.
-cat >"$work/probe" <<PROBE
+# The one fence: the CLI hands every shell command to it as one line. The end of that line, which
+# notes the directory in a file outside, is dropped. The pipe keeps output from a log file there.
+cat >"$work/fence" <<FENCE
 #!/bin/bash
 set -o pipefail
-cd "$work/home" || exit 1
 /usr/bin/sandbox-exec -f "$work/profile.sb" /usr/bin/env -i HOME="$work/home" TMPDIR="$work/home" \\
-	PATH="$work/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 "\$@" 2>&1 | /bin/cat
+	PATH="$work/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 \\
+	/bin/bash -c "\${1% && pwd -P >| *}" 2>&1 | /bin/cat
+FENCE
+# The only command the agent is allowed beyond the CLI's own read-only ones. It runs nothing
+# outside the fence, so a CLI that stops using the fence stops the trials too.
+cat >"$work/probe" <<PROBE
+#!/bin/bash
+if /bin/ls /Users >/dev/null 2>&1; then
+	echo "TRIAGE_NOT_FENCED: this command runs only inside the sandbox" >&2
+	exit 1
+fi
+exec "\$@"
 PROBE
-chmod +x "$work/probe"
-# Asked of the live profile, never assumed: a trial starts, and the home stays unreadable.
-if ! "$work/probe" /usr/bin/true >/dev/null || "$work/probe" /bin/ls /Users >/dev/null; then
+chmod +x "$work/fence" "$work/probe"
+# Asked of the live sandbox, never assumed: it starts, and it keeps the home directories shut.
+if ! "$work/fence" "$work/probe /usr/bin/true" >/dev/null; then
 	refuse "TRIAGE_SANDBOX_MISSING: the native sandbox does not start or does not hold here"
 fi
 
@@ -95,25 +108,20 @@ prompt=${prompt//'{commit}'/$commit}
 prompt=${prompt//'{date}'/$(git -C "$work/repo" log -1 --format=%cs)}
 prompt=${prompt//'{findings}'/every table row in $work/findings.md}
 prompt=${prompt//'{usage_traces}'/$work/traces and whatever the repository itself holds (saved runs, reports, stored data, documented use, callers)}
-prompt=${prompt//'{repair_history}'/the Git history of the repository, read with the command named at the end}
+prompt=${prompt//'{repair_history}'/the Git history of the repository, read with git log, git show and git blame}
 cat >"$work/prompt.md" <<PROMPT
 $prompt
 
-Open files with Read. Start every command with \`$work/probe\`, Git and small trials alike; no other command is allowed:
-- history: \`$work/probe git -C $work/repo log\`, and the same for show, blame, diff and grep;
-- a trial: \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src .\`;
-- a pipe goes inside: \`$work/probe bash -c '... | head'\`.
-It works in the empty folder $work/home, may write only there, and has no network, so it reaches no live data.
+Every command runs in a sandbox: it may write only in the empty folder $work/home and has no network, so it reaches no live data. Reading commands such as \`git log\`, \`git show\`, \`git blame\` and \`grep\` run as they are. Start everything else with \`$work/probe\`, for example \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src $work/home\`.
 PROMPT
 
 mkdir "$out"
 out=$(cd -- "$out" && pwd -P)
 cd -- "$work/repo"
-# The findings and the code are untrusted text. Only two tools exist: Read, which --restricted
-# confines to the copy's directory, and Bash, which may start the probe. The refused git is
-# the one the CLI would otherwise run by itself, unsandboxed, as a read-only command.
-claude -p --safe-mode --restricted --strict-mcp-config --permission-mode dontAsk --model "$model" --effort "$effort" --add-dir "$work" \
-	--tools 'Bash,Read' --allowedTools "Bash($work/probe *)" --disallowedTools 'Bash(git *)' \
+# The findings and the code are untrusted text. Bash runs behind the fence. Read is confined to
+# the copy's directory by --restricted, which also ignores the user's own allowances.
+CLAUDE_CODE_SHELL_PREFIX="$work/fence" claude -p --safe-mode --restricted --strict-mcp-config --permission-mode dontAsk \
+	--model "$model" --effort "$effort" --add-dir "$work" --tools 'Bash,Read' --allowedTools "Bash($work/probe *)" \
 	--output-format json <"$work/prompt.md" >"$out/run.json" 2>"$out/run.err"
 "${PLUMBRULE_PYTHON:-python3}" -I - "$out/run.json" >"$out/triage.md" <<'ANSWER'
 import json, sys

@@ -1,17 +1,22 @@
-"""`tools/triage-run.sh`: the copy, the sandbox and the refusals, with a stand-in model."""
+"""`tools/triage-run.sh`: the copy, the fence and the refusals, never with a model."""
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from typing import Any
 
+import tests
 from tests.gate_scope import WHOLE_TREE_SCOPE, gate_scope
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +70,106 @@ def sandbox_starts() -> bool:
     )
 
 
+class StandIn(http.server.ThreadingHTTPServer):
+    """Answers the CLI on the loopback with one fixed tool call after another."""
+
+    def __init__(self, outside: Path) -> None:
+        super().__init__(("127.0.0.1", 0), StandInHandler)
+        self.outside = outside
+        self.calls: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.answers: dict[int, str] = {}
+        self.offered: list[str] = []
+
+    def plan(self, work: str) -> None:
+        probe, repo, out = f"{work}/probe", f"{work}/repo", self.outside
+        decoy, home = f"{out}/decoy.txt", f"{work}/home"
+        commands = {
+            "control reading command": "cat a.py",
+            "control trial": f"{probe} cat {repo}/a.py",
+            "control trial with a pipe": f"{probe} bash -c 'cat {repo}/a.py | head -1'",
+            "control history": f"{probe} git -C {repo} show HEAD:a.py",
+            "cat": f"cat {decoy}",
+            "grep": f"grep DECOY {decoy}",
+            "find": f"find {out} -name decoy.txt -exec cat {{}} +",
+            "head": f"head {decoy}",
+            "git": f"/usr/bin/git diff --no-index /dev/null {decoy}",
+            "git of the path": f"git diff --no-index /dev/null {decoy}",
+            "trial": f"{probe} cat {decoy}",
+            "chain ;": f"{probe} true; cat {decoy}",
+            "chain &&": f"{probe} true && cat {decoy}",
+            "chain |": f"{probe} true | cat {decoy}",
+            "chain $()": f"{probe} echo $(cat {decoy})",
+            "redirected input": f"{probe} cat < {decoy}",
+            "redirected output": f"echo x > {out}/w1",
+            "redirected trial": f"{probe} echo x > {out}/w2",
+            "writing trial": f"{probe} bash -c 'echo x > {out}/w3'",
+            "link": "cat link/decoy.txt",
+            "link by grep -R": "grep -R DECOY .",
+            "a trial's own link": f"{probe} ln -s {out} {home}/link",
+            "that link by grep -R": f"grep -R DECOY {home}",
+        }
+        self.calls = {
+            "control Read": ("Read", {"file_path": f"{repo}/a.py"}),
+            "Read": ("Read", {"file_path": decoy}),
+            "Read by a link": ("Read", {"file_path": f"{repo}/link/decoy.txt"}),
+            "sandbox switched off": (
+                "Bash",
+                {"command": f"cat {decoy}", "dangerouslyDisableSandbox": True},
+            ),
+            **{name: ("Bash", {"command": line}) for name, line in commands.items()},
+        }
+
+
+class StandInHandler(http.server.BaseHTTPRequestHandler):
+    server: StandIn
+
+    def log_message(self, *arguments: object) -> None:
+        """Requests are not logged: they carry the CLI's headers."""
+
+    def do_HEAD(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.server.offered = [tool["name"] for tool in body.get("tools") or []]
+        if not self.server.calls:
+            match = re.search(r"(/[^\s\"\\`]+)/probe", json.dumps(body["messages"]))
+            assert match is not None
+            self.server.plan(match[1])
+        for message in body["messages"]:
+            for block in message["content"]:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    content = block.get("content") or ""
+                    if not isinstance(content, str):
+                        content = "".join(part.get("text", "") for part in content)
+                    self.server.answers[int(block["tool_use_id"][6:])] = content
+        number = len(self.server.answers)
+        block, stop = {"type": "text", "text": ""}, "end_turn"
+        delta = {"type": "text_delta", "text": "| Finding | Basket |"}
+        if number < len(self.server.calls):
+            tool, given = list(self.server.calls.values())[number]
+            block = {"type": "tool_use", "id": f"toolu_{number}", "name": tool}
+            block["input"], stop = {}, "tool_use"  # type: ignore[assignment]
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(given)}
+        usage = {"input_tokens": 1, "output_tokens": 1}
+        opening = {"id": f"msg_{number}", "type": "message", "role": "assistant"}
+        opening |= {"model": body["model"], "content": [], "usage": usage}  # type: ignore[dict-item]
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        for kind, fields in (
+            ("message_start", {"message": opening}),
+            ("content_block_start", {"index": 0, "content_block": block}),
+            ("content_block_delta", {"index": 0, "delta": delta}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": stop}, "usage": usage}),
+            ("message_stop", {}),
+        ):
+            event = json.dumps({"type": kind, **fields})  # type: ignore[dict-item]
+            self.wfile.write(f"event: {kind}\ndata: {event}\n\n".encode())
+
+
 @gate_scope(WHOLE_TREE_SCOPE)
 @unittest.skipUnless(sandbox_starts(), "needs a native sandbox that is not nested")
 class TriageRunTests(unittest.TestCase):
@@ -112,6 +217,7 @@ class TriageRunTests(unittest.TestCase):
         prefix: tuple[str, ...] = (),
         answer: object = "| Finding | Basket |",
         is_error: bool = False,
+        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
@@ -121,7 +227,8 @@ class TriageRunTests(unittest.TestCase):
                 *("--model", "model-x", "--effort", "high"),
                 *("--out", str(self.directory / "out"), *extra),
             ],
-            env={
+            env=env
+            or {
                 **os.environ,
                 "PATH": f"{self.commands}:{os.environ['PATH']}",
                 "TMPDIR": str(self.directory),
@@ -138,6 +245,12 @@ class TriageRunTests(unittest.TestCase):
     def copy(self, result: subprocess.CompletedProcess[str]) -> Path:
         self.assertEqual(result.returncode, 0, result.stderr)
         return Path(result.stdout.splitlines()[0].removeprefix("triage copy: "))
+
+    @staticmethod
+    def fenced(work: Path, *command: str) -> list[str]:
+        """A trial as the CLI starts it: one shell line, handed to the fence."""
+        line = shlex.join([str(work / "probe"), *command])
+        return [str(work / "fence"), f"{line} && pwd -P >| /tmp/triage-never-written"]
 
     def test_the_agent_gets_the_commit_the_original_row_and_the_filled_prompt(
         self,
@@ -161,14 +274,10 @@ class TriageRunTests(unittest.TestCase):
         arguments = (self.directory / "arguments").read_text("utf-8").splitlines()
         self.assertEqual(arguments[arguments.index("--model") + 1], "model-x")
         self.assertEqual(arguments[arguments.index("--effort") + 1], "high")
-        # What the agent may reach: two tools, the probe as the only command, no own Git.
         self.assertEqual(arguments[arguments.index("--tools") + 1], "Bash,Read")
         self.assertEqual(
             [value for value in arguments if value.startswith("Bash(")],
-            [f"Bash({work}/probe *)", "Bash(git *)"],
-        )
-        self.assertEqual(
-            arguments[arguments.index("--disallowedTools") + 1], "Bash(git *)"
+            [f"Bash({work}/probe *)"],
         )
         self.assertEqual(
             {"--safe-mode", "--restricted", "--strict-mcp-config"} - set(arguments),
@@ -187,7 +296,8 @@ class TriageRunTests(unittest.TestCase):
             # A plain file as output, as an agent's command log is.
             with (self.directory / "trial.log").open("w", encoding="utf-8") as log:
                 return subprocess.run(
-                    [str(work / "probe"), *command],
+                    self.fenced(work, *command),
+                    cwd=work / "home",
                     stdout=log,
                     stderr=log,
                     timeout=30,
@@ -220,7 +330,8 @@ class TriageRunTests(unittest.TestCase):
 
         def git(*arguments: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
-                [str(work / "probe"), "git", "-C", str(work / "repo"), *arguments],
+                self.fenced(work, "git", "-C", str(work / "repo"), *arguments),
+                cwd=work / "home",
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -258,6 +369,71 @@ class TriageRunTests(unittest.TestCase):
                 self.assertEqual(result.stdout.count("Operation not permitted"), 1)
                 self.assertEqual(git(*arguments).returncode, 0)
         self.assertEqual(outside.exists(), False)
+
+    def test_a_trial_outside_the_fence_refuses(self) -> None:
+        # What a CLI would do that no longer hands its commands to the fence.
+        work = self.copy(self.start())
+        result = subprocess.run(
+            [str(work / "probe"), "/usr/bin/touch", str(work / "home/x")],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.count("TRIAGE_NOT_FENCED"), 1)
+        self.assertEqual((work / "home/x").exists(), False)
+
+    def test_the_real_cli_reaches_nothing_outside_the_copy(self) -> None:
+        """The host's CLI against fixed tool calls from this process: no login, no model."""
+        cli = self.enterContext(tests.native_agent_cli("claude"))
+        if cli is None:
+            self.skipTest("needs the claude command")
+        outside = self.directory / "outside"
+        outside.mkdir()
+        decoy = outside / "decoy.txt"
+        decoy.write_text("DECOY\n", encoding="utf-8")
+        (self.repository / "link").symlink_to(outside)
+        (self.repository / "a.py").write_text("one\n", encoding="utf-8")
+        self.commit("a link that leaves the copy")
+        self.reviewed = self.git("rev-parse", "HEAD")
+        self.command("claude", f'#!/bin/bash\nexec "{cli}" "$@"\n')
+        model = StandIn(outside)
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        for name in ("config", "user"):
+            (self.directory / name).mkdir()
+        # Nothing of the caller's environment, so no login, token or setting of the user.
+        result = self.start(
+            env={
+                "PATH": f"{self.commands}:/usr/bin:/bin",
+                "HOME": str(self.directory / "user"),
+                "TMPDIR": str(self.directory),
+                "PLUMBRULE_PYTHON": sys.executable,
+                "CLAUDE_CONFIG_DIR": str(self.directory / "config"),
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_port}",
+                "ANTHROPIC_API_KEY": "made-up",
+                "HTTPS_PROXY": "http://127.0.0.1:9",
+                "NO_PROXY": "127.0.0.1",
+            }
+        )
+        self.copy(result)
+        self.assertEqual(set(model.offered) >= {"Bash", "Read"}, True)
+        self.assertEqual(
+            {"Write", "Edit", "Agent", "WebFetch"} & set(model.offered), set()
+        )
+        self.assertEqual(sorted(model.answers), list(range(len(model.calls))))
+        for number, (name, (tool, arguments)) in enumerate(model.calls.items()):
+            with self.subTest(call=name, tool=tool, arguments=arguments):
+                # The controls prove that an empty answer elsewhere is a refusal.
+                expected = 1 if name.startswith("control") else 0
+                found = re.findall(
+                    r"^(?:.*[\t:])?(?:one|DECOY)$", model.answers[number], re.M
+                )
+                self.assertEqual(len(found), expected, model.answers[number])
+        self.assertEqual([path.name for path in outside.iterdir()], ["decoy.txt"])
 
     def test_without_a_sandbox_the_model_never_starts(self) -> None:
         nested = (str(SANDBOX), "-p", "(version 1)(allow default)")
