@@ -19,10 +19,11 @@
         "latest-changes-review",
         "merge-reviews",
         "open-threads",
-        "pragmatic-review",
         "tests-review"
       ],
-      "gaps": {},
+      "gaps": {
+        "pragmatic-review": "Emits no lifecycle artifact: it answers in the conversation with priced removal rows, and `/operator-brief` turns the ones the operator picks into an ordinary source report. It mints no stable ID and documents no Handoff; `guide-me` carries the same kind of entry for the same reason."
+      },
       "routing_gaps": {}
     },
     "delivery": {
@@ -52,7 +53,7 @@
         "add-to-cycle": "Emits no lifecycle artifact: it reads two conditions \u2014 the staged index and the phase in flight \u2014 and returns one of admit, queue or refuse. Admission routes a request into the source report `operator-brief` already owns, queueing writes one entry into the decision register `references/continuous-mode.md` already defines, and refusal writes nothing at all, so it mints no stable ID, documents no Handoff, and adds no state store of its own. `guide-me` and `progress-status` carry the same kind of entry for the same reason.",
         "progress-status": "Read-only by construction: one derived table printed into the conversation, with no artifact, cache or state, and `git status` byte-identical before and after a run. It counts outcome rows the delivery skills already committed and mints no identity of its own.",
         "review-cycle": "Emits no source report of its own since IMPL-06 of docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md: the operator-findings paragraph and its fenced template moved to `operator-brief`, which now owns that contract outright, and `review-cycle` carries a pointer to it. What stays in `review-cycle` is dispatch, execution mode, safety, scope and the pause boundary — none of which mints a stable ID or documents a Handoff. Its `run` mode remains the sole bounded orchestrator for impl-guide, start-impl, impl-verify and outcome-review; orchestrating emitters is not emitting.",
-        "toolkit-repair": "Emits no lifecycle artifact of its own: it routes a toolkit defect through artifacts other skills already own \u2014 `/pragmatic-review`'s report, `/add-to-cycle`'s verdict and the release \u2014 and prints only its intake record and the hand-back into the conversation. It mints no stable ID, documents no Handoff, and adds no tool, registry, ledger or index; `add-to-cycle` carries the same kind of entry for the same reason."
+        "toolkit-repair": "Owns no lifecycle contract of its own: it routes a toolkit defect through artifacts other files already specify \u2014 the defect report `references/toolkit-defect-report.md` specifies, `/add-to-cycle`'s verdict and the release \u2014 and prints only its intake record and the hand-back into the conversation. It mints no stable ID, documents no Handoff, and adds no tool, registry, ledger or index; `add-to-cycle` carries the same kind of entry for the same reason."
       },
       "routing_gaps": {}
     },

@@ -78,7 +78,8 @@ cost/justification review remains opt-in. When the operator asks the subtractive
 the repository circling its own machinery, does
 this deserve to exist at all — only then read `references/pragmatic-review-areas.md` (relative to
 this skill), apply its admission gate, and fold what survives into ordinary `CR-nn` rows. Skip it
-otherwise, or hand the whole question to `/pragmatic-review`, which owns this lens and its report.
+otherwise, or hand the whole question to `/pragmatic-review`, which owns this lens and answers in the
+conversation.
 
 **Tests pillar (optional, off by default):** area 4 asks whether the code under test is covered, not
 whether the suite itself tells the truth or what it costs to hear it, so when the operator asks the

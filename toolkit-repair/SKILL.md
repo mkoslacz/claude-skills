@@ -102,7 +102,8 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    refusal that blocked a consumer, evaluate remedies in subtractive order first: (A) delete the
    check or demote `REFUSE` to `WARN` when it protects none of the five hard invariants in
    `tools/refusal_route.py`, (B) delete the duplicate reader, or (C) add logic only when one of
-   those five invariants cannot hold without it. Stops when:
+   those five invariants cannot hold without it. That skill answers in the conversation; this step
+   saves its rows as the source report `references/toolkit-defect-report.md` specifies. Stops when:
    nothing survives its admission gate — the report saves `Scope: none` and the hand-back says no
    toolkit change follows.
 5. **`/add-to-cycle`.** Owner: `/add-to-cycle`, which admits, queues or refuses the review. Stops

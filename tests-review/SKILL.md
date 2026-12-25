@@ -47,7 +47,7 @@ That single sentence settles every scope question this skill meets, in three dir
   exist at all, and its output is a subtraction. This skill never proposes deleting an assertion.
   Where a test costs too much, the repair is retiering, pinning or splitting — the suite must assert
   after the repair everything it asserted before it. A candidate whose only honest remedy is
-  deletion is named in `## Out of scope, routed elsewhere` and left for that skill's own report.
+  deletion is named in `## Out of scope, routed elsewhere` and left for that skill.
 - **Against the additive lenses.** "Write more tests" is a code-review recommendation, not a
   finding about the suite that exists. The gap this skill reports is a **mismatch** — assertions
   sitting at the wrong level, a verdict that is not reproducible, a cost nobody can account for —

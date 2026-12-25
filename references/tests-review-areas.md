@@ -35,8 +35,8 @@ its reading is an opinion about a test suite, and this skill emits none.
   sound, secure or fast is another skill's question. Finding a production bug through a test is a
   chat remark, not a `CR-nn` row.
 - **This lens never proposes deleting coverage.** Excess tests, redundant fixtures and machinery
-  that exists only about itself are `/pragmatic-review`'s subject, and its removal proposals go
-  through their own report. Here, a test that costs too much is moved or repaired, never dropped.
+  that exists only about itself are `/pragmatic-review`'s subject, and its removal proposals
+  need the operator's choice. Here, a test that costs too much is moved or repaired, never dropped.
 - **This lens never runs a suite it was not asked to run.** Executing a target repository's tests is
   the operator's decision, taken per run. Where you did not run them, say so and read the
   configuration, the CI definition and the recorded history instead — a declared non-measurement is

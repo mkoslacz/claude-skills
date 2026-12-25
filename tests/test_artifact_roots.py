@@ -59,7 +59,6 @@ WRITER_OUTPUTS = {
     "outcome-review/SKILL.md": (
         "{audit-directory}/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md",
     ),
-    "pragmatic-review/SKILL.md": ("{audit-directory}/pragmatic-review-report-v{N}.md",),
     "product-review/SKILL.md": ("{audit-directory}/product-review-report-v{N}.md",),
     "redo-code-review/SKILL.md": ("{audit-directory}/code-review-report-v{N+1}.md",),
     "review-cycle/SKILL.md": (
@@ -84,6 +83,7 @@ NON_WRITER_SKILLS = {
     "kickstart/SKILL.md",
     "learn-project/SKILL.md",
     "memory-curate/SKILL.md",
+    "pragmatic-review/SKILL.md",
     "progress-status/SKILL.md",
     "pr-export/SKILL.md",
     "session-learnings/SKILL.md",
@@ -138,10 +138,6 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     "outcome-review/SKILL.md": (
         18,
         "c138ab4c0b1e71f760e2ce7cc459a7f92cecc2efee8864f5a9bd55c7dbbc7107",
-    ),
-    "pragmatic-review/SKILL.md": (
-        5,
-        "96cb6b2170e69fadd233a7bbf3af7f72c8491a226539a541f3360cf0734a4e3c",
     ),
     "product-review/SKILL.md": (
         3,

@@ -20,12 +20,14 @@ from pathlib import Path
 
 from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tools import report_preflight
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = ROOT / "toolkit-repair" / "SKILL.md"
 CONTINUOUS_PATH = ROOT / "references" / "continuous-mode.md"
 GUARDIAN_PATH = ROOT / "references" / "guardian-mode.md"
 START_IMPL_PATH = ROOT / "start-impl" / "SKILL.md"
+DEFECT_REPORT_PATH = ROOT / "references" / "toolkit-defect-report.md"
 
 SECTIONS = (
     "The rules this skill owns",
@@ -838,6 +840,43 @@ class BacklogIntakeTriageTests(unittest.TestCase):
                 "in item 2 of guardian §8"
             ],
         )
+
+
+class DefectReportTemplateTests(unittest.TestCase):
+    """The defect report keeps the checked table: class, origin, earlier fix, effect."""
+
+    def template(self) -> str:
+        blocks = re.findall(
+            r"^```markdown\n(.*?)^```$",
+            read(DEFECT_REPORT_PATH),
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertEqual(len(blocks), 1)
+        return str(blocks[0])
+
+    def test_the_worked_report_passes_the_readers_a_real_one_meets(self) -> None:
+        template = self.template()
+        declared, _ = report_preflight.finding_classes(template)
+        self.assertEqual(sorted(declared), ["CR-01", "CR-02", "CR-03"])
+        self.assertEqual(report_preflight.finding_class_errors(template), [])
+        fields = re.findall(
+            r"^- (\w+): ", template.split("## Handoff")[1], re.MULTILINE
+        )
+        self.assertEqual(fields, ["Source", "Scope", "State", "Evidence", "Next"])
+
+    def test_a_row_that_loses_a_clause_is_refused(self) -> None:
+        template = self.template()
+        for name, clause in {
+            "class": r"Class:.*?; instances: \d+",
+            "origin": r"First found by: review\.",
+            "earlier fix": r"Prior fix: ",
+        }.items():
+            with self.subTest(clause=name):
+                mutated = re.sub(clause, "", template, count=1)
+                self.assertNotEqual(mutated, template)
+                self.assertEqual(
+                    len(report_preflight.finding_class_errors(mutated)) > 0, True
+                )
 
 
 if __name__ == "__main__":
