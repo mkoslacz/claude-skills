@@ -982,16 +982,13 @@ def _run_declared_gate(root: Path, paths: Sequence[str]) -> int:
 def _locked_declared_gate(
     root: Path, gate: round_evidence.IntegrationGate, route: str, **popen: Any
 ) -> int:
-    """Run a declared gate under its own class and limit; ``route`` names a non-pass."""
+    """Run a declared gate under its own class; ``route`` names a non-pass."""
 
     declared = json.dumps(list(gate.argv))
 
     def run() -> int:
         try:
-            result = _held_run(gate.argv, limit=gate.limit_seconds, **popen)
-        except host_gate_lock.HostGateLimit as error:
-            print(f"HOST_GATE_LIMIT: {error}", file=sys.stderr)
-            return host_gate_lock.LIMIT_EXIT
+            result = _held_run(gate.argv, **popen)
         except (OSError, ValueError) as error:
             print(
                 f"{route} refused: the declared gate {declared} could not start: {error}",

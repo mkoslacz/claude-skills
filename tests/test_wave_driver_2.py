@@ -225,7 +225,6 @@ class CloseRoundTests(base.StubToolkitFixture):
         "lock = pathlib.Path(os.environ['PLUMBRULE_HOST_GATE_LOCK'])\n"
         "held = [json.loads(t) for f in lock.parent.glob('*slot-*') if (t := f.read_text())]\n"
         "print(held[0]['class'] + str(held[0]['slots']), flush=True)\n"
-        "time.sleep(float(os.environ.get('FIXTURE_GATE_SLEEP', '0')))\n"
     )
 
     def declare_gate(self, **declaration: Any) -> None:
@@ -238,7 +237,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                     "argv": ["python3", "gate.py"],
                     "reason": "one core",
                     "lock_class": "light",
-                    "limit_seconds": 60,
                     **declaration,
                 }
             ),
@@ -387,8 +385,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                 overrides: dict[str, Any] = {}
                 if "_malformed_at_base" in self._testMethodName:
                     overrides = {"argv": []}
-                elif "_at_its_limit" in self._testMethodName:
-                    overrides = {"limit_seconds": 1}
                 elif self._testMethodName == self.TWO_WAVE_GATE_TEST:
                     overrides = {"lock_class": "heavy"}
                 self.declare_gate(**overrides)
@@ -1437,7 +1433,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(0, list(inner_steps).count("install"))
 
     @contextmanager
-    def real_target_gate(self, sleep: int = 0) -> Iterator[None]:
+    def real_target_gate(self) -> Iterator[None]:
         """Run the target-gate step with the real `gate-run` and its own host lock."""
         original = subject.StepLog.command
 
@@ -1452,7 +1448,6 @@ class CloseRoundTests(base.StubToolkitFixture):
             "PLUMBRULE_HOST_GATE_LOCK": str(self.directory / "gate.lock"),
             "PLUMBRULE_HOST_GATE_SLOTS": "6",
             "PLUMBRULE_HOST_GATE_HOLDER": "",
-            "FIXTURE_GATE_SLEEP": str(sleep),
         }
         with (
             patch.dict(os.environ, environment),
@@ -1541,14 +1536,6 @@ class CloseRoundTests(base.StubToolkitFixture):
             self.round_base,
             subject.round_base(self.root, nowhere, declared, collections=[outside]),
         )
-
-    def test_a_declared_gate_ended_at_its_limit_fails_the_gate_step(self) -> None:
-        with self.real_target_gate(sleep=30):
-            code, result, err = self.close_round("--final")
-        self.assertEqual((1, "target-gate"), (code, result["failed_step"]), err)
-        step = next(step for step in result["steps"] if step["step"] == "target-gate")
-        self.assertEqual(124, step["exit"])
-        self.assertEqual("HOST_GATE_LIMIT:", step["detail"].split()[0])
 
     def test_a_declared_gate_needs_the_opt_in_and_names_a_spelling_that_works(
         self,

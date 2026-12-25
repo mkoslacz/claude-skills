@@ -624,8 +624,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `gate`/`acceptance` measurements take `heavy`; a shell-started full gate runs under
   `run --lock-class heavy --`. A gate a holder starts passes through, or is refused at once when
   its class needs slots the pool cannot give. Exit 75/78/130 with a `HOST_GATE_*` line means it
-  did not run. The declaration's `limit_seconds` is rejected (`G-478`) and leaves with its code
-  (`HOST_GATE_LIMIT:`, exit 124) later in the source-repair program. The suite outside a real gate uses its own temporary lock. Writers run targeted checks through `tools/writer_checks.py`, which measures
+  did not run. The suite outside a real gate uses its own temporary lock. Writers run targeted checks through `tools/writer_checks.py`, which measures
   capabilities in the writer's own sandbox and leaves unrunnable checks pending for
   `final-integration`. See the
   [repair record](docs/diagnostics/20260929-1500-writer-environment-checks-and-host-gate-lock.md).

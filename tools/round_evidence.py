@@ -504,11 +504,10 @@ INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
 
 
 class IntegrationGate(NamedTuple):
-    """A gate's command, host gate class and limit."""
+    """A gate's command and host gate class."""
 
     argv: tuple[str, ...]
     lock_class: str
-    limit_seconds: int | None = None
 
 
 def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None:
@@ -554,7 +553,7 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
         raise ValueError(f"the declaration is not JSON: {error}") from error
     required = {"schema", "argv", "reason"}
     if not isinstance(data, dict) or not (
-        required <= set(data) <= required | {"lock_class", "limit_seconds"}
+        required <= set(data) <= required | {"lock_class"}
     ):
         raise ValueError(
             "the declaration must be an object of exactly schema, argv and reason"
@@ -575,11 +574,8 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
         raise ValueError(
             f"lock_class must be one of {', '.join(host_gate_lock.LOCK_CLASSES)}"
         )
-    limit = data.get("limit_seconds")
-    if "limit_seconds" in data and (type(limit) is not int or limit <= 0):
-        raise ValueError("limit_seconds must be a positive whole number")
     lock_class = host_gate_lock.whole_gate_class(argv, lock_class)
-    return IntegrationGate(tuple(argv), lock_class, limit)
+    return IntegrationGate(tuple(argv), lock_class)
 
 
 def _run_declaration(
@@ -1175,15 +1171,7 @@ def full_gate_run(
                     stdout=stream,
                     stderr=subprocess.STDOUT,
                     env=environ,
-                    limit=declared.limit_seconds,
                 )
-        except host_gate_lock.HostGateLimit as error:
-            raise HostGateRefusal(
-                "HOST_GATE_LIMIT",
-                host_gate_lock.LIMIT_EXIT,
-                f"{error}; log {log}",
-                ROUTE_GATE_RUN,
-            ) from error
         except (FileNotFoundError, PermissionError) as error:
             log.unlink(missing_ok=True)
             raise RoundEvidenceError(

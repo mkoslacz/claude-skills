@@ -13,7 +13,7 @@ no report field recorded the run's command, runtime, tool versions or environmen
 `wave_driver.py close-round` gives a consumer repository its own gate. Without `--gate-command` it
 takes the command the repository declares (`## The gate declaration`) as committed at the round's
 oldest base, so no work of the round chooses its own gate, and passes that base to `gate-run` as
-`--declared-at`, which applies the declared class and limit. It runs that command only with
+`--declared-at`, which applies the declared class. It runs that command only with
 `PLUMBRULE_ALLOW_PROJECT_GATE=1` or `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`. `--gate-command '<argv>'`
 names the command instead: it is parsed once with shell-word rules and passed as an argv vector to
 `round_evidence.py gate-run` with that same `--declared-at`, so a typed argv takes the declared class
@@ -297,22 +297,21 @@ A repository names its own gate, and what that gate weighs, in one committed fil
 
 `schema`, `argv` and `reason` are required. `lock_class` (`light`, `medium` or `heavy`; absent,
 the class `host_gate_lock.whole_gate_class` gives the command, where an unrecognised one is
-`medium`) is the share of the host gate pool the gate holds. The key `limit_seconds`
-is accepted but not supported and will be removed (`G-478`): a gate that ignores SIGTERM and keeps
-starting processes can outlive it. Any other key or value is refused by name.
+`medium`) is the share of the host gate pool the gate holds. Any other key or
+value is refused by name.
 
 It is read from a commit, never from the index or the worktree, so a change to it takes effect
 once committed:
 
 - **The staged gate** (`lifecycle_gate_dispatch.py --execute`) and **the targeted gate** of an
-  index commit (`inline-repair.md`) read it at HEAD and run `argv` with its class and limit. Both
+  index commit (`inline-repair.md`) read it at HEAD and run `argv` with its class. Both
   run the repository's own code, so they need the opt-in: `--allow-project-gate` or
   `--allow-package-scripts`, or `PLUMBRULE_ALLOW_PROJECT_GATE=1` or
   `REFRESH_ALLOW_PACKAGE_SCRIPTS=1`.
 - **`gate-run`** (below) reads it at HEAD, or with `--declared-at <commit>` at that ancestor of
-  HEAD, and applies the class and limit only when the typed argv equals `argv` element by element.
-  A typed command that differs is undeclared: its own `whole_gate_class`, no limit. No option
-  sets either.
+  HEAD, and applies the class only when the typed argv equals `argv` element by element.
+  A typed command that differs is undeclared: its own `whole_gate_class`. No option
+  sets the class.
 - **A final close by Codex** (`codex_wave.py close --integration --final`) reads it at its own wave's
   base. Known limit (`G-479`): when an earlier wave of the same round changed the declaration, that
   gate holds the changed class; the gate's result stays true.

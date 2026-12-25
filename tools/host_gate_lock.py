@@ -13,14 +13,10 @@ inherits `HOLDER_ENVIRONMENT` and counts the holder's slots as its own, even fro
 that may only read the slot files. A waiter polls the slots itself and gives up after a bound
 with a refusal saying the gate did not run: a busy host is never a gate result.
 
-A gate without a limit stays in its holder's process group, so a terminal's Ctrl-C and Ctrl-Z
-reach it. A stop reaching the holder ends the gate first (`spawn`): half of
+A gate stays in its holder's process group, so a terminal's Ctrl-C and Ctrl-Z reach it. A stop reaching the holder ends the gate first (`spawn`): half of
 `STOP_GRACE_SECONDS` to end itself, then SIGTERM, then SIGKILL, so a stopped holder never
-keeps a slot without a bound. A gate with a limit gets a session of its own, to whose first
-group the holder passes Ctrl-C, Ctrl-Z (as SIGSTOP) and the continue; a stop, or the limit,
-ends every process of that session, orphans included. Processes an unlimited gate started
-itself, a process that detached into its own session, and the gate of a holder that got SIGKILL
-can outlive the slots. `concurrent_test_run.pool_share` says what a pool of test modules takes;
+keeps a slot without a bound. Processes a gate started itself, a process that detached into
+its own session, and the gate of a holder that got SIGKILL can outlive the slots. `concurrent_test_run.pool_share` says what a pool of test modules takes;
 a module started without the runner takes no slot.
 """
 
@@ -72,8 +68,6 @@ LAUNCHER_GRACE_SECONDS = 3 * STOP_GRACE_SECONDS
 BUSY_EXIT = 75
 #: `EX_CONFIG`: the lock could not be taken at all, so the gate did not run.
 UNAVAILABLE_EXIT = 78
-#: As `timeout(1)`: the gate ran past its declared limit and was ended.
-LIMIT_EXIT = 124
 _RECORD_LIMIT = 1024 * 1024
 _PURPOSE_LIMIT = 512
 
@@ -88,10 +82,6 @@ class HostGateInterrupted(HostGateBusy):
 
 class HostGateUnavailable(RuntimeError):
     """The lock cannot be taken on this host; the gate did not run."""
-
-
-class HostGateLimit(RuntimeError):
-    """The gate ran past its limit and was ended: neither a pass nor a gate that did not run."""
 
 
 def lock_path() -> Path:
@@ -697,136 +687,22 @@ def spawn(
     argv: Sequence[str],
     *,
     grace: float | None = None,
-    limit: float | None = None,
     **popen: Any,
 ) -> int:
     """Run one gate argv to completion and return its own status (`Popen`'s).
 
     On a stop the gate is ended within ``grace`` (default `STOP_GRACE_SECONDS`)
-    and the stop raised again, so no result is recorded. A gate running ``limit``
-    seconds after its start is ended with every process of its session, and
-    `HostGateLimit` raised. `OSError` means the gate did not start.
+    and the stop raised again, so no result is recorded. `OSError` means the gate
+    did not start.
     """
 
     grace = STOP_GRACE_SECONDS if grace is None else grace
-    if limit is not None:
-        return _spawn_limited(list(argv), limit, grace, popen)
     child = subprocess.Popen(list(argv), **popen)
     try:
         return child.wait()
     except BaseException:
         _end(child, grace)
         raise
-
-
-def _spawn_limited(
-    argv: list[str], limit: float, grace: float, popen: dict[str, Any]
-) -> int:
-    # A session of its own has no terminal: reading the holder's would take its input.
-    popen.setdefault("stdin", subprocess.DEVNULL if os.isatty(0) else None)
-    started = time.monotonic()
-    child = subprocess.Popen(argv, start_new_session=True, **popen)
-    with _forwarded(child.pid):
-        try:
-            try:
-                return child.wait(timeout=min(limit, threading.TIMEOUT_MAX))
-            except subprocess.TimeoutExpired:
-                # Ended in the same moment as the limit: its own status stands.
-                if child.poll() is not None:
-                    return child.returncode
-        except BaseException as stop:
-            # Ctrl-C was passed on already; any other stop never reached the gate.
-            # A third of the grace a step ends it before an outer holder's kill.
-            first = (None,) if isinstance(stop, KeyboardInterrupt) else ()
-            _end_session(child, (*first, signal.SIGTERM, signal.SIGKILL), grace / 3)
-            raise
-        elapsed = time.monotonic() - started
-        stopped = _end_session(child, (signal.SIGTERM, signal.SIGKILL), grace)
-        if stopped is not None:
-            raise stopped
-    command = " ".join(shlex.join(argv).split())  # one line, whatever the argv
-    raise HostGateLimit(
-        f"{command} passed its limit of {limit} s and was ended after {elapsed:.1f} s"
-    )
-
-
-def _signal_group(group: int, action: int) -> None:
-    # macOS answers EPERM for a group of zombies only.
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(group, action)
-
-
-def _groups(session: int) -> set[int]:
-    """The process groups with a live process of ``session``; a zombie counts in none."""
-
-    pids: Sequence[int]
-    try:
-        pids = [int(name) for name in os.listdir("/proc") if name.isdecimal()]
-    except FileNotFoundError:  # macOS: no /proc, and no pid above 99999
-        pids = range(1, 100_000)
-    groups = set()
-    for pid in pids:
-        with contextlib.suppress(OSError):
-            if os.getsid(pid) == session:
-                groups.add(os.getpgid(pid))
-    return groups
-
-
-def _end_session(
-    child: subprocess.Popen[Any], steps: Sequence[int | None], wait: float
-) -> BaseException | None:
-    """Signal the gate's session step by step until no process of it is left.
-
-    Return a stop that arrived meanwhile: it hurries the next step, and the
-    caller raises it.
-    """
-
-    stopped: BaseException | None = None
-    for action in steps:
-        if action is not None:
-            for group in _groups(child.pid):
-                _signal_group(group, action)
-                _signal_group(group, signal.SIGCONT)  # a stopped one cannot end
-        deadline = time.monotonic() + wait
-        try:
-            while child.poll() is None or _groups(child.pid):
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(0.02)
-            else:
-                return stopped
-        except (KeyboardInterrupt, SystemExit) as error:
-            stopped = error
-    child.wait()
-    return stopped
-
-
-@contextlib.contextmanager
-def _forwarded(group: int) -> Iterator[None]:
-    """Pass the gate's ``group`` what a terminal sends its holder's alone."""
-
-    signals = _handled((signal.SIGINT, signal.SIGTSTP))
-    previous = {signum: signal.getsignal(signum) for signum in signals}
-
-    def interrupt(signum: int, frame: Any) -> None:
-        _signal_group(group, signum)
-        handler = previous[signum]
-        (handler if callable(handler) else signal.default_int_handler)(signum, frame)
-
-    def suspend(signum: int, _frame: object) -> None:
-        _signal_group(group, signal.SIGSTOP)  # an orphaned group discards SIGTSTP
-        signal.signal(signum, signal.SIG_DFL)
-        signal.raise_signal(signum)  # the holder stops here until it is continued
-        signal.signal(signum, suspend)
-        _signal_group(group, signal.SIGCONT)
-
-    try:
-        for signum in signals:
-            signal.signal(signum, interrupt if signum == signal.SIGINT else suspend)
-        yield
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

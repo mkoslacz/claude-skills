@@ -1994,7 +1994,7 @@ def _close_final(
 ) -> dict[str, Any]:
     """Run the final gate and selected readings in a clean integrated clone.
 
-    The gate's class and limit are the ones declared at *base*, the wave's base.
+    The gate's class is the one declared at *base*, the wave's base.
 
     The readings cover the attempt: a repair's admitted cards (its attempt
     context, which `close_integration` has already re-derived), else *cards*.

@@ -89,12 +89,6 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "the gate-run tail in `_run_declaration`, and the dispatcher prints it as "
         "its own named non-pass",
     ),
-    ("full_gate_run", "HOST_GATE_LIMIT"): (
-        "live",
-        "the gate ran past its declared limit; the first argument is the label "
-        "printed before the message, and `HostGateRefusal` ends the message with "
-        "the gate-run tail it is given",
-    ),
     ("full_gate_run", "{changed}: {error}"): (
         "live",
         "re-raises `_clean_head`'s refusal of this file, whose message already "
