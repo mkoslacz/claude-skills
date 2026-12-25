@@ -150,8 +150,9 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
 6. **Triage each finding that clears the severity filter above: a fresh agent sorts them, you do
    not.** It gets every finding that `finding_guard.py open` lists as `unplanned`, except outcomes the
-   operator asked for. Launch it by `references/judgment-routing.md` → `## Triage before a plan`; in a
-   Review Cycle the coordinator already has. Copy its table, source blocks and counts unchanged under
+   operator asked for; for a finding an active card plans, name that card and add none. Launch it by
+   `references/judgment-routing.md` → `## Triage before a plan`; in a Review Cycle the coordinator
+   already has. Copy its table, source blocks and counts unchanged under
    `## Triage`. A `repair` row becomes a card. A source block becomes one card that cites every
    finding it covers and whose Scope names the place that owns the decision. A `known limitation`
    gets no card, stays open and is listed to the operator, whose word restores it. Until a target-IV
@@ -164,8 +165,8 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
    never writes a `## Finding decisions` row itself — write one, in the shape
    `references/review-lifecycle.md` already defines and this file does not restate, only for what the
    operator explicitly confirms right here, in a new
-   `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff. An
-   unconfirmed proposal stays open and the guide reports it as open.
+   `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff that the
+   guide cites. An unconfirmed proposal stays open and the guide reports it as open.
 7. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
 8. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
