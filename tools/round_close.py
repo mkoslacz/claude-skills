@@ -5933,6 +5933,11 @@ def _handover_route(
         return NEXT_BUDGET_AMENDMENT.format(command=command)
     if blocked.route != contract.HandoverRoute.GLOBAL_GATE_RESUMPTION or not report:
         return None
+    return _act_route(command, root, report)
+
+
+def _act_route(command: str, root: Path, report: str) -> str:
+    """``command`` with the one act binding ``report``, or how to get or pick one."""
     from tools import global_gate_resumption as resumption
 
     acts = resumption.binding_acts(root, report)
@@ -7495,7 +7500,17 @@ def resume(
             set(re.findall(r'"path":"([^"]+)"', canonical_json(outcome_accounting)))
         )
     step, action = state.next_step()
-    if step is not None:
+    command = _own_command(
+        *("resume", "--root", root, "--guide", state.guide.path),
+        *("--verification", state.head.path if state.head else verification),
+        *("--ledger", ledger),
+        *(part for outcome in outcomes for part in ("--outcome", outcome)),
+    ) + _budget_flags(budget_amendments)
+    if step == "budget":
+        action += "; " + next_step(NEXT_BUDGET_AMENDMENT.format(command=command))
+    elif step == "gate":
+        action += "; " + next_step(_act_route(command, root, state.head.path))
+    elif step is not None:
         refusal = _launch_refusal(
             step,
             state,

@@ -1866,6 +1866,25 @@ class LostReferenceTests(unittest.TestCase):
             self.assertIn(gap, json.dumps(shown, ensure_ascii=False))
         return lines
 
+    def test_another_packages_lost_report_is_named_as_what_to_restore(self) -> None:
+        """A snapshot holds the open findings of the whole repository."""
+        other = "docs/audits/other-report.md"
+        cycle = Package(self)
+        cycle.put(other, cycle.text(SOURCE).replace(SOURCE, other))
+        cycle.verify("verified", "verified")
+        cycle.row(f"{other}#OP-01", f"{other}#OP-02")
+        cycle.measure(OP_1, OP_2)
+        # Nobody of this cycle takes them as targets, and the next row is quiet.
+        cycle.rework("ledger.md", cycle.rows[-1], cycle.rows[-1].replace(other, SOURCE))
+        self.assertIn(identity(f"{other}#OP-01"), cycle.state().cycle.opened)
+        (cycle.root / other).unlink()
+        git(cycle.root, "update-ref", "-d", "HEAD")
+        cycle.commit("one squash commit")
+        lost = [f"{other}#OP-01", f"{other}#OP-02"]
+        said = [x for x in cycle.state().contradictions if "open-refs-1" in x]
+        self.assertEqual(sorted(map(identity, lost)), named(said))
+        self.assertTrue(all("restore the report that does" in entry for entry in said))
+
     def test_a_retained_snapshot_head_lost_is_named(self) -> None:
         cycle = finished(self)
         there = self.snapshot(cycle).relative_to(cycle.root).as_posix()
@@ -3143,6 +3162,99 @@ class GuardedClauseTests(unittest.TestCase):
         )
         state = cycle_fold.fold(cycle_fold.read(cycle.root), GOAL)
         self.assertEqual((False, "operator gate"), (state.complete, state.stop))
+
+
+class NothingUnsaidTests(unittest.TestCase):
+    """What the phase machine refused aloud and the state must not pass over."""
+
+    @staticmethod
+    def failing(path: str, text: str) -> str:
+        """The first verification's regression failed."""
+        if path != closures.VERIFY_1:
+            return text
+        text = text.replace("full regression | PASS", "full regression | FAIL")
+        return text.replace("exit 0; tests 2/2", "exit 1; tests 1/2")
+
+    def test_an_attempt_nobody_verified_keeps_the_cycle_open(self) -> None:
+        cycle = finished(self)
+        text = cycle.text(closures.IMPL_1).replace("1 of 3", "2 of 3")
+        cycle.put(closures.IMPL_2, text.replace("`none`", f"`{closures.VERIFY_1}`", 1))
+        state = cycle.state()
+        self.assertEqual(owing(closures.IMPL_2), verdict(state))
+        self.assertIn("independent verification", state.next_step()[1])
+
+    def test_a_measurement_without_evidence_measures_nothing(self) -> None:
+        def bare(path: str, text: str) -> str:
+            return text.replace("| product marker | absent | present |", "| | | |")
+
+        self.assertEqual(
+            owing(OP_1, OP_2), verdict(Package(self, edit=bare).finish().state())
+        )
+        cycle = finished(self)
+        draft = cycle.text(OUTCOME)
+        (cycle.root / OUTCOME).unlink()
+        cycle.commit("the outcome is a draft again")
+        self.assertEqual(
+            [], cycle_fold.draft_refusals(cycle.root, OUTCOME, draft), draft
+        )
+        said = cycle_fold.draft_refusals(cycle.root, OUTCOME, bare(OUTCOME, draft))
+        self.assertEqual([identity(OP_1), identity(OP_2)], sorted({*named(said)}))
+        self.assertTrue(any("an empty cell" in entry for entry in said))
+
+    def test_a_failed_check_that_was_crossed_is_said_and_changes_no_verdict(
+        self,
+    ) -> None:
+        cycle = Package(self, edit=self.failing)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        # At the head it holds the cycle, and the answer is the exact command.
+        action = cycle.resume_()[1]["next_action"]
+        self.assertIn(" --global-gate-resumption <act>", action)
+        self.assertIn(f"--verification {closures.VERIFY_1} ", action)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        cycle.measure(OP_1, OP_2)
+        state = cycle.state()
+        self.assertEqual(COMPLETE, verdict(state))
+        self.assertEqual([identity(closures.VERIFY_1)], named(state.gaps))
+
+    def test_more_rounds_than_approved_are_said_and_change_no_verdict(self) -> None:
+        cycle = Package(
+            self, edit=reworded("", "**Round bound:** 3", "**Round bound:** 1")
+        )
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        action = cycle.resume_()[1]["next_action"]
+        self.assertIn("budget amendment", action)
+        self.assertIn(f"--verification {closures.VERIFY_1} ", action)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        cycle.measure(OP_1, OP_2)
+        state = cycle.state()
+        self.assertEqual(COMPLETE, verdict(state))
+        self.assertEqual([identity(GOAL)], named(state.gaps))
+        self.assertIn("2 rounds are spent; the Goal and the budget", state.gaps[0])
+        # A committed amendment that covers them, given or only read, ends the line.
+        path = approve(cycle, 2)
+        for given in ((), (path,)):
+            with self.subTest(given=given):
+                self.assertEqual((), cycle.state(amendments=given).gaps)
+
+    def test_an_amendment_that_is_too_small_leaves_the_line(self) -> None:
+        cycle = Package(
+            self, edit=reworded("", "**Round bound:** 3", "**Round bound:** 1")
+        )
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        cycle.verify("verified", "verified")
+        path = approve(cycle, 2)
+        for given in ((), (path,)):
+            with self.subTest(given=given):
+                (said,) = cycle.state(amendments=given).gaps
+                self.assertIn("3 rounds are spent", said)
+                self.assertIn("reads allow 2;", said)
 
 
 def cycle_phase(ledger: Path) -> str:

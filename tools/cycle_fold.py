@@ -99,9 +99,14 @@ def _refs(cell: str) -> frozenset[str]:
 
 
 def _measurements(visible: list[str]) -> list[tuple[str, str, str]]:
-    """Every measured ref with its class and observable; a cell a row lacks is empty."""
+    """Every measured ref with its class and observable. A cell a row lacks is empty,
+    and a row with an empty cell shows no evidence, so it has no class."""
     return [
-        (ref, classification.strip("* `"), observable)
+        (
+            ref,
+            classification.strip("* `") if all([*row, *[""] * 6][:6]) else "",
+            observable,
+        )
         for row in _table(
             report_preflight._section(visible, "## Measurements"), "| Finding | Class |"
         )
@@ -2156,7 +2161,8 @@ class State:
         )
 
     def next_step(self) -> tuple[str | None, str]:
-        """The launch that is due, if one is, and the next action in today's words."""
+        """The launch that is due, if one is, or the `budget` or `gate` act it waits
+        for, and the next action in today's words."""
         bound = "BOUND: no further attempt without an operator-approved budget"
         if self.contradictions:
             return None, (
@@ -2185,7 +2191,7 @@ class State:
                 "state yet; observe records it"
             )
         if self.gated:
-            return None, (
+            return "gate", (
                 "GLOBAL GATE: the head verification has a global check that did not "
                 "pass; only an operator resumption act continues the cycle"
             )
@@ -2193,7 +2199,7 @@ class State:
         if self.spent >= self.bound and not (
             clean and (self.outcome_pending or self.unread_effects)
         ):
-            return None, bound
+            return "budget", bound
         if self.head is None:
             part = self.chain.segments[-1]
             kind = (
@@ -2555,9 +2561,10 @@ def fold(
         ),
     ]
     notes = [f"{ref}: open below the severity floor; it blocks nothing" for ref in low]
+    approved = [*approvals(facts, package)]
     notes += [
         f"{path}: a committed approval of bound {value} acts only when it is named"
-        for path, value, _ in approvals(facts, package)
+        for path, value, _ in approved
         if value > bound
     ]
     if head is not None and unpassed_checks(head) and head.ref not in acts:
@@ -2566,12 +2573,30 @@ def fold(
             "--global-gate-resumption names it"
             for ref in global_gate_resumption.binding_acts(facts.root, head.path)
         ]
+    owed += [
+        f"{item.reports[-1].path}: no verification of this attempt is committed"
+        for item in links.rounds
+        if head is not None and item.check is None and not item.stopped
+    ]
     if head is None:
         owed.insert(
             0, f"{links.segments[-1].guide.path}: no verification of it is committed"
         )
     completed = sum(item.check is not None or item.stopped for item in links.rounds)
     baseline = ledger.spent(0) if ledger is not None else 0
+    spent = max(ledger.spent(-1) if ledger is not None else 0, baseline + links.spent)
+    crossed = [
+        f"{check.path}: {said}; a later attempt went on and no resumption act names it"
+        for check in checked
+        if check is not head and check.ref not in acts
+        for said in unpassed_checks(check)
+    ]
+    allowed = max([bound, *(value for _, value, _ in approved)])
+    if bound and allowed < spent:
+        crossed.append(
+            f"{goal}: {spent} rounds are spent; the Goal and the budget amendments this "
+            f"command reads allow {allowed}; `resume --budget-amendment` takes another"
+        )
     return State(
         cycle=cycle,
         package=package,
@@ -2585,15 +2610,13 @@ def fold(
         open_targets=open_targets,
         unmeasured=tuple(unmeasured),
         unread_effects=tuple(unread_effects),
-        spent=max(
-            ledger.spent(-1) if ledger is not None else 0, baseline + links.spent
-        ),
+        spent=spent,
         completed=completed,
         bound=bound,
         window=window,
         owed=tuple(owed),
         contradictions=tuple(dict.fromkeys(wrong)),
-        gaps=(*gaps, *unretained(facts, ledger)),
+        gaps=(*gaps, *crossed, *unretained(facts, ledger)),
         notes=tuple(notes),
     )
 
@@ -2695,7 +2718,12 @@ def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
                 "and its EFF"
             )
     for ref, classes in record.measured.items():
-        if classes != {"achieved"} and cycle.finding(ref) not in effects:
+        if "" in classes:
+            yield (
+                f"{ref}: a measurement row with an empty cell shows no evidence; fill "
+                "its class, observable, both values and Read how"
+            )
+        elif classes != {"achieved"} and cycle.finding(ref) not in effects:
             yield f"{ref}: a row that is not `achieved` needs an EFF that names it"
 
 
