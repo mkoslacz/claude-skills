@@ -155,11 +155,13 @@ print(run["result"])
 asked = sys.argv[2:]
 bare = [ref.rpartition("#")[2] for ref in asked]
 first = "\n".join(line.split("|")[1] for line in run["result"].splitlines() if line.startswith("|"))
+def named(what):
+    return re.search(rf"(?<![\w-]){re.escape(what)}(?!\w)", first)
+
 lost = [
     ref
     for ref, name in zip(asked, bare)
-    if ref.rpartition("/")[2] not in first
-    and (bare.count(name) > 1 or not re.search(rf"(?<![\w#-]){name}(?!\w)", first))
+    if not named(ref.rpartition("/")[2]) and (bare.count(name) > 1 or not named(name))
 ]
 if lost:
     sys.exit(f"TRIAGE_ROWS_MISSING: {', '.join(lost)}; the incomplete answer is in triage.md")

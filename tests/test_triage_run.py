@@ -547,6 +547,26 @@ class TriageRunTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1 if lost else 0, result.stderr)
                 self.assertEqual(result.stderr[: len(refusal)], refusal)
 
+    def test_an_id_does_not_stand_for_a_longer_one(self) -> None:
+        text = REPORT_TEXT.replace("CR-01", "CR-1")
+        for old in (ROW.replace("CR-01", "CR-1"), "- Scope: `CR-1`"):
+            new = old.replace("CR-1", "CR-10")
+            text = text.replace(
+                old, f"{old}\n{new}" if old[0] == "|" else f"{old}, `CR-10`"
+            )
+        (self.repository / REPORT).write_text(text, encoding="utf-8")
+        self.commit("two IDs, one the start of the other")
+        self.reviewed = self.git("rev-parse", "HEAD")
+        refs = (f"{REPORT}#CR-1", f"{REPORT}#CR-10")
+        for row in (f"| {refs[1]} | repair |", "| CR-10 | repair |"):
+            with self.subTest(row=row):
+                out = ("--out", str(self.directory / f"out-{len(row)}"))
+                result = self.start(*out, refs=refs, answer=row)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(
+                    result.stderr.partition(";")[0], f"TRIAGE_ROWS_MISSING: {refs[0]}"
+                )
+
     def test_an_unreadable_finding_is_refused_with_its_reason_alone(self) -> None:
         for ref, reason in {
             f"{REPORT}#CR-09": f"{REPORT}#CR-09 is no finding of an active report",
