@@ -10057,11 +10057,11 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
                 what = "without a second reading: "
                 named = [
                     error.partition(what)[2].partition(";")[0]
-                    for error in self.refusals(root, what=what)
+                    for error in self.refusals(root, what="")
                 ]
                 self.assertEqual([", ".join(missing)] if missing else [], named)
                 self.git(root, "commit", "-qm", "the guide")
-                self.assertEqual([], self.refusals(root, "HEAD~1", what))
+                self.assertEqual([], self.refusals(root, "HEAD~1", ""))
 
     def test_without_a_second_model_nobody_agrees(self) -> None:
         notes = (
