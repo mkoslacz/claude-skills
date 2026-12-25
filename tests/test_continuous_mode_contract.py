@@ -726,12 +726,6 @@ class OperatorGateCompositionTests(unittest.TestCase):
         self.assertIn(
             "`floor met` is unreachable", by_gate["non-converging subject"][3]
         )
-        self.assertIn(
-            "at most once per further attempt",
-            by_gate["non-converging subject"][3],
-        )
-        self.assertIn("zero attempted cycles", by_gate["paperwork spinning"][3])
-        self.assertIn("self-clears", by_gate["paperwork spinning"][3])
 
     def test_an_undecided_gate_is_refused(self) -> None:
         body = section_body(self.text, GATES_HEADING)

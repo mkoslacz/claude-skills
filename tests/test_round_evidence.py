@@ -7898,9 +7898,6 @@ RECEIPT_ROLE_EXEMPTIONS = {
     "tests/test_report_content_contract_2.py::LandedDecisionContractTests": (
         "`active_instruction_markdown` drops every `docs/` path before the count"
     ),
-    "tests/test_report_content_contract_2.py::SubjectRecurrenceContractTests": (
-        "`active_instruction_markdown` drops every `docs/` path before the count"
-    ),
     "tests/test_report_content_contract_3.py::CardResultPlaceholderTests": (
         "reads a synthetic report with no record, so no committed report reaches its "
         "assertions"

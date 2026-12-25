@@ -7985,7 +7985,7 @@ class FindingClassReaderTests(unittest.TestCase):
 class FindingClassTemplateTests(unittest.TestCase):
     TEMPLATES = {
         "extended-code-review/SKILL.md": ("CR-01", "CR-02", "CR-03"),
-        "pragmatic-review/SKILL.md": ("CR-01", "CR-02", "CR-03"),
+        "references/toolkit-defect-report.md": ("CR-01", "CR-02", "CR-03"),
         "redo-code-review/SKILL.md": ("CR-01",),
         "latest-changes-review/SKILL.md": ("LCR-01", "LCR-02", "LCR-03"),
         "tests-review/SKILL.md": ("CR-01", "CR-02", "CR-03"),

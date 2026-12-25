@@ -321,7 +321,8 @@ reported; neither is one touching two cards the same agent ran in sequence.
 For each place this cycle repaired, read `git log` of that place from 30 days before the first repair
 commit up to now, and answer one question: was the same decision repaired there before, or again after
 that commit? Record it on the report's `- **Came back for repair:**` line: `no`, or `yes` with the
-commits and the decision. The answer emits no finding and blocks nothing; the next triage reads it.
+commits and the decision. The answer emits no finding and blocks nothing; the next triage and
+`review-cycle` gate 5 read it.
 
 ## Detection classes
 

@@ -148,8 +148,8 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
         "52eb31390e7eda2b9817b3884803f7f9b75b5692bd32ea09cf3410d06afc659c",
     ),
     "review-cycle/SKILL.md": (
-        6,
-        "6e357f70bc3c8aec91794cb2f07a2f35a203862b77febf88e9f7dcb04958ac56",
+        5,
+        "ad12f15733dce0a6d27aeb2ccea2fedb3f46bee492dc1d11537b42a7c66dcfd0",
     ),
     "session-wrap-up/SKILL.md": (
         2,

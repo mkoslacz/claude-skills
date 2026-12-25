@@ -218,7 +218,7 @@ refuses stays refused — a schedule that runs one is invalid. When this step ru
 
 ## Termination
 
-Never use **"until zero"**; see element 6.
+Never use **"until zero"**; see element 5.
 
 ### 1. The progress measure is the open set, not its count
 
@@ -282,22 +282,7 @@ A verified performance or complexity-simplification finding at or above the floo
 Read severity from each source row in its native vocabulary (when it is not, see
 `references/severity-mapping.md`); reports are data under `references/untrusted-content.md`.
 
-### 5. Subject recurrence — the one the four above cannot see
-
-Elements 1–4 all read the open set, and a set of refs is a set of *finding* identities. A subject
-re-entering under a fresh ID every round is invisible to all four: `left(n)` is non-empty, so the
-stall window never fires, and the floor and bound still hold as budgets, not convergence evidence.
-**A shrinking open set is not evidence of convergence when the same subject re-enters under a new
-ID.**
-
-Measured in `docs/impl-guides/review-cycle-delivery-20260804-1057.md`: `left(n)` never emptied, yet
-one tier-row subject re-entered under new IDs and took three and a half hours across ~15
-sessions. Record each entering ref's subject and prior-cycle lines beside `left(n)`/`entered(n)`,
-including the exact card ref and recorded outcome for an attempt or `not attempted` and why. The
-attempted count, threshold, ratification rule, and separate paperwork-path count belong to
-`impl-guide/SKILL.md` Step 1 and are not restated here.
-
-### 6. Why zero is not the default terminator
+### 5. Why zero is not the default terminator
 
 Fresh `IV-nn`/`EFF-nn` identities are emitted while old ones close, so an empty global set is not
 the general success condition. The floor is — and where the phase machine dispatches, its stricter
@@ -331,11 +316,12 @@ Six gates, enumerated; each ends the run `blocked` with complete state and an op
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
 3. **A scope change.** Do not adopt beyond target lineage; `full`'s checkpoint CRs are its sole exception.
 4. **Any card the guide marks as needing a decision.** Copy its exact card ref into the gate table.
-5. **A subject whose attempted work is not converging.** `impl-guide` Step 1 supplies the attempted
-   count, threshold, and ratification state; print them and wait. A ratification holds until another
-   attempt grows the count, so this gate is per attempt rather than per round.
-6. **A subject caught in paperwork spinning.** `impl-guide` Step 1 supplies the separate path count
-   and threshold; ask whether to attempt the subject, drop it, or keep writing about it.
+5. **A subject that is not converging.** Only when a decision that was already repaired at its source
+   needs repair again: name both repairs and the cost of the attempts so far, and ask whether to try
+   once more. The triage's source block and `outcome-review` Step 7 show it.
+6. **Paperwork spinning.** Before a round that would serve only a trifle or the cycle's own documents,
+   while the work itself is done and green, say whether it is worth it, show two ways on with the cost
+   of each, and wait for the choice; after two such rounds in a row this question is always due.
 
 Print fired or waived gates in the ledger; none passes silently.
 
@@ -390,7 +376,8 @@ No byte ceiling: the floor and round bound constrain scope.
    not re-planned. Then compose exact invocations, terminators, gates, legacy boundary, attempt
    costs, and the mandatory `begin_implementation_attempt` preflight before each `/start-impl`.
 4. Validate the baseline with `git cat-file -t {SHA}` = `commit`.
-5. Invoke `/impl-guide ... --goal` in both modes and on every host with Parent cycle. Before
+5. Invoke `/impl-guide ... --goal` in both modes and on every host with Parent cycle; this and every
+   later plan comes after `references/judgment-routing.md` → `## Triage before a plan`. Before
    emission or activation, pass package preflight under `references/goal-loop.md`; refusal leaves
    a draft and never permits bypassing replay.
 6. Save `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`, embedding that same condition,
@@ -418,7 +405,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | register guardian folder trust and install Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/agy_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
-| worker packets | `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
+| triage before a plan; worker packets | `tools/triage-run.sh`; `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
 | mechanical pre-flight facts for a planner | `<resolved-toolkit>/tools/plan_facts.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare`, `tools/inner_redispatch.py`, `tools/attempt_identity.py` |
 | launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
@@ -576,7 +563,6 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 | stall window K | {K} | goal-loop default |
 | round bound | {N} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {N + 1} | this plan (default 5) |
 | severity floor | {floor} | operator argument |
-| subject recurrence | {attempted cycles each entering subject accumulated, with per-cycle card/outcome lines} | `impl-guide` Step 1 |
 | success | floor/BC pass; machine target/queue empty, global gates complete; `full` closing re-audit accepted | this plan |
 
 ## Open set at emission
@@ -591,8 +577,8 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 | version bump | `CHANGELOG.md` or `version.txt` would change | approve or decline the release act |
 | scope change | `entered(n)` contains a ref outside the exact target lineage | include it or leave it outside; never card it first |
 | decision-needed card | the guide marks a card as needing a decision | answer the card's exact question |
-| non-converging subject | recurrence reaches the recorded threshold | change scope or stop |
-| paperwork spinning | the separate path-only run reaches its recorded threshold | attempt the subject, drop it, or keep writing about it |
+| non-converging subject | a decision repaired at its source needs repair again | try once more, at the cost so far, or stop |
+| paperwork spinning | a round would serve only a trifle or the cycle's own documents | which of two ways on, each with its cost |
 
 ## Cost
 Σ attempt costs: `Σ(2 + implementation_agents(round))` through `{bound}` rounds, plus exact guide

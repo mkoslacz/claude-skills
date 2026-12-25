@@ -436,6 +436,34 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
     assertion covering all three, pinned on shape rather than prose, so the cost table
     and the measured non-convergence example stay free to change."""
 
+    NUMBER_WORDS = {
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+    }
+    GATE_COUNT_CLAIM = re.compile(r"(\w+) gates, enumerated")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_operator_gate_list_counts_itself(self) -> None:
+        text = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        gates = section_body(text, OPERATOR_GATES_HEADING)
+        items = [
+            line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
+        ]
+        claimed = self.GATE_COUNT_CLAIM.search(gates)
+        self.assertIsNotNone(claimed, "the gate list states no count of its own")
+        assert claimed is not None
+        word = claimed.group(1).lower()
+        self.assertIn(word, self.NUMBER_WORDS, f"{word!r} is not a counting word")
+        # Derived both ways: adding a gate and leaving the prose at its old number
+        # fails, and so does raising the number without adding the gate.
+        self.assertEqual(self.NUMBER_WORDS[word], len(items))
+
     def review_cycle(self) -> str:
         return REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
 
@@ -627,319 +655,6 @@ class IterationLedgerContractTests(unittest.TestCase):
         )
         self.assertIn("minute-stamped", normalized)
         self.assertIn("never a day stamp", normalized)
-
-
-class SubjectRecurrenceContractTests(unittest.TestCase):
-    """The signal no measurement in this toolkit carried: a *subject* that keeps
-    re-entering the open set under a fresh finding ID every round.
-
-    The measured case is the 2026-08-04 delivery cycle
-    (`docs/impl-guides/review-cycle-delivery-20260804-1057.md`). Its progress measure
-    reported progress on every iteration — refs really did leave the open set — while one
-    subject, a tier row that names a model, ran three cycles under three different sets of
-    IDs (`OP-01`/`OP-02` → `IV-01`/`IV-02`/`IV-03` → `IV-05`) and cost roughly three and a
-    half hours across ~15 sessions. A second subject in the same cycle was carried as a
-    prose warning by three consecutive rounds before a fourth minted an ID for it. The
-    stall window is defined over the open *set*, and a set of refs is a set of finding
-    identities, so neither subject could ever move it.
-
-    One home, two touchpoints, per the convention `test_the_effort_rule_has_exactly_one_home`
-    established: `impl-guide/SKILL.md` Step 1 *states* the count and the threshold, because
-    the counting happens where a finding becomes a card; `review-cycle/SKILL.md`'s
-    termination contract *cites* it, because the loop carries the count and stops on the
-    gate. The sweep below is what keeps the second from becoming a second statement.
-    """
-
-    IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
-    # The rule's normative wording, never its topic: "subject", "cycle" and "recurrence"
-    # all belong in both files by design, so a topic-keyed needle would assert something
-    # false. The threshold is the one sentence that may exist exactly once.
-    RECURRENCE_THRESHOLD_WORDING = re.compile(
-        r"three or more attempted cycles|two attempted cycles that each ended",
-        re.IGNORECASE,
-    )
-    RECURRENCE_ITEM_OPENER = re.compile(
-        r"^\d+\.\s+\*\*Count the cycles this finding's subject"
-    )
-    PAPERWORK_ITEM_OPENER = re.compile(
-        r"^\d+\.\s+\*\*Paperwork spinning is the second gate here"
-    )
-    # Asserted as a set equality against the spans derived from the artifact, both
-    # directions — CLAUDE.md's fourth vacuous-guard instance was a guard that only
-    # iterated its constant, so emptying the constant left it passing with zero
-    # subjects. Trimming this tuple fails; rewording a claim in the skill fails; adding
-    # a bold claim to the item without recording it here fails too.
-    RECURRENCE_TRIAGE_CLAIMS = frozenset(
-        {
-            "Count the cycles this finding's subject spent on an attempt that did not "
-            "land, before it becomes a card.",
-            "An attempted cycle is one in which a card for this subject was written "
-            "into a guide, executed, and had an outcome recorded, and the subject "
-            "still did not close.",
-            "A cycle that closed the findings it named is a converged cycle even when "
-            "the wider subject later grew a fresh one",
-            "Three or more attempted cycles, or two attempted cycles that each ended "
-            "with a fresh finding about the same subject, stops the loop and asks the "
-            "operator whether to attempt it again at all",
-            "the subject is not converging",
-            "The operator's answer is a ratification and it holds until the attempted "
-            "count grows.",
-        }
-    )
-    PAPERWORK_GATE_CLAIMS = frozenset(
-        {
-            "Paperwork spinning is the second gate here, and it is never the first "
-            "one's verdict.",
-            "Two consecutive paperwork cycles stops the loop and asks whether to "
-            "attempt this subject, drop it, or keep writing about it",
-        }
-    )
-    BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*")
-    NUMBER_WORDS = {
-        "one": 1,
-        "two": 2,
-        "three": 3,
-        "four": 4,
-        "five": 5,
-        "six": 6,
-        "seven": 7,
-        "eight": 8,
-    }
-    GATE_COUNT_CLAIM = re.compile(r"(\w+) gates, enumerated")
-
-    def impl_guide(self) -> str:
-        return self.IMPL_GUIDE_SKILL.read_text(encoding="utf-8")
-
-    def triage_item(self) -> str:
-        """The Step 1 triage item that counts a subject's prior cycles, normalized.
-
-        Located by its own opening claim rather than by its list number, so
-        renumbering the surrounding list is not a failure while moving the rule out
-        of the triage step is. Ends at the next top-level list item or heading.
-        """
-        lines = self.impl_guide().splitlines()
-        starts = [
-            index
-            for index, line in enumerate(lines)
-            if self.RECURRENCE_ITEM_OPENER.match(line)
-        ]
-        self.assertEqual(
-            len(starts),
-            1,
-            "the cycle-counting rule must open exactly one numbered Step 1 item; "
-            f"found {len(starts)}",
-        )
-        start = starts[0]
-        end = next(
-            (
-                index
-                for index in range(start + 1, len(lines))
-                if re.match(r"^\d+\.\s", lines[index]) or lines[index].startswith("#")
-            ),
-            len(lines),
-        )
-        return " ".join("\n".join(lines[start:end]).split())
-
-    def paperwork_item(self) -> str:
-        """The Step 1 item that defines the separate paperwork-spinning gate."""
-        lines = self.impl_guide().splitlines()
-        starts = [
-            index
-            for index, line in enumerate(lines)
-            if self.PAPERWORK_ITEM_OPENER.match(line)
-        ]
-        self.assertEqual(
-            len(starts),
-            1,
-            "the paperwork rule must open exactly one numbered Step 1 item; "
-            f"found {len(starts)}",
-        )
-        start = starts[0]
-        end = next(
-            (
-                index
-                for index in range(start + 1, len(lines))
-                if re.match(r"^\d+\.\s", lines[index]) or lines[index].startswith("#")
-            ),
-            len(lines),
-        )
-        return " ".join("\n".join(lines[start:end]).split())
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_triage_counts_a_subjects_prior_cycles_before_carding_it(self) -> None:
-        item = self.triage_item()
-        self.assertEqual(
-            set(self.BOLD_SPAN.findall(item)),
-            set(self.RECURRENCE_TRIAGE_CLAIMS),
-            "the triage item's emphasized claims and the recorded ones have drifted",
-        )
-        # The per-cycle accounting: a bare count is a number nobody can audit.
-        self.assertIn("one line per prior cycle", item)
-        self.assertIn(
-            "what that cycle changed, and what it emitted about the subject", item
-        )
-        self.assertIn("the exact card ref", item)
-        self.assertIn("outcome a report recorded for that card", item)
-        self.assertIn("or `not attempted` and why", item)
-        self.assertIn("it gets its line and counts zero", item)
-        self.assertNotIn("declined to card it consumed a cycle too, and counts", item)
-        self.assertIn(
-            "Convergence measures work that was tried and did not land, never work "
-            "nobody tried",
-            item,
-        )
-        # An attempt blocked by the toolkit still consumed the cost; an unexecuted
-        # card did not. Both directions are stated in the same rule.
-        self.assertIn("planned a card nobody executed", item)
-        self.assertIn("An attempt blocked by a defect of the toolkit", item)
-        # The gate's class, named rather than implied.
-        self.assertIn(
-            "operator gate of the same class as a proposed rejection, a version bump, "
-            "or a scope change",
-            item,
-        )
-        # What the count is evidence of, and what it is not.
-        self.assertIn("not that the next cycle will land it", item)
-        # The framing the operator rejected must not creep back in as a second axis.
-        self.assertIn("The accumulated cost is the consequence", item)
-        self.assertIn("nothing here scores a finding on impact or value", item)
-        # Ratification is keyed to the attempted count, never to time or a round.
-        for claim in (
-            "ratified at attempted={N}",
-            "while the count is still `{N}`",
-            "does not fire on it again",
-            "the count to `{N} + 1`",
-            "Nothing else clears it, nothing expires it",
-            "closes leaves the lineage and stops being counted",
-        ):
-            with self.subTest(ratification=claim):
-                self.assertIn(claim, item)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_paperwork_spinning_is_a_separate_self_clearing_gate(self) -> None:
-        item = self.paperwork_item()
-        self.assertEqual(
-            set(self.BOLD_SPAN.findall(item)),
-            set(self.PAPERWORK_GATE_CLAIMS),
-            "the paperwork item's emphasized claims and the recorded ones have drifted",
-        )
-        # The path-only classification and its counterexample stay explicit.
-        for arm in (
-            "a count of paths rather than a judgment of worth",
-            "every path it changed exists to produce or check this lineage's own "
-            "artifacts",
-            "one changed test, tool, or product file breaks the run",
-            "six rounds on the accuracy of its own reports",
-            "The first two arms cannot see it",
-        ):
-            with self.subTest(third_arm=arm):
-                self.assertIn(arm, item)
-        self.assertIn("it fires on subjects with zero attempted cycles", item)
-        self.assertIn("a different question with a different answer", item)
-        self.assertIn("This gate is self-clearing and takes no ratification", item)
-        self.assertIn("the count starts again from zero", item)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_recurrence_threshold_has_exactly_one_home(self) -> None:
-        # Derived from the invariant rather than from the two files this card touched:
-        # a second statement anywhere in the active instructions reddens this.
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
-        paths = active_instruction_markdown(records)
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
-        homes = sorted(
-            path.relative_to(ROOT).as_posix()
-            for path in paths
-            if self.RECURRENCE_THRESHOLD_WORDING.search(
-                " ".join(path.read_text(encoding="utf-8").split())
-            )
-        )
-        self.assertEqual(homes, ["impl-guide/SKILL.md"])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_cycle_skill_states_why_the_open_set_cannot_see_a_subject(self) -> None:
-        termination = section_body(
-            REVIEW_CYCLE_SKILL.read_text(encoding="utf-8"), TERMINATION_HEADING
-        )
-        normalized = " ".join(termination.split())
-        # Why the four existing elements are blind to it.
-        self.assertIn("a set of refs is a set of *finding* identities", normalized)
-        self.assertIn("so the stall window never fires", normalized)
-        self.assertIn(
-            "A shrinking open set is not evidence of convergence when the same subject "
-            "re-enters under a new ID.",
-            normalized,
-        )
-        # The measured case, by artifact and by cost.
-        self.assertIn(
-            "docs/impl-guides/review-cycle-delivery-20260804-1057.md", normalized
-        )
-        self.assertIn("three and a half hours", normalized)
-        # A citation, not a second statement of the rule.
-        self.assertIn("belong to `impl-guide/SKILL.md` Step 1", normalized)
-        self.assertIn("are not restated here", normalized)
-        self.assertIsNone(
-            self.RECURRENCE_THRESHOLD_WORDING.search(normalized),
-            "the termination element restates the threshold instead of citing it",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_operator_gate_list_counts_itself(self) -> None:
-        text = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
-        gates = section_body(text, OPERATOR_GATES_HEADING)
-        items = [
-            line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
-        ]
-        claimed = self.GATE_COUNT_CLAIM.search(gates)
-        self.assertIsNotNone(claimed, "the gate list states no count of its own")
-        assert claimed is not None
-        word = claimed.group(1).lower()
-        self.assertIn(word, self.NUMBER_WORDS, f"{word!r} is not a counting word")
-        # Derived both ways: adding a gate and leaving the prose at its old number
-        # fails, and so does raising the number without adding the gate.
-        self.assertEqual(self.NUMBER_WORDS[word], len(items))
-        naming = [item for item in items if "not converging" in item]
-        self.assertEqual(
-            len(naming),
-            1,
-            "exactly one operator gate is the non-converging-subject gate; "
-            f"{len(naming)} named it",
-        )
-        paperwork = [item for item in items if "paperwork spinning" in item]
-        self.assertEqual(
-            len(paperwork),
-            1,
-            "exactly one operator gate is the paperwork-spinning gate; "
-            f"{len(paperwork)} named it",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_emitted_plan_carries_the_recurrence_row(self) -> None:
-        # The element is only real if the plan the skill emits carries it: a
-        # termination element absent from the template is a rule no plan ever states.
-        blocks = [
-            block
-            for block in markdown_blocks(REVIEW_CYCLE_SKILL)
-            if "## Iteration ledger" in block
-        ]
-        self.assertEqual(len(blocks), 1, "the cycle plan format template is not unique")
-        template = blocks[0]
-        rows = [
-            line
-            for line in template.splitlines()
-            if line.startswith("| subject recurrence |")
-        ]
-        self.assertEqual(len(rows), 1, "the plan's termination table omits the element")
-        self.assertIn("`impl-guide` Step 1", rows[0])
-        self.assertEqual(
-            sum(
-                line.startswith("| paperwork spinning |")
-                for line in template.splitlines()
-            ),
-            1,
-            "the emitted operator-gate table omits the paperwork-spinning gate",
-        )
 
 
 class LandedDecisionContractTests(unittest.TestCase):

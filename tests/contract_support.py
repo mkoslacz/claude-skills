@@ -51,12 +51,9 @@ documents, and the rules the runtime adapter states.
    commit that landed the rule and waived only by a self-invalidating exception.
    (`test_report_content_contract.py`: `NamedModelInReportsTests`)
 
-`test_report_content_contract.py` also carries two classes outside the numbered properties
+`test_report_content_contract.py` also carries one class outside the numbered properties
 above: `ReviewCycleTerminationContractTests` (`review-cycle/SKILL.md`'s termination
-contract, outside them because it predates them) and `SubjectRecurrenceContractTests` (the
-subject-recurrence rule, whose one home is `impl-guide/SKILL.md` Step 1 and whose citation
-is that termination contract's fifth element). See each class's own docstring where it is
-defined.
+contract, outside them because it predates them). See its own docstring where it is defined.
 """
 
 from __future__ import annotations

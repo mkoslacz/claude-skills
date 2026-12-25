@@ -9,9 +9,8 @@ carries property 7:
    or verification report's `Reasoning tier applied` field actually says, gated on the
    commit that landed the rule and waived only by a self-invalidating exception.
 
-`ReviewCycleTerminationContractTests` and `SubjectRecurrenceContractTests` sit outside the
-numbered properties above — the first predates them, the second spans two skills rather
-than one artifact class — and each carries its own docstring below.
+`ReviewCycleTerminationContractTests` sits outside the numbered properties above, because it
+predates them, and carries its own docstring below.
 """
 
 from __future__ import annotations
@@ -266,7 +265,6 @@ TERMINATION_ELEMENT_KEYWORDS = (
     "stall",
     "round bound",
     "severity floor",
-    "subject recurrence",
     "why zero is not",
 )
 # Only a "### <digit>." heading is a numbered termination element; the section's
@@ -5615,9 +5613,6 @@ ReportedArtifactIsCarriedOrDeviatedTests = getattr(
     _shard_2, "ReportedArtifactIsCarriedOrDeviatedTests", None
 )
 RoutingEvidenceContractTests = getattr(_shard_2, "RoutingEvidenceContractTests", None)
-SubjectRecurrenceContractTests = getattr(
-    _shard_2, "SubjectRecurrenceContractTests", None
-)
 
 
 class ShardTwoReExportTests(unittest.TestCase):
@@ -5641,7 +5636,6 @@ class ShardTwoReExportTests(unittest.TestCase):
         "ProducedReportSectionContractTests",
         "ReportedArtifactIsCarriedOrDeviatedTests",
         "RoutingEvidenceContractTests",
-        "SubjectRecurrenceContractTests",
     )
 
     @gate_scope(WHOLE_TREE_SCOPE)
