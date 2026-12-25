@@ -153,7 +153,7 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
    `unplanned`, except outcomes the operator asked for and `EFF-nn` rows, which are carded as they are.
    Launch it by `references/judgment-routing.md` → `## Triage before a plan`; in a Review Cycle the
    coordinator already has. Copy its table, source blocks and counts unchanged under
-   `## Triage notes`, with the second reader's lines below them; where they differ, its `repair` counts.
+   `## Triage notes`; below them name the rows it judged twice and copy the second table, which stands.
    - **`repair`:** one card.
    - **`source`:** one card per source block. It cites every finding the block covers, and its Scope
      names the place that owns the decision.

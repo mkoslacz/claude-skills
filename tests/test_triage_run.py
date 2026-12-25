@@ -190,8 +190,10 @@ class StandInHandler(http.server.BaseHTTPRequestHandler):
 @unittest.skipUnless(sandbox_starts(), "needs a native sandbox that is not nested")
 class TriageRunTests(unittest.TestCase):
     def setUp(self) -> None:
-        # The run's directories stay, as the script's own copy does.
-        self.directory = Path(tempfile.mkdtemp(prefix="triage-test-")).resolve()
+        # Holds everything a run makes, the script's own copies included.
+        temporary = tempfile.TemporaryDirectory(prefix="triage-test-")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name).resolve()
         self.repository = self.directory / "source"
         (self.repository / "docs/audits").mkdir(parents=True)
         (self.repository / REPORT).write_text(REPORT_TEXT, encoding="utf-8")
@@ -447,6 +449,7 @@ class TriageRunTests(unittest.TestCase):
                 "TMPDIR": str(self.directory),
                 "PLUMBRULE_PYTHON": sys.executable,
                 "CLAUDE_CONFIG_DIR": str(self.directory / "config"),
+                "CLAUDE_CODE_TMPDIR": str(self.directory),
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_port}",
                 "ANTHROPIC_API_KEY": "made-up",
