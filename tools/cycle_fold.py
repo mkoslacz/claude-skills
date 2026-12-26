@@ -3165,7 +3165,7 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
             "| Decision | Question | Answer |",
         )
         if len(row) == 6 and row[2] and row[5] == "approved"
-        for ref in _refs(row[1])
+        for ref in _refs(row[1]) | _refs(row[3])
     }
     return {
         card: question

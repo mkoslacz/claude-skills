@@ -145,7 +145,7 @@ class HeldDecisionChainCell(base.DeliveryFlowFixture):
             "# Operator decisions — the held card\n\n## Decisions\n\n"
             "| Decision | Question | Answer | Approved scope | Operator | Status |\n"
             "|---|---|---|---|---|---|\n"
-            f"| G-1 | `{reference}`: {QUESTION} | the planned one | {identifier} "
+            f"| G-1 | `{identifier}`: {QUESTION} | the planned one | `{reference}` "
             "| operator | approved |\n",
         )
         base.git(self.root, "add", "--", relative)
