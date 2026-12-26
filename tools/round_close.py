@@ -1670,7 +1670,12 @@ def observe(
         if cells[11] == "none":
             row = dict(zip(columns, cells, strict=False))
             quiet = cycle_fold.Ledger("", (*before, row))
-            if cycle_fold.stop_in_force(quiet, state.window or 2) == "stall":
+            if (
+                cycle_fold.stop_in_force(
+                    quiet, state.window or _phase_contract().GLOBAL_STALL_WINDOW
+                )
+                == "stall"
+            ):
                 cells = (*cells[:11], "stall", *cells[12:])
         return cells, real_guide
 
@@ -6095,7 +6100,7 @@ def _resume_budget(
             f"resume: Round bound must be a positive integer; {next_step()}"
         )
     bound = int(bound_text)
-    minimum = _phase_contract().DeliveryPhaseMachine.GLOBAL_STALL_WINDOW
+    minimum = _phase_contract().GLOBAL_STALL_WINDOW
     stall = _package_field(goal_text, "Stall window")
     window = str(minimum) if stall is None else stall
     parent = package["Parent cycle"]
@@ -6562,7 +6567,7 @@ def resume_machine(
         for end in range(1, len(rows) + 1)
     ]
     stalled_at = next((n for n in range(len(rows)) if all(stalled[n:])), None)
-    machine.GLOBAL_STALL_WINDOW = len(rows) + 1
+    machine.stall_window = len(rows) + 1
     observation_commit = None
     # Each guide's own card -> Source mapping, read once for the card closures.
     segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}
@@ -6733,7 +6738,7 @@ def resume_machine(
                     card.key: card.sources for card in guide_cards.cards
                 }
             if observation["iteration"] == stalled_at:
-                machine.GLOBAL_STALL_WINDOW = 0
+                machine.stall_window = 0
             try:
                 handover = machine.record_iteration(
                     snapshot,

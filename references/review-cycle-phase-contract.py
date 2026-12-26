@@ -3164,6 +3164,9 @@ class BlockedHandover:
         )
 
 
+GLOBAL_STALL_WINDOW = 2
+
+
 class DeliveryPhaseMachine:
     """Validate one guide's delivery chain in memory.
 
@@ -3173,8 +3176,6 @@ class DeliveryPhaseMachine:
     the attempt; a dirty verification's exact repair starts the next round.  Outcome
     measurement never advances ``delivery_round``.
     """
-
-    GLOBAL_STALL_WINDOW = 2
 
     @staticmethod
     def _require_disjoint_source_and_guide_paths(pointers: PhasePointers) -> None:
@@ -3362,6 +3363,7 @@ class DeliveryPhaseMachine:
         self._outcome_closing_head: str | None = None
         self._accepted_verification_report: str | None = None
         self._empty_left_streak = 0
+        self.stall_window = GLOBAL_STALL_WINDOW
         self._last_ledger_iteration = 0
         self.requires_closing_reaudit = requires_closing_reaudit
         self.severity_floor: SeverityFloor | None = None
@@ -4273,7 +4275,7 @@ class DeliveryPhaseMachine:
         self._empty_left_streak = (
             self._empty_left_streak + 1 if not snapshot.left else 0
         )
-        if self._empty_left_streak >= self.GLOBAL_STALL_WINDOW:
+        if self._empty_left_streak >= self.stall_window:
             return self.stop(
                 StopReason.STALL,
                 triggering_evidence=(
@@ -5553,7 +5555,7 @@ class DeliveryPhaseMachine:
             )
             self._remember_report_path(exact_report)
             return handover
-        if next_empty_left_streak >= self.GLOBAL_STALL_WINDOW:
+        if next_empty_left_streak >= self.stall_window:
             commit_snapshot()
             handover = self.stop(
                 StopReason.STALL,

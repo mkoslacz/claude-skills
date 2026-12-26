@@ -3447,7 +3447,7 @@ def committed_budget_approvals(root: Path, guide: str) -> list[str]:
         package = round_close._resume_package_tuple(guide_subject_text(root, guide))
     except round_close.RoundCloseError:
         return []
-    window = round_close._phase_contract().DeliveryPhaseMachine.GLOBAL_STALL_WINDOW
+    window = round_close._phase_contract().GLOBAL_STALL_WINDOW
     kept: list[tuple[int, str]] = []
     for path in round_close._tracked(root, *BUDGET_APPROVAL_PATTERNS):
         try:

@@ -3153,7 +3153,9 @@ def fold(
         package=package,
         cards=cards,
         ledger=ledger,
-        stop=stop_in_force(ledger, window or 2),
+        stop=stop_in_force(
+            ledger, window or round_close._phase_contract().GLOBAL_STALL_WINDOW
+        ),
         target_ivs=target_ivs,
         below_floor=below_floor,
         historical=historical,

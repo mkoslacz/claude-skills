@@ -1142,6 +1142,18 @@ class SameStateTests(unittest.TestCase):
             accepted,
         )
 
+    def test_budget_and_fold_share_the_module_stall_window(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        with patch.object(
+            subject._phase_contract(), "GLOBAL_STALL_WINDOW", 3, create=True
+        ):
+            _, old = cycle.resume()
+            status, new, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        self.assertEqual((3, 3), (old["stall_window"], new["stall_window"]))
+
     def observed(self, history: History, guide: str) -> tuple[int, list[str], str]:
         """The next O(n) on a copy: its exit status, its row and its stderr."""
         scratch = tempfile.TemporaryDirectory()
