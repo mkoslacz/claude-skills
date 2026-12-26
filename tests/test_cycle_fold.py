@@ -1142,6 +1142,68 @@ class SameStateTests(unittest.TestCase):
             accepted,
         )
 
+    def test_decisions_release_only_cards_whose_every_source_is_decided(self) -> None:
+        for word in ("discharged", "landed", "rejected"):
+            with self.subTest(word=word):
+                cycle = Package(self, {A: (OP_1,), B: (OP_2, OP_3)})
+                cycle.verify(
+                    "verified", "partial" if word == "discharged" else "blocked"
+                )
+                cycle.row(OP_2, OP_3)
+                for decided, ref in enumerate((OP_2, OP_3), 1):
+                    if word == "discharged":
+                        cycle.discharge(ref, B)
+                    else:
+                        cycle.decide(ref, word)
+                    path = cycle.root / DECISION
+                    path.rename(path.with_name(f"operator-decisions-{decided}.md"))
+                    cycle.commit(f"decide {ref}")
+                    cycle.row(*((OP_3,) if decided == 1 else ()))
+                    _, old = cycle.resume()
+                    status, new, err = cycle.resume_()
+                    self.assertEqual(0, status, err)
+                    for key in (
+                        "dirty",
+                        "verified",
+                        "repair_selection",
+                        "phase",
+                        "spent_rounds",
+                    ):
+                        self.assertEqual(old[key], new[key], key)
+                    self.assertEqual(
+                        [identity(B)] if decided == 1 else [], new["dirty"]
+                    )
+
+    def test_discharge_leaves_an_unnamed_downgraded_card_in_the_repair(self) -> None:
+        fourth = f"{GUIDE}#IMPL-4"
+        cycle = Package(
+            self, {A: (OP_1, OP_2), B: (OP_2,), C: (OP_2,), fourth: (OP_3,)}
+        )
+        cycle.verify("verified", "partial", "verified", "partial")
+        cycle.row(OP_2, OP_3)
+
+        def remeasure(path: str, text: str) -> str:
+            if path != closures.IMPL_2:
+                return text
+            row = f"| `{C}` | implemented | product change |\n"
+            return text.replace(row, "").replace(f", `{C}`", "")
+
+        cycle.edit = remeasure
+        row = f"| IV-01 | Gap | low | `{C}` | src/3.py | broken again | repair |\n"
+        cycle.verify("not checked", "partial", "failed", "partial", ivs=row)
+        iv = f"{cycle.head}#IV-01"
+        cycle.row(OP_2, OP_3, iv)
+        cycle.discharge(OP_2, A, B)
+        cycle.commit("discharge only the named residue")
+        cycle.row(OP_3, iv)
+
+        _, old = cycle.resume()
+        status, new, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        self.assertEqual([identity(fourth)], new["dirty"])
+        self.assertEqual([identity(C), identity(fourth)], old["repair_selection"])
+        self.assertEqual(old["repair_selection"], new["repair_selection"])
+
     def test_budget_and_fold_share_the_module_stall_window(self) -> None:
         cycle = Package(self)
         cycle.verify("verified", "verified")

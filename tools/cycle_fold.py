@@ -1413,9 +1413,20 @@ class Cycle:
         name = word["word"].lower() if word else ""
         return SEVERITIES.get(SEVERITY_ABBREVIATIONS.get(name, name), 0)
 
-    def closed_by_decision(self, sources: Iterable[str]) -> bool:
+    @cached_property
+    def discharged(self) -> dict[str, set[str]]:
+        return {
+            ref: {canonical_ref(card) for _, card in cited}
+            for ref, cited in round_close._discharged_cards(self.facts.analysis).items()
+        }
+
+    def closed_by_decision(self, card: str, sources: Iterable[str]) -> bool:
         refs = [self.finding(source) for source in sources]
-        return bool(refs) and all(ref in self.decided for ref in refs)
+        return bool(refs) and all(
+            card in self.discharged.get(ref, ())
+            or any(word != "discharged" for _, word in self.decided.get(ref, ()))
+            for ref in refs
+        )
 
     @cached_property
     def heads(self) -> tuple[Document | None, ...]:
@@ -1594,13 +1605,12 @@ def card_states(cycle: Cycle) -> Cards:
         )
         for card, sources in part.guide.record.cards.items():
             measured = newest.get(card)
-            if cycle.closed_by_decision(sources):
-                continue
             if card in verified:
                 if measured is not None and measured[0] != "verified":
                     dirty |= set() if naming_ivs(cycle, measured[1], card) else {card}
             elif measured is not None or recovering or card in wiped:
-                dirty.add(card)
+                if not cycle.closed_by_decision(card, sources):
+                    dirty.add(card)
             else:
                 unmeasured.add(card)
     return Cards(
@@ -2608,7 +2618,7 @@ class State:
             sorted(
                 card
                 for card in failing
-                if not self.cycle.closed_by_decision(cards[card])
+                if not self.cycle.closed_by_decision(card, cards[card])
             )
         )
 
