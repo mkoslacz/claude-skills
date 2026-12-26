@@ -833,6 +833,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         measurement_repairs: str | None = None,
         environment: dict[str, str] | None = None,
         attempt_context: Path | None = None,
+        abandons: dict[str, str] | None = None,
         refusal: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         budget = self.directory / f"{run_id}-execution-budget.json"
@@ -845,6 +846,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                     "kind": "repair" if repair else "planned",
                     "cycle": 1 if repair else 0,
                     "dispatch": run_id,
+                    **({"abandons": abandons} if abandons else {}),
                 }
             ),
             encoding="utf-8",

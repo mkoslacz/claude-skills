@@ -190,6 +190,25 @@ class HeldDecisionChainCell(base.DeliveryFlowFixture):
 class MiddleQuestionTests(HeldDecisionChainCell):
     question_wave = 2
 
+    def test_final_close_collects_the_replacement_of_an_abandoned_wave(self) -> None:
+        path = "replacement"
+        self.prepare(path, "unlaunched")
+        self.prepare(
+            path,
+            "replacement",
+            abandons={
+                "dispatch": "unlaunched",
+                "run": str(self.records / "unlaunched"),
+                "reason": "prepare was interrupted before launch",
+            },
+        )
+        self.writer_commits("replacement")
+        self.close_round(path, "replacement", 1)
+        self.prepare(path, "last-wave", wave=3)
+        self.writer_commits("last-wave")
+        self.close_round(path, "last-wave", 3, final=True)
+        self.assertEqual(["IMPL-1", "IMPL-3"], self.final_reading_cards("last-wave"))
+
     def test_final_close_collects_earlier_writer_across_a_waiting_wave(self) -> None:
         path = "middle_question"
         first, final = f"{path}-1", f"{path}-3"

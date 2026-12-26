@@ -6836,8 +6836,30 @@ def _attempt_earlier_runs(
         if isinstance(other, dict):
             run = path.parent.name
             candidates.setdefault(run, (run, other, path.parent / "collect.json"))
+    # Prepare writes its declaration before launch. The committed abandonment
+    # proves that a replaced declaration never started a writer.
+    abandoned = set()
+    if declared.get("root") and declared.get("calls"):
+        from tools import inner_redispatch
+
+        root = Path(declared["root"])
+        calls = json.loads(Path(declared["calls"]).read_text(encoding="utf-8"))
+        request = inner_redispatch.calls_budget(calls)
+        if isinstance(request, Mapping):
+            ledger = inner_redispatch._git(
+                root, "show", f"HEAD:{request['record']}", optional=True
+            )
+            abandoned = {Path(row[2]) for row in inner_redispatch._abandonments(ledger)}
     return sorted(
-        attempt_identity.attempt_runs(run_id, declared, candidates.values()),
+        attempt_identity.attempt_runs(
+            run_id,
+            declared,
+            (
+                entry
+                for entry in candidates.values()
+                if entry[2].parent.resolve() not in abandoned
+            ),
+        ),
         key=lambda run: attempt_identity.record_value(run[1], "wave"),
     )
 
