@@ -4336,6 +4336,9 @@ class KnownLimitationTests(unittest.TestCase):
             "**Second reading:** second-model; agrees: none; repair: CR-01",
             "**Second reading:** second-model; agrees: CR-02; repair: none",
             "**Second reading:** second-model",
+            "**Second reading:** second-model; agrees: none; disputes: CR-01",
+            "**Second reading:** second-model; agrees: all but CR-01; repair: none",
+            f"{self.READER}\n**Second reading:** no second model; agrees: none; repair: CR-01",
         ):
             with self.subTest(line=line):
                 cycle = self.package(
@@ -4384,15 +4387,18 @@ class KnownLimitationTests(unittest.TestCase):
         self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
 
     def test_02_a_later_guide_that_asks_for_repair_ends_the_limitation(self) -> None:
-        rows = self.triage((self.REF, "known limitation"))
-        cycle = self.package(rows=rows)
-        cycle.put(
-            "docs/impl-guides/later-guide.md",
-            cycle.text(GUIDE)
-            .replace(GOAL, "docs/impl-guides/later-goal.md")
-            .replace("known limitation", "repair"),
-        )
-        self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+        # A triage that rejects nothing writes no line about a second reading.
+        for reader in (self.READER, ""):
+            with self.subTest(reader=reader):
+                cycle = self.package(rows=self.triage((self.REF, "known limitation")))
+                cycle.put(
+                    "docs/impl-guides/later-guide.md",
+                    cycle.text(GUIDE)
+                    .replace(GOAL, "docs/impl-guides/later-goal.md")
+                    .replace("known limitation", "repair")
+                    .replace(self.READER, reader),
+                )
+                self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
 
     def test_03_a_bare_id_requires_one_source_but_an_exact_ref_selects_one(
         self,

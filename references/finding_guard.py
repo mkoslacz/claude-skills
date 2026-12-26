@@ -234,7 +234,8 @@ class Artifact:
     path: str
     handoff: dict[str, str] = field(default_factory=dict)
     triage: list[list[tuple[str, ...]]] = field(default_factory=list)
-    second_reading: tuple[set[str], set[str]] | None = None
+    # Agreed and disputed rows, and whether a second model read them at all.
+    second_reading: tuple[set[str], set[str], bool] | None = None
     scope_open_refs: set[str] = field(default_factory=set)
     findings: list[str] = field(default_factory=list)
     finding_carries: dict[str, str] = field(default_factory=dict)
@@ -1009,25 +1010,33 @@ def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
+_READING_LINE = re.compile(
+    r"\*\*Second reading:\*\* ([^;<{]+); agrees: ([^;]+); repair: ([^;]+)"
+)
+_READING_LIST = re.compile(
+    r"none|`?(?:[^\s,;`]+#)?[A-Z]+-\d+`?(?:, `?(?:[^\s,;`]+#)?[A-Z]+-\d+`?)*"
+)
+
+
 def _parse_triage(lines: list[str], artifact: Artifact) -> None:
     notes = _section(lines, "## Triage notes")
     for index, line in enumerate(notes[:-1]):
-        if line.startswith("| Finding | Basket |") and re.fullmatch(
+        if _cells(line)[:2] == ["Finding", "Basket"] and re.fullmatch(
             r"\|[-:| ]+\|\s*", notes[index + 1]
         ):
             cells = takewhile(
                 lambda row: len(row) >= 2, map(_cells, notes[index + 2 :])
             )
             artifact.triage.append([*map(tuple, cells)])
-    for line in notes:
-        said = re.fullmatch(r"\*\*Second reading:\*\* ([^;<{]+)((?:; [^<{]+)?)", line)
-        if said and said[1].strip(" `").casefold() not in {"none", "no second model"}:
-            agreed, _, disputed = said[2].partition("repair:")
-            named = re.compile(r"(?:[^\s,;`]+#)?[A-Z]+-\d+")
-            artifact.second_reading = (
-                {*named.findall(agreed)},
-                {*named.findall(disputed)},
-            )
+    said = [line for line in notes if "**Second reading:**" in line]
+    match = _READING_LINE.fullmatch(said[0]) if len(said) == 1 else None
+    if match and all(_READING_LIST.fullmatch(named) for named in match.groups()[1:]):
+        agreed, disputed = (
+            {*named.replace("`", "").split(", ")} - {"none"}
+            for named in match.groups()[1:]
+        )
+        by_model = "no second model" not in match[1].casefold()
+        artifact.second_reading = agreed, disputed, by_model
 
 
 @dataclass(frozen=True)
@@ -2182,7 +2191,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         errors.append(f"{relative}: {swallowed}")
     lines = _drop_quoted(lines, quoted)
     _parse_handoff(lines, artifact)
-    if "| Finding | Basket |" in content:
+    if "## Triage notes" in content:
         _parse_triage(lines, artifact)
     _parse_not_read_recovery(lines, artifact)
     artifact.scope_open_refs = _scope_open_refs(
@@ -3506,7 +3515,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     lines = _drop_quoted(lines, quoted)
     artifact = Artifact(path)
     _parse_handoff(lines, artifact)
-    if "| Finding | Basket |" in content:
+    if "## Triage notes" in content:
         _parse_triage(lines, artifact)
     _parse_not_read_recovery(lines, artifact)
     _parse_findings(lines, artifact)
@@ -4596,19 +4605,25 @@ def _proxy_reading_errors(
     return errors
 
 
-def _second_reading_defects(text: str) -> list[str]:
-    """A triage that rejected something and shows no second reading. The line is not parsed."""
-    notes = _section(_visible_lines(text), "## Triage notes")
-    rows = [cells for cells in map(_cells, notes) if cells[1:]]
-    if (
-        ["Finding", "Basket"] not in [cells[:2] for cells in rows]
-        or all(row[1].strip(" `*").casefold() != "known limitation" for row in rows)
-        or any(re.search(r"\*\*Second reading:\*\* [^<{]+$", line) for line in notes)
-    ):
+def _triage_defects(path: str, artifact: Artifact, findings: set[str]) -> list[str]:
+    """A triage table that would be read otherwise than its author meant."""
+    rows = [row for table in artifact.triage for row in table]
+    if _canonical_artifact_path(path).startswith(DECISION_ROOT):
+        named = Path(path).name.startswith("operator-decisions-")
+        return [
+            f"the triage row of {row[0]} restores nothing: name an emitted finding as "
+            "`path#ID`, with the basket `repair`, in an `operator-decisions-*.md` report"
+            for row in rows
+            if not named
+            or _basket(row) != "repair"
+            or _canonical_artifact_path(row[0].strip(" `")) not in findings
+        ]
+    if artifact.second_reading or KNOWN_LIMITATION not in map(_basket, rows):
         return []
     return [
-        "`known limitation` without a second reading; run `references/judgment-routing.md` "
-        "`## Triage before a plan` and write its `**Second reading:**` line below the table"
+        "`known limitation` without a readable second reading; run "
+        "`references/judgment-routing.md` `## Triage before a plan` and write its "
+        "`**Second reading:**` line once, below the table"
     ]
 
 
@@ -4635,10 +4650,15 @@ def _guide_reading_errors(
     from tools.report_preflight import GUIDE_READING_SHAPES, unrecognised_reading_cards
 
     errors: list[str] = []
+    findings = {
+        _canonical_artifact_path(f"{path}#{name}")
+        for path, artifact in current.items()
+        for name in artifact.findings
+    }
     for path in candidates:
         text = (root / path).read_text(encoding="utf-8")
         cards = unrecognised_reading_cards(text) if current[path].cards else []
-        unread = _second_reading_defects(text)
+        unread = _triage_defects(path, current[path], findings)
         if not cards and not unread:
             continue
         history = _active_at_head(root, prefix, path)
@@ -5053,7 +5073,8 @@ def known_limitations(
         for ref in (facts.documents if guides is None else guides)
         if ref.startswith("docs/impl-guides/")
         and (guide := facts.documents[ref]).artifact.active
-        and guide.artifact.second_reading is not None
+        and guide.artifact.triage
+        and facts.first_versions(ref)
         and (guide.artifact.cards or "## Cards" in _visible_lines(guide.text))
     ]
     if not candidates or not facts.as_written:
@@ -5087,8 +5108,9 @@ def known_limitations(
             }
             holders = [
                 source
-                for source in sources & facts.documents.keys()
-                if ref in facts.documents[source].artifact.findings
+                for source in sources
+                if source not in facts.documents
+                or ref in facts.documents[source].artifact.findings
             ]
             if len(holders) != 1:
                 return None
@@ -5097,15 +5119,18 @@ def known_limitations(
 
     def verdicts(guide: Document) -> dict[str, tuple[tuple[str, ...], bool]]:
         rows: dict[str, tuple[tuple[str, ...], bool]] = {}
-        agreed, disputed = (
-            {named(guide, cell) for cell in cells}
-            for cells in guide.artifact.second_reading or ((), ())
+        agrees, repairs, by_model = guide.artifact.second_reading or (
+            set[str](),
+            set[str](),
+            False,
         )
+        agreed = {named(guide, cell) for cell in agrees}
+        agreed -= {named(guide, cell) for cell in repairs}
         for table in guide.artifact.triage:
             earlier = set(rows)
             for row in table:
                 if ref := named(guide, row[0]):
-                    rows[ref] = row, ref in earlier or ref in agreed - disputed
+                    rows[ref] = row, by_model and (ref in earlier or ref in agreed)
         return rows
 
     limited: dict[str, str] = {}
@@ -5130,8 +5155,7 @@ def open_findings(
 ) -> list[tuple[str, str, str]]:
     limitations: dict[str, str] = {}
     if root is not None and any(
-        artifact.active and artifact.second_reading is not None
-        for artifact in analysis.artifacts
+        artifact.active and artifact.second_reading for artifact in analysis.artifacts
     ):
         toolkit = str(Path(__file__).resolve().parents[1])
         if toolkit not in sys.path:
@@ -5140,7 +5164,7 @@ def open_findings(
 
         try:
             facts = cycle_fold.read(root)
-        except round_close.RoundCloseError:
+        except (round_close.RoundCloseError, OSError):
             pass
         else:
             limitations = known_limitations(facts)

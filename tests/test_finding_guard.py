@@ -10001,6 +10001,16 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
             ("line missing", triaged(rejected), 1),
             ("line missing, no cards", without_cards, 1),
             ("the form not filled in", triaged(rejected, line.format("a", "<ID>")), 1),
+            ("no list", triaged(rejected, line.format("a", "all but CR-01")), 1),
+            (
+                "another word for repair",
+                triaged(
+                    rejected, "\n**Second reading:** a; agrees: none; disputes: IV-02"
+                ),
+                1,
+            ),
+            ("two lines", triaged(rejected, *[line.format("a", "IV-02")] * 2), 1),
+            ("no model", triaged(rejected, line.format("no second model", "none")), 0),
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -10010,6 +10020,53 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
                 self.assertEqual(refused, len(refusals), refusals)
                 self.git(root, "commit", "-qm", "the guide")
                 self.assertEqual([], self.refusals(root, "HEAD~1", ""))
+
+    def test_a_restoration_that_would_restore_nothing_is_refused(self) -> None:
+        for name, ref, basket, refused in (
+            (
+                "operator-decisions-20260101-1000.md",
+                "docs/audits/src.md#OP-01",
+                "repair",
+                0,
+            ),
+            (
+                "operator-decisions-20260101-1000.md",
+                "docs/plumbrule/audits/src.md#OP-01",
+                "repair",
+                0,
+            ),
+            ("operator-decisions-20260101-1000.md", "OP-01", "repair", 1),
+            (
+                "operator-decisions-20260101-1000.md",
+                "docs/audits/scr.md#OP-01",
+                "repair",
+                1,
+            ),
+            (
+                "operator-decisions-20260101-1000.md",
+                "docs/audits/src.md#OP-01",
+                "restore",
+                1,
+            ),
+            ("answers-20260101-1000.md", "docs/audits/src.md#OP-01", "repair", 1),
+        ):
+            with (
+                self.subTest(name=name, ref=ref, basket=basket),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.repository(root)
+                path = f"docs/audits/{name}"
+                self.write(
+                    root,
+                    path,
+                    "## Triage notes\n\n|  Finding | Basket |\n|---|---|\n"
+                    f"| `{ref}` | {basket} |\n\n## Handoff\n- Source: operator\n"
+                    "- Scope: none\n- State: approved\n- Evidence: operator\n- Next: none\n",
+                )
+                self.git(root, "add", path)
+                refusals = self.refusals(root, what="restores nothing")
+                self.assertEqual(refused, len(refusals), refusals)
 
     def test_a_staged_fenced_guide_is_admitted_and_a_prose_one_refused(self) -> None:
         for name, block, refused in (

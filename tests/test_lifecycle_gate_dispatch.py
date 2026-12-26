@@ -749,7 +749,7 @@ class CycleStateHookTests(unittest.TestCase):
             "### IMPL-01: Third",
             "## Triage notes\n\n| Finding | Basket |\n|---|---|\n"
             f"| `{ref}` | known limitation |\n\n"
-            "**Second reading:** second-model; agrees: CR-01\n\n## Cards\n\n### IMPL-01: Third",
+            "**Second reading:** second-model; agrees: CR-01; repair: none\n\n## Cards\n\n### IMPL-01: Third",
         )
         root = self.inline_repository(INLINE_SOURCE.replace("OP-01", "CR-01"), guide)
         opened = subprocess.run(

@@ -292,7 +292,8 @@ and the `**Second reading:**` line lists its ID under `agrees`, or a second tabl
 Use exact `path#ID`, or an ID unique among the guide's source reports. An `OP-nn`, `IV-nn` or
 `EFF-nn`, and a finding with a card or decision, never qualifies.
 The finding stays open, and the guide's cycle can finish without it. The operator's word restores it
-for good: commit it in `docs/audits/operator-decisions-YYYYMMDD-HHMM.md` in this form.
+for good: commit it in `docs/audits/operator-decisions-YYYYMMDD-HHMM.md` in this form; `check` refuses a
+new row that would restore nothing.
 
 ```markdown
 ## Triage notes
