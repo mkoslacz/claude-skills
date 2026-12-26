@@ -68,8 +68,6 @@ def context_binding(context: Mapping[str, Any]) -> dict[str, Any]:
         "cards": sorted(map(canonical_ref, context["attempted_cards"])),
         "corrections": context.get("measurement_corrections", []),
         "round": context.get("delivery_round", state.get("next_attempt")),
-        "base": context.get("base"),
-        "reservation": context.get("reservation"),
     }
 
 
@@ -135,17 +133,13 @@ def attempt_runs(
     declared: Mapping[str, Any],
     runs: Iterable[tuple[str, dict[str, Any], Path]],
 ) -> list[tuple[str, dict[str, Any], Path]]:
-    """Return this attempt's runs through the current wave, excluding itself."""
-    current_wave = record_value(declared, "wave")
-    if type(current_wave) is not int:
-        return []
+    """Return this attempt's runs, excluding itself."""
     selected: list[tuple[str, dict[str, Any], Path]] = []
     for run_id, launch, collection in runs:
         wave = record_value(launch, "wave")
         if (
             run_id != current_run
             and type(wave) is int
-            and wave <= current_wave
             and same_dispatch(launch, declared)
         ):
             selected.append((run_id, launch, collection))

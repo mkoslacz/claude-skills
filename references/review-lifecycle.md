@@ -116,6 +116,16 @@ Every implementation card starts with `### IMPL-nn:` and contains one or more ex
 `` `#CR-02` `` takes the path of the full ref before it on that line, soft-wrapped or not; with
 none there, or two different paths, it resolves to nothing.
 
+A wave admits a subset of the attempt. The final close requires every due card with a
+writer except cards whose guide declares `**Decision needed:**`. The question stays part
+of the plan after its answer. An approved answer makes that card available to launch,
+and `resume` includes it in the next repair if it has a writer and is still owed. A wave asking for
+an unanswered card is refused with its question. A `files: none` plan entry has no
+writer receipts or writer readings. Final close takes those from the attempt's launch
+records and requires a `collect.json` for each other recorded run. A card closed with
+`--closed-by` is covered by its sibling’s receipt. A close of the same reported attempt
+reuses its delivery round.
+
 An implementation report contains one compact row per attempted card:
 
 ```markdown

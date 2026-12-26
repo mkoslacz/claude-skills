@@ -644,7 +644,6 @@ def read(
     ledger: Path | None = None,
     *,
     as_written: bool = True,
-    revision: str = "HEAD",
 ) -> Facts:
     """The lifecycle documents at HEAD, their versions, and the ledger the caller names.
 
@@ -657,7 +656,7 @@ def read(
     root = root.resolve()
     guard = report_preflight._guard()
     head, shallow = (
-        _git(root, "rev-parse", revision, "--is-shallow-repository").decode().split()
+        _git(root, "rev-parse", "HEAD", "--is-shallow-repository").decode().split()
     )
     if shallow == "true" and as_written:
         raise round_close.RoundCloseError(
@@ -725,7 +724,7 @@ def read(
         return lifecycle_paths.read_artifact_bytes(root, PhysicalPath(path))
 
     clean = root
-    if revision != "HEAD" or changed or shown - set(paths):
+    if changed or shown - set(paths):
         _sweep()
         prefix = f"{COPY}{os.getpid()}-"
         clean = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
@@ -2591,11 +2590,13 @@ class State:
 
     @cached_property
     def decision_cards(self) -> dict[str, str]:
-        return unfinished_questions(self.cycle, self.cards, self.guide)
+        return decision_cards(self.cycle.facts, self.guide)
 
     @cached_property
     def awaiting_decision(self) -> dict[str, str]:
-        return awaiting_decision(self.cycle.facts, self.decision_cards)
+        return awaiting_decision(
+            self.cycle.facts, unfinished_questions(self.cycle, self.cards, self.guide)
+        )
 
     @property
     def chain(self) -> Chain:
@@ -2740,13 +2741,14 @@ class State:
     @cached_property
     def repair_selection(self) -> tuple[str, ...]:
         """The exact card set of the next attempt on this guide after a dirty head."""
+        available = self.writer_cards - self.awaiting_decision.keys()
         active = self.active_act
         if active is not None and not active.kept:
             return tuple(
                 sorted(
                     card
                     for card, sources in self.guide.record.cards.items()
-                    if card in self.writer_cards - self.cards.verified
+                    if card in available - self.cards.verified
                     and not self.cycle.closed_by_decision(card, sources)
                 )
             )
@@ -2762,11 +2764,20 @@ class State:
         return tuple(
             sorted(
                 card
-                for card in (failing | (answered - self.cards.verified))
-                & self.writer_cards - self.awaiting_decision.keys()
+                for card in (failing | (answered - self.cards.verified)) & available
                 if not self.cycle.closed_by_decision(card, cards[card])
             )
         )
+
+    @property
+    def attempt_selection(self) -> frozenset[str]:
+        if self.begun:
+            return frozenset(self.repair_selection)
+        # A record-only replacement still needs its first pass to measure the IV.
+        candidates = self.writer_cards
+        if not candidates and self.chain.segments[-1].source is not None:
+            candidates = frozenset(self.guide.record.cards)
+        return candidates - self.awaiting_decision.keys()
 
     @property
     def active_act(self) -> Act | None:
@@ -3082,7 +3093,7 @@ class State:
             "gaps": list(self.gaps),
             **(
                 {"awaiting_decision": self.awaiting_decision}
-                if decision_cards(facts, self.guide)
+                if self.decision_cards
                 else {}
             ),
             "launch_admitted": False,
@@ -3160,7 +3171,56 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
         card: question
         for card, question in questions.items()
         if key(card) not in answered
+        and not question.casefold().startswith("answered — ")
     }
+
+
+def attempt_scope(
+    state: State,
+    cards: frozenset[str] | None,
+    *,
+    wave: bool,
+    parked: frozenset[str] = frozenset(),
+) -> tuple[frozenset[str], str | None]:
+    available = state.attempt_selection - parked
+    required = (available & state.writer_cards) - state.decision_cards.keys()
+    known = state.guide.record.cards.keys()
+    writerless = known - state.writer_cards - parked
+    selected = available if cards is None else cards
+    if waiting := selected & state.awaiting_decision.keys():
+        return required, "; ".join(
+            f"{card}: waiting for a decision: {state.awaiting_decision[card]}"
+            for card in sorted(waiting)
+        )
+    if not available and state.begun:
+        if state.active_act and state.active_act.kept:
+            return (
+                required,
+                "GLOBAL GATE: the act keeps the card verdicts; no dirty cards to repair",
+            )
+        if state.awaiting_decision:
+            return required, "a card is waiting for an operator decision"
+        return required, "no dirty cards are available for repair"
+    if (selected | parked) - known:
+        return required, "repair cards contain duplicates or unknown guide cards"
+    outside = selected - available - writerless
+    if not wave and (required - selected or outside):
+        return required, (
+            "implementation attempt must equal the repair selection; "
+            f"expected {sorted(required)}, got {sorted(selected)}"
+        )
+    if outside:
+        return required, (
+            f"cards outside the repair selection {sorted(available)}: {sorted(outside)}"
+        )
+    if not selected:
+        reason = (
+            "a card is waiting for an operator decision"
+            if state.awaiting_decision
+            else "repair cards contain duplicates or unknown guide cards"
+        )
+        return required, reason
+    return available, None
 
 
 def attempt_admission(
@@ -3171,16 +3231,10 @@ def attempt_admission(
     *,
     wave: bool = False,
     parked: frozenset[str] = frozenset(),
-    held: frozenset[str] | None = None,
+    continuing: frozenset[str] | None = None,
 ) -> Admission:
     """Admit an exact attempt or one wave of it, from the same state as resume."""
-    required = frozenset(state.repair_selection) if state.begun else state.writer_cards
-    waiting = state.awaiting_decision
-    held = frozenset(waiting) if held is None else held
-    known = state.guide.record.cards.keys()
-    optional = held | (known - state.writer_cards)
-    required = (required | waiting.keys()) - optional
-    selected = required if cards is None else cards
+    selected, reason = attempt_scope(state, cards, wave=wave, parked=parked)
     latest = state.ledger.rows[-1] if state.ledger and state.ledger.rows else {}
     known_guides = {state.guide.ref}
     if state.head is None and len(state.chain.segments) > 1:
@@ -3195,6 +3249,8 @@ def attempt_admission(
         reason = f"cycle now belongs to {state.guide.path}"
     elif canonical_ref(feedback) != canonical_ref(state.feedback):
         reason = f"the exact verification feedback is {state.feedback}"
+    elif continuing is not None:
+        return Admission(selected, state.spent, None if cards == continuing else reason)
     elif state.running:
         reason = "an implementation attempt is already admitted; run /impl-verify"
     elif state.spent >= state.bound:
@@ -3203,39 +3259,11 @@ def attempt_admission(
         reason = "the newest ledger row does not describe this state yet; write O(n)"
     elif canonical_ref(latest.get("Current guide", "").strip("`")) not in known_guides:
         reason = "the newest ledger row names another guide"
-    elif state.active_act and state.active_act.kept and not required:
-        reason = (
-            "GLOBAL GATE: the act keeps the card verdicts; no dirty cards to repair"
-        )
     elif state.begun and state.replan_due and not state.active_act:
         reason = "an open target IV requires its replanned guide before another implementation attempt"
-    elif held and not required:
-        reason = "a card is waiting for an operator decision"
-    elif state.begun and not required:
-        reason = "no dirty cards are available for repair"
     elif state.active_act and parked:
         reason = "global-gate resumption must re-evidence every unverified card"
-    elif not selected or (selected | parked) - known:
-        reason = "repair cards contain duplicates or unknown guide cards"
-    elif (
-        not wave
-        and (state.begun or (required - selected) & state.decision_cards.keys())
-        and (
-            (required - parked) - selected or selected - (required - parked) - optional
-        )
-    ):
-        reason = (
-            "implementation attempt must equal the repair selection; "
-            f"expected {sorted(required - parked)}, got {sorted(selected)}"
-        )
-    elif not selected <= (required - parked) | (optional & known):
-        reason = (
-            f"cards outside the repair selection {sorted(required - parked)}: "
-            f"{sorted(selected - required - optional)}"
-        )
-    else:
-        reason = None
-    return Admission(required - parked, state.spent + 1, reason)
+    return Admission(selected, state.spent + 1, reason)
 
 
 def fold(

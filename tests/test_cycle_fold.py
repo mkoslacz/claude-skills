@@ -2657,6 +2657,29 @@ class ResumeOutputTests(unittest.TestCase):
             ),
         )
 
+    def test_a_guide_recording_an_answer_allows_its_writer_to_return(self) -> None:
+        cycle = Package(
+            self,
+            edit=lambda _path, text: text.replace(
+                "### IMPL-2: Card 2\n",
+                "### IMPL-2: Card 2\n\n**Decision needed:** answered — D-07 in the decision register.\n",
+            ),
+        )
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        resumed = cycle.resume_()[1]
+        answer = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
+        )
+        self.assertEqual(
+            ({}, [B], True),
+            (
+                resumed["awaiting_decision"],
+                resumed["repair_selection"],
+                answer["launch_admitted"],
+            ),
+        )
+
     def test_resume_only_names_repair_cards_that_have_writers(self) -> None:
         from tests.test_round_evidence import guide
 
@@ -2760,47 +2783,27 @@ class ResumeOutputTests(unittest.TestCase):
                             recheck_readers=False,
                         ),
                     )
-        forged = {**current, "base": "0" * 40}
-        saved.write_text(json.dumps(forged))
-        with self.assertRaisesRegex(
-            round_evidence.RoundEvidenceError, "stale writer base"
-        ):
+        saved.write_text(json.dumps({**current, "base": "0" * 40}))
+        self.assertEqual(
+            (),
             round_evidence.repair_dispatch_context(
                 cycle.root, GUIDE, head, None, ["IMPL-2"], saved, recheck_readers=False
-            )
-
-    def test_a_context_cannot_start_before_its_feedback_and_observation(self) -> None:
-        cycle = Package(self)
-        before_feedback = git(cycle.root, "rev-parse", "HEAD").strip()
-        cycle.verify("verified", "partial")
-        before_observation = git(cycle.root, "rev-parse", "HEAD").strip()
-        cycle.row(OP_2)
-        head = str(cycle.head)
-        admitted = round_evidence.repair_preflight(
-            cycle.root, GUIDE, head, cycle.ledger, None, [B]
+            ),
         )
-        saved = cycle.root / ".git/attempt.json"
-        for revision in (before_feedback, before_observation):
-            with self.subTest(revision=revision):
-                saved.write_text(json.dumps({**admitted, "base": revision}))
-                with self.assertRaisesRegex(
-                    round_evidence.RoundEvidenceError, "stale writer base"
-                ):
-                    round_evidence.repair_dispatch_context(
-                        cycle.root, GUIDE, head, None, [B], saved, recheck_readers=False
-                    )
 
-    def test_writer_base_decides_whether_an_answer_owes_a_card(self) -> None:
+    def test_answered_questions_stay_optional_and_remain_due_when_omitted(self) -> None:
         cycle = waiting(self, row=True)
         head = str(cycle.head)
-        earlier = git(cycle.root, "rev-parse", "HEAD").strip()
-        lost = round_evidence.capture(
-            cycle.root,
-            earlier,
-            agent="Agent 1",
-            runtime="claude-code",
-            lost="writer stopped before returning",
+        launch = (cycle.root, GUIDE, head, cycle.ledger, None)
+        refused = round_evidence.repair_preflight(*launch, [B, C])
+        self.assertEqual(False, refused["launch_admitted"])
+        self.assertIn(f"{C}: waiting for a decision: which one?", refused["reason"])
+        self.assertEqual(
+            [B], round_evidence.repair_preflight(*launch, [B])["attempted_cards"]
         )
+
+        context = cycle.root / ".git/attempt.json"
+        context.write_text(json.dumps(round_evidence.repair_preflight(*launch, [B])))
         cycle.put(
             "docs/audits/operator-decisions-20260101-1300.md",
             "# Decisions\n\n## Decisions\n\n"
@@ -2808,16 +2811,75 @@ class ResumeOutputTests(unittest.TestCase):
             "|---|---|---|---|---|---|\n"
             f"| G-1 | `{C}`: which one? | first | IMPL-3 | operator | approved |\n",
         )
-        later = git(cycle.root, "rev-parse", "HEAD").strip()
-        self.assertEqual({}, cycle.resume_()[1]["awaiting_decision"])
-        launch = (cycle.root, GUIDE, head, cycle.ledger, None, ["IMPL-2"])
-        self.assertTrue(
-            round_evidence.repair_preflight(
-                *launch, writer_start=lost["expected_base"]
-            )["launch_admitted"]
+        resumed = cycle.resume_()[1]
+        self.assertEqual(
+            ({}, [B, C], False),
+            (
+                resumed["awaiting_decision"],
+                resumed["repair_selection"],
+                resumed["cycle_complete"],
+            ),
         )
-        with self.assertRaisesRegex(ValueError, "must equal the repair selection"):
-            round_evidence.repair_preflight(*launch, writer_start=later)
+        for cards in ([B], [B, C]):
+            with self.subTest(cards=cards):
+                self.assertEqual(
+                    cards,
+                    round_evidence.repair_preflight(*launch, cards)["attempted_cards"],
+                )
+
+        self.assertEqual(
+            (),
+            round_evidence.repair_dispatch_context(
+                cycle.root,
+                GUIDE,
+                head,
+                None,
+                [C],
+                context,
+                recheck_readers=False,
+            ),
+        )
+
+    def test_global_gate_recovery_does_not_offer_an_unanswered_card(self) -> None:
+        class QuestionChain(gates.Chain):
+            def write(self, files: dict[str, str]) -> None:
+                if gates.GUIDE in files:
+                    files[gates.GUIDE] = files[gates.GUIDE].replace(
+                        "### IMPL-2: Card 2\n",
+                        "### IMPL-2: Card 2\n\n**Decision needed:** which one?\n",
+                    )
+                super().write(files)
+
+        chain = QuestionChain(self, cards=3)
+        chain.dix(ivs={})
+        act = chain.act("1200", 1)
+        chain.observe(act, targets=chain.ops[:-1])
+        chain.commit()
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            status, out, error = gates.cli(
+                subject,
+                f"resume --guide {gates.GUIDE} --verification {gates.VERIFY1}",
+                "--root",
+                chain.root,
+                "--ledger",
+                chain.ledger,
+            )
+            self.assertEqual(0, status, error)
+            resumed = json.loads(out)
+            first, held, third = chain.cards
+            self.assertEqual([first, third], resumed["repair_selection"])
+            self.assertEqual({held: "which one?"}, resumed["awaiting_decision"])
+            applied = round_evidence.repair_preflight(
+                chain.root,
+                gates.GUIDE,
+                gates.VERIFY1,
+                chain.ledger,
+                None,
+                [first, third],
+                global_gate_resumption=act,
+            )
+            self.assertTrue(applied["launch_admitted"], applied.get("reason"))
+            self.assertEqual([first, third], applied["attempted_cards"])
 
     def test_kept_verdict_act_without_dirty_cards_keeps_global_gate_named(self) -> None:
         chain = gates.Chain(self, cards=2)
@@ -3137,7 +3199,26 @@ class ResumeOutputTests(unittest.TestCase):
             (False, "a card is waiting for an operator decision"),
             (answer["launch_admitted"], resumed["next_action"]),
         )
-        self.assertEqual(resumed["next_action"], answer["reason"])
+        self.assertEqual(f"{A}: waiting for a decision: which one?", answer["reason"])
+
+    def test_full_first_attempt_requires_every_unmarked_writer(self) -> None:
+        cycle = Package(self)
+        with self.assertRaisesRegex(ValueError, "must equal the repair selection"):
+            round_evidence.repair_preflight(
+                cycle.root, GUIDE, "none", cycle.ledger, None, [A]
+            )
+        wave = round_evidence.repair_preflight(
+            cycle.root,
+            GUIDE,
+            "none",
+            cycle.ledger,
+            None,
+            [A],
+            wave=True,
+        )
+        self.assertEqual(
+            (True, [A]), (wave["launch_admitted"], wave["attempted_cards"])
+        )
 
     def test_a_record_only_target_iv_keeps_its_first_pass(self) -> None:
         from tests.test_round_evidence import guide

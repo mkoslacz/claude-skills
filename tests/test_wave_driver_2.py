@@ -206,7 +206,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         "test_real_single_wave_collection_is_admitted_from_the_handover_base": (
             "IMPL-1",
         ),
-        "test_a_final_handover_names_the_earlier_waves_it_does_not_carry": (
+        "test_a_final_handover_carries_only_started_waves": (
             "IMPL-1",
             "IMPL-2",
         ),
@@ -245,7 +245,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         git(self.root, "add", "--", round_evidence.INTEGRATION_GATE)
 
     TWO_WAVE_GATE_TEST = "test_a_declared_gate_is_read_before_the_round_s_first_wave"
-    SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
+    SECOND_WAVE_TEST = "test_a_final_handover_carries_only_started_waves"
     #: Tests whose target mirrors this toolkit: it carries `tools/gate_depth.py`,
     #: and `tests.test_beta` reaches `tools/alpha.py` through its import.
     MIRROR_TESTS = frozenset(
@@ -1524,9 +1524,16 @@ class CloseRoundTests(base.StubToolkitFixture):
             with self.subTest(run=name):
                 close()
                 close("--gate-command", "python3 gate.py")
-        # A run that never closed still dates the round.
+        # A start without a collection still dates the round.
         shutil.rmtree(self.records_root / "first")
-        run(self.records_root / "abandoned", self.round_base, closed=False)
+        abandoned = run(self.records_root / "abandoned", self.round_base, closed=False)
+        self.assertEqual(
+            self.round_base,
+            subject.round_base(
+                self.root, self.records_root, {**launch, "base": self.base}
+            ),
+        )
+        abandoned.write_text(json.dumps(empty))
         close()
         # So does the run beside a `--collection` kept elsewhere.
         outside = run(self.directory / "elsewhere", self.round_base)
@@ -2305,7 +2312,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
         self.assertEqual(
-            [(f"IMPL-{number}", "echo shared") for number in (1, 2, 3)],
+            [(f"IMPL-{number}", "echo shared") for number in (1, 2)],
             [(row["card"].split("#")[-1], row["command"]) for row in readings],
         )
 
@@ -2465,7 +2472,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             self.run_dir / subject.CLOSE_ROUND_DIRNAME / "required-readings.json"
         )
         reading_rows = json.loads(readings_file.read_text(encoding="utf-8"))
-        self.assertEqual(3, len(reading_rows))
+        self.assertEqual(2, len(reading_rows))
         self.assertEqual("ok", readings["status"])
         self.assertEqual(
             f"Claude model refresh skipped for runtime antigravity; {len(reading_rows)} reading(s) in {readings_file}",
@@ -2492,7 +2499,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             self.run_dir / subject.CLOSE_ROUND_DIRNAME / "required-readings.json"
         )
         reading_rows = json.loads(readings_file.read_text(encoding="utf-8"))
-        self.assertEqual(3, len(reading_rows))
+        self.assertEqual(2, len(reading_rows))
         self.assertEqual(
             f"Claude model refresh skipped for runtime unknown-runtime; {len(reading_rows)} reading(s) in {readings_file}",
             readings["detail"],
@@ -3656,12 +3663,12 @@ class CloseRoundTests(base.StubToolkitFixture):
             (collected[collected.index("--cards") + 1].split(","), read_cards()),
         )
 
-        # An explicit `--cards` still wins, for the readings as for the collect.
+        # The wave collection still reads its explicit subset. Final readings follow the start.
         code, result, err = self.close_round("--final", "--cards", "IMPL-2")
         self.assertEqual(0, code, (result, err))
         collected = self.collect_argv()
         self.assertEqual(
-            (["IMPL-2"], ["IMPL-2"]),
+            (["IMPL-2"], ["IMPL-1"]),
             (collected[collected.index("--cards") + 1].split(","), read_cards()),
         )
 
@@ -3688,10 +3695,10 @@ class CloseRoundTests(base.StubToolkitFixture):
             ],
         )
 
-    def test_a_final_handover_names_the_earlier_waves_it_does_not_carry(
+    def test_a_final_handover_carries_only_started_waves(
         self,
     ) -> None:
-        """v42 CR-01: a later wave's first attempt names wave 1 and hands no `--cards`."""
+        """A wave with no launch record adds no collection to the handover."""
 
         def handed() -> tuple[bool, str]:
             code, result, err = self.close_round("--final", wave="2")
@@ -3701,16 +3708,10 @@ class CloseRoundTests(base.StubToolkitFixture):
             self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
             return "--cards" in words, self.handover()[1]
 
-        self.assertEqual(
-            (
-                False,
-                "Write the implementation report from this record, commit it, then launch the "
-                "verifier. This command carries no collect.json of earlier wave 1: add each one's "
-                "close-round collect.json as --collection ahead of this wave's, or launch-verify "
-                "refuses missing card receipts. Start it in a fresh orchestrator session from this file.",
-            ),
-            handed(),
-        )
+        cards, note = handed()
+        self.assertTrue(cards)
+        self.assertIn("already reach --integration-base", note)
+
         # A repair attempt carries its own receipts in one collection and keeps its `--cards`.
         launch_input = self.run_dir / "launch-input.json"
         launch_input.write_text(
@@ -3790,38 +3791,8 @@ class CloseRoundTests(base.StubToolkitFixture):
             return parsed.collection, "--cards" in words, note
 
         own = self.run_dir / "collect.json"
-        missing = (
-            [own],
-            False,
-            "This command carries no collect.json of earlier wave 1: add each one's "
-            "close-round collect.json as --collection ahead of this wave's, or "
-            "launch-verify refuses missing card receipts.",
-        )
-        # Another attempt's closed wave-1 run is not this round's; wave 1 stays named.
+        # An earlier run of another attempt adds no collection.
         earlier_run("run-other", verification="docs/impl-guides/other-verify.md")
-        self.assertEqual(missing, handed())
-        first = earlier_run("run-0")
-        resolved = (
-            [first, own],
-            False,
-            "It carries earlier wave 1's collect.json from this attempt's runs, so "
-            "the cumulative collections reach --integration-base.",
-        )
-        self.assertEqual(resolved, handed())
-        # Two closed runs of one wave are not a record of which one the round used.
-        earlier_run("run-0b")
-        self.assertEqual(missing, handed())
-        # With no readable attempt context, the attempt's own runs name its waves.
-        shutil.rmtree(self.records_root / "run-0b")
-        context.unlink()
-        self.assertEqual(resolved, handed())
-        # A repair whose attempt holds no earlier wave's card keeps its own subset.
-        context.write_text(
-            json.dumps(
-                {"launch_admitted": True, "attempted_cards": [f"{GUIDE_PATH}#IMPL-1"]}
-            ),
-            encoding="utf-8",
-        )
         self.assertEqual(
             (
                 [own],
@@ -3830,6 +3801,17 @@ class CloseRoundTests(base.StubToolkitFixture):
             ),
             handed(),
         )
+        first = earlier_run("run-0")
+        note = (
+            "It carries earlier wave 1's collect.json from this attempt's runs, so "
+            "the cumulative collections reach --integration-base."
+        )
+        self.assertEqual(([first, own], False, note), handed())
+        # Both recorded runs of wave 1 belong to this attempt.
+        second = earlier_run("run-0b")
+        self.assertEqual(([first, second, own], False, note), handed())
+        context.unlink()
+        self.assertEqual(([first, second, own], False, note), handed())
 
     def test_a_cardless_integration_wave_is_not_handed_to_prepare(self) -> None:
         """v151 CR-03: the template's `— Integration` wave has no agent to launch."""
@@ -3951,7 +3933,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, err = self.close_round("--final")
         readings = self.run_dir / "close-round" / "required-readings.json"
         self.assertEqual(
-            (0, "ok", 1, 2, ["reading-1", "reading-2", "reading-3"]),
+            (0, "ok", 1, 2, ["reading-1", "reading-2"]),
             (
                 code,
                 result["status"],
@@ -3984,7 +3966,15 @@ class CloseRoundTests(base.StubToolkitFixture):
             directory = self.records_root / run
             directory.mkdir()
             (directory / "launch-input.json").write_text(
-                json.dumps({**launch, "run_id": run, "cards": ["IMPL-1"], **changed}),
+                json.dumps(
+                    {
+                        **launch,
+                        "run_id": run,
+                        "cards": ["IMPL-1"],
+                        "agents": [{**launch["agents"][0], "cards": ["IMPL-1"]}],
+                        **changed,
+                    }
+                ),
                 encoding="utf-8",
             )
             collections[run] = directory / "collect.json"
@@ -10290,16 +10280,16 @@ class AttemptContextIdentityTests(unittest.TestCase):
             for name, changes in (
                 ("wave1", {"state": {"repair_invocation": "earlier wording"}}),
                 ("wave2", {"state": {"repair_invocation": "later wording"}}),
-                ("wave2-other", {"reservation": "launch:two"}),
+                ("wave2-other", {"base": "b" * 40, "reservation": "launch:two"}),
                 ("wave3", {}),
             ):
                 (records / name / "repair-preflight.json").write_text(
                     json.dumps({**value, **changes})
                 )
-            runs = subject._attempt_earlier_runs(
-                records, "wave3", 3, declared, self.GUIDE_TEXT, ()
+            runs = subject._attempt_earlier_runs(records, "wave3", declared, ())
+            self.assertEqual(
+                ["wave1", "wave2", "wave2-other"], [run for run, _launch, _path in runs]
             )
-            self.assertEqual(["wave1", "wave2"], [run for run, _launch, _path in runs])
 
     def test_the_final_close_reads_an_earlier_wave_whose_context_is_a_copy(
         self,
@@ -10337,16 +10327,9 @@ class AttemptContextIdentityTests(unittest.TestCase):
                 collections.append(records / run / "collect.json")
                 collections[-1].write_text("{}", encoding="utf-8")
             runs = subject._attempt_earlier_runs(
-                records, "wave3", 3, declared, "", collections
+                records, "wave3", declared, collections
             )
         self.assertEqual(["wave1"], [run for run, _launch, _path in runs])
-
-    GUIDE_TEXT = (
-        "## Execution plan\n\n"
-        "### Guide execution wave 1\n\n"
-        "### Guide execution wave 2\n\n"
-        "### Guide execution wave 3\n"
-    )
 
     def test_a_same_wave_redispatch_reads_its_first_pass_and_no_other_attempt(
         self,
@@ -10373,7 +10356,7 @@ class AttemptContextIdentityTests(unittest.TestCase):
                 )
                 (records / run / "collect.json").write_text("{}", encoding="utf-8")
             runs = subject._attempt_earlier_runs(
-                records, "w3c", 3, {**declared, "wave": 3}, self.GUIDE_TEXT, ()
+                records, "w3c", {**declared, "wave": 3}, ()
             )
         self.assertEqual(["w1", "w2", "w3b"], sorted(run for run, _l, _p in runs))
 
@@ -10409,30 +10392,6 @@ class AttemptContextIdentityTests(unittest.TestCase):
             "attempt_context": str(records / "wave3" / "repair-preflight.json"),
         }
 
-    def test_two_waves_of_one_attempt_at_two_context_paths_are_one_attempt(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            records = Path(temporary)
-            declared = self.attempt_waves(records)
-            found, unresolved = subject._attempt_collections(
-                records, "wave3", 3, declared, self.GUIDE_TEXT
-            )
-            runs = subject._attempt_earlier_runs(
-                records, "wave3", 3, declared, self.GUIDE_TEXT, ()
-            )
-        self.assertEqual(
-            (
-                {
-                    1: records / "wave1" / "collect.json",
-                    2: records / "wave2" / "collect.json",
-                },
-                [],
-            ),
-            (found, unresolved),
-        )
-        self.assertEqual(["wave1", "wave2"], [run for run, _launch, _path in runs])
-
     def test_the_attempt_s_earlier_waves_are_the_owner_s_verdict(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -10442,14 +10401,9 @@ class AttemptContextIdentityTests(unittest.TestCase):
         ):
             records = Path(temporary)
             declared = self.attempt_waves(records)
-            collections = subject._attempt_collections(
-                records, "wave3", 3, declared, self.GUIDE_TEXT
-            )
-            runs = subject._attempt_earlier_runs(
-                records, "wave3", 3, declared, self.GUIDE_TEXT, ()
-            )
-        self.assertEqual((({}, [1, 2]), []), (collections, runs))
-        self.assertEqual(6, owner.call_count)
+            runs = subject._attempt_earlier_runs(records, "wave3", declared, ())
+        self.assertEqual([], runs)
+        self.assertEqual(3, owner.call_count)
         with (
             tempfile.TemporaryDirectory() as temporary,
             patch.object(subject.attempt_identity, "same_dispatch", return_value=False),
@@ -10459,9 +10413,7 @@ class AttemptContextIdentityTests(unittest.TestCase):
             named = subject._attempt_earlier_runs(
                 records,
                 "wave3",
-                3,
                 declared,
-                self.GUIDE_TEXT,
                 [
                     records / "wave1" / "collect.json",
                     records / "wave2" / "collect.json",

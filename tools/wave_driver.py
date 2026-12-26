@@ -2152,8 +2152,6 @@ def prepare(
         if feedback is not None:
             execution_budget = {**execution_budget, "feedback": feedback}
             verification = feedback
-            if cards is None:
-                cards = tuple(round_evidence.card_sections(text))
     approvals = inner_redispatch.budget_amendments(execution_budget)
     if verification is None and (
         measurement_repairs is not None or attempt_context is not None
@@ -5242,9 +5240,7 @@ def close(
     # The final close closes the attempt: an earlier wave's writer that delivered
     # lifts the stop as a sibling does, and one that delivered nothing keeps it.
     attempt_agents, attempt_delivered = _attempt_writers(
-        _attempt_earlier_runs(
-            records_root, run_id, wave, declared, guide_text, inputs.collections
-        )
+        _attempt_earlier_runs(records_root, run_id, declared, inputs.collections)
         if inputs.final
         else ()
     )
@@ -6820,118 +6816,29 @@ def _runs_prepared_after(
     return later
 
 
-def _attempt_collections(
-    records_root: Path,
-    run_id: str,
-    wave: int,
-    declared: Mapping[str, Any],
-    guide_text: str,
-) -> tuple[dict[int, Path], list[int]]:
-    """This attempt's earlier waves' `collect.json` by wave, or every earlier wave unresolved.
-
-    A run of the attempt declares this run's guide, verification, reader supplement
-    and attempt context in its launch input. A first attempt's earlier waves are
-    the plan waves with writers before *wave*; a repair's are the plan waves holding
-    a card its attempt context admitted or, with no readable context, its runs' waves. Unless
-    each has exactly one run holding a `collect.json`, none is resolved.
-    """
-
-    found: dict[int, list[Path]] = {}
-    for launch in sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")):
-        try:
-            other = json.loads(launch.read_text(encoding="utf-8"))
-            number = attempt_identity.record_value(other, "wave")
-            collection = launch.parent / "collect.json"
-            if (
-                launch.parent.name != run_id
-                and type(number) is int
-                and number < wave
-                and attempt_identity.same_dispatch(other, declared)
-                and collection.is_file()
-            ):
-                found.setdefault(number, []).append(collection)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            continue
-    plan = sorted(
-        {
-            int(number)
-            for number in re.findall(
-                r"(?m)^### Guide execution wave (\d+)\b", plan_section(guide_text)
-            )
-            if int(number) < wave
-        }
-    )
-    expected = plan
-    if "files: none" in guide_text or "files: `none`" in guide_text:
-        from tools.round_evidence import writer_cards
-
-        writers = writer_cards(guide_text)
-        agents = tier.read_plan(guide_text)
-        writerless = {agent.wave for agent in agents} - {
-            agent.wave
-            for agent in agents
-            if writers.intersection(map(tier.normalise_card, agent.cards))
-        }
-        expected = [number for number in expected if number not in writerless]
-    if attempt_identity.record_value(declared, "verification"):
-        try:
-            context = Path(attempt_identity.record_value(declared, "attempt_context"))
-            admitted = {
-                tier.normalise_card(str(card).rpartition("#")[2])
-                for card in json.loads(context.read_text("utf-8"))["attempted_cards"]
-            }
-            expected = [
-                number
-                for number in expected
-                if admitted
-                & {
-                    tier.normalise_card(card)
-                    for card in _wave_cards(guide_text, number)
-                }
-            ]
-        except (OSError, ValueError, KeyError, TypeError, WaveDriverError):
-            expected = sorted(found)
-    if all(len(found.get(number, ())) == 1 for number in expected):
-        return {number: found[number][0] for number in expected}, []
-    return {}, expected
-
-
 def _attempt_earlier_runs(
     records_root: Path,
     run_id: str,
-    wave: int,
     declared: Mapping[str, Any],
-    guide_text: str,
     collections: Sequence[Path],
 ) -> list[tuple[str, dict[str, Any], Path]]:
-    """The attempt's other runs a final close reads with its own wave.
-
-    All waves stay inside one attempt (`references/prototype-delivery-phase-machine.md`),
-    so the final close reads them all: each `--collection`, else each earlier wave
-    `_attempt_collections` resolves, plus every run of this wave holding a
-    `collect.json` (a repair redispatch's first pass). `attempt_identity.attempt_runs`
-    keeps those whose launch input declares this run's attempt, never this run.
-    """
-
-    paths = list(collections) or list(
-        _attempt_collections(records_root, run_id, wave, declared, guide_text)[
-            0
-        ].values()
-    )
+    """Read the other starts of this attempt and their collection paths."""
+    launches = [
+        *(path.parent / LAUNCH_INPUT_NAME for path in collections),
+        *sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")),
+    ]
     candidates: dict[str, tuple[str, dict[str, Any], Path]] = {}
-    for path in [*paths, *sorted(records_root.glob("*/collect.json"))]:
+    for path in launches:
         try:
-            other = json.loads(
-                (path.parent / LAUNCH_INPUT_NAME).read_text(encoding="utf-8")
-            )
+            other = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if isinstance(other, dict) and (
-            path in paths or attempt_identity.record_value(other, "wave") == wave
-        ):
-            candidates.setdefault(path.parent.name, (path.parent.name, other, path))
-    return attempt_identity.attempt_runs(
-        run_id, {**declared, "wave": wave}, candidates.values()
+        if isinstance(other, dict):
+            run = path.parent.name
+            candidates.setdefault(run, (run, other, path.parent / "collect.json"))
+    return sorted(
+        attempt_identity.attempt_runs(run_id, declared, candidates.values()),
+        key=lambda run: attempt_identity.record_value(run[1], "wave"),
     )
 
 
@@ -6946,7 +6853,7 @@ def round_base(
 
     The oldest of `declared["base"]`, *bases* and the base of every launch input of
     this attempt under *records_root* or beside a collection, whatever its wave and
-    whether its run closed. `_attempt_collections` answers a narrower question.
+    whether its run closed.
     """
 
     recorded = [str(declared["base"]), *bases]
@@ -8176,7 +8083,7 @@ def _failed_cards_for_redispatch(
     # pass of this same wave within the same attempt.
     prior_same_wave_cards: set[str] = set()
     for _prior_run, prior_launch, _path in _attempt_earlier_runs(
-        records_root, run_id, wave, declared, guide_text, collections
+        records_root, run_id, declared, collections
     ):
         if attempt_identity.record_value(prior_launch, "wave") == wave:
             _, prior_denials = _worker_failures([(_prior_run, prior_launch)], root)
@@ -8373,14 +8280,7 @@ def close_round(
     # and this wave's earlier pass; a `--with-run` sibling is already one of `runs`.
     siblings = {owner_run for owner_run, _launch in runs}
     prior = (
-        _attempt_earlier_runs(
-            records_root,
-            run_id,
-            wave,
-            declared,
-            read_artifact(root, physical_path(root, guide), encoding="utf-8"),
-            inputs.collections,
-        )
+        _attempt_earlier_runs(records_root, run_id, declared, inputs.collections)
         if inputs.final
         else []
     )
@@ -8402,56 +8302,49 @@ def close_round(
             )
         inputs = replace(inputs, target_gate=gate)
     attempt = [run for run in prior if inputs.final and run[0] not in siblings]
-    attempt_runs = [
-        *((run, launch) for run, launch, _path in attempt),
-        *((run, launched if run == run_id else launch) for run, launch in runs),
-    ]
-    attempt_cards = _combined_round_cards(inputs.cards, attempt_runs)
-    writer_scope, writer_start = attempt_cards, None
+    writer_scope: tuple[str, ...] = ()
+    receipt_scope: tuple[str, ...] = ()
     if inputs.final:
-        from tools import round_evidence
-
-        text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
-        planned_writers = round_evidence.writer_cards(text)
-        launched_cards = [
-            card
-            for _, launch in attempt_runs
-            for agent in launch.get("agents") or ()
-            for card in attempt_identity.record_value(agent, "cards") or ()
-        ]
-        held = set()
-        if "**Decision needed:**" in text:
-            writer_bases = {
-                str(launch["base"])
-                for _, launch in attempt_runs
-                if launch.get("agents")
-            }
-            writer_bases.update(
-                str(capture["expected_base"])
-                for path in inputs.captures
-                if (capture := json.loads(path.read_text(encoding="utf-8"))).get(
-                    "agent"
-                )
-            )
-            if writer_bases:
-                writer_start = _git(
-                    root, "merge-base", "--octopus", *sorted(writer_bases)
-                )
-                held = {
-                    tier.normalise_card(card.rpartition("#")[2])
-                    for card in round_evidence.held_cards(root, guide, writer_start)
-                }
-        writer_scope = tuple(
-            card
-            for card in dict.fromkeys(launched_cards or attempt_cards)
-            if tier.normalise_card(card) in planned_writers - held
-        )
-    if inputs.final and (
-        declared.get("verification") or writer_start or declared.get("resumes")
-    ):
-        # A close judges the full selection across the attempt's waves.
         from tools import inner_redispatch, round_evidence
 
+        text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
+        launches = [
+            agent
+            for launch in [
+                *(launch for _, launch, _ in attempt),
+                launched,
+                *(launch for _, launch in runs[1:]),
+            ]
+            for agent in launch.get("agents") or ()
+        ]
+        launched_cards = tuple(
+            dict.fromkeys(
+                card
+                for agent in launches
+                for card in attempt_identity.record_value(agent, "cards") or ()
+            )
+        )
+        writer_scope = tuple(
+            dict.fromkeys(
+                card
+                for agent in launches
+                if agent.get("files") != []
+                for card in attempt_identity.record_value(agent, "cards") or ()
+            )
+        )
+        # A collected sibling closure covers the card with that sibling's receipt.
+        closures = round_evidence.parse_closed_by(inputs.closed_by)
+        for owner, launch, path in attempt:
+            if not path.is_file():
+                number = attempt_identity.record_value(launch, "wave")
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_COLLECT: wave {number} ({owner}) has no collect.json; "
+                    + next_step(_driver("close-round", number, owner))
+                )
+            collection = json.loads(path.read_text(encoding="utf-8"))
+            closures.update(collection.get("closed") or {})
+        covered = tuple(dict.fromkeys((*launched_cards, *closures)))
+        receipt_scope = tuple(dict.fromkeys((*writer_scope, *closures)))
         context = attempt_identity.record_value(declared, "attempt_context")
         resumption = declared.get("resumes")
         act = inner_redispatch.resumed_act(root, guide, resumption)
@@ -8467,10 +8360,10 @@ def close_round(
                 guide,
                 feedback,
                 declared.get("measurement_repairs"),
-                attempt_cards,
+                covered,
                 Path(context),
                 recheck_readers=False,
-                writer_start=writer_start,
+                closing=True,
             )
         elif not context:
             refused = round_evidence.oracle_attempt_errors(
@@ -8478,9 +8371,8 @@ def close_round(
                 guide,
                 feedback,
                 declared.get("measurement_repairs"),
-                attempt_cards or writer_scope,
+                covered,
                 declared.get("budget_amendments", ()),
-                writer_start=writer_start,
                 global_gate_resumption=resumption,
             )
         if refused:
@@ -8546,33 +8438,14 @@ def close_round(
 
     final_collections: list[Path] = []
     final_merged_collections: list[Path] = []
-    final_found: dict[int, Path] = {}
-    final_earlier: list[int] = []
 
-    def resolve_final_collections() -> tuple[list[Path], dict[int, Path], list[int]]:
-        found, earlier = (
-            ({}, [])
-            if inputs.collections
-            else _attempt_collections(
-                records_root,
-                run_id,
-                wave,
-                declared,
-                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
-            )
-        )
-        paths = [*inputs.collections, *found.values()]
-        paths += [
-            path
-            for _run, launch, path in attempt
-            if attempt_identity.record_value(launch, "wave") == wave
-            and path not in paths
-        ]
+    def resolve_final_collections() -> list[Path]:
+        paths = [*(path for _run, _launch, path in attempt), *inputs.collections]
         operator_acts = run_dir / "operator-acts.json"
         if operator_acts.is_file():
             paths.append(operator_acts)
         paths.append(run_dir / "collect.json")
-        return paths, found, earlier
+        return list({path.resolve(): path for path in paths}.values())
 
     def perform(name: str) -> None:
         nonlocal final_head
@@ -8784,11 +8657,8 @@ def close_round(
                     )
                 )
                 return
-            collected_paths, found, earlier = resolve_final_collections()
+            collected_paths = resolve_final_collections()
             final_collections[:] = collected_paths
-            final_found.clear()
-            final_found.update(found)
-            final_earlier[:] = earlier
             missing = [str(path) for path in collected_paths if not path.is_file()]
             if missing:
                 log.keep(
@@ -8843,11 +8713,7 @@ def close_round(
                 )
                 return
             if not final_collections:
-                collected_paths, found, earlier = resolve_final_collections()
-                final_collections[:] = collected_paths
-                final_found.clear()
-                final_found.update(found)
-                final_earlier[:] = earlier
+                final_collections[:] = resolve_final_collections()
             probe_collections = final_merged_collections or final_collections
             collected_flags = [
                 part
@@ -8864,7 +8730,7 @@ def close_round(
                     str(root),
                     "--guide",
                     physical_path(root, guide),
-                    *(("--cards", ",".join(writer_scope)) if writer_scope else ()),
+                    *(("--cards", ",".join(receipt_scope)) if receipt_scope else ()),
                     *collected_flags,
                     "--head",
                     final_head,
@@ -9007,7 +8873,8 @@ def close_round(
                 }
                 wave_cards = tuple(
                     card
-                    for card in attempt_cards or _wave_cards(wave_text, wave)
+                    for card in _combined_round_cards(inputs.cards, runs)
+                    or _wave_cards(wave_text, wave)
                     if tier.normalise_card(card) in carried
                 )
                 if not wave_cards:
@@ -9051,7 +8918,9 @@ def close_round(
                 except claude_models.ModelRefusal:
                     with suppress(claude_models.ModelRefusal):
                         claude_models.refresh()
-            rows, transcript = final_readings(clone, guide, writer_scope)
+            rows, transcript = (
+                final_readings(clone, guide, writer_scope) if writer_scope else ([], [])
+            )
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )
@@ -9437,26 +9306,26 @@ def close_round(
         if stage_row.get("state") == "done"
         else integrated
     )
+    explicit_collections = {path.resolve() for path in inputs.collections}
+    carried_waves = sorted(
+        {
+            attempt_identity.record_value(launch, "wave")
+            for _owner, launch, path in attempt
+            if attempt_identity.record_value(launch, "wave") < wave
+            and path.resolve() not in explicit_collections
+        }
+    )
     launch_verify = ""
     post_close_section = ""
     if inputs.final and not environment_refusals:
-        # Earlier waves, operator acts and this wave's collection are cumulative admission
-        # inputs; the verifier adds only its final integration capture. A wave closed
-        # without `--collection` carries no earlier wave's receipts: hand the ones its
-        # attempt's runs recorded, or name every earlier wave. Its `--cards` would narrow
-        # them further, and launch-verify reads the report's.
-        if final_collections:
-            collection_paths = list(final_collections)
-            found, earlier = dict(final_found), list(final_earlier)
-        else:
-            collection_paths, found, earlier = resolve_final_collections()
+        collection_paths = final_collections or resolve_final_collections()
         collection_parts = [
             part for path in collection_paths for part in ("--collection", str(path))
         ]
         handed_parts = [
             *collection_parts,
             *collect_flags(
-                () if earlier or found else attempt_cards,
+                () if carried_waves else writer_scope,
                 inputs.closed_by,
                 closed.get("integration_paths", inputs.integration_paths),
                 closed.get("integration_repairs", inputs.integration_repairs),
@@ -9674,13 +9543,9 @@ def close_round(
         next_note = (
             "Write the implementation report from this record, commit it, then launch the verifier. "
             + (
-                f"This command carries no collect.json of earlier wave {', '.join(map(str, earlier))}: "
-                "add each one's close-round collect.json as --collection ahead of this wave's, "
-                "or launch-verify refuses missing card receipts."
-                if earlier
-                else f"It carries earlier wave {', '.join(map(str, found))}'s collect.json "
+                f"It carries earlier wave {', '.join(map(str, carried_waves))}'s collect.json "
                 "from this attempt's runs, so the cumulative collections reach --integration-base."
-                if found
+                if carried_waves
                 else "The cumulative collections already reach --integration-base."
             )
         )

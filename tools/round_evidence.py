@@ -3273,9 +3273,7 @@ def repair_preflight(
     budget_amendments: Sequence[str] = (),
     evidence_only: bool = False,
     pending_attempt: attempt_identity.AttemptIdentity | None = None,
-    attempt_base: str | None = None,
     wave: bool = False,
-    writer_start: str | None = None,
     closing: bool = False,
 ) -> dict[str, Any]:
     """Read the exact attempt and its next delivery round before dispatch."""
@@ -3307,16 +3305,29 @@ def repair_preflight(
         **({"budget_amendments": list(budget_amendments)} if budget_amendments else {}),
         **({"evidence_only": True} if evidence_only else {}),
     }
+    state = round_close.cycle_state(
+        root,
+        guide,
+        ledger=ledger,
+        amendments=budget_amendments,
+        act=global_gate_resumption,
+    )
+    selected = None if cards is None else _attempt_refs(root, guide, cards)
     replan = round_close._replan_source(root, canonical_ref(guide), guide_text, package)
-    if replan is not None and canonical_ref(verification) in {
-        canonical_ref(replan[0]),
-        canonical_ref(
-            round_close._unquoted(
-                round_close._package_field(replan[1], "Closing report")
-            )
-            or ""
-        ),
-    }:
+    if (
+        not state.running
+        and replan is not None
+        and canonical_ref(verification)
+        in {
+            canonical_ref(replan[0]),
+            canonical_ref(
+                round_close._unquoted(
+                    round_close._package_field(replan[1], "Closing report")
+                )
+                or ""
+            ),
+        }
+    ):
         # The replacement guide's first pass still uses the replan admission.
         machine, replay = round_close.resume_machine(
             root=root,
@@ -3336,8 +3347,11 @@ def repair_preflight(
                 "reason": str(reason).upper() if reason is not None else "BOUND",
                 "state": replay,
             }
-        required = machine.required_implementation_cards()
-        wanted = required if cards is None else _attempt_refs(root, guide, cards)
+        planned, refusal = cycle_fold.attempt_scope(state, selected, wave=wave)
+        contract = round_close._phase_contract()
+        if refusal:
+            raise contract.ScopeViolation(refusal)
+        wanted = planned if selected is None else selected
         measurements = (
             repair_feasibility(
                 root,
@@ -3350,15 +3364,10 @@ def repair_preflight(
             if cards is not None
             else ()
         )
-        contract = round_close._phase_contract()
-        if wave and not wanted <= required:
-            raise contract.ScopeViolation(
-                f"cards outside the repair selection {sorted(required)}: "
-                f"{sorted(wanted - required)}"
-            )
         machine.begin_implementation_attempt(
             guide=canonical_ref(guide),
-            attempted_cards=required if wave else wanted,
+            attempted_cards=wanted,
+            changed_declared_scope=wanted,
             measurement_corrections=tuple(
                 contract.RepairMeasurementCorrection(**row) for row in measurements
             ),
@@ -3387,15 +3396,6 @@ def repair_preflight(
         round_close._committed_text(root, package["Goal doc"])[1], "Source reports"
     ):
         round_close._committed_text(root, path)
-    state = round_close.cycle_state(
-        root,
-        guide,
-        ledger=ledger,
-        amendments=budget_amendments,
-        act=global_gate_resumption,
-    )
-    facts = state.cycle.facts
-    selected = None if cards is None else _attempt_refs(root, guide, cards)
     for path in state.budget_amendments:
         round_close._committed_text(root, path)
     for path in (
@@ -3407,69 +3407,32 @@ def repair_preflight(
         round_close._require_committed_lifecycle_corpus(
             root, boundary="repair-preflight"
         )
-    if attempt_base is not None and (
-        not isinstance(attempt_base, str)
-        or round_close.FULL_SHA.fullmatch(attempt_base) is None
-        or not facts.ancestor(attempt_base, facts.head)
-        or (writer_start is not None and not facts.ancestor(attempt_base, writer_start))
-        or (
-            verification != "none"
-            and not facts.ancestor(
-                round_close._adding_commit(root, facts.head, verification),
-                attempt_base,
-            )
+    if closing and verification == "none" and state.chain.segments[-1].effect:
+        # Effect waves already replayed the closing outcome at their start.
+        verification = state.feedback
+    continuing = None
+    if state.running and (pending_attempt is not None or closing):
+        item = state.chain.segments[-1].rounds[-1]
+        record = item.reports[-1].record
+        existing = attempt_identity.report_identity(
+            (
+                item.guide,
+                item.feedback if state.head else canonical_ref(state.feedback),
+            ),
+            record.supplement,
+            record.results,
         )
-    ):
-        raise RoundEvidenceError(
-            f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
-        )
-    if (
-        state.running
-        and (pending_attempt is not None or closing)
-        and not (state.stop or state.contradictions)
-    ):
-        part = state.chain.segments[-1]
-        item = part.rounds[-1]
-        current = item.reports[-1]
-        recorded = attempt_identity.report_identity(
-            (item.guide, canonical_ref(verification)),
-            current.record.supplement,
-            current.record.results,
-        )
-        # A close can add receipts to an earlier report of the same attempt.
-        if (
-            closing
-            and selected is not None
-            and current.record.results.keys() <= selected
-        ):
+        if closing:
+            # Final close may extend the report with later waves of this attempt.
             pending_attempt = attempt_identity.report_identity(
                 (canonical_ref(guide), canonical_ref(verification)),
                 canonical_ref(supplement) if supplement is not None else None,
-                current.record.results,
+                record.results
+                if selected is not None and record.results.keys() <= selected
+                else (),
             )
-        expected_feedback = state.head.ref if state.head else "none"
-        if (
-            item.feedback == expected_feedback
-            and pending_attempt is not None
-            and not attempt_identity.compare(recorded, pending_attempt)
-        ):
-            write = round_close._adding_commit(root, facts.head, item.reports[0].path)
-            before = round_close.git(
-                root, "attempt/report-parent", "rev-parse", write + "^"
-            )
-            if attempt_base is not None and not facts.ancestor(attempt_base, before):
-                raise RoundEvidenceError(
-                    f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
-                )
-            prior = cycle_fold.read(
-                root, ledger=ledger, revision=attempt_base or before
-            )
-            state = cycle_fold.fold(
-                prior,
-                package["Goal doc"],
-                amendments=budget_amendments,
-                act=global_gate_resumption,
-            )
+        if pending_attempt == existing:
+            continuing = frozenset(existing.cards)
     summary = state.summary()
     entries, unparked = parked_decision_entries(root, guide, parked)
     parked_refs = []
@@ -3486,7 +3449,6 @@ def repair_preflight(
         raise RoundEvidenceError(
             f"duplicate parked card entries; {next_step(ROUTE_REPAIR_PREFLIGHT_PARKED)}"
         )
-    held_at = writer_start or attempt_base
     admitted = cycle_fold.attempt_admission(
         state,
         guide,
@@ -3494,11 +3456,7 @@ def repair_preflight(
         selected,
         wave=wave,
         parked=parked_cards,
-        held=(
-            held_cards(root, guide, held_at)
-            if held_at is not None and state.decision_cards
-            else None
-        ),
+        continuing=continuing,
     )
     if admitted.reason is not None:
         if admitted.reason.startswith("implementation attempt must equal"):
@@ -3515,20 +3473,6 @@ def repair_preflight(
                 "; ".join(details) + "; " + next_step(ROUTE_REPAIR_PREFLIGHT_PARKED)
             )
         return {"launch_admitted": False, "reason": admitted.reason, "state": summary}
-    if attempt_base is not None and attempt_base != state.cycle.facts.head:
-        at_base = cycle_fold.fold(
-            cycle_fold.read(root, ledger=ledger, revision=attempt_base),
-            package["Goal doc"],
-            amendments=budget_amendments,
-            act=global_gate_resumption,
-        )
-        original = cycle_fold.attempt_admission(
-            at_base, guide, verification, selected, wave=wave, parked=parked_cards
-        )
-        if original.reason is not None or original.round != admitted.round:
-            raise RoundEvidenceError(
-                f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
-            )
     corrections: tuple[dict[str, str], ...]
     if cards is None:
         selected, corrections = admitted.cards, ()
@@ -3560,7 +3504,6 @@ def repair_preflight(
         "reason": None,
         "state": summary,
         "delivery_round": admitted.round,
-        "base": attempt_base or facts.head,
         "attempted_cards": sorted(selected),
         "measurement_corrections": corrections,
         **({"immutable_readers": readers} if readers else {}),
@@ -3604,6 +3547,7 @@ def _oracle_dispatch_reading(
     supplement: str | None = None,
     recheck_readers: bool = False,
     global_gate_resumption: str | None = None,
+    parked: Sequence[str] = (),
 ) -> tuple[dict[str, str], ...]:
     """Read the whole attempt's admission for this wave's subset."""
     try:
@@ -3617,6 +3561,7 @@ def _oracle_dispatch_reading(
             budget_amendments=budget_amendments,
             recheck_readers=recheck_readers,
             global_gate_resumption=global_gate_resumption,
+            parked=parked,
             wave=True,
         )
         reason = admission["reason"]
@@ -3637,7 +3582,6 @@ def oracle_attempt_errors(
     cards: Sequence[str],
     budget_amendments: Sequence[str] = (),
     *,
-    writer_start: str | None = None,
     global_gate_resumption: str | None = None,
 ) -> list[str]:
     """The oracle's admission of a context-free attempt's whole card set.
@@ -3648,7 +3592,7 @@ def oracle_attempt_errors(
     """
     guide_path = physical_path(root, guide)
     ledger = _oracle_ledger(root, read_artifact(root, guide_path, encoding="utf-8"))
-    if ledger is None or not cards:
+    if ledger is None:
         return []
     try:
         admitted = repair_preflight(
@@ -3660,7 +3604,6 @@ def oracle_attempt_errors(
             list(cards),
             budget_amendments=budget_amendments,
             global_gate_resumption=global_gate_resumption,
-            writer_start=writer_start,
             closing=True,
         )
     except ValueError as error:
@@ -3698,16 +3641,6 @@ def writer_cards(guide: str) -> set[str]:
 WRITERLESS_FILES = (" — files: none — ", " — files: `none` — ")
 
 
-def held_cards(root: Path, guide: str, revision: str = "HEAD") -> frozenset[str]:
-    from tools import cycle_fold
-
-    facts = cycle_fold.read(root, revision=revision)
-    document = facts.documents[canonical_ref(guide)]
-    return frozenset(
-        cycle_fold.awaiting_decision(facts, cycle_fold.decision_cards(facts, document))
-    )
-
-
 def prepare_attempt_cards(
     root: Path,
     guide: str,
@@ -3723,32 +3656,33 @@ def prepare_attempt_cards(
     ledger = _oracle_ledger(root, text)
     if ledger is None:
         return cards
-    plan = tier.read_plan(text)
-    skipped: set[str] = set()
-    if any(field in text for field in ("**Decision needed:**", *WRITERLESS_FILES)):
+    wave_cards = (
+        [
+            card
+            for agent in tier.read_plan(text)
+            if agent.wave == wave
+            for card in agent.cards
+        ]
+        if cards is None
+        else list(cards)
+    )
+    selected = wave_cards
+    if cards is None and any(
+        field in text for field in ("**Decision needed:**", *WRITERLESS_FILES)
+    ):
         state = round_close.cycle_state(
             root,
             guide,
             ledger=ledger,
             amendments=inner_redispatch.budget_amendments(request),
         )
-        if (
-            not state.begun
-            and canonical_ref(guide) == state.guide.ref
-            and state.chain.segments[-1].source is not None
-        ):
-            return cards
-        skipped = {
+        eligible = {
             tier.normalise_card(card.rpartition("#")[2])
-            for card in state.awaiting_decision.keys()
-            | (state.guide.record.cards.keys() - state.writer_cards)
+            for card in state.attempt_selection
         }
-    wave_cards = (
-        list(cards)
-        if cards is not None
-        else [card for agent in plan if agent.wave == wave for card in agent.cards]
-    )
-    selected = [card for card in wave_cards if tier.normalise_card(card) not in skipped]
+        selected = [
+            card for card in wave_cards if tier.normalise_card(card) in eligible
+        ]
     feedback = request.get("feedback") if isinstance(request, Mapping) else None
     act = inner_redispatch.resumed_act(root, guide, feedback)
     if verification is None and (feedback in (None, "initial") or act):
@@ -3761,7 +3695,7 @@ def prepare_attempt_cards(
             inner_redispatch.budget_amendments(request),
             global_gate_resumption=str(feedback) if act else None,
         )
-    return cards if selected == wave_cards else selected
+    return cards if selected == wave_cards and verification is None else selected
 
 
 def effect_first_pass_admission(
@@ -3803,8 +3737,9 @@ def effect_first_pass_admission(
             f"pass its JSON as --attempt-context; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
         )
     try:
-        recorded = json.loads(attempt_context.read_text(encoding="utf-8"))["inputs"]
-        context_verification = recorded["verification"]
+        recorded = json.loads(attempt_context.read_text(encoding="utf-8"))
+        context_verification = recorded["inputs"]["verification"]
+        selected = recorded["attempted_cards"] if cards is None else list(cards)
     except (OSError, KeyError, TypeError, ValueError) as error:
         detail, route = untail(error, ROUTE_REPAIR_PREFLIGHT_EFFECT)
         raise RoundEvidenceError(
@@ -3823,7 +3758,7 @@ def effect_first_pass_admission(
         guide,
         context_verification,
         None,
-        list(cards) if cards else list(card_sections(guide_text)),
+        selected,
         attempt_context,
     )
     return True
@@ -3844,7 +3779,7 @@ def repair_dispatch_context(
     *,
     recheck_readers: bool = True,
     budget_amendments: Sequence[str] = (),
-    writer_start: str | None = None,
+    closing: bool = False,
 ) -> tuple[dict[str, str], ...]:
     """Recompute the existing preflight result; it is context, never scope authority."""
     attempt_cards = None
@@ -3931,7 +3866,7 @@ def repair_dispatch_context(
                 raise ValueError("attempt context has no exact card set")
             pending_attempt = attempt_identity.report_identity(
                 (canonical_ref(inputs["guide"]), canonical_ref(inputs["verification"])),
-                inputs["supplement"],
+                canonical_ref(inputs["supplement"]) if inputs["supplement"] else None,
                 (canonical_ref(card) for card in attempt_cards),
             )
             fresh = repair_preflight(
@@ -3940,7 +3875,7 @@ def repair_dispatch_context(
                 verification,
                 root / ledger,
                 supplement,
-                attempt_cards,
+                cards if closing else attempt_cards,
                 recheck_readers=recheck_readers,
                 outcomes=outcomes,
                 outcome_accounting=accounting,
@@ -3949,18 +3884,34 @@ def repair_dispatch_context(
                 budget_amendments=recorded_amendments,
                 evidence_only=bool(evidence_inputs),
                 pending_attempt=pending_attempt,
-                attempt_base=value.get("base"),
-                writer_start=writer_start,
+                closing=closing,
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
-            # Released contexts did not carry a base.
-            if "base" not in value:
-                fresh.pop("base", None)
+            if closing:
+                fresh["attempted_cards"] = attempt_cards
             if _comparable(fresh) != _comparable(value):
                 raise ValueError(
                     "attempt context is stale or altered; repeat repair-preflight"
                 )
+            if closing:
+                return tuple(fresh["measurement_corrections"])
+            if cards and (
+                added := _attempt_refs(root, guide, cards) - set(attempt_cards)
+            ):
+                # The wave may add a question answered after this preflight.
+                _oracle_dispatch_reading(
+                    root,
+                    guide,
+                    verification,
+                    root / ledger,
+                    cards,
+                    recorded_amendments,
+                    supplement=supplement,
+                    global_gate_resumption=global_gate_resumption,
+                    parked=parked,
+                )
+                attempt_cards.extend(sorted(added))
         except (OSError, KeyError, TypeError, ValueError) as error:
             detail, route = untail(error, ROUTE_REPAIR_PREFLIGHT)
             raise RoundEvidenceError(
@@ -6240,7 +6191,7 @@ def admission_cards(guide: str, cards: Sequence[str] | None = None) -> list[str]
             + "; "
             + next_step(ROUTE_ADMITTED_STATE_CARDS)
         )
-    if "files: none" in guide or "files: `none`" in guide:
+    if any(field in guide for field in WRITERLESS_FILES):
         selected &= writer_cards(guide)
     return sorted(selected)
 

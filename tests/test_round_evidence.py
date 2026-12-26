@@ -3140,7 +3140,7 @@ class RoundEvidenceTests(unittest.TestCase):
             ):
                 evidence.repair_dispatch_context(*dispatch)
 
-    def test_repair_uses_the_saved_base_at_a_later_head(self) -> None:
+    def test_repair_keeps_the_same_context_at_a_later_head(self) -> None:
         from tests import test_cycle_fold as fold
 
         cycle = fold.Package(self)
@@ -3158,8 +3158,8 @@ class RoundEvidenceTests(unittest.TestCase):
         cycle.put("later.txt", "a later wave's commit")
         later = preflight("IMPL-2", "IMPL-1")
         self.assertTrue(first["launch_admitted"])
-        self.assertNotEqual(first["base"], later["base"])
-        self.assertNotEqual(evidence._comparable(first), evidence._comparable(later))
+        self.assertFalse({"base", "reservation"} & first.keys())
+        self.assertEqual(evidence._comparable(first), evidence._comparable(later))
         self.assertEqual(
             (),
             evidence.repair_dispatch_context(

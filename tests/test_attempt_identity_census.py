@@ -56,6 +56,8 @@ CLASSIFIED: dict[str, str] = {
         "Applies the phase oracle's round and card admission before an "
         "implementation attempt starts."
     ),
+    "tools/cycle_fold.py:attempt_scope": "Checks the scope of one wave or of the whole attempt.",
+    "tools/cycle_fold.py:attempt_selection": "Projects selectable cards from cycle state.",
     "tools/cycle_fold.py:attempt_admission": (
         "Checks launch scope and cost from cycle state before a dispatch is declared."
     ),
@@ -554,14 +556,12 @@ class AttemptIdentityCensusTests(unittest.TestCase):
                 key
                 for key in (
                     "tools/wave_driver.py:_unspent_reservation",
-                    "tools/wave_driver.py:_attempt_collections",
                     "tools/wave_driver.py:_attempt_earlier_runs",
                     "tools/wave_driver.py:_combined_round_cards",
                 )
                 if key in owner_functions and key not in CLASSIFIED
             ),
             [
-                "tools/wave_driver.py:_attempt_collections",
                 "tools/wave_driver.py:_attempt_earlier_runs",
                 "tools/wave_driver.py:_combined_round_cards",
                 "tools/wave_driver.py:_unspent_reservation",

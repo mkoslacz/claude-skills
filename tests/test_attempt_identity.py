@@ -334,7 +334,7 @@ class DispatchTests(unittest.TestCase):
 
 
 class AttemptRunsTests(unittest.TestCase):
-    def test_includes_same_wave_first_pass_and_excludes_current_and_other_context(
+    def test_includes_all_waves_and_excludes_current_and_other_context(
         self,
     ) -> None:
         declared = {
@@ -362,7 +362,8 @@ class AttemptRunsTests(unittest.TestCase):
         selected = attempt_identity.attempt_runs("w4c", declared, runs)
 
         self.assertEqual(
-            [run_id for run_id, _launch, _path in selected], ["w1", "w2", "w3", "w4b"]
+            [run_id for run_id, _launch, _path in selected],
+            ["w1", "w2", "w3", "w4b", "w5"],
         )
 
 
