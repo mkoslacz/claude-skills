@@ -35,11 +35,6 @@ PACKAGE_CARDS = (
     base.FixtureCard("IMPL-1", "OP-01", 1, "src/a.py"),
     base.FixtureCard("IMPL-2", "OP-02", 1, "src/b.py"),
 )
-STAGED_REPLAN_READER = (
-    "test_every_staged_replan_guide_passes_resumes_own_admission "
-    "(tests.test_runtime_execution_contract.RuntimeExecutionContractTests."
-    "test_every_staged_replan_guide_passes_resumes_own_admission)"
-)
 PROVENANCE_REFUSAL = (
     "target IV replan card sources must belong to its direct or typed "
     "transitive provenance reports"
@@ -301,7 +296,7 @@ Value at emission: stale
         # Plan admission reads agent lines against `#### Scope`, never a Source.
         self.assertEqual(0, planned.returncode, planned.stderr)
         status, failing = self.staged_gate_failures(guide)
-        self.assertEqual((1, [STAGED_REPLAN_READER]), (status, failing))
+        self.assertEqual((1, [f"{guide}: {oracle}"]), (status, failing))
         # A guide committed outside the gate still meets the dispatch admission.
         base.git(self.root, "add", "--", guide)
         base.git(self.root, "commit", "--quiet", "--message", "fixture replan guide")

@@ -42,12 +42,12 @@ class PartialCardReplanCell(cells.ReplanAdmissionFixture):
 
 
 class LegacyPartialCardReplanTests(PartialCardReplanCell):
-    def test_partial_card_replan_is_refused_before_its_round(self) -> None:
+    def test_target_iv_replan_refuses_to_strand_partial_card(self) -> None:
         self.exercise_partial_card("legacy_partial_card_replan")
 
 
 class NewPartialCardReplanTests(PartialCardReplanCell):
     artifact_root = base.LAYOUT_NEW_ROOT
 
-    def test_partial_card_replan_is_refused_before_its_round(self) -> None:
+    def test_target_iv_replan_refuses_to_strand_partial_card(self) -> None:
         self.exercise_partial_card("new_partial_card_replan")

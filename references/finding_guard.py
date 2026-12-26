@@ -4972,6 +4972,19 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
             errors.append(
                 f"{path}: committed lifecycle artifact is immutable; write a new file"
             )
+        if artifact and artifact.cards and _active_at_head(root, prefix, path) is False:
+            toolkit = str(Path(__file__).resolve().parents[1])
+            if toolkit not in sys.path:
+                sys.path.insert(0, toolkit)
+            from tools import round_close
+
+            text = (root / path).read_text(encoding="utf-8")
+            errors.extend(
+                f"{path}: {error}"
+                for error in round_close.prospective_replan_errors(
+                    root, path, text=text, budget_amendments=None
+                )
+            )
         if artifact and not active and artifact.finding_carries:
             errors.append(
                 f"{path}: new reports must use Carried target IVs with original refs; re-emission creates no new task"

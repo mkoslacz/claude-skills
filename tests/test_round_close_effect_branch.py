@@ -7,6 +7,8 @@ import importlib.util
 import io
 import json
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -58,6 +60,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
     # Hook: `Source reports` the First guide's implementation and verification
     # declare; None omits the field, as every other fixture does.
     first_source_reports: tuple[str, ...] | None = None
+    parent = "none — standalone goal"
 
     def __init__(
         self, root: Path, *, roots_to_publish: int = 7, round_bound: int = 2
@@ -70,7 +73,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
         git(root, "config", "user.name", "Effect fixture")
         self.package = (
             f"**Goal doc:** `{self.goal}`\n**First guide:** `{self.guide}`\n"
-            "**Parent cycle:** `none — standalone goal`\n**Severity floor:** medium\n"
+            f"**Parent cycle:** `{self.parent}`\n**Severity floor:** medium\n"
             "**Start profile:** default\n"
         )
         self.write(
@@ -83,6 +86,13 @@ class EffectBranchFixture(OutcomeResumeFixture):
             "| ID | Criterion | How to verify |\n|---|---|---|\n"
             "| BC-1 | marker is available | independent marker reading |\n",
         )
+        if self.parent != "none — standalone goal":
+            self.write(
+                self.parent,
+                "# Cycle plan\n\n"
+                + self.package
+                + f"**Round bound:** {self.round_bound}\n",
+            )
         for source, count in zip(self.sources, self.root_counts, strict=True):
             text = (
                 "# Findings\n\n## Findings\n\n"
@@ -331,7 +341,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
 
     def render_ledger(self) -> None:
         self.ledger.write_text(
-            "**Cycle plan:** `none — standalone goal`\n\n"
+            f"**Cycle plan:** `{self.parent}`\n\n"
             + LEDGER.replace(
                 "\n## A prose section",
                 "\n" + "\n".join(self.rows) + "\n\n## A prose section",
@@ -618,6 +628,10 @@ class EffectBranchFixture(OutcomeResumeFixture):
         with redirect_stdout(out), redirect_stderr(err):
             status = round_evidence.main(argv)
         return status, out.getvalue(), err.getvalue()
+
+
+class InCycleEffectBranchFixture(EffectBranchFixture):
+    parent = "docs/impl-guides/package-cycle-plan.md"
 
 
 class FirstGuideEffectSourceFixture(EffectBranchFixture):
@@ -1027,6 +1041,38 @@ class EffectBranchResumeTests(unittest.TestCase):
             self.assertRegex(
                 err, r"^round close blocked: .*closing outcomes/effect guide"
             )
+
+    def test_effect_replan_waits_for_all_original_root_outcomes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = InCycleEffectBranchFixture(Path(directory), roots_to_publish=6)
+            guide = fixture.guide_text({8: [fixture.effect]}, effect=True)
+
+            def check() -> subprocess.CompletedProcess[str]:
+                fixture.write(fixture.effect_guide, guide)
+                git(fixture.root, "add", "--", fixture.effect_guide)
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(subject.TOOLKIT_ROOT / "references/finding_guard.py"),
+                        "check",
+                        "--root",
+                        str(fixture.root),
+                        "--base",
+                        "HEAD",
+                    ],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+
+            before = check()
+            self.assertEqual(1, before.returncode, before.stdout)
+            self.assertIn("effect guide requires the next queued branch", before.stderr)
+            git(fixture.root, "rm", "--cached", "--", fixture.effect_guide)
+            (fixture.root / fixture.effect_guide).unlink()
+            fixture.add_root_outcome(6)
+            after = check()
+            self.assertEqual(0, after.returncode, after.stderr)
 
     def test_accounting_citing_the_ledger_survives_the_observation_it_admits(
         self,

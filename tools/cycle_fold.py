@@ -3706,6 +3706,26 @@ def fold(
 # --- the draft -----------------------------------------------------------------------
 
 
+def effect_replan_batch(state: State) -> dict[str, Any] | None:
+    """The next effect that can be planned from committed reports."""
+    if (
+        state.outcome_pending
+        or state.dirty_work
+        or state.running
+        or state.awaiting_decision
+        or state.stop
+        or state.unread_effects
+        or not state.effect_pending
+    ):
+        return None
+    batch = state.effect_pending[0]
+    outcome = state.cycle.facts.documents[batch["source_report"]]
+    source = outcome.record.source_report or ""
+    if outcome not in state.cycle.measuring(source, _measured_head(state, source)):
+        return None
+    return batch
+
+
 def _owed_by(state: State, source: str) -> list[str]:
     """R2, R3: what no committed closing outcome of one source measures."""
     if source in state.cycle.roots:

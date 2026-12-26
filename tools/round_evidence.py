@@ -3329,16 +3329,22 @@ def repair_preflight(
         }
     ):
         # The replacement guide's first pass still uses the replan admission.
-        machine, replay = round_close.resume_machine(
-            root=root,
+        machine, replay = round_close.replay_chain(
+            root,
             guide=guide,
             verification=verification,
             ledger=ledger,
-            outcomes=outcomes,
+            outcomes=(
+                None
+                if not outcomes
+                and state.chain.segments[-1].effect is None
+                and any(part.effect is not None for part in state.chain.segments[:-1])
+                else outcomes
+            ),
             outcome_accounting=outcome_accounting,
             global_gate_resumption=global_gate_resumption,
             budget_amendments=budget_amendments,
-            _pending_attempt=pending_attempt,
+            pending_attempt=pending_attempt,
         )
         reason = replay["stop_reason"]
         if reason is not None or replay["spent_rounds"] >= replay["round_bound"]:

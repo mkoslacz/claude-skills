@@ -5326,10 +5326,10 @@ def _refuse_verification_successor(root: Path, head: str) -> None:
             )
 
 
-def _machine_chain(root: Path, guide: str) -> Any:
+def _guide_chain(root: Path, guide: str) -> Any:
     """The chain reader over the current documents; a rewrite is the state's (W2).
 
-    A staged replan guide is read as it will read once committed.
+    A draft replan is placed with the same chain reader.
     """
     from tools import cycle_fold
 
@@ -5349,7 +5349,7 @@ def chain_feeding_head(root: Path, guide: str, attempt: Sequence[str]) -> str | 
     if report_preflight._guard()._default_base(root)[0] is None:
         return None  # nothing is committed yet
     ref = canonical_ref(guide)
-    chain = _machine_chain(root, ref)
+    chain = _guide_chain(root, ref)
     if chain is None:
         return None
     forks = [fault for fault in chain.faults if "more than one end" in fault]
@@ -5377,22 +5377,29 @@ def replay_chain(
     verification: str,
     ledger: Path,
     budget_amendments: Sequence[str] = (),
+    outcomes: Sequence[str] | None = None,
+    outcome_accounting: Mapping[str, Any] | None = None,
+    global_gate_resumption: str | None = None,
+    pending_attempt: attempt_identity.AttemptIdentity | None = None,
 ) -> tuple[Any, dict[str, Any]]:
-    """The one context-free replay: the chain's closing evidence, then `resume_machine`."""
-    outcomes, accounting = chain_closing_evidence(
-        root,
-        guide=guide,
-        verification=verification,
-        budget_amendments=budget_amendments,
-    )
+    """Read replan admission for a draft or first launch from the same chain."""
+    if outcomes is None:
+        outcomes, outcome_accounting = chain_closing_evidence(
+            root,
+            guide=guide,
+            verification=verification,
+            budget_amendments=budget_amendments,
+        )
     return resume_machine(
         root=root,
         guide=guide,
         verification=verification,
         ledger=ledger,
         outcomes=outcomes,
-        outcome_accounting=accounting,
+        outcome_accounting=outcome_accounting,
+        global_gate_resumption=global_gate_resumption,
         budget_amendments=budget_amendments,
+        _pending_attempt=pending_attempt,
     )
 
 
@@ -5400,30 +5407,29 @@ def prospective_replan_errors(
     root: Path,
     guide: str,
     *,
+    text: str | None = None,
     ledger: Path | None = None,
-    budget_amendments: Sequence[str] = (),
+    budget_amendments: Sequence[str] | None = (),
 ) -> list[str]:
-    """Return resume's admission refusal for a staged target-IV replan, if any."""
-    from tools import inner_redispatch
+    """Return the first-launch refusal for an editable replan, if any."""
+    from tools import cycle_fold, inner_redispatch
 
     root = root.resolve()
     token: contextvars.Token[tuple[str, str] | None] | None = None
     try:
         physical = artifact_file(root, guide).relative_to(root).as_posix()
-        text = _committed_blob(
-            root,
-            "",
-            lifecycle_paths.physical_path(root, physical),
-            label="staged replan",
-        ).decode("utf-8")
+        if text is None:
+            text = _committed_blob(
+                root,
+                "",
+                lifecycle_paths.physical_path(root, physical),
+                label="staged replan",
+            ).decode("utf-8")
         if _package_field(text, "Goal doc") is None:
             return []
-        token = _PROSPECTIVE_GUIDE.set((physical, text))
         package = _resume_package_tuple(text)
         replan = _replan_source(root, canonical_ref(physical), text, package)
-        if replan is None or not CARD_VERIFICATION.search(
-            "\n".join(report_preflight._visible(replan[1]))
-        ):
+        if replan is None:
             return []
         if ledger is None:
             parent = package["Parent cycle"]
@@ -5433,12 +5439,53 @@ def prospective_replan_errors(
             if len(ledgers) != 1:
                 return []
             ledger = root / ledgers[0]
+        facts = (
+            cycle_fold.read(root, ledger=ledger) if budget_amendments is None else None
+        )
+        if facts is not None:
+            budget_amendments = [
+                path
+                for path, _, _ in sorted(
+                    cycle_fold.approvals(facts, package),
+                    key=lambda approval: approval[1],
+                )
+            ]
+        if _unquoted(_package_field(replan[1], "Mode")) == "closing":
+            facts = facts or cycle_fold.read(root, ledger=ledger)
+            state = cycle_fold.fold(
+                facts, package["Goal doc"], amendments=budget_amendments or ()
+            )
+            if state.package != package:
+                raise RoundCloseError(
+                    f"resume: guide {physical} belongs to another Goal package; {next_step()}"
+                )
+            artifact, _ = report_preflight._guard()._artifact_from_text(physical, text)
+            contract = _phase_contract()
+            queued = cycle_fold.effect_replan_batch(state)
+            contract.validate_effect_replan_scope(
+                contract.EffectReplanEvidence(
+                    guide=canonical_ref(physical),
+                    source_report=canonical_ref(replan[0]),
+                    card_sources={
+                        card.key: frozenset(card.sources) for card in artifact.cards
+                    },
+                ),
+                None
+                if queued is None
+                else contract.EffectBatch(
+                    branch_origin=queued["branch_origin"],
+                    source_report=queued["source_report"],
+                    refs=tuple(queued["refs"]),
+                ),
+            )
+            return []
+        token = _PROSPECTIVE_GUIDE.set((physical, text))
         replay_chain(
             root,
             guide=physical,
             verification=replan[0],
             ledger=ledger,
-            budget_amendments=budget_amendments,
+            budget_amendments=budget_amendments or (),
         )
     except (RoundCloseError, _phase_contract().ContractViolation) as error:
         return [str(error)]
@@ -5503,7 +5550,7 @@ def _guide_segments(
     physical, text = _committed_text(root, guide)
     guide_id = canonical_ref(physical)
     _replan_source(root, guide_id, text, package)
-    chain = _machine_chain(root, physical)
+    chain = _guide_chain(root, physical)
     if chain.faults:
         raise RoundCloseError(f"resume: {'; '.join(chain.faults)}; {next_step()}")
     for part in chain.segments:

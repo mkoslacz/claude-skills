@@ -3275,6 +3275,29 @@ def _bound_trigger(bound: int, next_round: int) -> str:
     )
 
 
+def validate_effect_replan_scope(
+    evidence: EffectReplanEvidence, batch: EffectBatch | None
+) -> EffectBatch:
+    """The next queued effect alone supplies a replacement guide's cards."""
+    if batch is None:
+        raise TransitionViolation("effect guide requires the next queued branch")
+    card_sources = cast(Mapping[str, frozenset[str]], evidence.card_sources)
+    if evidence.source_report != batch.source_report:
+        raise EvidenceViolation(
+            "effect replan guide must be rooted only in the first queued outcome report"
+        )
+    batch_refs = frozenset(batch.refs)
+    if any(sources - batch_refs for sources in card_sources.values()):
+        raise EvidenceViolation(
+            "effect replan card sources may name only the first queued EFF refs"
+        )
+    if set().union(*card_sources.values()) != set(batch_refs):
+        raise EvidenceViolation(
+            "effect replan target-card sources must cover every queued EFF ref"
+        )
+    return batch
+
+
 def admit_package_attempt(
     *,
     pointers: PhasePointers,
@@ -4424,8 +4447,6 @@ class DeliveryPhaseMachine:
     ) -> BlockedHandover | None:
         """Admit a guide for the next queued EFF branch; its attempt spends a round."""
 
-        if self.phase is not Phase.EFFECT_PLAN or not self.outcomes.effect_pending:
-            raise TransitionViolation("effect guide requires the next queued branch")
         if type(evidence) is not EffectReplanEvidence:
             raise EvidenceViolation(
                 "effect guide requires immutable exact EffectReplanEvidence"
@@ -4456,24 +4477,17 @@ class DeliveryPhaseMachine:
             raise ScopeViolation(
                 "every effect replan target card must belong to its proposed guide"
             )
-        batch = self.outcomes.effect_pending[0]
-        if evidence.source_report != batch.source_report:
-            raise EvidenceViolation(
-                "effect replan guide must be rooted only in the first queued outcome report"
-            )
+        batch = validate_effect_replan_scope(
+            evidence,
+            self.outcomes.effect_pending[0]
+            if self.phase is Phase.EFFECT_PLAN and self.outcomes.effect_pending
+            else None,
+        )
         if set(card_sources) != set(exact_target_cards):
             raise EvidenceViolation(
                 "effect replan evidence must map exactly every target card"
             )
         batch_refs = frozenset(batch.refs)
-        if any(sources - batch_refs for sources in card_sources.values()):
-            raise EvidenceViolation(
-                "effect replan card sources may name only the first queued EFF refs"
-            )
-        if set().union(*card_sources.values()) != set(batch_refs):
-            raise EvidenceViolation(
-                "effect replan target-card sources must cover every queued EFF ref"
-            )
         all_effect_refs = frozenset(
             ref for pending in self.outcomes.effect_pending for ref in pending.refs
         )
