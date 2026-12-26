@@ -269,9 +269,10 @@ end, including after `floor met`, where the register may still hold entries the 
 
 ### R10 — The end state
 
-**The severity floor is met with the implementation finished**: no open ref of the cycle's source
-reports sits at or above the floor, **and** every finding that was at or above it is closed through
-all three stages — `impl`, then `impl-verify`, then `outcome-review`.
+**The severity floor is met with the implementation finished** when the only open refs at or
+above the floor are the cycle's known limitations (see `references/review-lifecycle.md` →
+`## Finding decisions`), **and** every other finding at or above it is closed by operator decision
+or through all three stages — `impl`, then `impl-verify`, then `outcome-review`.
 
 A floor met with findings that have only been implemented **is not the end state**: verification
 closes a finding, and `outcome-review` says whether its expected effect landed.

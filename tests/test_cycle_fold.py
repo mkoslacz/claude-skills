@@ -4244,5 +4244,276 @@ def cycle_phase(ledger: Path) -> str:
     return ledger.read_text().splitlines()[-1].split("|")[3].strip()
 
 
+class KnownLimitationTests(unittest.TestCase):
+    REF = f"{SOURCE}#CR-01"
+    TABLE = "| Finding | Basket | Reason | Evidence |\n|---|---|---|---|\n"
+    READER = "**Second reading:** second-model; agrees: CR-01; repair: none"
+    NOTICE = f"{REF}: known limitation in {GUIDE}; the operator can restore it"
+
+    def package(
+        self,
+        *,
+        ref: str = REF,
+        rows: str | None = None,
+        sources: tuple[str, ...] = (SOURCE,),
+        planned: bool = False,
+    ) -> Package:
+        name = ref.partition("#")[2]
+
+        def edit(path: str, text: str) -> str:
+            if path == SOURCE and not planned:
+                return text.replace(
+                    "\n## Handoff", f"| {name} | medium | uncarded |\n\n## Handoff"
+                ).replace("- Scope: OP-01\n", f"- Scope: OP-01, {name}\n")
+            if path == GUIDE:
+                source = ", ".join(f"`{report}`" for report in sources)
+                return text.replace(
+                    "\n## Cards",
+                    f"\n**Source:** {source}\n\n{rows or ''}\n## Cards",
+                )
+            return text
+
+        return Package(self, {A: (OP_1, ref) if planned else (OP_1,)}, edit)
+
+    def triage(self, *rows: tuple[str, str], reader: str = READER) -> str:
+        # A separate table for each pass so the second reader can overturn the first.
+        return (
+            "## Triage notes\n\n"
+            + f"\n{reader}\n\n".join(
+                f"{self.TABLE}| `{ref}` | {basket} | no loss | trace.log |\n"
+                for ref, basket in rows
+            )
+            + (f"\n{reader}\n" if len(rows) == 1 else "")
+        )
+
+    def guard(self, cycle: Package, command: str = "open") -> str:
+        script = (
+            Path(subject.__file__).resolve().parents[1] / "references/finding_guard.py"
+        )
+        run = subprocess.run(
+            [sys.executable, str(script), command, "--root", str(cycle.root)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, run.returncode, run.stderr)
+        return run.stdout
+
+    def opening(self, cycle: Package, ref: str = REF) -> tuple[str, str]:
+        (line,) = [
+            line for line in self.guard(cycle).splitlines() if f"`{ref}` |" in line
+        ]
+        _, state, _, _, _, evidence, _ = line.split("|")
+        return state.strip(), evidence.strip()
+
+    def readings(self, cycle: Package) -> tuple[dict[str, Any], str, str]:
+        code, out, err = base.drive(*cycle.argv())
+        self.assertEqual(0, code, err)
+        return (
+            json.loads(out),
+            err,
+            subject.render_progress(cycle.root, GUIDE)["display"],
+        )
+
+    def test_01_the_final_row_of_the_triage_table_stands(self) -> None:
+        for first, last, expected in (
+            ("repair", "known limitation", ("known limitation", GUIDE)),
+            ("known limitation", "repair", ("unplanned", "no guide")),
+        ):
+            with self.subTest(first=first, last=last):
+                rows = self.triage((self.REF, first), ("CR-01", last))
+                # An unrelated table after triage has no verdict.
+                rows += (
+                    f"\n| Example | Meaning |\n|---|---|\n| `{self.REF}` | {first} |\n"
+                )
+                self.assertEqual(expected, self.opening(self.package(rows=rows)))
+
+    def test_02_without_a_named_second_reader_the_cycle_stays_owed(self) -> None:
+        for line in (
+            "",
+            "**Second reading:** no second model; agrees: CR-01",
+            "**Second reading:** <model>; agrees: CR-01",
+            "**Second reading:** second-model; agrees: none; repair: CR-01",
+            "**Second reading:** second-model; agrees: CR-02; repair: none",
+            "**Second reading:** second-model",
+        ):
+            with self.subTest(line=line):
+                cycle = self.package(
+                    rows=self.triage((self.REF, "known limitation"), reader=line)
+                )
+                cycle.finish()
+                result, _, _ = self.readings(cycle)
+                self.assertFalse(result["cycle_complete"])
+                self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
+                self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+
+    def test_02_a_row_the_second_reader_disputed_stands_once_judged_again(self) -> None:
+        reader = "**Second reading:** second-model; agrees: none; repair: CR-01"
+        for last, expected in (
+            ("known limitation", ("known limitation", GUIDE)),
+            ("repair", ("unplanned", "no guide")),
+        ):
+            with self.subTest(last=last):
+                rows = self.triage(
+                    (self.REF, "known limitation"), (self.REF, last), reader=reader
+                )
+                self.assertEqual(expected, self.opening(self.package(rows=rows)))
+
+    def test_02_a_later_guide_that_asks_for_repair_ends_the_limitation(self) -> None:
+        rows = self.triage((self.REF, "known limitation"))
+        cycle = self.package(rows=rows)
+        cycle.put(
+            "docs/impl-guides/later-guide.md",
+            cycle.text(GUIDE)
+            .replace(GOAL, "docs/impl-guides/later-goal.md")
+            .replace("known limitation", "repair"),
+        )
+        self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+
+    def test_03_a_bare_id_requires_one_source_but_an_exact_ref_selects_one(
+        self,
+    ) -> None:
+        other = "docs/audits/other.md"
+        for cell, expected in (
+            ("CR-01", ("unplanned", "no guide")),
+            (self.REF, ("known limitation", GUIDE)),
+        ):
+            with self.subTest(cell=cell):
+                cycle = self.package(
+                    rows=self.triage((cell, "known limitation")),
+                    sources=(SOURCE, other),
+                )
+                cycle.put(other, cycle.text(SOURCE))
+                self.assertEqual(expected, self.opening(cycle))
+                self.assertEqual(
+                    ("unplanned", "no guide"), self.opening(cycle, f"{other}#CR-01")
+                )
+
+    def test_04_reserved_prefixes_cards_and_decisions_keep_their_states(self) -> None:
+        for name in ("OP-02", "IV-01", "EFF-01"):
+            with self.subTest(name=name):
+                ref = f"{SOURCE}#{name}"
+                cycle = self.package(
+                    ref=ref, rows=self.triage((ref, "known limitation"))
+                )
+                self.assertEqual(("unplanned", "no guide"), self.opening(cycle, ref))
+        rows = self.triage((self.REF, "known limitation"))
+        self.assertEqual(
+            ("not attempted", A), self.opening(self.package(rows=rows, planned=True))
+        )
+        cycle = self.package(rows=rows).finish()
+        foreign = self.package(planned=True).text(GUIDE)
+        cycle.put(
+            "docs/impl-guides/foreign-guide.md",
+            foreign.replace(GOAL, "docs/impl-guides/foreign-goal.md"),
+        )
+        result, _, _ = self.readings(cycle)
+        self.assertFalse(result["cycle_complete"])
+        self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
+
+        cycle = self.package(rows=rows)
+        cycle.rejects(self.REF)
+        self.assertNotIn(f"`{self.REF}` |", self.guard(cycle))
+
+    def test_05_operator_restoration_passes_the_guard_and_survives_a_later_guide(
+        self,
+    ) -> None:
+        rows = self.triage((self.REF, "known limitation"))
+        cycle = self.package(rows=rows).finish()
+        self.assertEqual(("known limitation", GUIDE), self.opening(cycle))
+
+        def decision(ref: str) -> str:
+            return (
+                f"## Triage notes\n\n| Finding | Basket |\n|---|---|\n| `{ref}` | repair |\n"
+                "\n## Handoff\n- Source: operator\n- Scope: none\n- State: approved\n"
+                "- Evidence: operator\n- Next: none\n"
+            )
+
+        cycle.put(DECISION, decision("CR-01"))
+        self.assertEqual(("known limitation", GUIDE), self.opening(cycle))
+        # The approved restoration is a fresh report and Scope names zero closures.
+        restore = DECISION.replace("1500", "1501")
+        cycle.write(restore, decision(self.REF))
+        git(cycle.root, "add", "--", restore)
+        self.guard(cycle, "check")
+        self.assertEqual(("known limitation", GUIDE), self.opening(cycle))
+        cycle.commit("operator restores the exact finding")
+        cycle.put(
+            "docs/impl-guides/later-guide.md",
+            cycle.text(GUIDE).replace(GOAL, "docs/impl-guides/later-goal.md"),
+        )
+        self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+        result, _, _ = self.readings(cycle)
+        self.assertFalse(result["cycle_complete"])
+        self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
+        git(cycle.root, "rm", "--", restore)
+        git(cycle.root, "commit", "-qm", "Remove the decision report")
+        self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+
+    def test_06_a_later_addition_or_edit_of_triage_cannot_complete_a_cycle(
+        self,
+    ) -> None:
+        for initial in (
+            "",
+            self.triage((self.REF, "repair")),
+            self.triage((self.REF, "known limitation")),
+        ):
+            with self.subTest(initial=initial):
+                cycle = self.package(rows=initial).finish()
+                replacement = self.triage((self.REF, "known limitation")).replace(
+                    "trace.log", "revised.log"
+                )
+                text = cycle.text(GUIDE)
+                cycle.put(
+                    GUIDE,
+                    text.replace(initial, replacement)
+                    if initial
+                    else text.replace("## Cards", replacement + "\n## Cards"),
+                )
+                result, _, _ = self.readings(cycle)
+                self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+                self.assertFalse(result["cycle_complete"])
+                self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
+
+        cycle = self.package(rows=self.triage((self.REF, "known limitation")))
+        cycle.put(GUIDE, cycle.text(GUIDE) + "\n## Notes\n\nAn unrelated note.\n")
+        self.assertEqual(("known limitation", GUIDE), self.opening(cycle))
+
+    def test_07_both_readers_show_the_limit_even_after_completion(self) -> None:
+        cycle = self.package(rows=self.triage((self.REF, "known limitation")))
+        result, notes, progress = self.readings(cycle)
+        self.assertFalse(result["cycle_complete"])
+        self.assertIn(f"round close: {self.NOTICE}", notes.splitlines())
+        self.assertIn(self.NOTICE, progress.splitlines())
+        cycle.verify("verified")
+        cycle.row(self.REF)
+        cycle.measure(OP_1)
+        result, notes, progress = self.readings(cycle)
+        self.assertTrue(result["cycle_complete"], result)
+        self.assertEqual(1, result["open_set_cardinality"])
+        self.assertEqual(
+            subject.open_set_digest((self.REF,)), result["open_set_digest"]
+        )
+        self.assertIn(f"round close: {self.NOTICE}", notes.splitlines())
+        self.assertIn(self.NOTICE, progress.splitlines())
+
+    def test_07_a_foreign_guide_does_not_remove_this_cycles_debt(self) -> None:
+        cycle = self.package().finish()
+        foreign = "docs/impl-guides/foreign-guide.md"
+        triage = self.triage((self.REF, "known limitation"))
+        cycle.put(
+            foreign,
+            cycle.text(GUIDE)
+            .replace(GOAL, "docs/impl-guides/foreign-goal.md")
+            .replace("## Cards", triage + "\n## Cards"),
+        )
+        self.assertEqual(("known limitation", foreign), self.opening(cycle))
+        result, notes, progress = self.readings(cycle)
+        self.assertFalse(result["cycle_complete"])
+        self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
+        self.assertNotIn(f"round close: {self.NOTICE}", notes.splitlines())
+        self.assertNotIn(self.NOTICE, progress.splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2463,6 +2463,7 @@ class State:
     contradictions: tuple[str, ...]
     gaps: tuple[str, ...]
     notes: tuple[str, ...]
+    limitations: tuple[str, ...]
 
     @property
     def chain(self) -> Chain:
@@ -3059,9 +3060,16 @@ def fold(
     )
     unmeasured = unmeasured_findings(cycle)
     unread_effects = unmeasured_effects(cycle)
+    limits = report_preflight._guard().known_limitations(facts, links.guides)
     uncarded = [
         ref for ref in uncarded_findings(cycle) if ref not in open_targets | below_floor
     ]
+    limitations = tuple(
+        f"{ref}: known limitation in {limits[ref]}; the operator can restore it"
+        for ref in uncarded
+        if ref in limits
+    )
+    uncarded = [ref for ref in uncarded if ref not in limits]
     low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]
     head = links.head
     owed = [
@@ -3161,6 +3169,7 @@ def fold(
         contradictions=tuple(dict.fromkeys(wrong)),
         gaps=(*gaps, *unsaid, *crossed, *unretained(facts, ledger)),
         notes=tuple(notes),
+        limitations=limitations,
     )
 
 

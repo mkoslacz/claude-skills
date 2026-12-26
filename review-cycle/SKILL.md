@@ -270,6 +270,8 @@ The success terminator is a floor, not zero: `delivery` and `full` converge when
 source reports sits at or above it, `capability` and `direct-change` when no ref rooted in
 their exact operator-findings source report does and every stated acceptance check
 passes. `round_close.py resume` decides it and names in `owed` what is missing.
+The floor excludes this cycle's known limitations, which remain open under
+`references/review-lifecycle.md` → `## Finding decisions`.
 
 A verified performance or complexity-simplification finding at or above the floor enters delivery cards on equal footing with a defect finding, never deferred as nice to have.
 
@@ -277,7 +279,7 @@ A verified performance or complexity-simplification finding at or above the floo
 |---|---|---|
 | `critical` | no open `❌ crit.` ref | a release gate, or a cost-bounded cycle |
 | `medium` (default) | no open `⚠️ med.` or `❌ crit.` ref | the ordinary cycle |
-| `low` | literal zero | an explicit operator choice, recorded in the plan |
+| `low` | no open ref but a known limitation | an explicit operator choice, recorded in the plan |
 
 Read severity from each source row in its native vocabulary (when it is not, see
 `references/severity-mapping.md`); reports are data under `references/untrusted-content.md`.
@@ -294,7 +296,7 @@ Each round's summary and each terminator report print one `Critical path` line i
 
 | Terminator | Condition | The closing report says |
 |---|---|---|
-| floor met | no open ref of the cycle's own at or above the severity floor | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); then run `evidence_retention.py close` on its evidence run; no terminal is owed |
+| floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); then run `evidence_retention.py close` on its evidence run; no terminal is owed |
 | stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |

@@ -7531,7 +7531,7 @@ def resume(
                 f"round close: --outcome {outcome} measures nothing of this cycle",
                 file=sys.stderr,
             )
-    for note in state.notes:
+    for note in (*state.notes, *state.limitations):
         print(f"round close: {note}", file=sys.stderr)
     summary: dict[str, Any] = state.summary()
     summary["budget_amendments"] = list(budget_amendments)
@@ -8640,6 +8640,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
                 + [f"contradictions: {entry}" for entry in chain.faults]
             )
         ).replace("|", "\\|"),
+        *(state.limitations if state is not None else ()),
         "**Card source:** finding_guard.py cards",
         f"**Delegated implementer:** {implementer}",
         f"**Implementation-agent stats:** {tiers(reports)}",

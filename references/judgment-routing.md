@@ -50,6 +50,8 @@ or global model switch is needed. This policy governs new launches, not historic
 Before the planner starts, launch one fresh owner of class `semantic review`, in one run, on the
 findings of the plan's own source reports that clear the severity filter and are open as `unplanned`,
 a replan's target `IV-nn` included. Leave out outcomes the operator asked for and every `EFF-nn`.
+What `known limitation` does, and how the operator restores a finding:
+`references/review-lifecycle.md` → `## Finding decisions`.
 
 ```text
 <resolved-toolkit>/tools/triage-run.sh --root <repository> --commit <HEAD> --model <model> --effort <effort> --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]

@@ -22,8 +22,12 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import takewhile
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from tools.cycle_fold import Document, Facts
 
 try:
     from markdown_it import MarkdownIt
@@ -82,6 +86,7 @@ BARE_ARTIFACT_ROOTS = tuple(f"docs/{kind}/" for kind in ARTIFACT_KINDS)
 ARTIFACT_PATH_PART = r"docs/(?:plumbrule/)?(?:audits|impl-guides)/"
 DECISION_ROOTS = ("docs/audits/", f"{TOOLKIT_ROOT}audits/")
 DECISION_ROOT = DECISION_ROOTS[0]
+KNOWN_LIMITATION = "known limitation"
 DISCHARGE_WORD = "discharged"
 LANDED_WORD = "landed"
 DECISION_WORDS = {"rejected", DISCHARGE_WORD, LANDED_WORD}
@@ -228,6 +233,8 @@ class Card:
 class Artifact:
     path: str
     handoff: dict[str, str] = field(default_factory=dict)
+    triage: list[tuple[str, ...]] = field(default_factory=list)
+    second_reading: set[str] | None = None
     scope_open_refs: set[str] = field(default_factory=set)
     findings: list[str] = field(default_factory=list)
     finding_carries: dict[str, str] = field(default_factory=dict)
@@ -1000,6 +1007,25 @@ def _cells(line: str) -> list[str]:
     if not line.lstrip().startswith("|"):
         return []
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _parse_triage(lines: list[str], artifact: Artifact) -> None:
+    notes = _section(lines, "## Triage notes")
+    for index, line in enumerate(notes[:-1]):
+        if line.startswith("| Finding | Basket |") and re.fullmatch(
+            r"\|[-:| ]+\|\s*", notes[index + 1]
+        ):
+            cells = takewhile(
+                lambda row: len(row) >= 2, map(_cells, notes[index + 2 :])
+            )
+            artifact.triage.extend(map(tuple, cells))
+    for line in notes:
+        said = re.fullmatch(r"\*\*Second reading:\*\* ([^;<{]+)((?:; [^<{]+)?)", line)
+        if said and said[1].strip(" `").casefold() not in {"none", "no second model"}:
+            agreed, _, disputed = said[2].partition("repair:")
+            artifact.second_reading = set(re.findall(r"[A-Z]+-\d+", agreed)) - set(
+                re.findall(r"[A-Z]+-\d+", disputed)
+            )
 
 
 @dataclass(frozen=True)
@@ -2154,6 +2180,8 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         errors.append(f"{relative}: {swallowed}")
     lines = _drop_quoted(lines, quoted)
     _parse_handoff(lines, artifact)
+    if "| Finding | Basket |" in content:
+        _parse_triage(lines, artifact)
     _parse_not_read_recovery(lines, artifact)
     artifact.scope_open_refs = _scope_open_refs(
         lines, artifact.handoff.get("Scope", "")
@@ -3476,6 +3504,8 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     lines = _drop_quoted(lines, quoted)
     artifact = Artifact(path)
     _parse_handoff(lines, artifact)
+    if "| Finding | Basket |" in content:
+        _parse_triage(lines, artifact)
     _parse_not_read_recovery(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_iv_carry(lines, artifact)
@@ -5007,7 +5037,102 @@ def _print_cards(analysis: Analysis) -> None:
         print(f"| `{card_ref}` | {state} | {attempted} | {verified} |")
 
 
-def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
+def _basket(row: tuple[str, ...]) -> str:
+    return row[1].strip(" `*").casefold()
+
+
+def known_limitations(
+    facts: Facts, guides: Iterable[str] | None = None
+) -> dict[str, str]:
+    """Findings a guide's triage left without a card: the second model agreed or the
+    row was judged again, and it stood in the first active version and still stands."""
+    candidates = [
+        guide
+        for ref in (facts.documents if guides is None else guides)
+        if ref.startswith("docs/impl-guides/")
+        and (guide := facts.documents[ref]).artifact.active
+        and guide.artifact.second_reading is not None
+        and (guide.artifact.cards or "## Cards" in _visible_lines(guide.text))
+    ]
+    if not candidates or not facts.as_written:
+        return {}
+    from tools.round_close import source_entries
+
+    analysis: Analysis = facts.analysis
+    identity = analysis.canonical_finding
+    excluded = set(analysis.decided) | {
+        identity(ref) for card in analysis.cards.values() for ref in card.sources
+    }
+    excluded.update(
+        identity(row[0].strip(" `"))
+        for path in facts.history
+        if path.startswith(DECISION_ROOT)
+        and Path(path).name.startswith("operator-decisions-")
+        for _, decision in facts.first_versions(path)
+        for row in decision.artifact.triage
+        if _basket(row) == "repair"
+    )
+    eligible = analysis.findings - excluded
+
+    def verdicts(guide: Document) -> dict[str, tuple[tuple[str, ...], bool]]:
+        rows: dict[str, tuple[tuple[str, ...], bool]] = {}
+        agreed = guide.artifact.second_reading or set()
+        sources = guide.record.sources or tuple(
+            _canonical_artifact_path(source.partition("#")[0])
+            for source in source_entries(guide.artifact.handoff.get("Source"))
+        )
+        for row in guide.artifact.triage:
+            ref = row[0].strip(" `")
+            if FINDING_ID.fullmatch(ref):
+                matches = {
+                    source
+                    for source in sources
+                    if source in facts.documents
+                    and ref in facts.documents[source].artifact.findings
+                }
+                if len(matches) != 1:
+                    continue
+                ref = f"{next(iter(matches))}#{ref}"
+            ref = identity(ref)
+            rows[ref] = row, ref in rows or ref.rpartition("#")[2] in agreed
+        return rows
+
+    limited: dict[str, str] = {}
+    for guide in sorted(candidates, key=lambda item: facts.order(item.ref)):
+        first = facts.placing(guide.ref)[0]
+        initial = verdicts(first)
+        for ref, (row, confirmed) in verdicts(guide).items():
+            limited.pop(ref, None)
+            if (
+                confirmed
+                and ref in eligible
+                and (row, confirmed) == initial.get(ref)
+                and _basket(row) == KNOWN_LIMITATION
+                and not ref.rpartition("#")[2].startswith(("OP-", "IV-", "EFF-"))
+            ):
+                limited[ref] = guide.path
+    return limited
+
+
+def open_findings(
+    analysis: Analysis, *, root: Path | None = None
+) -> list[tuple[str, str, str]]:
+    limitations: dict[str, str] = {}
+    if root is not None and any(
+        artifact.active and artifact.second_reading is not None
+        for artifact in analysis.artifacts
+    ):
+        toolkit = str(Path(__file__).resolve().parents[1])
+        if toolkit not in sys.path:
+            sys.path.insert(0, toolkit)
+        from tools import cycle_fold, round_close
+
+        try:
+            facts = cycle_fold.read(root)
+        except round_close.RoundCloseError:
+            pass
+        else:
+            limitations = known_limitations(facts)
     derived = card_evidence(analysis)
     by_finding = derived.by_finding
     attempts = derived.attempts
@@ -5021,7 +5146,12 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
             continue
         groups = by_finding.get(finding, {})
         if not groups:
-            rows.append(("unplanned", finding, "no guide"))
+            guide = limitations.get(finding)
+            rows.append(
+                (KNOWN_LIMITATION, finding, guide)
+                if guide
+                else ("unplanned", finding, "no guide")
+            )
             continue
         if _closed_by_verification(
             (card for cards in groups.values() for card in cards), verifications
@@ -5166,8 +5296,8 @@ def _print_closure_pair(analysis: Analysis) -> None:
         )
 
 
-def _print_open(analysis: Analysis) -> None:
-    rows = open_findings(analysis)
+def _print_open(analysis: Analysis, root: Path) -> None:
+    rows = open_findings(analysis, root=root)
     print(f"open findings: {len(rows)} / {len(analysis.findings)}")
     print("| State | Emitted | Severity | Finding | Evidence |")
     print("|---|---|---|---|---|")
@@ -5469,7 +5599,7 @@ def main() -> int:
             print(f"ERROR: {error}", file=sys.stderr)
         return 1
     if args.command == "open":
-        _print_open(analysis)
+        _print_open(analysis, root)
     elif args.command == "closed":
         # Base-free like `open`, and its exact complement: the closed side of the
         # same tracked set, so a severity floor can be picked against a rate.

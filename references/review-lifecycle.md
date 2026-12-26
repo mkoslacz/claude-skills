@@ -286,6 +286,29 @@ of planned cards, discharge preconditions, `landed` commit resolution and inline
 the duplicate, dangling-ref and Handoff rules for all lifecycle rows; a row it refuses records no
 decision. It never interprets filled-cell content; each carve-out appears at its cell.
 
+In an active committed guide's `## Triage notes`, the last row for a finding in tables headed
+`| Finding | Basket |` marks it `known limitation` when the row stood in the first committed version
+and the `**Second reading:**` line lists its ID under `agrees`, or a second table judged it again.
+Use exact `path#ID`, or an ID unique among the guide's source reports. An `OP-nn`, `IV-nn` or
+`EFF-nn`, and a finding with a card or decision, never qualifies.
+The finding stays open, and the guide's cycle can finish without it. The operator's word restores it
+for good: commit it in `docs/audits/operator-decisions-YYYYMMDD-HHMM.md` in this form.
+
+```markdown
+## Triage notes
+
+| Finding | Basket |
+|---|---|
+| `docs/audits/review.md#CR-27` | repair |
+
+## Handoff
+- Source: operator
+- Scope: none
+- State: approved
+- Evidence: operator
+- Next: none
+```
+
 ## Expected effects
 
 Every report emitting `## Findings` rows carries one row here per emitted row; a missing section, or

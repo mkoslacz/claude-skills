@@ -673,12 +673,14 @@ class CycleStateHookTests(unittest.TestCase):
 
     # --- OP-01 (16.10.0 root 1): the inline form and its targeted gate -----------
 
-    def inline_repository(self) -> Path:
+    def inline_repository(
+        self, source: str = INLINE_SOURCE, guide: str = INLINE_GUIDE
+    ) -> Path:
         """A repository whose committed report names `pkg/mod.py`, plus its test."""
         root = self.repository()
         files = {
-            "docs/audits/inline.md": INLINE_SOURCE,
-            "docs/impl-guides/guide.md": INLINE_GUIDE,
+            "docs/audits/inline.md": source,
+            "docs/impl-guides/guide.md": guide,
             "pkg/__init__.py": "",
             "pkg/mod.py": inline_module(),
             "tests/__init__.py": "",
@@ -739,6 +741,36 @@ class CycleStateHookTests(unittest.TestCase):
             result.stderr.splitlines(),
         )
         self.assertEqual("", self.git(root, "status", "--porcelain"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_inline_form_accepts_a_known_limitation(self) -> None:
+        ref = INLINE_REF.replace("OP-01", "CR-01")
+        guide = INLINE_GUIDE.replace(
+            "### IMPL-01: Third",
+            "## Triage notes\n\n| Finding | Basket |\n|---|---|\n"
+            f"| `{ref}` | known limitation |\n\n"
+            "**Second reading:** second-model\n\n## Cards\n\n### IMPL-01: Third",
+        )
+        root = self.inline_repository(INLINE_SOURCE.replace("OP-01", "CR-01"), guide)
+        opened = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "references/finding_guard.py"),
+                "open",
+                "--root",
+                str(root),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn(
+            f"| known limitation | — | low | `{ref}` | docs/impl-guides/guide.md |",
+            opened.stdout.splitlines(),
+        )
+        result = self.gated_route(root, "--inline-repair", ref, changed=range(1, 2))
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(ref, json.loads(result.stdout)["inline_repair"])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_inline_form_refuses_with_head_and_index_unchanged(self) -> None:

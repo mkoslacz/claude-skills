@@ -1764,8 +1764,10 @@ def _refuse_outside_inline_repair(root: Path, ref: str) -> None:
         )
     target = analysis.canonical_finding(ref)
     if not any(
-        state == "unplanned" and finding == target
-        for state, finding, _evidence in _GUARD_MODULE.open_findings(analysis)
+        state in {"unplanned", _GUARD_MODULE.KNOWN_LIMITATION} and finding == target
+        for state, finding, _evidence in _GUARD_MODULE.open_findings(
+            analysis, root=root
+        )
     ):
         raise DispatchRefused(
             f"INLINE_REPAIR_NOT_OPEN: {ref} is not an open finding no active card plans"
@@ -1790,7 +1792,7 @@ def gated_commit(
     """Commit the declared staged set behind the targeted gate, or refuse.
 
     ``inline_repair`` is the inline form's `path#ID` (`references/inline-repair.md`):
-    open, unplanned, with a command in `Read how` and inside the guard's bound;
+    open without a card, with a command in `Read how` and inside the guard's bound;
     its commit carries the trailer. ``None`` is the P1 form. A refusal leaves HEAD
     and the index unchanged.
     """

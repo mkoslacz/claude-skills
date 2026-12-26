@@ -24,7 +24,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root <repository> --commit-index --inline-repair <exact path#ID> --message-file <file>
   ```
 
-  It refuses, with HEAD and the index unchanged, unless the finding is open and unplanned, its
+  It refuses, with HEAD and the index unchanged, unless the finding is open as `unplanned` or
+  `known limitation` (see `references/review-lifecycle.md` → `## Finding decisions`), its
   `Read how` holds a backticked command and the index meets the bound. It then runs the targeted
   gate: the command declared at HEAD, behind `--allow-project-gate`
   (`full-measurements.md` → `## The gate declaration`); with none declared, `unittest` modules,

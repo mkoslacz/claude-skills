@@ -36,7 +36,9 @@ For each root:
 2. Run `check --root <root> --base HEAD`. Stop that repository on any integrity error and report
    the exact broken artifact; do not guess missing identity.
 3. Run `open --root <root>`. Its output is the complete unresolved set:
-   `unplanned`, `not attempted`, `not verified`, or `verification open`.
+   `unplanned`, `known limitation`, `not attempted`, `not verified`, or `verification open`.
+   For a known limitation, name its guide and the operator's restoration path in
+   `references/review-lifecycle.md` → `## Finding decisions`.
 4. Sweep unmerged branches, read-only — never check anything out. Enumerate candidates with
    `git branch --no-merged HEAD --format='%(refname:short)'`; for each, count commits ahead with
    `git rev-list --count HEAD..<branch>` and list lifecycle commits with
@@ -65,8 +67,8 @@ For each root:
 - Boundary: derived snapshot; no workflow state changed
 
 ## Summary
-| Repository | Unplanned | Not attempted | Not verified | Verification open |
-|---|---:|---:|---:|---:|
+| Repository | Unplanned | Known limitation | Not attempted | Not verified | Verification open |
+|---|---:|---:|---:|---:|---:|
 
 ## Finding projection
 | Source finding | State | Source priority | Impact note | Evidence | Next action |

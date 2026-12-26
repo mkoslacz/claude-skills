@@ -158,8 +158,8 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
    - **`source`:** one card per source block. It cites every finding the block covers, and its Scope
      names the place that owns the decision.
    - **`known limitation`:** no card; it stays open and is listed to the operator, whose word restores
-     it. Until a target-IV replan can leave an `IV-nn` uncarded, propose it to him as `rejected`, or
-     card it.
+     it (`references/review-lifecycle.md` → `## Finding decisions`). On an `OP-nn` or `IV-nn` the
+     verdict is only a proposal: he confirms `rejected`, or it gets a card.
    - **Already repaired:** propose a `landed` row — but only after you run that finding's own observable
      yourself, now, and record the commit, the command and what it printed.
    - **`IV-nn` with `Reach:` `pipeline`:** skips the agent. Propose a decision row routing it to the next
