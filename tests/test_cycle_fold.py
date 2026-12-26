@@ -3299,6 +3299,17 @@ class ResumeOutputTests(unittest.TestCase):
             "a card is waiting for an operator decision", state["next_action"]
         )
         self.assertFalse(state["cycle_complete"])
+        cycle.put(
+            "docs/audits/operator-decisions-20260101-1300.md",
+            "# Decisions\n\n## Decisions\n\n"
+            "| Decision | Question | Answer | Approved scope | Operator | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| G-1 | `{C}`: which one? | first | IMPL-3 | operator | approved |\n",
+        )
+        cycle.verify("not checked", "not checked", "verified")
+        cycle.row()
+        clean = cycle.resume_()[1]
+        self.assertEqual(({}, []), (clean["awaiting_decision"], clean["dirty"]))
 
 
 class ProgressStateTests(unittest.TestCase):

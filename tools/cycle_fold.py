@@ -3081,7 +3081,7 @@ class State:
             "gaps": list(self.gaps),
             **(
                 {"awaiting_decision": self.awaiting_decision}
-                if self.decision_cards
+                if decision_cards(facts, self.guide)
                 else {}
             ),
             "launch_admitted": False,
