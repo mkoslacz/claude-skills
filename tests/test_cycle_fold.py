@@ -2624,6 +2624,39 @@ class ResumeOutputTests(unittest.TestCase):
             list(cycle.state().gaps),
         )
 
+    def test_a_decision_already_recorded_in_the_guide_is_not_a_held_card(self) -> None:
+        cycle = Package(
+            self,
+            edit=lambda _path, text: text.replace(
+                "### IMPL-2: Card 2\n",
+                "### IMPL-2: Card 2\n\n"
+                "**Decision needed:** already answered, nothing is asked and the "
+                "card does not wait: the accepted scope requires the shorter answer.\n",
+            ),
+        )
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        machine, previous = cycle.resume()
+        answer = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
+        )
+        self.assertEqual(
+            (
+                True,
+                sorted(machine.required_implementation_cards()),
+                cycle.head,
+                previous["next_attempt"],
+                None,
+            ),
+            (
+                answer["launch_admitted"],
+                answer["attempted_cards"],
+                answer["inputs"]["verification"],
+                answer["delivery_round"],
+                answer["reason"],
+            ),
+        )
+
     def test_one_committed_budget_approval_applies_without_a_flag(self) -> None:
         cycle = Package(self)
         approval = approve(cycle, 4)
