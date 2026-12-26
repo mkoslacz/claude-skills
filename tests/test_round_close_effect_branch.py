@@ -64,11 +64,18 @@ class EffectBranchFixture(OutcomeResumeFixture):
     parent = "none — standalone goal"
 
     def __init__(
-        self, root: Path, *, roots_to_publish: int = 7, round_bound: int = 2
+        self,
+        root: Path,
+        *,
+        roots_to_publish: int = 7,
+        round_bound: int = 2,
+        last_root_below_floor: bool = False,
+        stall_window: int | None = None,
     ) -> None:
         root = root.resolve()
         self.root, self.ledger = root, root / "ledger.md"
         self.round_bound = round_bound
+        self.last_root_below_floor = last_root_below_floor
         git(root, "init", "--quiet")
         git(root, "config", "user.email", "effect@example.invalid")
         git(root, "config", "user.name", "Effect fixture")
@@ -77,29 +84,35 @@ class EffectBranchFixture(OutcomeResumeFixture):
             f"**Parent cycle:** `{self.parent}`\n**Severity floor:** medium\n"
             "**Start profile:** default\n"
         )
+        bounds = f"**Round bound:** {self.round_bound}\n"
+        if stall_window is not None:
+            bounds += f"**Stall window:** {stall_window}\n"
         self.write(
             self.goal,
             "# Goal\n\n"
             + self.package
             + "**Source reports:** "
             + ", ".join(f"`{source}`" for source in self.sources)
-            + f"\n**Round bound:** {self.round_bound}\n\n## Business acceptance criteria\n\n"
+            + f"\n{bounds}\n## Business acceptance criteria\n\n"
             "| ID | Criterion | How to verify |\n|---|---|---|\n"
             "| BC-1 | marker is available | independent marker reading |\n",
         )
         if self.parent != "none — standalone goal":
             self.write(
                 self.parent,
-                "# Cycle plan\n\n"
-                + self.package
-                + f"**Round bound:** {self.round_bound}\n",
+                "# Cycle plan\n\n" + self.package + bounds,
             )
         for source, count in zip(self.sources, self.root_counts, strict=True):
+            severity = (
+                "low"
+                if last_root_below_floor and source == self.sources[-1]
+                else "medium"
+            )
             text = (
                 "# Findings\n\n## Findings\n\n"
                 "| ID | Severity | Location | Problem | Recommendation |\n|---|---|---|---|---|\n"
                 + "".join(
-                    f"| OP-{i:02} | medium | src/product.py | marker absent | retain marker |\n"
+                    f"| OP-{i:02} | {severity} | src/product.py | marker absent | retain marker |\n"
                     for i in range(1, count + 1)
                 )
                 + "\n## Expected effects\n\n| Finding | Observable | Read how | Value at emission |\n|---|---|---|---|\n"
@@ -220,6 +233,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
         return tuple(
             self.ref(index, number)
             for index, count in enumerate(self.root_counts)
+            if index != 6 or not self.last_root_below_floor
             for number in range(1, count + 1)
         )
 
@@ -235,7 +249,8 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 self.ref(3, 2),
                 *[self.ref(4, i) for i in (1, 2, 3, 5)],
             ],
-            4: [self.ref(4, 4), self.ref(6, 1)],
+            4: [self.ref(4, 4)]
+            + ([self.ref(6, 1)] if not self.last_root_below_floor else []),
             5: [self.ref(2, 1)],
             6: [self.ref(5, 2)],
             7: [self.ref(0, 2)],
@@ -1045,7 +1060,9 @@ class EffectBranchResumeTests(unittest.TestCase):
 
     def test_effect_replan_waits_for_all_original_root_outcomes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            fixture = InCycleEffectBranchFixture(Path(directory), roots_to_publish=6)
+            fixture = InCycleEffectBranchFixture(
+                Path(directory), roots_to_publish=6, last_root_below_floor=True
+            )
             guide = fixture.guide_text({8: [fixture.effect]}, effect=True)
 
             def check() -> subprocess.CompletedProcess[str]:
@@ -1067,18 +1084,53 @@ class EffectBranchResumeTests(unittest.TestCase):
                 )
 
             before = check()
-            self.assertEqual(1, before.returncode, before.stdout)
-            self.assertIn("effect guide requires the next queued branch", before.stderr)
-            git(fixture.root, "rm", "--cached", "--", fixture.effect_guide)
-            (fixture.root / fixture.effect_guide).unlink()
+            with self.subTest("draft"):
+                self.assertEqual(1, before.returncode, before.stdout)
+                self.assertIn(
+                    "effect guide requires the next queued branch", before.stderr
+                )
+            fixture.commit("publish the premature guide despite the draft check")
+            status, _, launch_refusal = fixture.preflight()
+            self.assertEqual(1, status, launch_refusal)
+            with self.subTest("same refusal"):
+                launch_reason = launch_refusal.partition(f"{fixture.effect_guide}: ")[2]
+                self.assertEqual(
+                    f"ERROR: {fixture.effect_guide}: {launch_reason.split('; Next:')[0]}\n",
+                    before.stderr,
+                )
+            fixture.add_effect_attempt()
+            fixture.add_effect_verification()
+            fixture.add_effect_outcome()
+            state = subject.cycle_state(
+                fixture.root, fixture.effect_guide, ledger=fixture.ledger
+            )
+            with self.subTest("committed evidence"):
+                self.assertEqual(
+                    (False, (fixture.sources[6],)),
+                    (state.complete, state.outcome_pending),
+                )
+                self.assertIn(
+                    f"{fixture.sources[6]}: no closing outcome measures this root at the original verification",
+                    state.owed,
+                )
+            git(fixture.root, "reset", "--hard", "HEAD~4")
             fixture.add_root_outcome(6)
             after = check()
             self.assertEqual(0, after.returncode, after.stderr)
 
     def test_two_roots_emit_effects_measured_in_separate_rounds(self) -> None:
+        self.measure_two_root_effects(retry=False)
+
+    def test_first_root_retains_its_place_when_its_effect_is_reemitted(self) -> None:
+        self.measure_two_root_effects(retry=True)
+
+    def measure_two_root_effects(self, *, retry: bool) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = InCycleEffectBranchFixture(
-                Path(directory), roots_to_publish=6, round_bound=3
+                Path(directory),
+                roots_to_publish=6,
+                round_bound=5 if retry else 3,
+                stall_window=5 if retry else None,
             )
             second = fixture.root_outcomes[6]
             second_ref = f"{second}#EFF-01"
@@ -1118,7 +1170,156 @@ class EffectBranchResumeTests(unittest.TestCase):
                 entered={second_ref},
             )
             fixture.commit("the next root effect stays open")
-            fixture.add_effect_outcome()
+            fixture.add_effect_outcome(
+                classification="not read" if retry else "achieved"
+            )
+            next_guide = "docs/impl-guides/second-effect-impl-guide-20260101-1800.md"
+            guide_text = fixture.guide_text({8: [second_ref]}, effect=True).replace(
+                f"`{fixture.outcome}`", f"`{second}`"
+            )
+
+            def draft(guide: str, text: str) -> list[str]:
+                fixture.write(guide, text)
+                try:
+                    return subject.prospective_replan_errors(
+                        fixture.root, guide, text=text
+                    )
+                finally:
+                    (fixture.root / guide).unlink()
+
+            def deliver(
+                guide: str,
+                text: str,
+                delivery: int,
+                source: str,
+                closing_head: str,
+                remaining: set[str],
+            ) -> str:
+                fixture.write(guide, text)
+                fixture.commit("plan the next queued effect")
+                with self.subTest("launch", source=source):
+                    result = round_evidence.repair_preflight(
+                        fixture.root,
+                        guide,
+                        closing_head,
+                        fixture.ledger,
+                        None,
+                        ["IMPL-8"],
+                        outcomes=tuple(outcomes),
+                        outcome_accounting=fixture.accounting,
+                        recheck_readers=False,
+                    )
+                    context = fixture.root / ".git/replan-attempt-context.json"
+                    context.write_text(canonical_json(result))
+                    self.assertTrue(
+                        round_evidence.effect_first_pass_admission(
+                            fixture.root,
+                            guide,
+                            text,
+                            {"feedback": source},
+                            ["IMPL-8"],
+                            context,
+                            closing_head,
+                        )
+                    )
+                    legacy_machine, replay = subject.replay_chain(
+                        fixture.root,
+                        guide=guide,
+                        verification=closing_head,
+                        ledger=fixture.ledger,
+                    )
+                    self.assertEqual(
+                        (True, [f"{guide}#IMPL-8"], delivery, delivery - 1, None),
+                        (
+                            result["launch_admitted"],
+                            result["attempted_cards"],
+                            result["state"]["next_attempt"],
+                            result["state"]["spent_rounds"],
+                            result["reason"],
+                        ),
+                    )
+                    self.assertEqual(
+                        (
+                            result["attempted_cards"],
+                            result["inputs"]["verification"],
+                            result["state"]["next_attempt"],
+                            result["state"]["replayed_outcomes"],
+                        ),
+                        (
+                            sorted(legacy_machine.target_cards),
+                            replay["guide_chain"][-1]["source_verification"],
+                            replay["next_attempt"],
+                            replay["replayed_outcomes"],
+                        ),
+                    )
+                implementation = guide.replace("-guide-", "-report-")
+                verification = guide.replace("-impl-guide-", "-verify-report-")
+                fixture.write(
+                    implementation, fixture.implementation_text(guide, delivery, (8,))
+                )
+                fixture.base = fixture.commit("implement the next effect")
+                fixture.write(
+                    verification,
+                    fixture.verification_text(guide, implementation, delivery, (8,)),
+                )
+                ref = f"{source}#EFF-01"
+                fixture.record_observation(
+                    len(fixture.rows),
+                    delivery,
+                    remaining,
+                    {ref},
+                    remaining,
+                    guide=guide,
+                )
+                fixture.commit("verify the next effect and observe its closure")
+                after = subject.cycle_state(fixture.root, guide, ledger=fixture.ledger)
+                with self.subTest("await measurement", source=source):
+                    self.assertEqual(
+                        (False, "effect"), (after.complete, after.next_step()[0])
+                    )
+                outcome = f"docs/audits/outcome-review-effect-round-{delivery}-20260101-1900.md"
+                fixture.write(
+                    outcome, fixture.outcome_text(source, outcome, verification, [ref])
+                )
+                fixture.commit("read the branch outcome")
+                outcomes.append(outcome)
+                return verification
+
+            outcomes = fixture.all_outcomes
+            if retry:
+                fixture.write(RETAINED_ACCOUNTING, canonical_json(fixture.accounting))
+                fixture.commit("retain accounting for all three emitted effects")
+                retry_ref = f"{fixture.effect_outcome}#EFF-01"
+                retry_guide = (
+                    "docs/impl-guides/retry-effect-impl-guide-20260101-1730.md"
+                )
+                retry_text = fixture.guide_text({8: [retry_ref]}, effect=True).replace(
+                    f"`{fixture.outcome}`", f"`{fixture.effect_outcome}`"
+                )
+                # The observation preceding the retry must account for its entering ref.
+                fixture.record_observation(
+                    5,
+                    2,
+                    {retry_ref, second_ref},
+                    set(),
+                    {retry_ref, second_ref},
+                    guide=fixture.effect_guide,
+                    entered={retry_ref},
+                )
+                fixture.commit("observe the reemitted effect in its original branch")
+                with self.subTest("draft skips first branch"):
+                    self.assertTrue(draft(next_guide, guide_text))
+                with self.subTest("draft continues first branch"):
+                    self.assertEqual([], draft(retry_guide, retry_text))
+                deliver(
+                    retry_guide,
+                    retry_text,
+                    3,
+                    fixture.effect_outcome,
+                    fixture.effect_verification,
+                    {second_ref},
+                )
+
             before = subject.cycle_state(
                 fixture.root, fixture.effect_guide, ledger=fixture.ledger
             )
@@ -1126,94 +1327,38 @@ class EffectBranchResumeTests(unittest.TestCase):
                 (False, "replan"), (before.complete, before.next_step()[0])
             )
 
-            next_guide = "docs/impl-guides/second-effect-impl-guide-20260101-1800.md"
-            guide_text = fixture.guide_text({8: [second_ref]}, effect=True).replace(
-                f"`{fixture.outcome}`", f"`{second}`"
+            self.assertTrue(
+                draft(
+                    next_guide,
+                    guide_text.replace(
+                        f"**Source:** `{second_ref}`",
+                        f"**Source:** `{second_ref}`, `{fixture.effect}`",
+                    ),
+                )
             )
-            fixture.write(
-                next_guide,
-                guide_text.replace(
-                    f"**Source:** `{second_ref}`",
-                    f"**Source:** `{second_ref}`, `{fixture.effect}`",
-                ),
+            with self.subTest("draft next branch"):
+                self.assertEqual([], draft(next_guide, guide_text))
+            delivery = 4 if retry else 3
+            verification = deliver(
+                next_guide, guide_text, delivery, second, fixture.verification, set()
             )
-            git(fixture.root, "add", "--", next_guide)
-            self.assertTrue(subject.prospective_replan_errors(fixture.root, next_guide))
-            fixture.write(next_guide, guide_text)
-            git(fixture.root, "add", "--", next_guide)
-            self.assertEqual(
-                [], subject.prospective_replan_errors(fixture.root, next_guide)
-            )
-            fixture.commit("plan the next queued effect")
-            result = round_evidence.repair_preflight(
-                fixture.root,
-                next_guide,
-                fixture.verification,
-                fixture.ledger,
-                None,
-                ["IMPL-8"],
-                outcomes=fixture.all_outcomes,
-                outcome_accounting=fixture.accounting,
-                recheck_readers=False,
-            )
-            self.assertEqual(
-                (True, [f"{next_guide}#IMPL-8"], 3, 2, None),
-                (
-                    result["launch_admitted"],
-                    result["attempted_cards"],
-                    result["state"]["next_attempt"],
-                    result["state"]["spent_rounds"],
-                    result["reason"],
-                ),
-            )
-            _, replay = subject.replay_chain(
-                fixture.root,
-                guide=next_guide,
-                verification=fixture.verification,
-                ledger=fixture.ledger,
-            )
-            self.assertEqual(
-                (result["state"]["next_attempt"], result["state"]["replayed_outcomes"]),
-                (replay["next_attempt"], replay["replayed_outcomes"]),
-            )
-            implementation = next_guide.replace("-guide-", "-report-")
-            verification = next_guide.replace("-impl-guide-", "-verify-report-")
-            fixture.write(
-                implementation, fixture.implementation_text(next_guide, 3, (8,))
-            )
-            fixture.base = fixture.commit("implement the next effect")
-            fixture.write(
-                verification,
-                fixture.verification_text(next_guide, implementation, 3, (8,)),
-            )
-            fixture.record_observation(
-                5, 3, set(), {second_ref}, set(), guide=next_guide
-            )
-            fixture.commit("verify the next effect and observe its closure")
-            after = subject.cycle_state(fixture.root, next_guide, ledger=fixture.ledger)
-            self.assertEqual((False, "effect"), (after.complete, after.next_step()[0]))
-            outcome = "docs/audits/outcome-review-second-effect-20260101-1900.md"
-            fixture.write(
-                outcome,
-                fixture.outcome_text(second, outcome, verification, [second_ref]),
-            )
-            fixture.commit("read the second branch outcome")
             state = subject.cycle_state(fixture.root, next_guide, ledger=fixture.ledger)
-            self.assertEqual(
-                (True, 3, 3, ()),
-                (state.complete, state.spent, state.completed, state.owed),
-                state.contradictions,
-            )
+            with self.subTest("complete"):
+                self.assertEqual(
+                    (True, delivery, delivery, ()),
+                    (state.complete, state.spent, state.completed, state.owed),
+                    state.contradictions,
+                )
             machine, legacy = subject.replay_chain(
                 fixture.root,
                 guide=next_guide,
                 verification=verification,
                 ledger=fixture.ledger,
-                outcomes=(*fixture.all_outcomes, outcome),
+                outcomes=outcomes,
                 outcome_accounting=fixture.accounting,
             )
             self.assertEqual(
-                (True, 3, []),
+                (True, delivery, []),
                 (
                     machine.outcomes.empty,
                     legacy["spent_rounds"],

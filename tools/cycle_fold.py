@@ -1217,6 +1217,15 @@ def _rounds(
     )
 
 
+def _effect_origins(outcomes: Iterable[Document]) -> dict[str, str]:
+    """Every re-emission stays with its original source."""
+    origins: dict[str, str] = {}
+    for outcome in outcomes:
+        source = outcome.record.source_report or outcome.ref
+        origins[outcome.ref] = origins.get(source, source)
+    return origins
+
+
 def chain(
     facts: Facts, guides: Mapping[str, Document], act: str | None = None
 ) -> Chain:
@@ -1277,7 +1286,10 @@ def chain(
     effect_sources = {
         guide: effect for guide, (_, effect) in source.items() if effect is not None
     }
-    emitted = {effect.ref for effect in effect_sources.values()}
+    emitted = {effect.ref: guide for guide, effect in effect_sources.items()}
+    origins = _effect_origins(
+        sorted(effect_sources.values(), key=lambda item: facts.order(item.ref))
+    )
     measured = (
         facts.placed(
             lambda item: (
@@ -1291,7 +1303,7 @@ def chain(
     )
     for guide, effect in effect_sources.items():
         siblings = {
-            earlier.ref: other
+            origins[earlier.ref]
             for other, earlier in effect_sources.items()
             if source[other][0] == source[guide][0]
             and facts.order(earlier.ref) < facts.order(effect.ref)
@@ -1299,9 +1311,9 @@ def chain(
         closings = [
             item
             for item in measured.values()
-            if item.record.source_report in siblings
+            if origins[str(item.record.source_report)] in siblings
             and owner.get(stands(item.record.closing_report) or "")
-            == siblings[item.record.source_report]
+            == emitted[str(item.record.source_report)]
             and (
                 guide not in facts.history or facts.order(item.ref) < facts.order(guide)
             )
@@ -1512,6 +1524,15 @@ class Cycle:
             if part.checks:
                 stages[-1] = part.checks[-1]
         return tuple(stages)
+
+    @cached_property
+    def unread_effect_roots(self) -> tuple[str, ...]:
+        """Every root owes an outcome when delivery continues into effects."""
+        if not any(item.record.effects for item in self.outcomes):
+            return ()
+        return tuple(
+            root for root in self.roots if not self.measuring(root, self.heads[0])
+        )
 
     def measuring(self, source: str, head: Document | None) -> list[Document]:
         """The closing outcomes that count for one source at one head (R3, R7)."""
@@ -2713,17 +2734,17 @@ class State:
 
     @cached_property
     def outcome_pending(self) -> tuple[str, ...]:
-        owed = {root for root, _ in self.unmeasured}
+        owed = {root for root, _ in self.unmeasured} | set(
+            self.cycle.unread_effect_roots
+        )
         return tuple(root for root in self.cycle.roots if root in owed)
 
     @cached_property
     def effect_pending(self) -> list[dict[str, Any]]:
         """Every reported effect nobody carded, or carded and not measured again."""
-        origins: dict[str, str] = {}
+        origins = _effect_origins(self.cycle.outcomes)
         pending = []
         for outcome in self.cycle.outcomes:
-            source = outcome.record.source_report or outcome.ref
-            origins[outcome.ref] = origins.get(source, source)
             refs = [
                 ref
                 for name in outcome.record.findings
@@ -2738,7 +2759,11 @@ class State:
                         "refs": refs,
                     }
                 )
-        return pending
+        root_order = {root: index for index, root in enumerate(self.cycle.roots)}
+        return sorted(
+            pending,
+            key=lambda batch: root_order.get(batch["branch_origin"], len(root_order)),
+        )
 
     @cached_property
     def dirty_work(self) -> bool:
@@ -3642,6 +3667,11 @@ def fold(
             for root, ref in unmeasured
         ),
         *(
+            f"{root}: no closing outcome measures this root at the original verification"
+            for root in cycle.unread_effect_roots
+            if root not in {source for source, _ in unmeasured}
+        ),
+        *(
             f"{ref}: no outcome measures it at the head its replan ended at"
             for ref in unread_effects
         ),
@@ -3764,6 +3794,40 @@ def effect_replan_batch(state: State) -> dict[str, Any] | None:
     if outcome not in state.cycle.measuring(source, _measured_head(state, source)):
         return None
     return batch
+
+
+def check_effect_replan(
+    facts: Facts,
+    *,
+    guide: str,
+    evidence: Any,
+    package: Mapping[str, str],
+    budget_amendments: Sequence[str],
+) -> None:
+    """Ask the committed predecessor about a draft or an as-yet unstarted replan."""
+    documents = dict(facts.documents)
+    documents.pop(evidence.guide, None)
+    state = fold(
+        replace(facts, documents=documents),
+        package["Goal doc"],
+        amendments=budget_amendments,
+    )
+    if state.package != package:
+        raise round_close.RoundCloseError(
+            f"resume: guide {guide} belongs to another Goal package; {next_step()}"
+        )
+    contract = round_close._phase_contract()
+    queued = effect_replan_batch(state)
+    contract.validate_effect_replan_scope(
+        evidence,
+        None
+        if queued is None
+        else contract.EffectBatch(
+            branch_origin=queued["branch_origin"],
+            source_report=queued["source_report"],
+            refs=tuple(queued["refs"]),
+        ),
+    )
 
 
 def _owed_by(state: State, source: str) -> list[str]:

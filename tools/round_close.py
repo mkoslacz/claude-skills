@@ -5462,32 +5462,20 @@ def prospective_replan_errors(
                 )
             ]
         if _unquoted(_package_field(replan[1], "Mode")) == "closing":
-            facts = facts or cycle_fold.read(root, ledger=ledger)
-            state = cycle_fold.fold(
-                facts, package["Goal doc"], amendments=budget_amendments or ()
-            )
-            if state.package != package:
-                raise RoundCloseError(
-                    f"resume: guide {physical} belongs to another Goal package; {next_step()}"
-                )
             artifact, _ = report_preflight._guard()._artifact_from_text(physical, text)
             contract = _phase_contract()
-            queued = cycle_fold.effect_replan_batch(state)
-            contract.validate_effect_replan_scope(
-                contract.EffectReplanEvidence(
+            cycle_fold.check_effect_replan(
+                facts or cycle_fold.read(root, ledger=ledger),
+                guide=physical,
+                evidence=contract.EffectReplanEvidence(
                     guide=canonical_ref(physical),
                     source_report=canonical_ref(replan[0]),
                     card_sources={
                         card.key: frozenset(card.sources) for card in artifact.cards
                     },
                 ),
-                None
-                if queued is None
-                else contract.EffectBatch(
-                    branch_origin=queued["branch_origin"],
-                    source_report=queued["source_report"],
-                    refs=tuple(queued["refs"]),
-                ),
+                package=package,
+                budget_amendments=budget_amendments or (),
             )
             return []
         replay_chain(
@@ -6967,6 +6955,19 @@ def resume_machine(
                     strict=True,
                 )
                 try:
+                    if (
+                        where == len(segments) - 1
+                        and admission_only
+                        and _pending_attempt is None
+                        and first_stop is None
+                    ):
+                        cycle_fold.check_effect_replan(
+                            cycle_fold.read(root, ledger=ledger),
+                            guide=segment.physical,
+                            evidence=evidence,
+                            package=package,
+                            budget_amendments=budget_amendments,
+                        )
                     machine.accept_effect_guide(
                         evidence=evidence,
                         target_cards=frozenset(
