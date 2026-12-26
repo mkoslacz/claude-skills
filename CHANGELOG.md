@@ -19,6 +19,7 @@ A plan gets fewer needless repairs. Before a plan is written, a fresh agent sort
 - `pragmatic-review` answers in the conversation and saves no report. A failure on record is evidence for keeping a thing and no longer rules its removal out.
 - `toolkit-repair` writes its own defect report, `toolkit-defect-report-v{N}.md`, without a run of `pragmatic-review`.
 - **The size of the skill texts is measured live** against the same four limits per family (`ceiling_bytes` in `tests/fixtures/skill-behaviour/families.json`). `tools/skill_payload_budget.py` prints one line when less than 10% is left.
+- A session in this repository may start the sorting agent without asking each time (`.claude/settings.json`), by the operator's word of 2026-12-26. Another repository needs its own entry.
 
 ### Removed
 - The count of attempts per subject, and with it the question to the operator before a third attempt. He is asked when a decision already repaired at its source needs repair again.
