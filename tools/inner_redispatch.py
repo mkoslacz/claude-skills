@@ -1708,7 +1708,9 @@ def admit(
             admission = round_evidence.repair_preflight(
                 root,
                 guide_path,
-                str(act["feedback"] if act else feedback),
+                str(
+                    attempt_identity.record_value(act, "feedback") if act else feedback
+                ),
                 root / record,
                 None,
                 None,

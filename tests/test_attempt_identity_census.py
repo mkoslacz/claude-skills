@@ -56,6 +56,9 @@ CLASSIFIED: dict[str, str] = {
         "Applies the phase oracle's round and card admission before an "
         "implementation attempt starts."
     ),
+    "tools/cycle_fold.py:attempt_admission": (
+        "Checks launch scope and cost from cycle state before a dispatch is declared."
+    ),
     "tools/codex_wave.py:_require_reservation": (
         "Checks that this wave starts from its already committed budget "
         "reservation and matching brief base."
@@ -115,6 +118,9 @@ CLASSIFIED: dict[str, str] = {
     "tools/round_evidence.py:oracle_attempt_errors": (
         "Checks a declared card set against the phase oracle's admission and "
         "returns its refusal details."
+    ),
+    "tools/round_evidence.py:prepare_attempt_cards": (
+        "Filters the plan's wave by the fold's writer scope and checks its admission."
     ),
     "tools/wave_driver.py:writer_dispatch": (
         "Serializes the writer call's base, brief, test scope and optional "

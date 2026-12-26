@@ -8417,7 +8417,7 @@ def close_round(
             card
             for _, launch in attempt_runs
             for agent in launch.get("agents") or ()
-            for card in agent.get("cards") or ()
+            for card in attempt_identity.record_value(agent, "cards") or ()
         ]
         held = set()
         if "**Decision needed:**" in text:
@@ -8456,7 +8456,9 @@ def close_round(
         resumption = declared.get("resumes")
         act = inner_redispatch.resumed_act(root, guide, resumption)
         feedback = str(
-            act["feedback"] if act else declared.get("verification") or "none"
+            attempt_identity.record_value(act, "feedback")
+            if act
+            else declared.get("verification") or "none"
         )
         refused = []
         if context and round_evidence._oracle_ledger(root, text) is not None:
