@@ -6831,8 +6831,8 @@ def _attempt_collections(
 
     A run of the attempt declares this run's guide, verification, reader supplement
     and attempt context in its launch input. A first attempt's earlier waves are
-    every plan wave before *wave*; a repair's are the plan waves holding a card its
-    attempt context admitted or, with no readable context, its runs' waves. Unless
+    the plan waves with writers before *wave*; a repair's are the plan waves holding
+    a card its attempt context admitted or, with no readable context, its runs' waves. Unless
     each has exactly one run holding a `collect.json`, none is resolved.
     """
 
@@ -6862,6 +6862,17 @@ def _attempt_collections(
         }
     )
     expected = plan
+    if "files: none" in guide_text or "files: `none`" in guide_text:
+        from tools.round_evidence import writer_cards
+
+        writers = writer_cards(guide_text)
+        agents = tier.read_plan(guide_text)
+        writerless = {agent.wave for agent in agents} - {
+            agent.wave
+            for agent in agents
+            if writers.intersection(map(tier.normalise_card, agent.cards))
+        }
+        expected = [number for number in expected if number not in writerless]
     if attempt_identity.record_value(declared, "verification"):
         try:
             context = Path(attempt_identity.record_value(declared, "attempt_context"))
@@ -6871,7 +6882,7 @@ def _attempt_collections(
             }
             expected = [
                 number
-                for number in plan
+                for number in expected
                 if admitted
                 & {
                     tier.normalise_card(card)
@@ -8448,7 +8459,7 @@ def close_round(
             act["feedback"] if act else declared.get("verification") or "none"
         )
         refused = []
-        if context:
+        if context and round_evidence._oracle_ledger(root, text) is not None:
             round_evidence.repair_dispatch_context(
                 root.resolve(),
                 guide,
@@ -8459,7 +8470,7 @@ def close_round(
                 recheck_readers=False,
                 writer_start=writer_start,
             )
-        else:
+        elif not context:
             refused = round_evidence.oracle_attempt_errors(
                 root.resolve(),
                 guide,

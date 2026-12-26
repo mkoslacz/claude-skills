@@ -337,6 +337,16 @@ class CloseRoundTests(base.StubToolkitFixture):
                 .replace("### Guide execution wave 0", "### Guide execution wave 1")
             )
             kwargs["wave"] = 2
+        if self._testMethodName == "test_a_final_close_reads_every_wave_of_its_attempt":
+            text = text.replace("**Wave:** 2", "**Wave:** 3").replace(
+                "### Guide execution wave 2 (after wave 1)",
+                "### Guide execution wave 2 (after wave 1)\n\n"
+                "- **Agent 4 — Workstream D: Operator decision** — IMPL-4 — "
+                "files: none — complexity: M — reasoning: standard\n\n"
+                "### Guide execution wave 3 (after wave 1)",
+                1,
+            )
+            kwargs["wave"] = 3
         if (
             self._testMethodName
             == "test_close_round_final_runs_shell_readings_from_the_final_clone"
@@ -4015,7 +4025,7 @@ class CloseRoundTests(base.StubToolkitFixture):
     def test_a_final_close_reads_every_wave_of_its_attempt(self) -> None:
         """v151 CR-01: the stop, the readings and the handover read every wave.
 
-        Wave 2's writers deliver nothing, as a record-only wave's do. Wave 1's
+        Wave 3's writers deliver nothing and wave 2 has no writers. Wave 1's
         receipt decides the stop: delivered, the attempt closes and reads every
         card; delivered nothing, or another attempt's, and the stop holds.
         """
@@ -4037,6 +4047,7 @@ class CloseRoundTests(base.StubToolkitFixture):
                         "run_id": "run-0",
                         "base": git(self.root, "rev-parse", f"{launch['base']}^"),
                         "cards": ["IMPL-3"],
+                        "agents": [{"name": "Agent 3", "cards": ["IMPL-3"]}],
                         **changed,
                     }
                 ),
@@ -4070,7 +4081,7 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         def closed(*extra: str) -> tuple[int, str, list[str], list[str]]:
             self.log.unlink(missing_ok=True)
-            code, result, err = self.close_round("--final", *extra, wave="2")
+            code, result, err = self.close_round("--final", *extra, wave="3")
             self.assertIn(code, {0, subject.NO_WRITER_COMMIT_EXIT}, (result, err))
             readings = self.run_dir / "close-round" / "required-readings.json"
             read = (
@@ -4090,6 +4101,8 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             (0, "ok", every, False), (code, status, read, "--cards" in words)
         )
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        self.assertIn(collection, parsed.collection)
         code, status, read, words = closed("--collection", str(collection))
         self.assertEqual(
             (0, "ok", every, "IMPL-3,IMPL-1,IMPL-2"),
