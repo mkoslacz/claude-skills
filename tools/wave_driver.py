@@ -9738,7 +9738,6 @@ class OutcomeLaunchInputs:
     records_root: Path | None = None
     ledger: Path | None = None
     observation: str | None = None
-    outcome_accounting: Path | None = None
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
     codex_catalogue: Path | None = None
@@ -9792,9 +9791,8 @@ def _validate_outcome_observation(
     *,
     guide: str,
     verification: str,
+    source: str | None = None,
     observation: str | None = None,
-    outcome_accounting: Any = None,
-    outcome_accounting_supplied: bool = False,
     budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
     from tools import cycle_fold, report_preflight, round_close
@@ -9824,6 +9822,7 @@ def _validate_outcome_observation(
     latest = read.rows[-1]
     iteration = iterations[-1]
     latest_refs = round_close._ledger_refs(latest["exact target subset"])
+    decision_closed: set[str] = set()
     if latest_refs:
         analysis = report_preflight._guard().analyze(root)
         decided = round_close._decisions_by_identity(analysis)
@@ -9863,65 +9862,71 @@ def _validate_outcome_observation(
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
         ) from error
-    if latest_refs and (
-        not outcome_accounting_supplied
-        or any(re.fullmatch(r".+\.md#EFF-\d+", ref) is None for ref in latest_refs)
+    _, guide_text = round_close._committed_text(root, guide)
+    state = (
+        round_close.cycle_state(
+            root, guide, ledger=ledger, amendments=budget_amendments
+        )
+        if round_close._package_field(guide_text, "Goal doc")
+        else None
+    )
+    unread = (
+        {
+            state.cycle.finding(ref)
+            for batch in state.effect_pending
+            for ref in batch["refs"]
+        }
+        if state is not None
+        and source is not None
+        and state.due_outcome is not None
+        and state.due_outcome[0] not in state.cycle.roots
+        else set()
+    )
+    if (
+        latest_refs
+        and not {
+            state.cycle.finding(ref) if state is not None else ref
+            for ref in latest_refs
+        }
+        <= unread
     ):
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset; "
-            + next_step(
-                f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
-            )
+            + next_step(f"{ROUND_CLOSE_CLI} resume --ledger {ledger_path}")
         )
-    # The stop is read as `resume` reads it. Without a replay, only one the newest
-    # row names: quiet rows list targets, which are refused here.
-    window = len(read.rows)
-    if outcome_accounting_supplied:
-        try:
-            machine, summary = round_close.resume_machine(
-                root=root,
-                guide=guide,
-                verification=verification,
-                ledger=ledger,
-                outcomes=[],
-                outcome_accounting=outcome_accounting,
-                budget_amendments=budget_amendments,
-                _effect_pending_only=True,
-            )
-            effect_refs = round_close.effect_pending_refs(machine)
-        except (
-            round_close.RoundCloseError,
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-        ) as error:
-            detail, route = untail(
-                error,
-                f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>",
-            )
-            raise WaveDriverError(
-                f"round close blocked: {detail}" + "; " + next_step(route)
-            ) from error
-        window = summary.get("stall_window", window)
-        if latest_refs and not latest_refs <= effect_refs:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset; "
-                + next_step(
-                    f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
-                )
-            )
-    if stop := cycle_fold.stop_in_force(read, window):
+    if (
+        stop := state.stop
+        if state is not None
+        else cycle_fold.stop_in_force(read, len(read.rows))
+    ):
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: the stop `{stop}` is in force at O({iteration}); "
             + next_step()
         )
+    if state is not None and source is not None:
+        if not state.described and not decision_closed:
+            _, action = state.next_step()
+            raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {action}")
+        _require_due_outcome(state, source, verification)
     return {
         "iteration": iteration,
         "first_commit": first_commit,
         "ledger": relative,
         "head": head,
     }
+
+
+def _require_due_outcome(state: Any, source: str, verification: str) -> None:
+    if state.due_outcome is None:
+        raise WaveDriverError("WAVE_DRIVER_OUTCOME: no closing outcome is due")
+    due_source, due_head = state.due_outcome
+    if (canonical_ref(source), canonical_ref(verification)) != (
+        due_source,
+        due_head.ref,
+    ):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: {due_source} at {due_head.path} is due"
+        )
 
 
 def validate_verify_call(
@@ -11471,8 +11476,6 @@ def launch_outcome(
             "--collection is required: pass each close-round collect.json of --guide's own waves "
             "(an IV replan's predecessor rounds are not its waves) and the launch-verify collect-final.json"
         )
-    if inputs.outcome_accounting is not None and inputs.ledger is None:
-        raise refuse("--outcome-accounting requires --ledger")
     if inputs.runtime not in {"claude-code", "codex", agy_models.ANTIGRAVITY_RUNTIME}:
         raise refuse(f"--runtime is unsupported: {inputs.runtime!r}")
     if inputs.runtime == "claude-code" and (
@@ -11508,6 +11511,34 @@ def launch_outcome(
         guide_text = _committed_artifact_text(root, inputs.head, physical_guide)
     except WaveDriverError as error:
         raise refuse(f"source tuple is not committed at --head: {error}") from error
+    from tools import round_close, round_evidence
+
+    goal = round_close._unquoted(round_close._package_field(guide_text, "Goal doc"))
+    if goal:
+        goal = _committed_artifact_path(root, inputs.head, canonical_ref(goal))
+        sources.append(goal)
+    ledger = inputs.ledger or (
+        round_evidence._oracle_ledger(root, guide_text) if goal else None
+    )
+    observation = (
+        _validate_outcome_observation(
+            root,
+            inputs.head,
+            ledger,
+            guide=physical_guide,
+            verification=physical_verification,
+            source=physical_source,
+            observation=inputs.observation,
+            budget_amendments=inputs.budget_amendments,
+        )
+        if ledger is not None
+        else None
+    )
+    if goal and ledger is None:
+        state = round_close.cycle_state(
+            root, physical_guide, amendments=inputs.budget_amendments
+        )
+        _require_due_outcome(state, physical_source, physical_verification)
     source_errors = report_preflight.source_errors(verification_text, "verification")
     if source_errors:
         raise refuse("verification source tuple: " + "; ".join(source_errors))
@@ -11743,36 +11774,6 @@ def launch_outcome(
             _ensure_outcome_target(root, target, inputs.head)
         except WaveDriverError as error:
             raise refuse(str(error)) from error
-
-    outcome_accounting: Any = None
-    if inputs.outcome_accounting is not None:
-        try:
-            outcome_accounting = json.loads(
-                inputs.outcome_accounting.read_text(encoding="utf-8")
-            )
-        except (OSError, ValueError) as error:
-            detail, route = untail(
-                error,
-                f"{LAUNCH_OUTCOME_ROUTE} --outcome-accounting <EFF accounting JSON>",
-            )
-            raise WaveDriverError(
-                f"round close blocked: {detail}" + "; " + next_step(route)
-            ) from error
-    observation = (
-        _validate_outcome_observation(
-            root,
-            inputs.head,
-            inputs.ledger,
-            guide=inputs.guide,
-            verification=inputs.verification,
-            observation=inputs.observation,
-            outcome_accounting=outcome_accounting,
-            outcome_accounting_supplied=inputs.outcome_accounting is not None,
-            budget_amendments=inputs.budget_amendments,
-        )
-        if inputs.ledger is not None
-        else None
-    )
 
     log = StepLog(out)
     if codex_preflight_catalogue is not None:
@@ -12651,7 +12652,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--agy-models", type=Path, help=AGY_JUDGMENT_LISTING_HELP)
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--observation")
-    outcome.add_argument("--outcome-accounting", type=Path)
+    outcome.add_argument("--outcome-accounting", type=Path, help=argparse.SUPPRESS)
     from tools import round_close
 
     round_close.add_budget_amendment_argument(outcome)
@@ -13023,7 +13024,6 @@ def main(
                     records_root=args.records_root,
                     ledger=args.ledger,
                     observation=args.observation,
-                    outcome_accounting=args.outcome_accounting,
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
                     codex_catalogue=args.codex_catalogue,

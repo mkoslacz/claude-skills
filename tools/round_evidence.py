@@ -153,7 +153,7 @@ ROUTE_REPAIR_PREFLIGHT_PARKED = f"{ROUTE_REPAIR_PREFLIGHT} --parked <REGISTER#D-
 ROUTE_REPAIR_PREFLIGHT_EFFECT = (
     f"{_EVIDENCE} repair-preflight --root <root> --guide <guide> "
     "--verification <closing report> --ledger <ledger> --cards <IMPL-n,...> "
-    "--outcome <outcome report> --outcome-accounting <accounting.json>"
+    "--outcome <outcome report>"
 )
 ROUTE_MEASUREMENT_REPAIR = (
     f"{_EVIDENCE} measurement-repair --root <root> --guide <guide> "
@@ -3291,11 +3291,7 @@ def repair_preflight(
         "verification": verification,
         "ledger": ledger_path,
         "supplement": supplement,
-        **(
-            {"outcomes": list(outcomes), "outcome_accounting": outcome_accounting}
-            if outcomes or outcome_accounting is not None
-            else {}
-        ),
+        **({"outcomes": list(outcomes)} if outcomes else {}),
         **({"parked": list(parked)} if parked else {}),
         **(
             {"global_gate_resumption": global_gate_resumption}
@@ -3334,14 +3330,7 @@ def repair_preflight(
             guide=guide,
             verification=verification,
             ledger=ledger,
-            outcomes=(
-                None
-                if not outcomes
-                and state.chain.segments[-1].effect is None
-                and any(part.effect is not None for part in state.chain.segments[:-1])
-                else outcomes
-            ),
-            outcome_accounting=outcome_accounting,
+            outcomes=outcomes or None,
             global_gate_resumption=global_gate_resumption,
             budget_amendments=budget_amendments,
             pending_attempt=pending_attempt,
@@ -3748,7 +3737,7 @@ def effect_first_pass_admission(
         raise RoundEvidenceError(
             "an EFF replan's first pass needs the phase oracle's admission: run "
             "round_evidence.py repair-preflight with its closing report as --verification, "
-            "every card, the ordered --outcome reports and --outcome-accounting, and "
+            "every card, the ordered --outcome reports, and "
             f"pass its JSON as --attempt-context; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
         )
     try:
@@ -3802,22 +3791,12 @@ def repair_dispatch_context(
         try:
             value = json.loads(context.read_text())
             inputs = value["inputs"]
-            outcome_inputs = {}
-            outcomes: list[str] = []
-            accounting: Mapping[str, Any] | None = None
-            if "outcomes" in inputs or "outcome_accounting" in inputs:
-                outcomes = inputs["outcomes"]
-                accounting = inputs["outcome_accounting"]
-                if (
-                    not isinstance(outcomes, list)
-                    or any(not isinstance(path, str) for path in outcomes)
-                    or (accounting is not None and not isinstance(accounting, dict))
-                ):
-                    raise ValueError("attempt context has invalid outcome evidence")
-                outcome_inputs = {
-                    "outcomes": outcomes,
-                    "outcome_accounting": accounting,
-                }
+            outcomes = inputs.get("outcomes", [])
+            if not isinstance(outcomes, list) or any(
+                not isinstance(path, str) for path in outcomes
+            ):
+                raise ValueError("attempt context has invalid outcome evidence")
+            outcome_inputs = inputs.keys() & {"outcomes", "outcome_accounting"}
             parked = inputs.get("parked", [])
             if not isinstance(parked, list) or any(
                 not isinstance(reference, str) for reference in parked
@@ -3893,7 +3872,6 @@ def repair_dispatch_context(
                 cards if closing else attempt_cards,
                 recheck_readers=recheck_readers,
                 outcomes=outcomes,
-                outcome_accounting=accounting,
                 parked=parked,
                 global_gate_resumption=global_gate_resumption,
                 budget_amendments=recorded_amendments,
@@ -7451,7 +7429,7 @@ def add_repair_preflight_arguments(preflight: argparse.ArgumentParser) -> None:
     preflight.add_argument(
         "--outcome-accounting",
         type=Path,
-        help="provenance-bound entering-ref accounting JSON",
+        help=argparse.SUPPRESS,
     )
     add_budget_amendment_argument(preflight)
     preflight.add_argument(
@@ -7485,9 +7463,6 @@ def run_repair_preflight(args: argparse.Namespace) -> dict[str, Any]:
         args.supplement,
         [card.strip() for card in args.cards.split(",") if card.strip()],
         outcomes=args.outcome,
-        outcome_accounting=json.loads(args.outcome_accounting.read_text())
-        if args.outcome_accounting
-        else None,
         parked=args.parked,
         global_gate_resumption=args.global_gate_resumption,
         budget_amendments=args.budget_amendment,

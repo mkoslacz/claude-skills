@@ -587,7 +587,6 @@ def _subject(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         verification=spec["verification"],
         ledger=root / spec["ledger"],
         outcomes=spec.get("outcomes", ()),
-        outcome_accounting=spec.get("outcome_accounting"),
         budget_amendments=amendments,
     )
     contract = round_close._phase_contract()
@@ -669,7 +668,6 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     if request["instruction"] != instruction(
         machine,
         summary.get("operator_gate_evidence"),
-        summary.get("outcome_accounting"),
         on_demand=on_demand,
         closed_after_stop=summary.get("closed_after_stop"),
     ):
@@ -703,12 +701,6 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     ):
         raise ValueError(
             "terminal owner: dispatch differs from the operator gate evidence"
-        )
-    accounting = summary.get("outcome_accounting")
-    expected_accounting = accounting if accounting and accounting["rows"] else None
-    if request["envelope"].get("outcome_accounting") != expected_accounting:
-        raise ValueError(
-            "terminal owner: dispatch differs from cumulative outcome accounting"
         )
     recovery = metadata.get("terminal_recovery")
     if request["envelope"].get("terminal_recovery") != recovery:
@@ -907,16 +899,6 @@ def instruction(
             + "\n"
             if gate is not None
             and gate.get("schema") == "committed-operator-decision-v1"
-            else ""
-        )
-        + (
-            "Cumulative emitted-effect accounting follows independently of the last transition's "
-            "entering_ref_accounting. Check each exact EFF subject and both cycle counts against every "
-            "bound per-field provenance original and its stated reasoning. Byte/digest agreement "
-            "proves identity, not that the stated subject or counts follow from those originals. "
-            "Refuse unsupported or contradictory accounting.\n"
-            + round_close.canonical_json(accounting)
-            if accounting and accounting["rows"]
             else ""
         )
         + (
@@ -2054,7 +2036,6 @@ def _launch(
         "instruction": instruction(
             machine,
             summary.get("operator_gate_evidence"),
-            summary.get("outcome_accounting"),
             on_demand=claude,
             closed_after_stop=summary.get("closed_after_stop"),
         ),
@@ -2075,9 +2056,6 @@ def _launch(
             model_evidence_issued_at=metadata["model_evidence_issued_at"],
             model_evidence_required=True,
         )
-    accounting = summary.get("outcome_accounting")
-    if accounting and accounting["rows"]:
-        metadata["protected_dispatch"]["envelope"]["outcome_accounting"] = accounting
     if "operator_gate_evidence" in summary:
         metadata["protected_dispatch"]["envelope"]["operator_gate_evidence"] = summary[
             "operator_gate_evidence"
@@ -2607,13 +2585,6 @@ def collect(context: Path) -> dict[str, Any]:
             else ""
         )
         + _unadmitted_writer_section(summary)
-        + (
-            "\n\n## Cumulative outcome accounting\n\n```json\n"
-            + round_close.canonical_json(summary["outcome_accounting"])
-            + "```\n"
-            if summary.get("outcome_accounting", {}).get("rows")
-            else ""
-        )
         + "\n\n## Independent terminal assessment\n\n"
         + result["assessment"]
         + "\n\n## Native terminal result\n\n```json\n"
