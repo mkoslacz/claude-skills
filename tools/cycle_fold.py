@@ -1748,6 +1748,19 @@ class Ledger(NamedTuple):
         )
         return frozenset(map(canonical_ref, round_close._ledger_refs(cells)))
 
+    def added_since_intake(self) -> set[str]:
+        """Refs whose first change since O(0) was entering, rather than leaving."""
+        if not self.rows or self.rows[0]["Iter"] != "0":
+            return set()
+        seen = set(self.targets(0))
+        added: set[str] = set()
+        for index in range(1, len(self.rows)):
+            entered = self.targets(index, "exact entered(n)")
+            seen.update(self.targets(index, "exact left(n)"))
+            added.update(entered - seen)
+            seen.update(entered)
+        return added
+
 
 def _shown_rows(lines: Sequence[str], columns: Sequence[str]) -> set[int]:
     """The lines Markdown shows as rows of a table `_register_rows` takes for this one."""
@@ -3088,6 +3101,12 @@ def fold(
     )
     uncarded = [ref for ref in uncarded if ref not in limits]
     low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]
+    outside_scope = (
+        {cycle.finding(ref) for ref in ledger.added_since_intake()} - cycle.promoted
+        if ledger
+        else set()
+    )
+    outside_scope &= set(uncarded) - set(low)
     head = links.head
     owed = [
         *(
@@ -3115,10 +3134,13 @@ def fold(
         *(
             f"{ref}: it is open at or above the severity floor, with no card and no decision"
             for ref in uncarded
-            if ref not in low
+            if ref not in low and ref not in outside_scope
         ),
     ]
     notes = [f"{ref}: open below the severity floor; it blocks nothing" for ref in low]
+    notes += [
+        f"{ref}: entered outside the target scope" for ref in sorted(outside_scope)
+    ]
     approved = [*approvals(facts, package)]
     notes += [
         f"{path}: a committed approval of bound {value} acts only when it is named"

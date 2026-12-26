@@ -113,11 +113,23 @@ class Package(closures.Cycle):
         self.edit = kept
         return report
 
-    def row(self, *opened: str, guide: str = GUIDE, terminator: str = "none") -> None:
+    def row(
+        self,
+        *opened: str,
+        guide: str = GUIDE,
+        terminator: str = "none",
+        targets: tuple[str, ...] | None = None,
+    ) -> None:
         """Commit the next O(n) of the newest round."""
         rounds = [row for row in self.rows if "verify-complete" in row]
         spent = len(list((self.root / "docs/impl-guides").glob("*-impl-report-*")))
         self.observe(len(self.rows), max(spent, len(rounds) and 1), set(opened), guide)
+        if targets is not None:
+            row = self.rows[-1]
+            cells = row.split(" | ")
+            cells[6] = subject._ref_cell(targets)
+            self.rows[-1] = " | ".join(cells)
+            self.ledger.write_text(self.ledger.read_text().replace(row, self.rows[-1]))
         if terminator != "none":
             self.rows[-1] = self.rows[-1].replace(
                 "| none | none |", f"| none | {terminator} |"
@@ -3786,6 +3798,32 @@ class NamedAloudTests(unittest.TestCase):
         )
         self.assertEqual([identity(restated)], named(resumed["gaps"]))
         self.assertEqual([identity(restated)], named(resumed["owed"]))
+
+    def test_an_own_finding_observed_outside_target_scope_is_a_note(self) -> None:
+        def emit(path: str, text: str) -> str:
+            if path != closures.VERIFY_1:
+                return text
+            row = "| OP-09 | Gap | medium | holistic | x | y | z |\n"
+            return text.replace(
+                "\n## Handoff", f"\n## Findings\n\n{IV_HEADER}{row}\n## Handoff"
+            ).replace("- Scope: ", "- Scope: OP-09, ")
+
+        cycle = Package(self, edit=emit)
+        cycle.verify("verified", "verified")
+        ref = f"{closures.VERIFY_1}#OP-09"
+        cycle.row(ref, targets=())
+        cycle.measure(OP_1, OP_2)
+        status, resumed, notes = cycle.resume_()
+        self.assertEqual(
+            (0, True, [], []),
+            (
+                status,
+                resumed["cycle_complete"],
+                resumed["owed"],
+                resumed["contradictions"],
+            ),
+        )
+        self.assertIn(f"{identity(ref)}: entered outside the target scope", notes)
 
     def test_a_refused_decision_row_concerns_the_cycle_whose_finding_it_names(
         self,
