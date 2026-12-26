@@ -49,13 +49,29 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
                 admitted["reason"],
             ),
         )
+        context = self.records / "admitted-attempt.json"
+        context.write_text(answer.stdout)
+        self.assertEqual(
+            (),
+            round_evidence.repair_dispatch_context(
+                self.root, self.guide, head, None, ["IMPL-1"], context
+            ),
+        )
+        self.assertEqual(
+            [],
+            round_evidence.oracle_attempt_errors(
+                self.root, self.guide, head, None, ["IMPL-1"]
+            ),
+        )
         guide = self.root / self.guide
         denied = ["IMPL-2"]
-        self.assertNotIn(
-            f"{base.alias(self.artifact_root, self.guide)}#IMPL-2", expected
+        rejected = f"{base.alias(self.artifact_root, self.guide)}#IMPL-2"
+        self.assertNotIn(rejected, expected)
+        refusal = (
+            f"{ORACLE_DISPATCH_REFUSAL}cards outside the repair selection "
+            f"{expected}: {[rejected]}; "
         )
-        refusal = ORACLE_DISPATCH_REFUSAL + "cards outside the repair selection"
-        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, refusal):
+        with self.assertRaises(round_evidence.RoundEvidenceError) as codex:
             codex_wave.prepare_wave(
                 root=self.root,
                 guide=guide,
@@ -68,10 +84,12 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
                 cards=denied,
             )
         declaration = self.records / "declaration-denied"
-        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, refusal):
+        with self.assertRaises(round_evidence.RoundEvidenceError) as declared:
             round_evidence.declare(
                 guide, 2, (), declaration, cards=denied, verification=head
             )
+        for error in (codex, declared):
+            self.assertTrue(str(error.exception).startswith(refusal), error.exception)
         self.assertFalse((self.records / "codex-denied").exists())
         self.assertFalse(declaration.exists())
         repair = {"feedback": head, "kind": "repair", "cycle": 1}
@@ -106,9 +124,7 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
             verdicts.append((card, oracle.returncode == 0, point.returncode == 0))
             if point.returncode:
                 self.assertTrue(
-                    self.reason(point, "wave driver: ").startswith(
-                        f"{ORACLE_DISPATCH_REFUSAL}cards outside the repair selection"
-                    ),
+                    self.reason(point, "wave driver: ").startswith(refusal),
                     point.stderr,
                 )
                 self.assertFalse((self.records / run_id).exists())
