@@ -833,6 +833,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         measurement_repairs: str | None = None,
         environment: dict[str, str] | None = None,
         attempt_context: Path | None = None,
+        refusal: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         budget = self.directory / f"{run_id}-execution-budget.json"
         repair = verification is not None
@@ -895,7 +896,12 @@ class DeliveryFlowFixture(unittest.TestCase):
         if getattr(self, "_workflow_prepare", False):
             return self.historical_prepare(path, args, environment)
         return self.step(
-            path, "prepare", "wave_driver.py", *args, environment=environment
+            path,
+            "prepare",
+            "wave_driver.py",
+            *args,
+            environment=environment,
+            refusal=refusal,
         )
 
     def historical_prepare(

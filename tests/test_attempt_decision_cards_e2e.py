@@ -22,6 +22,7 @@ class HeldDecisionChainCell(base.DeliveryFlowFixture):
 
     question_wave = 3
     question_line = f"**Decision needed:** {QUESTION}\n"
+    question_files = "`src/c.py`"
     package_cards = (
         *base.TWO_CARD_PACKAGE,
         base.FixtureCard("IMPL-3", "OP-03", 3, "src/c.py"),
@@ -44,6 +45,13 @@ class HeldDecisionChainCell(base.DeliveryFlowFixture):
                     ),
                     encoding="utf-8",
                 )
+            guide = root / base.rooted(artifact_root, base.GUIDE)
+            guide.write_text(
+                guide.read_text(encoding="utf-8")
+                .replace("files: `src/c.py` —", f"files: {cls.question_files} —")
+                .replace("- Files: `src/c.py`\n", f"- Files: {cls.question_files}\n"),
+                encoding="utf-8",
+            )
 
         def held_facts(*arguments: Any) -> dict[str, Any]:
             facts = package_facts(*arguments)
@@ -199,6 +207,19 @@ class MiddleQuestionTests(HeldDecisionChainCell):
 
 
 class LastQuestionTests(HeldDecisionChainCell):
+    def test_repair_prepare_requires_explicit_cards(self) -> None:
+        path = "explicit_repair"
+        _, verification, _ = self.first_attempt(path)
+        self.commit_observation(
+            self.observe_verify(path, self.targets("OP-01", "OP-03"))
+        )
+        self.prepare(
+            path,
+            "implicit-repair",
+            verification=verification,
+            refusal=(2, "repair dispatch requires explicit nonempty --cards"),
+        )
+
     def test_final_close_reads_a_card_answered_and_launched_mid_repair(self) -> None:
         path = "late_join"
         _, verification, _ = self.first_attempt(path)
@@ -299,6 +320,22 @@ class LastQuestionTests(HeldDecisionChainCell):
         )
         self.writer_commits(run, suffix="-repair")
         self.refused_close(path, run, 2, EXPECTED)
+
+
+class WriterlessQuestionTests(HeldDecisionChainCell):
+    question_files = "none"
+
+    def test_explicit_answered_card_without_files_starts_no_writer(self) -> None:
+        path = "writerless_question"
+        self.answer()
+        self.prepare(
+            path,
+            "no-writer",
+            wave=3,
+            cards="IMPL-3",
+            refusal=(2, "repair cards contain duplicates or unknown guide cards"),
+        )
+        self.assertFalse((self.records / "no-writer" / "launch-input.json").exists())
 
 
 class SiblingClosureTests(base.DeliveryFlowFixture):

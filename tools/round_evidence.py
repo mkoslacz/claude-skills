@@ -3656,6 +3656,21 @@ def prepare_attempt_cards(
     ledger = _oracle_ledger(root, text)
     if ledger is None:
         return cards
+    writerless_plan = any(field in text for field in WRITERLESS_FILES)
+    state = (
+        round_close.cycle_state(
+            root,
+            guide,
+            ledger=ledger,
+            amendments=inner_redispatch.budget_amendments(request),
+        )
+        if writerless_plan
+        or (cards is None and (verification or "**Decision needed:**" in text))
+        else None
+    )
+    if cards is None and verification is not None and state is not None and state.begun:
+        # The repair feasibility check requires an explicit worker selection.
+        return None
     wave_cards = (
         [
             card
@@ -3667,21 +3682,15 @@ def prepare_attempt_cards(
         else list(cards)
     )
     selected = wave_cards
-    if cards is None and any(
-        field in text for field in ("**Decision needed:**", *WRITERLESS_FILES)
-    ):
-        state = round_close.cycle_state(
-            root,
-            guide,
-            ledger=ledger,
-            amendments=inner_redispatch.budget_amendments(request),
-        )
-        eligible = {
-            tier.normalise_card(card.rpartition("#")[2])
-            for card in state.attempt_selection
-        }
+    if state is not None:
+        excluded = state.guide.record.cards.keys() - state.attempt_selection
+        if cards is not None:
+            excluded -= state.writer_cards | state.awaiting_decision.keys()
+        skip = {tier.normalise_card(ref.rpartition("#")[2]) for ref in excluded}
         selected = [
-            card for card in wave_cards if tier.normalise_card(card) in eligible
+            card
+            for card in wave_cards
+            if tier.normalise_card(card.rpartition("#")[2]) not in skip
         ]
     feedback = request.get("feedback") if isinstance(request, Mapping) else None
     act = inner_redispatch.resumed_act(root, guide, feedback)
