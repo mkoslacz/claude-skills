@@ -1565,11 +1565,15 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                     self.root, paths["g1"], ledger=self.helper.ledger
                 )
 
+        unpublished = (
+            1,
+            "",
+            f"round close blocked: resume: HEAD does not hold the guide {paths['g1']}"
+            f"{tail(subject.NEXT_COMMIT.replace('<path>', paths['g1']))}\n",
+        )
         git(self.root, "add", "--", paths["g1"])
         self.assertEqual(staged(), [])
-        status, out, refusal = self.public(paths["g1"], paths["v5"])
-        self.assertEqual((1, ""), (status, out))
-        self.assertIn(f"HEAD does not hold the guide {paths['g1']}", refusal)
+        self.assertEqual(unpublished, self.public(paths["g1"], paths["v5"]))
         guide.write_text(
             (text[: text.index("### IMPL-4")] + text[text.index("## Execution plan") :])
             .replace(f", `{identity(paths['v4'])}#IV-01`", "")
@@ -1584,9 +1588,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 f"{tail(replan_route(paths['v5']))}"
             ],
         )
-        status, out, refusal = self.public(paths["g1"], paths["v5"])
-        self.assertEqual((1, ""), (status, out))
-        self.assertIn(f"HEAD does not hold the guide {paths['g1']}", refusal)
+        self.assertEqual(unpublished, self.public(paths["g1"], paths["v5"]))
 
     def test_a_staged_replan_reads_as_resume_reads_it_once_committed(self) -> None:
         cases = (
