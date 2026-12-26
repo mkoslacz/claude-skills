@@ -657,6 +657,7 @@ def generate(
     # One attempt reads one context, identified by its content, never its path
     # (`pragmatic-review-report-v163.md#CR-01`).
     attempt_contexts: dict[str, set[Path]] = {}
+    launched_cards: set[str] = set()
     attempt_context_cards: set[str] | None = None
     for run_path in run_paths:
         wave_match = re.search(r"(?m)^- Wave: ([0-9]+) \(run ", handovers[run_path])
@@ -672,6 +673,15 @@ def generate(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
             ) from error
+        if isinstance(launch, dict):
+            launched_cards.update(
+                round_close.canonical_ref(f"{guide_ref}#{name}")
+                for agent in launch.get("agents") or ()
+                if isinstance(agent, dict) and agent.get("files") != []
+                for card in attempt_identity.record_value(agent, "cards") or ()
+                if isinstance(card, str)
+                and (name := _guide_card(card, guide_ref, receipt_spellings))
+            )
         wave = (
             attempt_identity.record_value(launch, "wave")
             if isinstance(launch, dict)
@@ -743,6 +753,7 @@ def generate(
                 f"report-kit: attempt context names no card from {guide_ref}: {context_path}"
                 f"; {next_step(KIT_COMMAND)}"
             )
+        attempt_context_cards.update(launched_cards)
     collection_paths = [
         _input_path(root, path, directory=False) for path in collections
     ]

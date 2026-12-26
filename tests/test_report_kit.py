@@ -1420,7 +1420,7 @@ class CollectionCoverageTests(unittest.TestCase):
 
         self.assertEqual(["IMPL-2"], re.findall(r"IMPL-\d+", str(refused.exception)))
 
-    def test_attempt_context_excludes_an_uncovered_card(self) -> None:
+    def test_attempt_context_keeps_a_card_launched_after_preflight(self) -> None:
         context_path = self.root / "attempt-context.json"
         context_path.write_text(
             json.dumps({"attempted_cards": ["docs/impl-guides/fixture.md#IMPL-2"]}),
@@ -1433,9 +1433,24 @@ class CollectionCoverageTests(unittest.TestCase):
         )
         self.write_collection(self.collection_paths[0], ["IMPL-2"])
 
-        self.generate([self.run_paths[0]], [self.collection_paths[0]], "attempt-scope")
+        with self.assertRaisesRegex(
+            round_close.RoundCloseError, "collections do not cover cards IMPL-1"
+        ):
+            self.generate(
+                [self.run_paths[0]], [self.collection_paths[0]], "missing-join"
+            )
 
-        self.assertTrue((self.root / "attempt-scope" / "signer-brief.md").is_file())
+        self.write_collection(self.collection_paths[0], ["IMPL-1", "IMPL-2"])
+        kit = self.generate(
+            [self.run_paths[0]], [self.collection_paths[0]], "attempt-scope"
+        )
+        brief = Path(kit["roles"]["signer"]["brief"]).read_text(encoding="utf-8")
+        self.assertEqual(
+            ["IMPL-1", "IMPL-2"],
+            re.findall(
+                r"IMPL-\d+", brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+            ),
+        )
 
     def test_missing_launch_input_and_launch_without_agents_add_no_expected_cards(
         self,
