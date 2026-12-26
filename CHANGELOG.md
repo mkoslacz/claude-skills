@@ -25,7 +25,7 @@ A finished cycle closes. Until now `resume`, `observe`, `progress` and the closi
 ### Read this before you update
 - **The first real use is a trial.** Update one computer first. Until a real cycle has closed there, do not work on one cycle from two computers.
 - **Going back to 16.13.16 works, with three exceptions.** 16.13.16 does not read an attempt context that this version saved. A cycle with an open effect needs its accounting file again. It may refuse a cycle that this version calls complete.
-- **A cycle whose newest row ends at an operator gate now says so.** `resume` answers `OPERATOR GATE` where 16.13.16 offered the next repair. After the operator's decision write one row with `observe --terminator none`, and the cycle goes on.
+- **A cycle whose newest row ends at an operator gate now says so.** `resume` answers `OPERATOR GATE` where 16.13.16 offered the next repair. After the operator's decision write one row with `observe --terminator none`. The cycle goes on, unless that row is the second one in a row in which nothing moved: then it is a stall, as in 16.13.16, and needs a new scope.
 - An open repair or effect attempt with a saved attempt context goes on after the update. On another computer that still has the older version, run `git fetch` in the toolkit: a report signed here names a commit that computer does not have yet.
 - `progress` is slower, because it reads the whole state: 3 to 18 seconds instead of 1 to 2 in the repositories measured, 30 instead of 11 in this one. `resume` takes about a third less time than before in most of them.
 
