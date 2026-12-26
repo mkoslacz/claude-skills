@@ -2653,6 +2653,18 @@ class ResumeOutputTests(unittest.TestCase):
                     text = cycle.text(report)
                     git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
                     cycle.put(report, text)
+                    self.assertFalse(
+                        round_evidence.repair_preflight(*arguments)["launch_admitted"]
+                    )
+                    with patch.object(
+                        round_evidence, "_oracle_ledger", return_value=cycle.ledger
+                    ):
+                        self.assertEqual(
+                            [],
+                            round_evidence.oracle_attempt_errors(
+                                cycle.root, GUIDE, head, None, cards
+                            ),
+                        )
                 for value in (legacy, rendered, current):
                     saved.write_text(json.dumps(value))
                     self.assertEqual(

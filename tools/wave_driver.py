@@ -8432,7 +8432,7 @@ def close_round(
                 }
         writer_scope = tuple(
             card
-            for card in dict.fromkeys(attempt_cards or launched_cards)
+            for card in dict.fromkeys(launched_cards or attempt_cards)
             if tier.normalise_card(card) in planned_writers - held
         )
     if inputs.final and (

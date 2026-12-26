@@ -3290,6 +3290,7 @@ def repair_preflight(
     attempt_base: str | None = None,
     wave: bool = False,
     writer_start: str | None = None,
+    closing: bool = False,
 ) -> dict[str, Any]:
     """Read the exact attempt and its next delivery round before dispatch."""
     from tools import cycle_fold, round_close
@@ -3325,6 +3326,7 @@ def repair_preflight(
         act=global_gate_resumption,
     )
     facts = state.cycle.facts
+    selected = None if cards is None else _attempt_refs(root, guide, cards)
     for path in state.budget_amendments:
         round_close._committed_text(root, path)
     for path in (
@@ -3346,7 +3348,7 @@ def repair_preflight(
         )
     if (
         state.running
-        and pending_attempt is not None
+        and (pending_attempt is not None or closing)
         and not (state.stop or state.contradictions)
     ):
         part = state.chain.segments[-1]
@@ -3357,9 +3359,22 @@ def repair_preflight(
             current.record.supplement,
             current.record.results,
         )
+        # A close can add receipts to an earlier report of the same attempt.
+        if (
+            closing
+            and selected is not None
+            and current.record.results.keys() <= selected
+        ):
+            pending_attempt = attempt_identity.report_identity(
+                (canonical_ref(guide), canonical_ref(verification)),
+                canonical_ref(supplement) if supplement is not None else None,
+                current.record.results,
+            )
         expected_feedback = state.head.ref if state.head else "none"
-        if item.feedback == expected_feedback and not attempt_identity.compare(
-            recorded, pending_attempt
+        if (
+            item.feedback == expected_feedback
+            and pending_attempt is not None
+            and not attempt_identity.compare(recorded, pending_attempt)
         ):
             write = round_close._adding_commit(root, facts.head, item.reports[0].path)
             before = round_close.git(
@@ -3379,7 +3394,6 @@ def repair_preflight(
                 act=global_gate_resumption,
             )
     summary = state.summary()
-    selected = None if cards is None else _attempt_refs(root, guide, cards)
     entries, unparked = parked_decision_entries(root, guide, parked)
     parked_refs = []
     for row in entries:
@@ -3586,6 +3600,7 @@ def oracle_attempt_errors(
             budget_amendments=budget_amendments,
             global_gate_resumption=global_gate_resumption,
             writer_start=writer_start,
+            closing=True,
         )
     except ValueError as error:
         return [ORACLE_ATTEMPT_REFUSAL + str(error)]
