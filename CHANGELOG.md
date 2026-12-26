@@ -11,7 +11,7 @@ A plan gets fewer needless repairs. Before a plan is written, a fresh agent sort
 
 ### Added
 - **The sorting agent.** `references/finding-triage.md` is its prompt, `tools/triage-run.sh` starts it on a copy of one commit: its trials run in a sandbox without network and without access to the home directories. `references/judgment-routing.md` says when and how. A session that may not start the script gives the prompt to an ordinary agent, which tries nothing out and rejects nothing for good.
-- **Known limitation, a state of an open finding** (`G-493`). `finding_guard.py open` lists it with the guide that says so, `resume` and `progress` print it, also in a finished cycle, and it does not hold up the end of the cycle. It never covers what the operator asked for (`OP`), what a verification found (`IV`) or an effect (`EFF`). The second model has to agree to the exact finding. A committed row of the operator restores a finding for good.
+- **Known limitation, a state of an open finding** (`G-493`). `finding_guard.py open` lists it with the guide that says so, `resume` and `progress` print it, also in a finished cycle, and it does not hold up the end of the cycle. It never covers what the operator asked for (`OP`), what a verification found (`IV`) or an effect (`EFF`). The second model has to agree to the exact finding; one it disputes the first agent judges again, and that answer is final. A committed row of the operator restores a finding for good.
 - `impl-verify` names up to five things a round made superfluous. `outcome-review` asks whether the same place came back for repair.
 
 ### Changed
@@ -35,7 +35,7 @@ A plan gets fewer needless repairs. Before a plan is written, a fresh agent sort
 - An independent session attacked the new state twice; every way it found to a false "complete" is closed and has a test. A second model read the whole change. On this repository the open list, 96 cycles and 137 outputs of `progress` are the same as in 16.13.17.
 
 ### Size
-- 47,605 statements against 48,002 in 16.13.17.
+- 47,612 statements against 48,002 in 16.13.17.
 
 ## [16.13.17] - 2026-12-26
 
