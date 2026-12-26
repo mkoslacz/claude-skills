@@ -206,6 +206,8 @@ are checked against `attempted_cards` from that validated context; another worke
 never becomes this worker's scope. A missing repair `--cards`, altered/stale context, stale head or
 BOUND refuses. This is a read-only projection of existing Markdown and ledger evidence, not a new
 state registry. Do not use a broader card selection to bypass one worker's prerequisite check.
+When verification collects the committed implementation report, its card scope comes from
+that report. A decision card can join after the saved preflight or remain owed when omitted.
 
 ## An original closed requirement absent from recovery cards
 

@@ -7838,6 +7838,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cards,
                     args.attempt_context,
                     recheck_readers=False,
+                    closing=args.integration_only,
                 )
             result = generate_round(
                 args.root,

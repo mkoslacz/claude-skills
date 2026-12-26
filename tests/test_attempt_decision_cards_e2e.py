@@ -239,6 +239,91 @@ class LastQuestionTests(HeldDecisionChainCell):
             refusal=(2, "repair dispatch requires explicit nonempty --cards"),
         )
 
+    def verify_with_preflight_scope(self, *, launched: bool) -> None:
+        path = "verify_repair"
+        prior, verification, _ = self.first_attempt(path)
+        self.commit_observation(
+            self.observe_verify(path, self.targets("OP-01", "OP-03"))
+        )
+        if not launched:
+            self.answer()
+        context = self.directory / "attempt-context.json"
+        before = ("IMPL-1",) if launched else ("IMPL-1", "IMPL-3")
+        context.write_text(json.dumps(self.preflight(path, verification, *before)))
+        first, joined = "repair-first", "repair-joined"
+        self.prepare(
+            path,
+            first,
+            cards="IMPL-1",
+            verification=verification,
+            attempt_context=context,
+        )
+        self.writer_commits(first, suffix="-repair")
+        if launched:
+            self.close_round(path, first, 1)
+            self.answer()
+            self.prepare(
+                path,
+                joined,
+                wave=3,
+                cards="IMPL-3",
+                verification=verification,
+                attempt_context=context,
+            )
+            self.writer_commits(joined, suffix="-joined")
+            self.close_round(
+                path,
+                joined,
+                3,
+                final=True,
+                extra=("--collection", str(self.records / first / "collect.json")),
+            )
+            runs, cards, wave = (first, joined), ("IMPL-1", "IMPL-3"), 3
+        else:
+            self.close_round(path, first, 1, final=True)
+            runs, cards, wave = (first,), ("IMPL-1",), 1
+        implementation = self.stub_implementation_report(
+            path,
+            runs,
+            cards=cards,
+            delivery_round="2 of 3",
+            report=base.rooted(
+                self.artifact_root,
+                "docs/impl-guides/fixture-repair-impl-report-20261130-1400.md",
+            ),
+            wave_status="wave 1: 0 (marker present, log 13B); "
+            "wave 2: blocked — this repair does not include it; wave 3: "
+            + (
+                "0 (marker present, log 13B)"
+                if launched
+                else "blocked — optional card omitted"
+            ),
+            summary={
+                "Invocation mode": "same-guide selective repair",
+                "Verification feedback": f"`{verification}`",
+                "Previous verification-chain head": f"`{verification}`",
+                "Newest prior implementation evidence": f"`{prior}`",
+            },
+        )
+        self.launch_verify(
+            path,
+            implementation,
+            collections=tuple(self.records / run / "collect.json" for run in runs),
+            cards=cards,
+            wave=wave,
+            verification=verification,
+            attempt_context=context,
+            suffix="-repair",
+        )
+
+    def test_launch_verify_accepts_a_late_join_after_the_report(self) -> None:
+        self.verify_with_preflight_scope(launched=True)
+
+    def test_launch_verify_accepts_an_omitted_optional_card_after_the_report(
+        self,
+    ) -> None:
+        self.verify_with_preflight_scope(launched=False)
+
     def test_final_close_reads_a_card_answered_and_launched_mid_repair(self) -> None:
         path = "late_join"
         _, verification, _ = self.first_attempt(path)

@@ -10825,11 +10825,12 @@ def launch_verify(
     ]
     if integration_only:
         collect_argv.append("--integration-only")
-    # A repair's integration-only collect still names its admitted cards: the
-    # verification's dispatch context requires them, and the card subset may span
-    # every wave the collections already hold.
+    # The final context check binds the report, including cards whose receipts
+    # are supplied by the existing collections or leading-gap handling.
     collect_argv += collect_flags(
-        selected_cards,
+        attempted_cards
+        if integration_only and inputs.attempt_context
+        else selected_cards,
         inputs.closed_by,
         inputs.integration_paths,
         inputs.integration_repairs,
