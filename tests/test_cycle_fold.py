@@ -3126,6 +3126,14 @@ class ResumeOutputTests(unittest.TestCase):
             ),
         )
         self.assertEqual({identity(C): "which one?"}, state["awaiting_decision"])
+        cycle.verify("not checked", "verified", "not checked")
+        cycle.row(OP_3)
+        status, state, error = cycle.resume_()
+        self.assertEqual(0, status, error)
+        self.assertEqual(
+            "a card is waiting for an operator decision", state["next_action"]
+        )
+        self.assertFalse(state["cycle_complete"])
 
 
 class ProgressStateTests(unittest.TestCase):

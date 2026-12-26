@@ -2927,10 +2927,10 @@ class State:
                 "same-guide selective repair; validate any measurement-correction "
                 "supplement before admitting the attempt"
             )
-        if self.dirty_work:
-            return None, "the entries of `owed` are not work a launch can take up yet"
         if self.awaiting_decision:
             return None, "a card is waiting for an operator decision"
+        if self.dirty_work:
+            return None, "the entries of `owed` are not work a launch can take up yet"
         if self.outcome_pending:
             return "outcome", (
                 "after the committed post-verification O(n) observation, launch "
