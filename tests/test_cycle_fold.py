@@ -2658,15 +2658,27 @@ class ResumeOutputTests(unittest.TestCase):
         )
 
     def test_a_guide_recording_an_answer_allows_its_writer_to_return(self) -> None:
+        register = "docs/cycle-state/decisions-gate.md"
+        question = (
+            f"answered — D-07 in `{register}`: the operator chose the smaller scope."
+        )
         cycle = Package(
             self,
             edit=lambda _path, text: text.replace(
                 "### IMPL-2: Card 2\n",
-                "### IMPL-2: Card 2\n\n**Decision needed:** answered — D-07 in the decision register.\n",
+                f"### IMPL-2: Card 2\n\n**Decision needed:** {question}\n",
             ),
         )
         cycle.verify("verified", "partial")
         cycle.row(OP_2)
+        self.assertEqual({B: question}, cycle.resume_()[1]["awaiting_decision"])
+        cycle.put(
+            register,
+            "# Decision register\n\n## Operator answers\n\n"
+            "| # | Answer | Operator | Date | Effect |\n"
+            "|---|---|---|---|---|\n"
+            "| D-07 | Use the smaller scope | Operator | 2026-12-22 | IMPL-2 |\n",
+        )
         resumed = cycle.resume_()[1]
         answer = round_evidence.repair_preflight(
             cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
