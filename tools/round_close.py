@@ -86,9 +86,6 @@ STAGE_COLUMNS = (
 # narrative Progress cell may contain the same numbers but cannot satisfy this shape.
 PROGRESS_STATUS_LINE = re.compile(r"\*\*ELI5:\*\* \S.*")
 CYCLE_PLAN_LINE = re.compile(r"^\*\*Cycle plan:\*\* `([^`]+)`$", re.MULTILINE)
-_PROSPECTIVE_GUIDE: contextvars.ContextVar[tuple[str, str] | None] = (
-    contextvars.ContextVar("round_close_prospective_guide", default=None)
-)
 #: The evidence retention admits the round's own small generated inputs and
 #: nothing else: a rollout transcript is `.jsonl`, a worktree is a directory,
 #: and neither is a generated round input.
@@ -3130,9 +3127,6 @@ def _committed_text(root: Path, value: str) -> tuple[str, str]:
     path = artifact_file(root, value)
     physical = path.relative_to(root.resolve()).as_posix()
     typed_path = lifecycle_paths.physical_path(root, physical)
-    staged = _PROSPECTIVE_GUIDE.get()
-    if staged is not None and staged[0] == physical:
-        return staged
     read = _head_and_status(root, physical)
     if read is None:
         head = _read_git(root, "resume/head", "rev-parse", "HEAD")
@@ -4101,12 +4095,13 @@ def chain_closing_evidence(
     budget_amendments: Sequence[str] = (),
     at_head: bool = False,
     accounting: Mapping[str, Any] | None = None,
+    draft_guide: tuple[str, str] | None = None,
 ) -> tuple[tuple[str, ...], Mapping[str, Any] | None]:
     """The committed closing outcomes an effect chain replays, with ``at_head`` also
     those a new effect replan starts from, and the accounting given or kept at HEAD."""
     root = root.resolve()
     try:
-        guide, guide_text = _committed_text(root, guide)
+        guide, guide_text = draft_guide or _committed_text(root, guide)
         package = _resume_package_tuple(guide_text)
         _, goal_text, bound, _ = _resume_budget(root, package, budget_amendments)
         roots = tuple(
@@ -4119,6 +4114,7 @@ def chain_closing_evidence(
             pending_attempt=None,
             package=package,
             bound=bound,
+            draft_guide=draft_guide,
         )
     except RoundCloseError:
         return (), None
@@ -4376,9 +4372,6 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
 
 def _adding_commit(root: Path, head: str, path: str) -> str:
     """The commit that first wrote ``path``, following exact moves."""
-    staged = _PROSPECTIVE_GUIDE.get()
-    if staged is not None and staged[0] == path:
-        return head
     return _first_write(root, head, path)[0][0]
 
 
@@ -4440,7 +4433,9 @@ def _observation_inside_round(
     )
 
 
-def _require_committed_lifecycle_corpus(root: Path, *, boundary: str) -> None:
+def _require_committed_lifecycle_corpus(
+    root: Path, *, boundary: str, draft_path: str | None = None
+) -> None:
     """The guard's input corpus must retain exactly its committed lifecycle bytes."""
     guard = report_preflight._guard()
     # `-z` keeps every path verbatim; a rename's source follows as its own entry.
@@ -4480,9 +4475,7 @@ def _require_committed_lifecycle_corpus(root: Path, *, boundary: str) -> None:
         ).splitlines()
         if line[:1] == "S" or line[:1].islower()
     ]
-    staged = _PROSPECTIVE_GUIDE.get()
-    if staged is not None:
-        uncommitted = [path for path in uncommitted if path != staged[0]]
+    uncommitted = [path for path in uncommitted if path != draft_path]
     if uncommitted:
         raise RoundCloseError(
             f"{boundary} is read only from a lifecycle corpus identical to HEAD; "
@@ -4501,6 +4494,7 @@ def _decision_closures(
     *,
     anchor: Callable[[str], str],
     where: str,
+    draft_path: str | None = None,
 ) -> tuple[Any, ...]:
     """Typed closures for held target refs a committed artifact omits.
     Only a decision admitted at the observation's anchored history closes an omitted held ref."""
@@ -4510,7 +4504,9 @@ def _decision_closures(
     ]
     if not any(reports for _, reports in candidates):
         return ()
-    _require_committed_lifecycle_corpus(root, boundary="resume: a decision closure")
+    _require_committed_lifecycle_corpus(
+        root, boundary="resume: a decision closure", draft_path=draft_path
+    )
     if (
         git(root, "resume/decision-corpus", "rev-parse", "--is-shallow-repository")
         == "true"
@@ -4565,6 +4561,7 @@ def _closed_after_stop(
     reason: str,
     ledger: str,
     iteration: int,
+    draft_path: str | None = None,
 ) -> tuple[Any, ...]:
     """Recognize only held refs removed by admitted decisions first written after the stop."""
     held = frozenset(machine.open_target_ivs) | effect_pending_refs(machine)
@@ -4578,6 +4575,7 @@ def _closed_after_stop(
         decided,
         analysis,
         anchor=lambda head: head,
+        draft_path=draft_path,
         where=f"the open set after the terminal {reason} stop",
     )
     if {closure.ref for closure in closures} != moved:
@@ -4612,6 +4610,7 @@ def _card_closures(
     *,
     open_set: frozenset[str],
     anchor: Callable[[str], str],
+    draft_path: str | None = None,
 ) -> tuple[Any, ...]:
     """Typed closures for the dirty cards every Source of which a decision closed.
     A decision closes a Source only under the held-IV rule; discharged rows close only their named residue cards."""
@@ -4636,7 +4635,7 @@ def _card_closures(
     if not candidates:
         return ()
     _require_committed_lifecycle_corpus(
-        root, boundary="resume: a discharged-card closure"
+        root, boundary="resume: a discharged-card closure", draft_path=draft_path
     )
     listed = {canonical_ref(ref) for ref in open_set}
     candidates = {
@@ -5334,16 +5333,17 @@ def _refuse_verification_successor(root: Path, head: str) -> None:
             )
 
 
-def _guide_chain(root: Path, guide: str) -> Any:
+def _guide_chain(
+    root: Path, guide: str, draft_guide: tuple[str, str] | None = None
+) -> Any:
     """The chain reader over the current documents; a rewrite is the state's (W2).
 
     A draft replan is placed with the same chain reader.
     """
     from tools import cycle_fold
 
-    staged = _PROSPECTIVE_GUIDE.get()
     facts = cycle_fold.read(
-        root, draft=None if staged is None else dict([staged]), as_written=False
+        root, draft=dict([draft_guide]) if draft_guide else None, as_written=False
     )
     facts = replace(facts, documents={**facts.documents, **facts.drafts})
     if canonical_ref(guide) not in facts.documents:
@@ -5389,6 +5389,7 @@ def replay_chain(
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     pending_attempt: attempt_identity.AttemptIdentity | None = None,
+    draft_guide: tuple[str, str] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Read replan admission for a draft or first launch from the same chain."""
     if outcomes is None:
@@ -5397,6 +5398,7 @@ def replay_chain(
             guide=guide,
             verification=verification,
             budget_amendments=budget_amendments,
+            draft_guide=draft_guide,
         )
     return resume_machine(
         root=root,
@@ -5408,6 +5410,7 @@ def replay_chain(
         global_gate_resumption=global_gate_resumption,
         budget_amendments=budget_amendments,
         _pending_attempt=pending_attempt,
+        _draft_guide=draft_guide,
     )
 
 
@@ -5423,7 +5426,6 @@ def prospective_replan_errors(
     from tools import cycle_fold, inner_redispatch
 
     root = root.resolve()
-    token: contextvars.Token[tuple[str, str] | None] | None = None
     try:
         physical = artifact_file(root, guide).relative_to(root).as_posix()
         if text is None:
@@ -5487,19 +5489,16 @@ def prospective_replan_errors(
                 ),
             )
             return []
-        token = _PROSPECTIVE_GUIDE.set((physical, text))
         replay_chain(
             root,
             guide=physical,
             verification=replan[0],
             ledger=ledger,
             budget_amendments=budget_amendments or (),
+            draft_guide=(physical, text),
         )
     except (RoundCloseError, _phase_contract().ContractViolation) as error:
         return [str(error)]
-    finally:
-        if token is not None:
-            _PROSPECTIVE_GUIDE.reset(token)
     return []
 
 
@@ -5549,16 +5548,17 @@ def _guide_segments(
     bound: int,
     stopped: str | None = None,
     resumed: bool = False,
+    draft_guide: tuple[str, str] | None = None,
 ) -> list[_GuideSegment]:
     """The chain reader's guides up to ``guide``, each with its verified attempts.
 
     ``stopped`` is a first attempt a pre-verify act continues, never refused here.
     A ``resumed`` guide is the chain's last.
     """
-    physical, text = _committed_text(root, guide)
+    physical, text = draft_guide or _committed_text(root, guide)
     guide_id = canonical_ref(physical)
     _replan_source(root, guide_id, text, package)
-    chain = _guide_chain(root, physical)
+    chain = _guide_chain(root, physical, draft_guide)
     if chain.faults:
         raise RoundCloseError(f"resume: {'; '.join(chain.faults)}; {next_step()}")
     for part in chain.segments:
@@ -6208,6 +6208,7 @@ def resume_machine(
     budget_amendments: Sequence[str] = (),
     _pending_attempt: attempt_identity.AttemptIdentity | None = None,
     _effect_pending_only: bool = False,
+    _draft_guide: tuple[str, str] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Reconstruct a committed Goal-package delivery through the oracle.
     Replay linked implementation/verification pairs and closing outcomes through ordinary transitions, preserving typed IV/EFF sources, cost and stalls."""
@@ -6233,7 +6234,8 @@ def resume_machine(
     # command carrying the two outcome arguments.
     effect_route = NEXT_RESUME_OUTCOME + _budget_flags(budget_amendments)
     guard, contract = report_preflight._guard(), _phase_contract()
-    guide, guide_text = _committed_text(root, guide)
+    guide, guide_text = _draft_guide or _committed_text(root, guide)
+    draft_path = guide if _draft_guide is not None else None
     guide_id = canonical_ref(guide)
     package = _resume_package_tuple(guide_text)
     goal_path, goal_text, bound, stall_window = _resume_budget(
@@ -6268,6 +6270,7 @@ def resume_machine(
         package=package,
         bound=bound,
         stopped=first_stop,
+        draft_guide=_draft_guide,
         resumed=True,
     )
     _refuse_scoped_outcomes(
@@ -6418,7 +6421,9 @@ def resume_machine(
     historical_opened = opened
     snapshot_history = None
     if outcomes or any(segment.source_outcome is not None for segment in segments):
-        _require_committed_lifecycle_corpus(root, boundary="resume: closing history")
+        _require_committed_lifecycle_corpus(
+            root, boundary="resume: closing history", draft_path=draft_path
+        )
         snapshot_history = _historical_outcome_snapshots(root, ledger, rows)
         historical_opened = snapshot_history[int(rows[-1]["Iter"])][0]
     # An automatic terminator the oracle returns while replaying the ledger (a
@@ -6818,6 +6823,7 @@ def resume_machine(
                         decided,
                         analysis,
                         anchor=row_anchor,
+                        draft_path=draft_path,
                         where=f"O({observation['iteration']})",
                     ),
                     card_closures=_card_closures(
@@ -6830,6 +6836,7 @@ def resume_machine(
                         analysis,
                         open_set=observation["open_set"],
                         anchor=row_anchor,
+                        draft_path=draft_path,
                     ),
                 )
             except contract.ScopeViolation as error:
@@ -6983,7 +6990,12 @@ def resume_machine(
                     - frozenset().union(*evidence.card_sources.values()),
                     decided,
                     analysis,
-                    anchor=partial(_adding_commit, root, path=segment.physical),
+                    anchor=(
+                        (lambda head: head)
+                        if segment.physical == draft_path
+                        else partial(_adding_commit, root, path=segment.physical)
+                    ),
+                    draft_path=draft_path,
                     where=f"target-IV replan {segment.physical}",
                 )
                 try:
@@ -7109,6 +7121,7 @@ def resume_machine(
                 decided,
                 analysis,
                 anchor=partial(_adding_commit, root, path=report),
+                draft_path=draft_path,
                 where=f"verification {report}",
             )
             blocked = machine.accept_verification(
@@ -7255,6 +7268,7 @@ def resume_machine(
             reason=str(stopped[0].stop_reason),
             ledger=ledger_path,
             iteration=int(observations[-1]["iteration"]),
+            draft_path=draft_path,
         )
         if stopped and moved and (late_refusal or not _effect_pending_only)
         else ()
