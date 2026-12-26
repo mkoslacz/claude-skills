@@ -2456,6 +2456,8 @@ def _plans(text: str, *, live: bool = False) -> list[str]:
     if live and (
         re.search(r"^# .*\bledger\b", header, re.MULTILINE | re.IGNORECASE) is None
         or inner_redispatch.TERMINAL_MARKER.search(header)
+        or re.match(r"# Review Cycle ledger\b", header)
+        and round_close._visible_fields(header, "Final state")
     ):
         return []
     plans = round_close._visible_fields(header, "Cycle plan")

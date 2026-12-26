@@ -3020,6 +3020,29 @@ class ProgressStateTests(unittest.TestCase):
         (line,) = [x for x in display.splitlines() if x.startswith("**State:** ")]
         return str(line.removeprefix("**State:** "))
 
+    def test_progress_uses_the_live_ledger_beside_a_legacy_closing_copy(self) -> None:
+        cycle = finished(self)
+        cycle.row(terminator="operator gate")
+        live = cycle.text("ledger.md")
+        cycle.move("ledger.md", "docs/cycle-state/live-ledger.md")
+        cycle.put(
+            "docs/impl-guides/review-cycle-closing-ledger.md",
+            "# Review Cycle ledger — presentation verification residuals\n\n"
+            "**Final state:** success\n"
+            + live.replace("| operator gate |", "| success |"),
+        )
+        status, out, err = base.drive(
+            "progress", "--root", str(cycle.root), "--guide", GUIDE, "--json"
+        )
+        self.assertEqual(0, status, err)
+        self.assertTrue(
+            any(
+                line.startswith("**State:** settled after a stop: operator gate")
+                for line in json.loads(out)["display"].splitlines()
+            ),
+            out,
+        )
+
     def test_the_state_line_of_four_states(self) -> None:
         self.assertEqual("complete", self.line(finished(self).root))
         owed = Package(self)
