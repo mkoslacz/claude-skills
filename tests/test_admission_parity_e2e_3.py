@@ -11,8 +11,11 @@ reached by attribute.
 
 from __future__ import annotations
 
+import json
+
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
+from tools import codex_wave, inner_redispatch, round_close, round_evidence
 from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
 
 
@@ -26,7 +29,66 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
         self.assertEqual(
             ("verify dirty", [dirty]), (resumed["phase"], resumed["dirty"])
         )
+        old, previous = round_close.resume_machine(
+            root=self.root,
+            guide=self.guide,
+            verification=head,
+            ledger=self.root / self.ledger,
+        )
+        expected = sorted(old.required_implementation_cards())
+        answer = self.oracle(self.guide, head, "IMPL-1")
+        self.assertEqual(0, answer.returncode, answer.stderr)
+        admitted = json.loads(answer.stdout)
+        self.assertEqual(
+            (True, expected, head, previous["next_attempt"], None),
+            (
+                admitted["launch_admitted"],
+                admitted["attempted_cards"],
+                admitted["inputs"]["verification"],
+                admitted["delivery_round"],
+                admitted["reason"],
+            ),
+        )
+        guide = self.root / self.guide
+        denied = ["IMPL-2"]
+        self.assertNotIn(
+            f"{base.alias(self.artifact_root, self.guide)}#IMPL-2", expected
+        )
+        refusal = ORACLE_DISPATCH_REFUSAL + "cards outside the repair selection"
+        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, refusal):
+            codex_wave.prepare_wave(
+                root=self.root,
+                guide=guide,
+                wave=2,
+                base=base.git(self.root, "rev-parse", "HEAD"),
+                catalogue={},
+                records=self.records / "codex-denied",
+                worktrees=self.directory / "codex-denied",
+                verification=head,
+                cards=denied,
+            )
+        declaration = self.records / "declaration-denied"
+        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, refusal):
+            round_evidence.declare(
+                guide, 2, (), declaration, cards=denied, verification=head
+            )
+        self.assertFalse((self.records / "codex-denied").exists())
+        self.assertFalse(declaration.exists())
         repair = {"feedback": head, "kind": "repair", "cycle": 1}
+        ledger = self.root / self.ledger
+        before = ledger.read_bytes()
+        with self.assertRaisesRegex(
+            inner_redispatch.InnerRedispatchError,
+            "writer batch is outside the repair selection",
+        ):
+            inner_redispatch.admit(
+                root=self.root,
+                guide=guide,
+                wave=2,
+                agents=["Agent 2"],
+                request={**repair, "record": self.ledger, "dispatch": "reserve-denied"},
+            )
+        self.assertEqual(before, ledger.read_bytes())
         verdicts = []
         for card, wave in (("IMPL-2", "2"), ("IMPL-1", "1")):
             oracle = self.oracle(self.guide, head, card)
