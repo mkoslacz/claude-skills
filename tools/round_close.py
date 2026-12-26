@@ -7381,20 +7381,32 @@ def _launch_refusal(
     given: Mapping[str, Any],
     accounting: Mapping[str, Any] | None,
 ) -> str | None:
-    """Why the check that guards the due launch refuses it, or None.
-
-    Launches ask the phase machine until W2, and this function goes with it. A
-    refusal of any kind, a crash of the check included, means: no command.
-    """
-    from tools import round_evidence, wave_driver
+    """Why the check that guards the due launch refuses it, or None."""
+    from tools import cycle_fold, round_evidence, wave_driver
 
     root, guide = state.cycle.facts.root, state.guide.path
     source = state.head or state.chain.segments[-1].source
-    if source is None and not state.chain.rounds:
+    if source is None and not state.chain.rounds and step != "repair":
         return None  # no launch check replays the first attempt of a new package
     head = source.path if source is not None else "none"
     amendments = given["budget_amendments"]
     try:
+        if step == "repair":
+            admission = cycle_fold.attempt_admission(state, guide, head)
+            if admission.reason is not None:
+                return admission.reason
+            checked = round_evidence.repair_preflight(
+                root,
+                guide,
+                head,
+                ledger,
+                None,
+                sorted(admission.cards),
+                recheck_readers=False,
+                global_gate_resumption=given["global_gate_resumption"],
+                budget_amendments=amendments,
+            )
+            return None if checked["launch_admitted"] else str(checked["reason"])
         if step in {"outcome", "effect"}:
             if not state.ledger.targets(-1, "exact target subset"):
                 accounting = None  # the launch asks for it only beside open targets
@@ -7429,21 +7441,7 @@ def _launch_refusal(
             )
             stop = summary["stop_reason"]
             return stop and f"the replay of this cycle stops: {stop}"
-        cards = sorted(state.repair_selection or state.guide.record.cards)
-        admitted = round_evidence.repair_preflight(
-            root,
-            guide,
-            head,
-            ledger,
-            None,
-            cards,
-            recheck_readers=False,
-            outcome_accounting=accounting or kept,
-            outcomes=given["outcomes"] or found,
-            global_gate_resumption=given["global_gate_resumption"],
-            budget_amendments=amendments,
-        )
-        return None if admitted["launch_admitted"] else str(admitted["reason"])
+        return None
     except Exception as error:
         return str(error) or type(error).__name__
 
@@ -7497,8 +7495,7 @@ def resume(
 ) -> dict[str, Any]:
     """The state of one cycle as its committed documents give it.
 
-    A typed value that differs from the state is reported on stderr and not used. A
-    budget approval and a resumption act that no report names act only when named.
+    A typed value that differs from the state is reported on stderr and not used.
     """
     root = root.resolve()
     if global_gate_resumption is not None:
@@ -7541,7 +7538,6 @@ def resume(
     for note in (*state.notes, *state.limitations):
         print(f"round close: {note}", file=sys.stderr)
     summary: dict[str, Any] = state.summary()
-    summary["budget_amendments"] = list(budget_amendments)
     summary["known_limitations"] = list(state.limitations)
     if outcome_accounting is not None:
         summary["outcome_accounting"] = outcome_accounting
@@ -7549,6 +7545,13 @@ def resume(
             set(re.findall(r'"path":"([^"]+)"', canonical_json(outcome_accounting)))
         )
     step, action = state.next_step()
+    if (
+        step is None
+        and state.active_act
+        and state.active_act.kept
+        and not state.repair_selection
+    ):
+        summary["next_attempt"] = None
     command = _own_command(
         *("resume", "--root", root, "--guide", state.guide.path),
         *("--verification", state.head.path if state.head else verification),
@@ -7562,8 +7565,8 @@ def resume(
                 f" --global-gate-resumption {shlex.quote(global_gate_resumption)}"
             )
         action += "; " + next_step(NEXT_BUDGET_AMENDMENT.format(command=command))
-    elif step == "gate":
-        action += "; " + next_step(_act_route(command, root, state.head.path))
+    elif step == "gate" or (step is None and state.contradictions and state.gated):
+        action += "; " + next_step(_act_route(command, root, state.gate_report))
     elif step is not None:
         refusal = _launch_refusal(
             step,

@@ -364,8 +364,12 @@ class CompletionRuleTests(unittest.TestCase):
 
             with self.subTest(word=word):
                 cycle = Package(self, {A: (OP_1,)}, answer).finish()
-                owed = [] if word == "PASS" else owing(str(cycle.head))[1]
-                self.assertEqual((word == "PASS", owed, 0), verdict(cycle.state()))
+                state = cycle.state()
+                owed = [] if word == "PASS" else owing(str(cycle.head), A)[1]
+                self.assertEqual((word == "PASS", owed, 0), verdict(state))
+                self.assertEqual(
+                    {identity(A)} if word == "PASS" else set(), state.cards.verified
+                )
 
     def test_a_decision_cleans_a_card_and_another_cycles_work_does_not(self) -> None:
         # R5
@@ -2601,6 +2605,116 @@ class UnreadableLineTests(unittest.TestCase):
 class ResumeOutputTests(unittest.TestCase):
     """What `resume` prints and accepts, and which launch check it asks."""
 
+    def test_one_committed_budget_approval_applies_without_a_flag(self) -> None:
+        cycle = Package(self)
+        approval = approve(cycle, 4)
+        status, implicit, error = cycle.resume_()
+        self.assertEqual(0, status, error)
+        self.assertEqual(4, implicit["round_bound"])
+        self.assertEqual(
+            implicit["round_bound"],
+            cycle.resume_("--budget-amendment", approval)[1]["round_bound"],
+        )
+
+    def test_a_legacy_attempt_context_survives_its_own_report(self) -> None:
+        cycle = waiting(self, row=True, card=False)
+        head = str(cycle.head)
+        machine, old = cycle.resume()
+        cards = sorted(machine.required_implementation_cards())
+        arguments = (cycle.root, GUIDE, head, cycle.ledger, None, cards)
+        current = round_evidence.repair_preflight(*arguments, recheck_readers=False)
+        self.assertEqual(
+            (True, cards, head, old["next_attempt"]),
+            (
+                current["launch_admitted"],
+                current["attempted_cards"],
+                current["inputs"]["verification"],
+                current["state"]["next_attempt"],
+            ),
+        )
+        legacy = {
+            "launch_admitted": True,
+            "reason": None,
+            "state": old,
+            "attempted_cards": cards,
+            "measurement_corrections": (),
+            "inputs": current["inputs"],
+        }
+        rendered = {
+            **legacy,
+            "state": {**old, "repair_invocation": "earlier route wording"},
+        }
+        saved = cycle.root / ".git/attempt-context.json"
+        report = f"{GUIDE.removesuffix('.md')}-impl-report-20260101-1200.md"
+        for at in ("before", "after"):
+            with self.subTest(at=at):
+                if at == "after":
+                    cycle.delivery(2, {B: "verified"}, touch=("src/2.py",))
+                    text = cycle.text(report)
+                    git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+                    cycle.put(report, text)
+                for value in (legacy, rendered, current):
+                    saved.write_text(json.dumps(value))
+                    self.assertEqual(
+                        (),
+                        round_evidence.repair_dispatch_context(
+                            cycle.root,
+                            GUIDE,
+                            head,
+                            None,
+                            ["IMPL-2"],
+                            saved,
+                            recheck_readers=False,
+                        ),
+                    )
+        forged = {**current, "base": "0" * 40}
+        saved.write_text(json.dumps(forged))
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "stale writer base"
+        ):
+            round_evidence.repair_dispatch_context(
+                cycle.root, GUIDE, head, None, ["IMPL-2"], saved, recheck_readers=False
+            )
+
+    def test_writer_base_decides_whether_an_answer_owes_a_card(self) -> None:
+        cycle = waiting(self, row=True)
+        head = str(cycle.head)
+        earlier = git(cycle.root, "rev-parse", "HEAD").strip()
+        cycle.put(
+            "docs/audits/operator-decisions-20260101-1300.md",
+            "# Decisions\n\n## Decisions\n\n"
+            "| Decision | Question | Answer | Approved scope | Operator | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| G-1 | `{C}`: which one? | first | IMPL-3 | operator | approved |\n",
+        )
+        later = git(cycle.root, "rev-parse", "HEAD").strip()
+        self.assertEqual({}, cycle.resume_()[1]["awaiting_decision"])
+        launch = (cycle.root, GUIDE, head, cycle.ledger, None, ["IMPL-2"])
+        self.assertTrue(
+            round_evidence.repair_preflight(*launch, writer_start=earlier)[
+                "launch_admitted"
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "must equal the repair selection"):
+            round_evidence.repair_preflight(*launch, writer_start=later)
+
+    def test_kept_verdict_act_without_dirty_cards_keeps_global_gate_named(self) -> None:
+        chain = gates.Chain(self, cards=2)
+        gate = gates.quality_stop(chain, gates.NOT_RUN, all_verified=True)
+        act = gates.kept_act(chain, "1200", 1, "check.sh", gate)
+        chain.observe(act, targets=chain.ops)
+        chain.commit()
+        _, out, _ = gates.cli(
+            subject,
+            f"resume --guide {gates.GUIDE} --verification {gates.VERIFY1}",
+            *("--root", chain.root, "--ledger", chain.ledger),
+        )
+        self.assertIn("GLOBAL GATE", json.loads(out)["next_action"])
+        self.assertEqual(
+            [act],
+            [row["decision"] for row in json.loads(out)["global_gate_resumptions"]],
+        )
+
     KEYS = {
         *(
             "schema",
@@ -2641,7 +2755,12 @@ class ResumeOutputTests(unittest.TestCase):
         cycle = Package(self)
         approvals = [approve(cycle, bound) for bound in (4, 5)]
         amendment = ("--budget-amendment", approvals[0])
-        self.assertEqual(0, cycle.resume_()[0])
+        status, implicit, _ = cycle.resume_()
+        self.assertEqual(1, status)
+        self.assertEqual(
+            ["multiple budget approvals: " + ", ".join(approvals)],
+            implicit["contradictions"],
+        )
         cycle.verify("verified", "verified")
         cycle.row()
         outcome, accounting = cycle.add_effect_outcome()
@@ -2649,9 +2768,8 @@ class ResumeOutputTests(unittest.TestCase):
         path.write_text(json.dumps(accounting))
         named_ = ("--outcome", outcome)
         for extra in (
-            (),
-            named_,
-            (*named_, "--outcome-accounting", str(path)),
+            (*named_, *amendment),
+            (*named_, "--outcome-accounting", str(path), *amendment),
             amendment,
             (*amendment, amendment[0], approvals[1]),
         ):
@@ -2862,11 +2980,10 @@ class ResumeOutputTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(count, self.asked(cycle)[0])
 
-    def test_the_first_attempt_of_a_package_asks_no_check(self) -> None:
-        # Nothing of a new package can be replayed: no check guards this launch.
+    def test_the_first_attempt_of_a_package_asks_the_launch_check(self) -> None:
         count, state = self.asked(Package(self))
         self.assertEqual(
-            (0, 1, "admitted guide: first attempt of the new guide"),
+            (1, 1, "admitted guide: first attempt of the new guide"),
             (count, state["next_attempt"], state["next_action"]),
         )
 
@@ -2985,14 +3102,21 @@ class ResumeOutputTests(unittest.TestCase):
         )
         self.assertIs(admitted["launch_admitted"], True)
 
-    def test_a_waiting_card_makes_the_state_readable_and_names_no_command(self) -> None:
+    def test_a_waiting_card_leaves_the_other_card_due_for_repair(self) -> None:
         count, state = self.asked(waiting(self, row=False))
         self.assertEqual(
             (0, True), (count, state["next_action"].startswith("write O(1): "))
         )
-        count, state = self.asked(waiting(self, row=True))
+        cycle = waiting(self, row=True)
+        count, state = self.asked(cycle)
         self.assertEqual(
-            (1, [identity(B)], None, None, owing(C, OP_1, OP_2, OP_3)[1]),
+            (
+                1,
+                [identity(B)],
+                f"/start-impl {GUIDE} IMPL-2 {cycle.head}",
+                2,
+                owing(C, OP_1, OP_2, OP_3)[1],
+            ),
             (
                 count,
                 state["dirty"],
@@ -3001,16 +3125,7 @@ class ResumeOutputTests(unittest.TestCase):
                 named(state["owed"]),
             ),
         )
-        printed = json.dumps(state)
-        self.assertTrue(state["next_action"].startswith("the next launch is refused: "))
-        self.assertEqual(
-            [],
-            [
-                word
-                for word in ("python3", "/start-impl", "round_evidence.py", "Next:")
-                if word in printed
-            ],
-        )
+        self.assertEqual({identity(C): "which one?"}, state["awaiting_decision"])
 
 
 class ProgressStateTests(unittest.TestCase):
@@ -3290,14 +3405,16 @@ class ComputedRowTests(unittest.TestCase):
             *("--progress", "measured", "--previous", str(previous), *flags),
         )
 
-    def test_the_waiting_cards_row_is_written_and_then_names_no_command(self) -> None:
+    def test_the_waiting_cards_row_is_written_and_the_other_card_can_start(
+        self,
+    ) -> None:
         cycle = waiting(self, row=False)
         status, out, err = self.observe(cycle, cycle.ledger, 1, "--terminator", "none")
         self.assertEqual((0, 1), (status, json.loads(out)["delivery_round"]), err)
         cycle.commit("O(1)")
         status, state, _ = cycle.resume_()
         self.assertEqual(
-            (0, [identity(B)], None),
+            (0, [identity(B)], f"/start-impl {GUIDE} IMPL-2 {cycle.head}"),
             (status, state["dirty"], state["repair_invocation"]),
         )
 

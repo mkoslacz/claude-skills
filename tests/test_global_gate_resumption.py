@@ -634,11 +634,20 @@ class PlainResumeRouteTests(TestCase):
         self.chain.observe(act)
         self.chain.commit()
         command = shlex.join([*self.resume, "--global-gate-resumption", act])
-        self.assertEqual(f"Next: {command}", self.plain())
+        self.assertEqual(
+            f"Next: {command}",
+            machine_refusal(
+                root=self.chain.root,
+                guide=GUIDE,
+                verification=VERIFY1,
+                ledger=self.chain.ledger,
+            ).splitlines()[-1],
+        )
         argv = shlex.split(command)
         self.assertEqual(self.resume[:2], argv[:2])
         code, out, err = cli(round_close, *argv[2:])
         self.assertEqual((0, "", "verify dirty"), (code, err, json.loads(out)["phase"]))
+        self.assertEqual((code, out, err), cli(round_close, *self.resume[2:]))
 
     def test_no_counted_act_names_the_operator_act_route(self) -> None:
         self.chain.observe(None)
@@ -656,7 +665,10 @@ class PlainResumeRouteTests(TestCase):
         self.chain.commit()
         command = shlex.join(self.resume)
         route = round_close.NEXT_GLOBAL_GATE_ACT.format(report=VERIFY1, command=command)
-        self.assertEqual(f"Next: {route}", self.plain())
+        code, out, _ = cli(round_close, *self.resume[2:])
+        self.assertEqual(1, code)
+        self.assertEqual(act, json.loads(out)["contradictions"][0].partition(": ")[0])
+        self.assertTrue(json.loads(out)["next_action"].endswith(f"Next: {route}"))
 
     def test_two_approved_acts_name_the_operator_route_and_both_refs(self) -> None:
         first = self.chain.act("1200", 1)
@@ -666,10 +678,57 @@ class PlainResumeRouteTests(TestCase):
         route = round_close.NEXT_GLOBAL_GATE_PICK.format(
             report=VERIFY1, acts=f"{first}, {second}", command=shlex.join(self.resume)
         )
-        self.assertEqual(f"Next: {route}", self.plain())
+        code, out, _ = cli(round_close, *self.resume[2:])
+        self.assertEqual(1, code)
+        state = json.loads(out)
+        self.assertIsNone(state["next_attempt"])
+        self.assertTrue(state["next_action"].endswith(f"Next: {route}"))
+        self.assertEqual(
+            [f"multiple Global-gate resumption acts: {first}, {second}"],
+            state["contradictions"],
+        )
 
 
 class ObservedGlobalGateTests(TestCase):
+    def test_a_downgraded_verified_card_is_owed_through_its_iv_after_an_act(
+        self,
+    ) -> None:
+        chain = Chain(self, cards=2)
+        first, second = chain.cards
+        chain.round(1, failed=(), outcomes={first: "verified"})
+        one = chain.observe(None, targets=chain.ops[1:])
+        chain.commit()
+        chain.round(
+            2, failed=("full regression",), outcomes={}, iv=True, cards=[second]
+        )
+        draft = chain.root / VERIFY2
+        draft.write_text(
+            draft.read_text().replace(
+                "| medium | holistic |", f"| medium | `{first}` |"
+            )
+        )
+        git(chain.root, "add", "--", VERIFY2)
+        git(chain.root, "commit", "--quiet", "--amend", "--no-edit")
+        act = chain.act("1200", 1, verify=VERIFY2, impl=IMPL2, failed="full regression")
+        code, _, error = observe_round(
+            chain, 2, Path(one["snapshot"]), "--global-gate-resumption", act
+        )
+        self.assertEqual(0, code, error)
+        chain.commit()
+        old, old_state = chain.resume(act, verification=VERIFY2)
+        preflight = (
+            f"repair-preflight --guide {GUIDE} --verification {VERIFY2} --cards IMPL-2"
+        )
+        code, out, error = cli(
+            round_evidence, preflight, *("--root", chain.root, "--ledger", chain.ledger)
+        )
+        self.assertEqual(0, code, error or out)
+        new = json.loads(out)
+        self.assertEqual([second], sorted(old.required_implementation_cards()))
+        self.assertEqual([second], new["attempted_cards"])
+        self.assertEqual(old_state["next_attempt"], new["delivery_round"])
+        self.assertEqual([f"{VERIFY2}#IV-01"], new["state"]["open_target_ivs"])
+
     def setUp(self) -> None:
         self.chain = Chain(self)
         self.chain.dix()
@@ -1085,23 +1144,14 @@ class PreVerifyResumptionTests(TestCase):
         return chain.act(stamp, 1, impl=IMPL2, **values)
 
     def assert_the_act_makes_the_repair_due(self, common, act) -> None:
-        """`resume` names the repair with the act, and the act where nobody gives it."""
+        """The committed act names the same repair with or without the flag."""
         for given in (act, ()):
             code, out, err = cli(round_close, "resume", *common, *given)
             self.assertEqual(0, code, err)
             state = json.loads(out)
             phase_, action = state["phase"], state["next_action"]
-            if given:
-                self.assertEqual("verify dirty", phase_)
-                self.assertEqual(
-                    "same-guide selective repair", action.partition(";")[0]
-                )
-            else:
-                waits, _, named = action.partition("; ")
-                self.assertEqual(
-                    "the newest attempt waits for its independent verification", waits
-                )
-                self.assertEqual(f"`{' '.join(act)}` continues it", named)
+            self.assertEqual("verify dirty", phase_)
+            self.assertEqual("same-guide selective repair", action.partition(";")[0])
 
     def test_the_act_reader_returns_the_pre_verify_record(self) -> None:
         chain, _ = self.stopped()
@@ -1491,13 +1541,13 @@ NOT_RUN = "| quality gates | NOT RUN | The target declares no quality-gate block
 FAILED = "| quality gates | FAIL | `./check.sh` exit 1; stages 1/3 |\n"
 
 
-def quality_stop(chain: Chain, quality_row: str) -> str:
+def quality_stop(chain: Chain, quality_row: str, *, all_verified: bool = False) -> str:
     """Round 1 of three cards: IMPL-1/IMPL-2 verified, IMPL-3 partial."""
     rows = "| full regression | PASS | `python3 -m unittest` exit 0; tests 4/4 |\n"
     rows += quality_row
     rows += "| holistic audit | PASS | See `## Holistic audit`; independent walk |\n"
     verdicts = "".join(
-        f"| `{card}` | {'partial' if card == chain.cards[-1] else 'verified'} | x |\n"
+        f"| `{card}` | {'partial' if card == chain.cards[-1] and not all_verified else 'verified'} | x |\n"
         for card in chain.cards
     )
     text = VERIFY_TEXT.format(

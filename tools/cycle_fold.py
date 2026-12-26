@@ -644,6 +644,7 @@ def read(
     ledger: Path | None = None,
     *,
     as_written: bool = True,
+    revision: str = "HEAD",
 ) -> Facts:
     """The lifecycle documents at HEAD, their versions, and the ledger the caller names.
 
@@ -656,7 +657,7 @@ def read(
     root = root.resolve()
     guard = report_preflight._guard()
     head, shallow = (
-        _git(root, "rev-parse", "HEAD", "--is-shallow-repository").decode().split()
+        _git(root, "rev-parse", revision, "--is-shallow-repository").decode().split()
     )
     if shallow == "true" and as_written:
         raise round_close.RoundCloseError(
@@ -724,7 +725,7 @@ def read(
         return lifecycle_paths.read_artifact_bytes(root, PhysicalPath(path))
 
     clean = root
-    if changed or shown - set(paths):
+    if revision != "HEAD" or changed or shown - set(paths):
         _sweep()
         prefix = f"{COPY}{os.getpid()}-"
         clean = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
@@ -738,6 +739,10 @@ def read(
         for path in paths:
             (clean / path).parent.mkdir(parents=True, exist_ok=True)
             (clean / path).write_bytes(content(path))
+        for path in own:
+            if path in tree and path not in paths:
+                (clean / path).parent.mkdir(parents=True, exist_ok=True)
+                (clean / path).write_bytes(blobs[tree[path]])
     analysis = guard.analyze(clean)
     if clean is not root:  # the copy goes with the last facts that share its analysis
         weakref.finalize(analysis, shutil.rmtree, clean, ignore_errors=True)
@@ -1610,6 +1615,8 @@ def card_states(cycle: Cycle) -> Cards:
     wiped: set[str] = set()
     for check in cycle.chain.checks:
         act = cycle.acts.get(check.ref)
+        if check is cycle.chain.head and act is None and unpassed_checks(check):
+            continue
         for card, outcome in check.record.outcomes.items():
             if act is not None and not act.kept:
                 wiped.add(card)
@@ -2368,7 +2375,7 @@ def closed_by_rewrite(cycle: Cycle) -> list[str]:
 
 
 def approvals(
-    facts: Facts, package: Mapping[str, str]
+    facts: Facts, package: Mapping[str, str], faults: list[str] | None = None
 ) -> Iterator[tuple[str, int, int]]:
     """The committed budget approvals of one package: their path, bound and window."""
     for path in sorted(facts.tree):
@@ -2384,8 +2391,17 @@ def approvals(
                     facts.root, path, package, 0, 0, committed=facts.text
                 ),
             )
-        except round_close.RoundCloseError:
-            continue
+        except round_close.RoundCloseError as error:
+            goals = {
+                canonical_ref(value.strip("`"))
+                for value in round_close._visible_fields(text, "Goal doc")
+            }
+            if (
+                faults is not None
+                and package["Goal doc"] in goals
+                and "approved" in round_close._visible_fields(text, "Status")
+            ):
+                faults.append(untail(error)[0])
 
 
 def changed_budget(facts: Facts, package: Mapping[str, str]) -> list[str]:
@@ -2506,6 +2522,40 @@ def stop_in_force(ledger: Ledger | None, window: int) -> str | None:
     return "stall" if quiet >= window else None
 
 
+def crossed_stalls(
+    cycle: Cycle, ledger: Ledger, window: int, reports: Sequence[Document]
+) -> tuple[list[str], bool]:
+    """A stall in committed history can be described after work crossed it."""
+    facts = cycle.facts
+    crossed, later_work = [], False
+    still_stalled = False
+    for length, row in enumerate(ledger.rows, 1):
+        stalled = (
+            stop_in_force(ledger._replace(rows=ledger.rows[:length]), window) == "stall"
+        )
+        if stalled and not still_stalled:
+            try:
+                written = round_close._row_commit(
+                    facts.root,
+                    facts.head,
+                    ledger=ledger.path,
+                    iteration=int(row["Iter"]),
+                )
+            except round_close.RoundCloseError:
+                written = None
+            later_work = bool(written) and any(
+                commit != written and facts.ancestor(str(written), commit)
+                for report in reports
+                for commit, _ in facts.first_versions(report.ref)
+            )
+            if later_work:
+                crossed.append(
+                    f"{ledger.path}: work went on after the stall at O({row['Iter']})"
+                )
+        still_stalled = stalled
+    return crossed, still_stalled and later_work
+
+
 @dataclass(frozen=True, eq=False)
 class State:
     """Everything the closing path says about one Goal package."""
@@ -2526,11 +2576,20 @@ class State:
     completed: int
     bound: int
     window: int
+    budget_amendments: tuple[str, ...]
     owed: tuple[str, ...]
     contradictions: tuple[str, ...]
     gaps: tuple[str, ...]
     notes: tuple[str, ...]
     limitations: tuple[str, ...]
+
+    @cached_property
+    def decision_cards(self) -> dict[str, str]:
+        return unfinished_questions(self.cycle, self.cards, self.guide)
+
+    @cached_property
+    def awaiting_decision(self) -> dict[str, str]:
+        return awaiting_decision(self.cycle.facts, self.decision_cards)
 
     @property
     def chain(self) -> Chain:
@@ -2654,22 +2713,68 @@ class State:
     def replan_due(self) -> bool:
         """Only a target-IV replan may follow: IVs are open and no card is dirty."""
         return bool(self.target_ivs or self.historical) and not (
-            self.cards.dirty or self.cards.unmeasured
+            self.cards.dirty or self.cards.unmeasured or self.awaiting_decision
         )
 
     @cached_property
     def repair_selection(self) -> tuple[str, ...]:
         """The exact card set of the next attempt on this guide after a dirty head."""
-        if not self.begun or self.replan_due or not self.cards.dirty:
+        active = self.active_act
+        if active is not None and not active.kept:
+            return tuple(
+                sorted(
+                    card
+                    for card, sources in self.guide.record.cards.items()
+                    if card not in self.cards.verified
+                    and not self.cycle.closed_by_decision(card, sources)
+                )
+            )
+        if not self.begun or self.replan_due:
             return ()
         cards = self.guide.record.cards
-        failing = self.cards.failing & cards.keys() | self.cards.dirty & cards.keys()
+        failing = (
+            (self.cards.failing | self.cards.dirty) & cards.keys()
+            if self.cards.dirty
+            else frozenset()
+        )
+        answered = self.decision_cards.keys() - self.awaiting_decision.keys()
         return tuple(
             sorted(
                 card
-                for card in failing
+                for card in (failing | (answered - self.cards.verified))
+                - self.awaiting_decision.keys()
                 if not self.cycle.closed_by_decision(card, cards[card])
             )
+        )
+
+    @property
+    def active_act(self) -> Act | None:
+        for item in reversed(self.chain.segments[-1].rounds):
+            if item.check is not None or not item.stopped:
+                break
+            for report in item.reports:
+                if act := self.cycle.acts.get(report.ref):
+                    return act
+        return self.cycle.acts.get(self.head.ref) if self.head else None
+
+    @property
+    def feedback(self) -> str:
+        part = self.chain.segments[-1]
+        source = self.head or part.source
+        return source.path if source is not None else "none"
+
+    @property
+    def gate_report(self) -> str:
+        if self.gated and self.head:
+            return self.head.path
+        return next(
+            (
+                report.path
+                for item in reversed(self.chain.segments[-1].rounds)
+                if item.check is None
+                for report in reversed(item.reports)
+            ),
+            self.feedback,
         )
 
     @cached_property
@@ -2737,6 +2842,13 @@ class State:
         if self.stop is not None:
             if self.settled:
                 return None, f"settled after a stop: {self.stop}; nothing is owed"
+            if self.stop == "round bound":
+                return "budget", bound
+            if self.stop == "global gate":
+                return (
+                    "gate",
+                    "GLOBAL GATE: only an operator resumption act continues the cycle",
+                )
             return None, (
                 f"{self.stop.upper()}: the operator decides how the work goes on; "
                 "no further attempt is admitted"
@@ -2781,6 +2893,9 @@ class State:
         ):
             return "budget", bound
         if not self.begun:
+            attempt = attempt_admission(self, self.guide.path, self.feedback)
+            if attempt.reason is not None:
+                return None, attempt.reason
             part = self.chain.segments[-1]
             kind = (
                 "admitted EFF replan"
@@ -2804,13 +2919,18 @@ class State:
                 f"{', '.join(refs)}, `landed` where the work is done, else `rejected`"
                 for card, guide, refs in self.stranded
             )
-        if self.repair_selection:
+        if self.repair_selection or self.active_act:
+            attempt = attempt_admission(self, self.guide.path, self.feedback)
+            if attempt.reason is not None:
+                return None, attempt.reason
             return "repair", (
                 "same-guide selective repair; validate any measurement-correction "
                 "supplement before admitting the attempt"
             )
         if self.dirty_work:
             return None, "the entries of `owed` are not work a launch can take up yet"
+        if self.awaiting_decision:
+            return None, "a card is waiting for an operator decision"
         if self.outcome_pending:
             return "outcome", (
                 "after the committed post-verification O(n) observation, launch "
@@ -2859,7 +2979,9 @@ class State:
             for report in item.reports
         ]
         cards = self.guide.record.cards
-        spendable = self.spent < self.bound and not (self.stop or self.gated)
+        spendable = self.spent < self.bound and not (
+            self.stop or self.gated or self.contradictions
+        )
         return {
             "schema": "round-close-resume-v1",
             "guide": self.guide.path,
@@ -2921,7 +3043,7 @@ class State:
             "spent_rounds": self.spent,
             "round_bound": self.bound,
             "stall_window": self.window,
-            "budget_amendments": [],
+            "budget_amendments": list(self.budget_amendments),
             "budget_state": "available" if self.spent < self.bound else "exhausted",
             "next_attempt": self.spent + 1 if spendable else None,
             "open_counts": {
@@ -2935,8 +3057,171 @@ class State:
             "owed": list(self.owed),
             "contradictions": list(self.contradictions),
             "gaps": list(self.gaps),
+            **(
+                {"awaiting_decision": self.awaiting_decision}
+                if self.decision_cards
+                else {}
+            ),
             "launch_admitted": False,
         }
+
+
+class Admission(NamedTuple):
+    cards: frozenset[str]
+    round: int
+    reason: str | None
+
+
+def decision_cards(facts: Facts, guide: Document) -> dict[str, str]:
+    from tools import critical_paths, tier_honouring
+
+    first = next(
+        (
+            version
+            for change in facts.history.get(guide.ref, ())
+            if (version := facts.version(guide.ref, change.after)) is not None
+        ),
+        guide,
+    )
+    questions = {
+        tier_honouring.normalise_card(card): question
+        for card, body in critical_paths.card_blocks(first.text)
+        for question in critical_paths._field_values(
+            body, critical_paths.DECISION_FIELD
+        )
+        if question and not question.lower().startswith("none")
+    }
+    return {
+        card: questions[name]
+        for card in guide.record.cards
+        if (name := tier_honouring.normalise_card(card.rpartition("#")[2])) in questions
+    }
+
+
+def unfinished_questions(cycle: Cycle, cards: Cards, guide: Document) -> dict[str, str]:
+    """Keep waiting work open without reopening an accepted verdict or decision."""
+    return {
+        card: question
+        for card, question in decision_cards(cycle.facts, guide).items()
+        if card not in cards.verified
+        and not cycle.closed_by_decision(card, guide.record.cards[card])
+    }
+
+
+def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, str]:
+    from tools import tier_honouring
+
+    if not questions:
+        return {}
+
+    def key(ref: str) -> tuple[str, str]:
+        path, _, name = canonical_ref(ref).rpartition("#")
+        return path, tier_honouring.normalise_card(name)
+
+    answered = {
+        key(ref)
+        for path in facts.tree
+        if "/operator-decisions-" in path and path.endswith(".md")
+        for row in _table(
+            report_preflight._visible(facts.text(path) or ""),
+            "| Decision | Question | Answer |",
+        )
+        if len(row) == 6 and row[2] and row[5] == "approved"
+        for ref in _refs(row[1])
+    }
+    return {
+        card: question
+        for card, question in questions.items()
+        if key(card) not in answered
+    }
+
+
+def attempt_admission(
+    state: State,
+    guide: str,
+    feedback: str,
+    cards: frozenset[str] | None = None,
+    *,
+    wave: bool = False,
+    parked: frozenset[str] = frozenset(),
+    held: frozenset[str] | None = None,
+) -> Admission:
+    """Admit an exact attempt or one wave of it, from the same state as resume."""
+    required = frozenset(
+        state.repair_selection if state.begun else state.guide.record.cards
+    )
+    waiting = state.awaiting_decision
+    held = frozenset(waiting) if held is None else held
+    required = (required | (waiting.keys() - held)) - held
+    known, optional = state.guide.record.cards.keys(), held
+    if (
+        " — files: none — " in state.guide.text
+        or " — files: `none` — " in state.guide.text
+    ):
+        from tools import tier_honouring
+        from tools.round_evidence import writer_cards
+
+        writers = writer_cards(state.guide.text)
+        optional |= {
+            card
+            for card in known
+            if tier_honouring.normalise_card(card.rpartition("#")[2]) not in writers
+        }
+        required -= optional
+    selected = required if cards is None else cards
+    latest = state.ledger.rows[-1] if state.ledger and state.ledger.rows else {}
+    known_guides = {state.guide.ref}
+    if state.head is None and len(state.chain.segments) > 1:
+        known_guides.add(state.chain.segments[-2].guide.ref)
+    if state.contradictions:
+        reason = "contradictions: " + "; ".join(state.contradictions)
+    elif state.stop is not None:
+        reason = state.stop.upper()
+    elif state.gated:
+        reason = "GLOBAL GATE"
+    elif canonical_ref(guide) != state.guide.ref:
+        reason = f"cycle now belongs to {state.guide.path}"
+    elif canonical_ref(feedback) != canonical_ref(state.feedback):
+        reason = f"the exact verification feedback is {state.feedback}"
+    elif state.running:
+        reason = "an implementation attempt is already admitted; run /impl-verify"
+    elif state.spent >= state.bound:
+        reason = "BOUND"
+    elif not state.described:
+        reason = "the newest ledger row does not describe this state yet; write O(n)"
+    elif canonical_ref(latest.get("Current guide", "").strip("`")) not in known_guides:
+        reason = "the newest ledger row names another guide"
+    elif state.active_act and state.active_act.kept and not required:
+        reason = (
+            "GLOBAL GATE: the act keeps the card verdicts; no dirty cards to repair"
+        )
+    elif state.begun and state.replan_due and not state.active_act:
+        reason = "an open target IV requires its replanned guide before another implementation attempt"
+    elif state.begun and not required:
+        reason = "no dirty cards are available for repair"
+    elif state.active_act and parked:
+        reason = "global-gate resumption must re-evidence every unverified card"
+    elif not selected or (selected | parked) - known:
+        reason = "repair cards contain duplicates or unknown guide cards"
+    elif (
+        not wave
+        and (state.begun or (required - selected) & state.decision_cards.keys())
+        and (
+            (required - parked) - selected or selected - (required - parked) - optional
+        )
+    ):
+        reason = (
+            "implementation attempt must equal the repair selection; "
+            f"expected {sorted(required - parked)}, got {sorted(selected)}"
+        )
+    elif not selected <= (required - parked) | (optional & known):
+        reason = (
+            f"cards outside the repair selection {sorted(required - parked)}: "
+            f"{sorted(selected - required - optional)}"
+        )
+    else:
+        reason = None
+    return Admission(required - parked, state.spent + 1, reason)
 
 
 def fold(
@@ -2946,11 +3231,7 @@ def fold(
     amendments: Sequence[str] = (),
     act: str | None = None,
 ) -> State:
-    """The state of the package whose guides name ``goal`` as their Goal doc.
-
-    A budget approval and a resumption act that no report names act only when the
-    caller names them.
-    """
+    """The state of the package whose guides name ``goal`` as their Goal doc."""
     from tools import global_gate_resumption
 
     goal = canonical_ref(goal)
@@ -2986,12 +3267,69 @@ def fold(
         )
     except round_close.RoundCloseError as error:
         wrong.append(f"{goal}: {untail(error)[0]}")
+    approved = [*approvals(facts, package, wrong if not amendments else None)]
+    if not amendments:
+        candidates = [path for path, value, _ in approved if value > bound]
+        if len(candidates) > 1:
+            wrong.append("multiple budget approvals: " + ", ".join(candidates))
+        elif candidates:
+            amendments = candidates
     for path in amendments:
-        bound, window = round_close._budget_amendment(
-            facts.root, path, package, bound, window
-        )
+        try:
+            bound, window = round_close._budget_amendment(
+                facts.root, path, package, bound, window, committed=facts.text
+            )
+        except round_close.RoundCloseError as error:
+            wrong.append(untail(error)[0])
     parent = package["Parent cycle"]
     ledger = _ledger(facts, parent, guides)
+    newest = links.segments[-1].rounds[-1:]
+    live = [links.head.ref] if links.head and unpassed_checks(links.head) else []
+    if newest and newest[0].check is None:
+        live.extend(report.ref for report in newest[0].reports[-1:])
+    candidates = [
+        ref
+        for stopped in live
+        for ref in global_gate_resumption.candidate_acts(facts.clean, stopped)
+    ]
+    if act is None and len(candidates) > 1:
+        wrong.append("multiple Global-gate resumption acts: " + ", ".join(candidates))
+    elif act is None and candidates:
+        act = candidates[0]
+    if act is not None:
+        before_act = len(wrong)
+        try:
+            current = global_gate_resumption.read(facts.clean, act)
+            if current["round_bound"] != bound:
+                wrong.append(f"{act}: its round bound differs from {bound}")
+            if current["guide"] != links.segments[-1].guide.ref:
+                wrong.append(
+                    f"{act}: its guide differs from {links.segments[-1].guide.path}"
+                )
+            if (current["report"] or current["implementation_report"]) not in live:
+                wrong.append(f"{act}: it names no active global gate")
+            elif not any(
+                current["implementation_order"] == number
+                and (
+                    bool(item.check and item.check.ref == current["report"])
+                    if current["report"]
+                    else current["implementation_report"]
+                    in {report.ref for report in item.reports}
+                    and item.feedback == current["feedback"]
+                )
+                for number, item in enumerate(
+                    links.rounds, start=(ledger.spent(0) if ledger else 0) + 1
+                )
+            ):
+                wrong.append(
+                    f"{act}: its order or feedback differs from the blocked attempt"
+                )
+        except round_close.RoundCloseError as error:
+            wrong.append(f"{act}: {untail(error)[0]}")
+        if len(wrong) == before_act:
+            links = chain(facts, guides, act)
+        else:
+            act = None
     parent_name = PurePosixPath(parent).name
     parent_findings = (
         frozenset(
@@ -3073,7 +3411,11 @@ def fold(
             f"{ref}: this resumption act continues nothing: {said}" for said in faults
         ]
         if found is not None and not faults:
-            acts[found.report or found.stopped] = found
+            blocked = found.report or found.stopped
+            if blocked in acts:
+                wrong.append(f"{ref}: duplicate resumption act for {blocked}")
+            else:
+                acts[blocked] = found
     wrong += [
         f"{item.check.path}: it and the implementation report it reads name different "
         "resumption acts"
@@ -3211,18 +3553,6 @@ def fold(
     notes += [
         f"{ref}: entered outside the target scope" for ref in sorted(outside_scope)
     ]
-    approved = [*approvals(facts, package)]
-    notes += [
-        f"{path}: a committed approval of bound {value} acts only when it is named"
-        for path, value, _ in approved
-        if value > bound
-    ]
-    if head is not None and unpassed_checks(head) and head.ref not in acts:
-        notes += [
-            f"{ref}: a committed resumption act that acts only when "
-            "--global-gate-resumption names it"
-            for ref in global_gate_resumption.binding_acts(facts.clean, head.path)
-        ]
     owed += [
         f"{item.reports[-1].path}: no verification of this attempt is committed"
         for item in links.rounds
@@ -3257,14 +3587,40 @@ def fold(
             f"{goal}: {spent} rounds are spent; the Goal and the budget amendments this "
             f"command reads allow {allowed}; `resume --budget-amendment` takes another"
         )
+    stall_window = window or round_close._phase_contract().GLOBAL_STALL_WINDOW
+    stop = stop_in_force(ledger, stall_window)
+    if ledger is not None:
+        passed, past_latest = crossed_stalls(
+            cycle, ledger, stall_window, (*links.guides.values(), *checked, *reports)
+        )
+        crossed.extend(passed)
+        if past_latest:
+            stop = None
+    if (
+        stop == "global gate"
+        and act
+        and any(item.decision == act for item in acts.values())
+    ):
+        stop = None
+    if stop == "round bound" and amendments and spent < bound:
+        stop = None
+    waiting = {
+        card: question
+        for guide in links.guides.values()
+        for card, question in awaiting_decision(
+            facts, unfinished_questions(cycle, cards, guide)
+        ).items()
+    }
+    owed += [
+        f"{card}: waiting for a decision: {question}"
+        for card, question in waiting.items()
+    ]
     return State(
         cycle=cycle,
         package=package,
-        cards=cards,
+        cards=cards._replace(dirty=cards.dirty.difference(waiting)),
         ledger=ledger,
-        stop=stop_in_force(
-            ledger, window or round_close._phase_contract().GLOBAL_STALL_WINDOW
-        ),
+        stop=stop,
         target_ivs=target_ivs,
         below_floor=below_floor,
         historical=historical,
@@ -3276,6 +3632,7 @@ def fold(
         completed=completed,
         bound=bound,
         window=window,
+        budget_amendments=tuple(amendments),
         owed=tuple(owed),
         contradictions=tuple(dict.fromkeys(wrong)),
         gaps=(*gaps, *links.unproven, *unsaid, *crossed, *unretained(facts, ledger)),

@@ -52,67 +52,6 @@ from tests.test_launch_preconditions import model_catalogue_fixture
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def dirty_repair_machine(contract: Any, guide: str) -> Any:
-    """A delivery machine at verify-dirty whose two guide cards both await repair."""
-    cards = frozenset({f"{guide}#IMPL-1", f"{guide}#IMPL-2"})
-    source = "docs/audits/source.md"
-    target = frozenset({f"{source}#OP-01"})
-    impl = "docs/impl-guides/guide-impl-report-20261009-1200.md"
-    verify = "docs/impl-guides/guide-verify-report-20261009-1201.md"
-    machine = contract.DeliveryPhaseMachine(
-        pointers=contract.PhasePointers(
-            entry_projection=None,
-            root_sources=(source,),
-            work_source=source,
-            effect_source=None,
-            closure_guide=guide,
-            current_guide=guide,
-            outcome_pending=(source,),
-            invocation_interface_cards=cards,
-            target_open_refs=target,
-            global_open_set=target,
-            target_subset=target,
-            round_bound=5,
-        ),
-        target_cards=cards,
-        target_findings=target,
-        terminal_context=contract.TerminalPackageContext(
-            goal_doc=f"{guide.removesuffix('.md')}-goal.md",
-            goal_sha256="9" * 64,
-            first_guide=guide,
-            parent_cycle="docs/impl-guides/review-cycle-parent.md",
-            entry_guide=guide,
-            severity_floor=contract.SeverityFloor.MEDIUM,
-            start_profile="default",
-            business_criterion_ids=("BC-1",),
-        ),
-    )
-    machine.begin_implementation_attempt(guide=guide, attempted_cards=cards)
-    machine.accept_implementation(
-        contract.ImplementationEvidence(
-            report=impl,
-            guide=guide,
-            order=1,
-            attempted_cards=cards,
-            feedback_verification=None,
-        )
-    )
-    machine.accept_verification(
-        contract.VerificationEvidence(
-            report=verify,
-            guide=guide,
-            implementation_report=impl,
-            implementation_order=1,
-            previous_verification_report=None,
-            outcomes=dict.fromkeys(cards, "partial"),
-            target_open_ivs={},
-            holistic_ivs=frozenset(),
-            global_checks=contract.GlobalChecks(True, True, True),
-        )
-    )
-    return machine
-
-
 def guide(*agents: tuple[str, str, str]) -> str:
     return (
         "**Start profile:** default\n\n## Execution plan\n\n### Guide execution wave 1 (parallel)\n"
@@ -2973,14 +2912,16 @@ class RoundEvidenceTests(unittest.TestCase):
     def test_repair_preflight_admits_an_attempt_omitting_exactly_its_parked_cards(
         self,
     ) -> None:
+        from tests import test_cycle_fold as fold
         from tools import round_close
 
+        cycle = fold.Package(self)
+        root, plan = cycle.root, fold.GUIDE
         contract = round_close._phase_contract()
-        plan = identity("docs/impl-guides/guide.md")
-        (self.root / plan).parent.mkdir(parents=True)
-        (self.root / plan).write_text("# Guide\n\n### IMPL-1: one\n\n### IMPL-2: two\n")
+        cycle.verify("partial", "partial")
+        cycle.row(fold.OP_1, fold.OP_2)
+        verification = str(cycle.head)
         register = "docs/cycle-state/cycle-decisions-20261009-1138.md"
-        (self.root / register).parent.mkdir(parents=True)
 
         def entry(
             number: int,
@@ -3003,36 +2944,11 @@ class RoundEvidenceTests(unittest.TestCase):
             + entry(6, f"{plan}#IMPL-2", question=" ")
             + entry(7, f"{plan}#IMPL-9")
         )
-        (self.root / register).write_text(rows)
-        self.commit("guide and its decision register")
-        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
-        state = {"stop_reason": None, "spent_rounds": 1, "round_bound": 5}
-
-        def replayed(call: Callable[[], Any]) -> Any:
-            with (
-                patch.object(
-                    round_close,
-                    "resume_machine",
-                    side_effect=lambda **_: (
-                        dirty_repair_machine(contract, plan),
-                        state,
-                    ),
-                ),
-                patch.object(evidence, "repair_feasibility", return_value=()),
-            ):
-                return call()
+        cycle.put(register, rows)
 
         def preflight(*parked: str, cards: tuple[str, ...] = ("IMPL-1",)) -> Any:
-            return replayed(
-                lambda: evidence.repair_preflight(
-                    self.root,
-                    plan,
-                    verification,
-                    self.root / "ledger.md",
-                    None,
-                    cards,
-                    parked=parked,
-                )
+            return evidence.repair_preflight(
+                root, plan, verification, cycle.ledger, None, cards, parked=parked
             )
 
         admitted = preflight(f"{register}#D-02")
@@ -3049,10 +2965,8 @@ class RoundEvidenceTests(unittest.TestCase):
         context = Path(self.directory.name) / "attempt-context.json"
         context.write_text(evidence.canonical_json(admitted))
         self.assertEqual(
-            replayed(
-                lambda: evidence.repair_dispatch_context(
-                    self.root, plan, verification, None, ["IMPL-1"], context
-                )
+            evidence.repair_dispatch_context(
+                root, plan, verification, None, ["IMPL-1"], context
             ),
             (),
         )
@@ -3065,7 +2979,7 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.RoundEvidenceError, "attempt context has invalid parked entries"
         ):
             evidence.repair_dispatch_context(
-                self.root, plan, verification, None, ["IMPL-1"], context
+                root, plan, verification, None, ["IMPL-1"], context
             )
         # Without a parking entry the selection's own refusal stands unchanged,
         # and a parked card is no longer part of the attempt.
@@ -3086,7 +3000,7 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         # Uncommitted, naming another card or carrying no question or re-test
         # command, an entry parks nothing; the refusal names the omitted card.
-        (self.root / register).write_text(rows + entry(5, f"{plan}#IMPL-2"))
+        (root / register).write_text(rows + entry(5, f"{plan}#IMPL-2"))
         for reference, reason in (
             (
                 f"{register}#D-05",
@@ -3227,61 +3141,23 @@ class RoundEvidenceTests(unittest.TestCase):
                 evidence.repair_dispatch_context(*dispatch)
 
     def test_repair_preflight_returns_one_identity_at_a_later_head(self) -> None:
-        # OP-01: the attempt's identity is its guide, verification, supplement and
-        # cards, never the HEAD or the order its cards were named in.
-        from tools import round_close
+        from tests import test_cycle_fold as fold
 
-        contract = round_close._phase_contract()
-        plan = identity("docs/impl-guides/guide.md")
-        (self.root / plan).parent.mkdir(parents=True)
-        (self.root / plan).write_text("# Guide\n\n### IMPL-1: one\n\n### IMPL-2: two\n")
-        self.commit("guide")
-        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
-        state = {"stop_reason": None, "spent_rounds": 1, "round_bound": 5}
+        cycle = fold.Package(self)
+        cycle.verify("partial", "partial")
+        cycle.row(fold.OP_1, fold.OP_2)
 
-        def preflight(cards: tuple[str, ...]) -> tuple[Any, ...]:
-            with (
-                patch.object(
-                    round_close,
-                    "resume_machine",
-                    side_effect=lambda **_: (
-                        dirty_repair_machine(contract, plan),
-                        state,
-                    ),
-                ),
-                patch.object(evidence, "repair_feasibility", return_value=()),
-            ):
-                admitted = evidence.repair_preflight(
-                    self.root,
-                    plan,
-                    verification,
-                    self.root / "ledger.md",
-                    "docs/impl-guides/supplement.md",
-                    cards,
-                )
-            return (
-                admitted["launch_admitted"],
-                admitted["attempted_cards"],
-                admitted["inputs"],
+        def preflight(*cards: str) -> dict[str, Any]:
+            return evidence.repair_preflight(
+                cycle.root, fold.GUIDE, str(cycle.head), cycle.ledger, None, cards
             )
 
-        first_wave = preflight(("IMPL-1", "IMPL-2"))
-        (self.root / "later.txt").write_text("a later wave's commit\n")
-        self.commit("later wave")
-        self.assertEqual(
-            (
-                True,
-                [f"{plan}#IMPL-1", f"{plan}#IMPL-2"],
-                {
-                    "guide": plan,
-                    "verification": verification,
-                    "ledger": "ledger.md",
-                    "supplement": "docs/impl-guides/supplement.md",
-                },
-            ),
-            first_wave,
-        )
-        self.assertEqual(first_wave, preflight(("IMPL-2", "IMPL-1")))
+        first = preflight("IMPL-1", "IMPL-2")
+        cycle.put("later.txt", "a later wave's commit")
+        later = preflight("IMPL-2", "IMPL-1")
+        self.assertTrue(first["launch_admitted"])
+        self.assertNotEqual(first["base"], later["base"])
+        self.assertEqual(evidence._comparable(first), evidence._comparable(later))
 
     def test_repair_dispatch_context_compares_its_attempt_through_the_owner(
         self,
@@ -11182,28 +11058,21 @@ class BudgetApprovalThreadingTests(unittest.TestCase):
         )
         reading.assert_not_called()
 
-    def test_the_dispatch_reading_replays_through_the_one_chain_replay(self) -> None:
-        from tools import round_close
-
-        machine = type("Machine", (), {"required_implementation_cards": set})()
+    def test_the_dispatch_reading_asks_the_attempt_check_for_a_wave(self) -> None:
         for approvals, expected in ((self.APPROVALS, list(self.APPROVALS)), ((), [])):
             with (
                 self.subTest(approvals=approvals),
                 patch.object(
-                    round_close,
-                    "replay_chain",
-                    return_value=(
-                        machine,
-                        {"stop_reason": None, "spent_rounds": 0, "round_bound": 1},
-                    ),
-                ) as replay,
+                    evidence, "repair_preflight", return_value={"reason": None}
+                ) as check,
             ):
                 evidence._oracle_dispatch_reading(
                     self.root, "guide.md", "v.md", Path("l.md"), [], approvals
                 )
                 self.assertEqual(
-                    expected, list(replay.call_args.kwargs["budget_amendments"])
+                    expected, list(check.call_args.kwargs["budget_amendments"])
                 )
+                self.assertTrue(check.call_args.kwargs["wave"])
 
     def test_the_final_close_admission_replays_under_its_approvals(self) -> None:
         for approvals, expected in ((self.APPROVALS, list(self.APPROVALS)), ((), [])):
