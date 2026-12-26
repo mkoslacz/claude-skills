@@ -2692,6 +2692,13 @@ class ResumeOutputTests(unittest.TestCase):
         cycle = waiting(self, row=True)
         head = str(cycle.head)
         earlier = git(cycle.root, "rev-parse", "HEAD").strip()
+        lost = round_evidence.capture(
+            cycle.root,
+            earlier,
+            agent="Agent 1",
+            runtime="claude-code",
+            lost="writer stopped before returning",
+        )
         cycle.put(
             "docs/audits/operator-decisions-20260101-1300.md",
             "# Decisions\n\n## Decisions\n\n"
@@ -2703,9 +2710,9 @@ class ResumeOutputTests(unittest.TestCase):
         self.assertEqual({}, cycle.resume_()[1]["awaiting_decision"])
         launch = (cycle.root, GUIDE, head, cycle.ledger, None, ["IMPL-2"])
         self.assertTrue(
-            round_evidence.repair_preflight(*launch, writer_start=earlier)[
-                "launch_admitted"
-            ]
+            round_evidence.repair_preflight(
+                *launch, writer_start=lost["expected_base"]
+            )["launch_admitted"]
         )
         with self.assertRaisesRegex(ValueError, "must equal the repair selection"):
             round_evidence.repair_preflight(*launch, writer_start=later)
