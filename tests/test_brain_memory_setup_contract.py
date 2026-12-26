@@ -288,18 +288,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         )
         for pointer in (self.claude_pointer, self.home / ".codex/AGENTS.md"):
             text = pointer.read_text(encoding="utf-8")
-            tools = re.findall(r"`([a-z_-]+)`", text)
-            self.assertTrue(
-                {
-                    "brain-vault",
-                    "search_memory",
-                    "read_memory_source",
-                    "list_recent_sessions",
-                    "memory_status",
-                }
-                <= set(tools),
-                tools,
-            )
+            self.assertEqual(text.count("`brain-vault`"), 1)
         codex_text = (self.home / ".codex/AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(
             codex_text.count(
@@ -625,9 +614,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                 check=False,
             )
             self.assert_applied(setup)
-        shared = self.home / ".config/plumbrule/config.json"
-        shared.parent.mkdir()
-        shared.write_text(json.dumps({"skills_root": str(ROOT)}), encoding="utf-8")
+        installed_skill = self.install_skill()
         post = self.claude_hook_script.with_name(
             "brain-memory-claude-session-post-write.sh"
         )
@@ -706,9 +693,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         env["BRAIN_MEMORY_PYTHON"] = str(self.base / "unavailable-python")
         self.assertEqual(hook(error_event), "")
         env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
-        shared.write_text(
-            json.dumps({"skills_root": str(self.base / "missing")}), encoding="utf-8"
-        )
+        installed_skill.unlink()
         self.assertEqual(hook(error_event), "")
         self.assertEqual(tree_state(vault), vault_before)
         settings["hooks"]["PostToolUse"] = [foreign]
@@ -747,8 +732,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         sessions.mkdir(parents=True)
         note = sessions / "2026-12-16-1000-claude-note with spaces.md"
         note.write_text("fixture", encoding="utf-8")
-        fake_root = self.base / "fake skills"
-        doctor = fake_root / "brain-memory/setup/doctor.sh"
+        doctor = self.home / ".claude/skills/brain-memory/setup/doctor.sh"
         doctor.parent.mkdir(parents=True)
         doctor.write_text(
             "#!/bin/bash\n"
@@ -760,12 +744,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         shared = self.home / ".config/plumbrule/config.json"
         shared.parent.mkdir(parents=True)
         shared.write_text(
-            json.dumps(
-                {
-                    "skills_root": str(fake_root),
-                    "brain_memory": {"vault_root": str(vault)},
-                }
-            ),
+            json.dumps({"brain_memory": {"vault_root": str(vault)}}),
             encoding="utf-8",
         )
         env = {**self.env, "HOME": str(self.home)}
@@ -828,6 +807,67 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
                 "FAIL kontrola sesji: uruchom ponownie doctor.sh --session-quality --note "
                 "z nazwą tej notatki i sprawdź komunikat błędu."
             ],
+        )
+
+    def install_skill(self) -> Path:
+        """Link the skill the way the toolkit's installer does."""
+        link = self.home / ".claude/skills/brain-memory"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(ROOT / "brain-memory")
+        return link
+
+    def test_post_write_needs_only_the_installed_skill(self) -> None:
+        self.assert_applied(self.run_setup(agents="claude"))
+        self.install_skill()
+        vault = self.base / "format-4-vault"
+        sessions = vault / "AI/Sessions"
+        sessions.mkdir(parents=True)
+        (sessions / "__manifest.md").write_text(
+            "---\nsession_contract: 4\nsession_contract_cutover: 2026-12-24-0000\n---\n",
+            encoding="utf-8",
+        )
+        config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        config["vault_root"] = str(vault)
+        self.config_file.write_text(json.dumps(config), encoding="utf-8")
+        shared = self.home / ".config/plumbrule/config.json"
+        self.assertFalse(shared.exists(), "no config here may name a toolkit path")
+        summary = "semantic_summary: Wymyślone streszczenie.\n"
+        correct = (
+            "---\ntype: ai-session\nsession_contract: 4\n"
+            "occurred_at: 2026-12-24T19:00:00+01:00\ntool: claude\n"
+            "topic: wymyślony przykład\noutcome: done\n"
+            f"delivery_state: not-applicable\n{summary}"
+            "retrieval: [wymyślony system, zmiana, wynik]\n---\n\n"
+            "## Cel\nPrzykład.\n\n## Co ustalono\n- Wynik.\n\n"
+            "## Dowody i źródła\n- Wymyślona próba.\n"
+        )
+        note = sessions / "2026-12-24-2000-claude-przyklad.md"
+        env = {**self.env, "HOME": str(self.home)}
+        # The interpreter comes from the config setup wrote, as in a real session.
+        env.pop("BRAIN_MEMORY_PYTHON")
+
+        def write(text: str) -> str:
+            note.write_text(text, encoding="utf-8")
+            result = subprocess.run(
+                [str(self.claude_post_script)],
+                input=json.dumps(
+                    {"tool_name": "Write", "tool_input": {"file_path": str(note)}}
+                ),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            return result.stdout
+
+        self.assertEqual(write(correct), "")
+        feedback = write(correct.replace(summary, ""))
+        self.assertTrue(feedback, "the hook stayed silent about a defective note")
+        self.assertEqual(
+            json.loads(feedback)["hookSpecificOutput"]["additionalContext"],
+            f"FAIL sesja {note.name}: brak lub niepoprawne pole semantic_summary "
+            "(oczekiwano non-empty string)",
         )
 
     def test_post_write_refuses_to_replace_unowned_script(self) -> None:
@@ -898,6 +938,31 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
             )
         return wheel_dir
 
+    def assert_session_quality_runs(self, env: dict[str, str]) -> None:
+        """The retained interpreter still parses session notes in a later shell."""
+        result = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "brain-memory/setup/doctor.sh"),
+                "--target-home",
+                str(self.home),
+                "--session-quality",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            sum(
+                line.startswith("OK   sesje: sprawdzono ")
+                for line in result.stdout.splitlines()
+            ),
+            1,
+            result.stdout,
+        )
+
     def test_setup_resolves_pyyaml_from_the_selected_portable_runtime(self) -> None:
         self.env["BRAIN_MEMORY_PYTHON"] = ISOLATED_YAML_PYTHON
         result = self.run_setup()
@@ -908,22 +973,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
 
         later_env = dict(self.env)
         later_env.pop("BRAIN_MEMORY_PYTHON")
-        retrieval = subprocess.run(
-            [
-                "bash",
-                str(ROOT / "brain-memory/setup/doctor.sh"),
-                "--target-home",
-                str(self.home),
-                "--retrieve",
-                "fixture",
-            ],
-            env=later_env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(retrieval.returncode, 0, retrieval.stdout + retrieval.stderr)
-        self.assertEqual(json.loads(retrieval.stdout)["status"], "ok")
+        self.assert_session_quality_runs(later_env)
 
     def test_inherited_yaml_is_not_admitted_and_private_runtime_survives_setup(
         self,
@@ -969,24 +1019,7 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         later_env = dict(self.env)
         later_env.pop("BRAIN_MEMORY_PYTHON")
         later_env.pop("PYTHONPATH")
-        retrieval = subprocess.run(
-            [
-                "bash",
-                str(ROOT / "brain-memory/setup/doctor.sh"),
-                "--target-home",
-                str(self.home),
-                "--retrieve",
-                "fixture",
-            ],
-            env=later_env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(retrieval.returncode, 0, retrieval.stdout + retrieval.stderr)
-        payload = json.loads(retrieval.stdout)
-        self.assertEqual(payload["operation"], "retrieve")
-        self.assertEqual(payload["status"], "ok")
+        self.assert_session_quality_runs(later_env)
 
     def test_missing_pyyaml_refuses_before_setup_writes(self) -> None:
         interpreter = self.base / "python-without-yaml"
@@ -999,57 +1032,6 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         self.assertIn("PyYAML", result.stderr)
         self.assertIn("BRAIN_MEMORY_PYTHON", result.stderr)
         self.assertEqual(tree_state(self.home), before)
-
-    def test_retrieval_falls_back_without_claiming_freshness_or_supersession(
-        self,
-    ) -> None:
-        self.assert_applied(self.run_setup())
-        vault = self.base / "retrieval-vault"
-        shutil.copytree(VAULT, vault)
-        for number in range(3):
-            (
-                vault / "AI/Sessions" / f"2026-09-10-120{number}-codex-fixture.md"
-            ).write_text("bounded-fallback-fixture", encoding="utf-8")
-        config = json.loads(self.config_file.read_text(encoding="utf-8"))
-        config["vault_root"] = str(vault)
-        config["brain_memory_session_quality_python"] = str(
-            self.base / "missing-python"
-        )
-        self.config_file.write_text(json.dumps(config), encoding="utf-8")
-        env = dict(self.env)
-        env.pop("BRAIN_MEMORY_PYTHON")
-        result = subprocess.run(
-            [
-                "bash",
-                str(ROOT / "brain-memory/setup/doctor.sh"),
-                "--target-home",
-                str(self.home),
-                "--retrieve",
-                "bounded-fallback-fixture",
-                "--max-bytes",
-                "256",
-            ],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertEqual(payload["status"], "partial")
-        self.assertEqual(payload["route"], "lexical-fallback")
-        self.assertEqual(payload["reason"], "configured-yaml-runtime-unavailable")
-        answers = payload["active_answers"]
-        actual = sum(
-            len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode())
-            for item in answers
-        )
-        self.assertLessEqual(actual, 256)
-        self.assertEqual(payload["limits"]["returned_content_bytes"], actual)
-        self.assertEqual(
-            len(answers) + payload["limits"]["omitted_by_content_budget"], 3
-        )
-        self.assertTrue(answers)
 
     def run_uninstall(
         self, *, agents: str = "claude", apply: bool = True
@@ -1090,6 +1072,12 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
     @property
     def claude_hook_script(self) -> Path:
         return self.home / ".claude" / "hooks" / "brain-memory-claude-session-start.sh"
+
+    @property
+    def claude_post_script(self) -> Path:
+        return self.claude_hook_script.with_name(
+            "brain-memory-claude-session-post-write.sh"
+        )
 
     @property
     def codex_pointer(self) -> Path:
@@ -1283,6 +1271,98 @@ mv "$HOME/claude-new.json" "$HOME/.claude.json"
         backups = [path for path in self.backups() if "CLAUDE.md" in path.name]
         self.assertEqual(len(backups), 1, self.backups())
         self.assertEqual(backups[0].read_text(encoding="utf-8"), stale)
+
+    def session_texts(self, agent: str) -> tuple[str, str]:
+        """What one new session receives: its hook context and its managed block."""
+        script = (
+            self.claude_hook_script if agent == "claude" else self.codex_hook_script
+        )
+        pointer = self.claude_pointer if agent == "claude" else self.codex_pointer
+        hook = subprocess.run(
+            [str(script)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**self.env, "HOME": str(self.home)},
+            stdin=subprocess.DEVNULL,
+        )
+        context = json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"]
+        text = pointer.read_text(encoding="utf-8")
+        self.assertEqual((text.count(POINTER_START), text.count(POINTER_END)), (1, 1))
+        return context, text[text.index(POINTER_START) :].split(POINTER_END)[
+            0
+        ] + POINTER_END
+
+    def test_hook_and_block_are_short_and_carry_no_retired_instruction(self) -> None:
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                hook, block = self.session_texts(agent)
+                self.assertEqual(
+                    block.count(
+                        "Gdy notatki nie da się zapisać, zgłoś to i podaj dokładną "
+                        "przyczynę."
+                    ),
+                    1,
+                )
+                # A fixture path is longer than a real one; count typical paths.
+                received = (hook + block).replace(str(self.home), "/Users/example")
+                received = received.replace(str(VAULT), "/Users/example/vaults/brain")
+                self.assertLessEqual(len(received), 2_000)
+                self.assertEqual(
+                    [
+                        retired
+                        for retired in (
+                            "openclaw",
+                            "bot/inbox",
+                            "pipeline",
+                            "slot admission",
+                            "v3",
+                            "session_contract",
+                            "__index",
+                        )
+                        if retired in received.casefold()
+                    ],
+                    [],
+                )
+
+    def test_refresh_replaces_an_old_hook_and_block_instead_of_adding_a_second(
+        self,
+    ) -> None:
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+        fresh = {agent: self.session_texts(agent) for agent in ("claude", "codex")}
+        settings = {
+            path: path.read_bytes()
+            for path in (self.claude_settings, self.codex_hooks_file)
+        }
+        post = self.claude_post_script.read_bytes()
+        for script, version in (
+            (self.claude_hook_script, 4),
+            (self.codex_hook_script, 4),
+            (self.claude_post_script, 1),
+        ):
+            script.write_text(
+                f"#!/bin/sh\n# brain-memory-managed: v{version}\necho STARY HOOK\n",
+                encoding="utf-8",
+            )
+        for pointer in (self.claude_pointer, self.codex_pointer):
+            pointer.write_text(
+                f"Moja linia.\n\n{POINTER_START}\nSTARY BLOK\n{POINTER_END}\n",
+                encoding="utf-8",
+            )
+
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+
+        for agent, expected in fresh.items():
+            with self.subTest(agent=agent):
+                self.assertEqual(self.session_texts(agent), expected)
+        self.assertEqual(self.claude_post_script.read_bytes(), post)
+        for path, before in settings.items():
+            self.assertEqual(path.read_bytes(), before)
+        for pointer in (self.claude_pointer, self.codex_pointer):
+            text = pointer.read_text(encoding="utf-8")
+            self.assertEqual(text.split(POINTER_START)[0], "Moja linia.\n\n")
+            self.assertEqual(text.count("STARY"), 0)
 
     # --- foreign home (user content must survive) -----------------------------
 
@@ -1747,9 +1827,9 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
     purely executional work recoverable from its artifacts does not. Once the
     gate passes, the task gets exactly one receipt.
 
-    Five runtime surfaces carry the rule and must not drift apart: the two skills,
-    the managed block `setup.sh` injects into `~/.claude/CLAUDE.md` and
-    `~/.codex/AGENTS.md`, and the two `SessionStart` hook templates.
+    Three surfaces carry the rule and must not drift apart: the two skills and the
+    managed block `setup.sh` injects into `~/.claude/CLAUDE.md` and
+    `~/.codex/AGENTS.md`. The two `SessionStart` hooks only point at that block.
     """
 
     SKILLS = {
@@ -1781,9 +1861,7 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
         "Czysto wykonawcza zmiana",
         "nie tworzy notatki",
     )
-    # OP-10. Kept apart from RUNTIME_RULES, which both hooks print as context: an
-    # undelegated session's hook output stays byte-identical, so a hook can state
-    # this rule only in a comment beside the guard that silences it.
+    # A hook states this rule only in a comment beside the guard that silences it.
     DELEGATED_SESSION_RULE = (
         "Sesja uruchomiona z briefem writera lub stage'a Plumbrule nie czyta vaulta "
         "ani nie zapisuje notatki sesyjnej; koordynator cyklu jest właścicielem "
@@ -1811,17 +1889,12 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                     self.assertIn(phrase, text)
 
     @assertion_subject("prose-contract")
-    def test_both_skills_select_a_profile_only_after_qualification(self) -> None:
+    def test_both_skills_decide_the_length_only_after_qualification(self) -> None:
         for skill in self.SKILLS:
             text = self.normalized(self.read(f"{skill}/SKILL.md"))
             with self.subTest(skill=skill):
                 self.assertIn(
-                    "Apply the profile only after the qualification gate", text
-                )
-                self.assertIn(
-                    "If the task does not pass the qualification gate, write no "
-                    "receipt and select no profile.",
-                    text,
+                    "Decide how much it says only after the qualification gate", text
                 )
 
     @assertion_subject("prose-contract")
@@ -1831,11 +1904,9 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
         for required in self.RUNTIME_RULES:
             with self.subTest(required=required):
                 self.assertIn(required, block)
-        # The selective gate must not cost the rules the deployed v3 block already
-        # carries: a setup rerun must retain artifact handles, local receipt routing,
-        # concise notes and the live/deploy boundary.
+        # The selective gate must not cost the other rules of the block: local
+        # receipt routing, concise notes and the live/deploy boundary.
         for kept in (
-            "artifact://docs/...",
             "bezpośrednio lokalnie",
             "nie kopiuj treści artefaktu ani streamu",
             "granicę live/deploy",
@@ -1844,18 +1915,20 @@ class SelectiveSessionNoteContractTests(unittest.TestCase):
                 self.assertIn(kept, block)
 
     @assertion_subject("prose-contract")
-    def test_both_session_start_hooks_apply_the_same_selective_gate(self) -> None:
+    def test_both_session_start_hooks_point_at_the_block_and_repeat_no_rule(
+        self,
+    ) -> None:
+        setup = self.read("brain-memory/setup/setup.sh")
+        heading = setup[setup.index(POINTER_START) :].splitlines()[1]
         for template in ("claude-session-start.sh", "codex-session-start.sh"):
             text = self.read(f"brain-memory/setup/templates/{template}")
             with self.subTest(template=template):
-                for required in self.RUNTIME_RULES:
-                    self.assertIn(required, text)
-                # The marker the templates emit and the versions setup.sh accepts
-                # must not drift: an installed hook newer than the template is a
-                # correct state, and hardcoding one version made doctor.sh fail it.
-                self.assertIn("# brain-memory-managed: v4", text)
-                self.assertIn("artifact://docs/...", text)
-                self.assertIn("bezpośrednio lokalnie", text)
+                self.assertEqual(
+                    [rule for rule in self.RUNTIME_RULES if rule in text], []
+                )
+                self.assertIn(heading.removeprefix("## "), text)
+                self.assertIn("skillu brain-memory", text)
+                self.assertIn("# brain-memory-managed: v5", text)
 
     @assertion_subject("prose-contract")
     def test_the_block_and_both_hooks_state_the_delegated_session_rule(self) -> None:

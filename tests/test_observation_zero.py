@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests import test_round_close as fixtures
+from tests.artifact_layout import identity
 from tools import round_close as subject
 from tools.refusal_route import next_step
 
@@ -151,7 +152,9 @@ class PublicObservationClosureTests(unittest.TestCase):
     def observe(self, iteration: int, previous: str | None = None):
         return fixtures.succeeds(self, *self.observe_arguments(iteration, previous))
 
-    def test_a_failed_guard_analysis_writes_no_row(self) -> None:
+    def test_a_guard_refusal_stops_the_row_only_in_a_document_of_this_cycle(
+        self,
+    ) -> None:
         initial = self.observe(0)
         fixtures.git(self.root, "update-ref", "-d", "HEAD")
         self.commit("retain initial measured observation")
@@ -162,14 +165,24 @@ class PublicObservationClosureTests(unittest.TestCase):
             "# Source\n\n## Findings\n\n| ID | Severity | Description |\n"
             f"|---|---|---|\n{row}{row}" + self.handoff("operator", ("OP-01",), "open")
         )
-        self.commit("a report the guard cannot analyse")
+        self.commit("another cycle's report the guard refuses")
+        arguments = self.observe_arguments(1, initial["snapshot"])
         before = self.ledger.read_bytes()
-        status, _, error = fixtures.drive(
-            *self.observe_arguments(1, initial["snapshot"])
-        )
+        self.assertEqual(0, fixtures.drive(*arguments)[0])
+        self.assertNotEqual(before, self.ledger.read_bytes())
+        self.ledger.write_bytes(before)
+        fixtures.git(self.root, "clean", "--force", "-d", "--quiet")
+        # The same row in the source report of this cycle is a contradiction of it.
+        source = self.root / self.source
+        text = source.read_text()
+        found = next(line for line in text.splitlines() if line.startswith("| OP-01 |"))
+        source.write_text(text.replace(found, f"{found}\n{found}", 1))
+        fixtures.git(self.root, "add", "--all")
+        fixtures.git(self.root, "commit", "--quiet", "--amend", "--no-edit")
+        status, _, error = fixtures.drive(*arguments)
         self.assertEqual(
-            (1, before, "round close blocked: observe/open"),
-            (status, self.ledger.read_bytes(), ":".join(error.split(":")[:2])),
+            (1, before, identity(self.source)),
+            (status, self.ledger.read_bytes(), identity(error.split(": ")[2])),
         )
 
     def test_public_observe_closes_sixteen_to_zero_and_resume_allows_outcome(

@@ -662,12 +662,12 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 194_378,
-        "delta_bytes": 78_550,
+        "current_measured_max_bytes": 190_892,
+        "delta_bytes": 75_064,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 2_015,
-            "references/memory-schema.md": 3_404,
+            "references/memory-schema.md": -82,
             "references/review-areas.md": 6_465,
             "references/review-lifecycle.md": 15_537,
             "references/runtime-execution.md": 49_020,
@@ -678,13 +678,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 239_583,
-        "delta_bytes": 111_992,
+        "current_measured_max_bytes": 236_097,
+        "delta_bytes": 108_506,
         "trim_action": "none",
         "component_deltas": {
             "start-impl/SKILL.md": 19_420,
             "references/gate-depth.md": 2_988,
-            "references/memory-schema.md": 3_404,
+            "references/memory-schema.md": -82,
             "references/review-lifecycle.md": 15_537,
             "references/runtime-execution.md": 49_020,
             "references/worker-execution-protocol.md": 12_009,
@@ -717,12 +717,12 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 76_195,
-        "current_measured_max_bytes": 100_956,
-        "delta_bytes": 24_761,
+        "current_measured_max_bytes": 97_470,
+        "delta_bytes": 21_275,
         "trim_action": "none",
         "component_deltas": {
             "vault-review/SKILL.md": 3_711,
-            "references/memory-schema.md": 3_404,
+            "references/memory-schema.md": -82,
             "references/review-lifecycle.md": 15_537,
             "references/artifact-roots.md": 2_011,
             "references/untrusted-content.md": 98,

@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -448,7 +449,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         self.assertIn("--integration-only", collect["argv"])
 
     def test_a_stop_in_force_ends_the_outcome_launch(self):
-        from tests.test_cycle_fold import GUIDE, SOURCE, Package, git
+        from tests.test_cycle_fold import GUIDE, Package, git
 
         def answer(cycle):
             try:
@@ -456,7 +457,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                     cycle.root,
                     git(cycle.root, "rev-parse", "HEAD"),
                     cycle.ledger,
-                    source=SOURCE,
                     guide=GUIDE,
                     verification=str(cycle.head),
                 )
@@ -473,6 +473,76 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             answers.append(answer(cycle))
         # A later live row lifts a stop.
         self.assertEqual(["admitted", "refused", "refused", "admitted"], answers)
+
+    def test_an_outcome_launch_needs_a_ledger_every_row_of_which_is_read(self):
+        from tests.test_cycle_fold import finished
+
+        for space in ("", " "):
+            with self.subTest(space=space):
+                cycle = finished(self)
+                cycle.row()
+                asked = partial(self.observed, cycle)
+                if space:
+                    row = cycle.rows[-1]
+                    cycle.rework("ledger.md", row, space + row)
+                    with self.assertRaisesRegex(
+                        wave_driver.WaveDriverError, "is no row of its table"
+                    ):
+                        asked()
+                else:
+                    self.assertEqual(2, asked()["iteration"])
+
+    def test_the_window_a_replay_reads_decides_the_stall_of_an_outcome_launch(self):
+        from tests.test_cycle_fold import OP_1, OP_2, Package
+
+        # Two quiet rows with a target: a stall in a window of two, none in one of
+        # three, which only the replay behind an accounting file knows.
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        cycle.row()
+        effect = f"{cycle.measure(OP_2, effect=OP_1)}#EFF-01"
+        for _ in range(2):
+            cycle.row(effect)
+        for window in (2, 3):
+            with (
+                self.subTest(window=window),
+                patch.object(
+                    round_close,
+                    "resume_machine",
+                    return_value=(None, {"stall_window": window}),
+                ),
+                patch.object(
+                    round_close,
+                    "effect_pending_refs",
+                    return_value=round_close._ledger_refs(effect),
+                ),
+            ):
+                asked = partial(
+                    self.observed,
+                    cycle,
+                    outcome_accounting={"rows": []},
+                    outcome_accounting_supplied=True,
+                )
+                if window == 2:
+                    with self.assertRaisesRegex(
+                        wave_driver.WaveDriverError, "`stall` is in force"
+                    ):
+                        asked()
+                else:
+                    self.assertEqual(3, asked()["iteration"])
+
+    def observed(self, cycle, **options):
+        """What the outcome launch reads of one cycle's newest row, or its refusal."""
+        from tests.test_cycle_fold import GUIDE, git
+
+        return wave_driver._validate_outcome_observation(
+            cycle.root,
+            git(cycle.root, "rev-parse", "HEAD"),
+            cycle.ledger,
+            guide=GUIDE,
+            verification=str(cycle.head),
+            **options,
+        )
 
     def test_a_decision_closed_target_ref_needs_its_later_observation(self):
         fixture = self.launch_fixture()

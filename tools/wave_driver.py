@@ -5959,13 +5959,6 @@ def _collection_reached_head(
         raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
-def _collection_integration_heads(
-    root: Path, collections: Sequence[Path], *, error_prefix: str
-) -> list[str]:
-    reached = _collection_reached_head(root, collections, error_prefix=error_prefix)
-    return [reached] if reached is not None else []
-
-
 def _collect_between_collections(
     *,
     root: Path,
@@ -7964,10 +7957,6 @@ def _sentinel_paths(text: str) -> dict[int, str]:
             if path and not relative.is_absolute() and ".." not in relative.parts:
                 found[number] = path
     return found
-
-
-def classify_worker_sandbox_eperm(text: str) -> bool:
-    return bool(_sentinel_paths(text))
 
 
 def _coordinator_can_read(root: Path, worktree: Path, path: str) -> bool:
@@ -9992,7 +9981,6 @@ def _validate_outcome_observation(
     head: str,
     ledger_path: Path,
     *,
-    source: str,
     guide: str,
     verification: str,
     observation: str | None = None,
@@ -11965,7 +11953,6 @@ def launch_outcome(
             root,
             inputs.head,
             inputs.ledger,
-            source=inputs.source,
             guide=inputs.guide,
             verification=inputs.verification,
             observation=inputs.observation,

@@ -2092,8 +2092,8 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
         self.assertTrue((self.scratch / "committed-ran").exists())
         self.assertFalse((self.scratch / "edited-ran").exists())
 
-    def held(self, launch: Callable[[], int]) -> tuple[str, int | None] | None:
-        """The class and limit ``launch`` held its gate to, or ``None``: no gate ran."""
+    def held(self, launch: Callable[[], int]) -> str | None:
+        """The class ``launch`` held its gate to, or ``None``: no gate ran."""
         lock = dispatch.host_gate_lock
         with (
             patch.object(lock, "hold", wraps=lock.hold) as hold,
@@ -2103,7 +2103,7 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
         if not spawn.called:
             return None
         self.assertEqual(0, status)
-        return hold.call_args.kwargs["lock_class"], spawn.call_args.kwargs.get("limit")
+        return str(hold.call_args.kwargs["lock_class"])
 
     def gate_run(self, argv: list[str]) -> int:
         log = (
@@ -2115,22 +2115,21 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
                 + ["--log", str(log), "--", *argv]
             )
 
-    def test_class_and_limit_come_from_the_declaration_or_the_classifier_and_none(
+    def test_the_class_comes_from_the_declaration_or_the_classifier(
         self,
     ) -> None:
         os.environ[dispatch.PROJECT_GATE_ENVIRONMENT] = "1"
         argv = self.marker_gate("gate-ran")
         three = json.loads(self.declaration(argv))
-        unbounded = ("medium", None)
         for label, data, declared, staged in (
             (
-                "five keys",
-                {**three, "lock_class": "light", "limit_seconds": 60},
-                ("light", 60),
-                ("light", 60),
+                "four keys",
+                {**three, "lock_class": "light"},
+                "light",
+                "light",
             ),
-            ("three keys", three, unbounded, unbounded),
-            ("undeclared", None, unbounded, None),
+            ("three keys", three, "medium", "medium"),
+            ("undeclared", None, "medium", None),
         ):
             with self.subTest(label):
                 if data is None:
@@ -2144,7 +2143,7 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
                 )
                 self.stage_product_change()
                 self.assertEqual(
-                    (declared, unbounded, staged),
+                    (declared, "medium", staged),
                     (*got, self.held(lambda: self.python_integration()[0])),
                 )
                 self.git("reset", "-q")
@@ -2184,35 +2183,6 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
                     self.assertEqual("light1", seen.read_text())
                     self.git("reset", "-q")
                     self.git("checkout", "--", "src/app.py")
-
-    def test_a_declared_gate_past_its_limit_commits_nothing(self) -> None:
-        argv = [sys.executable, "-c", "import time; time.sleep(30)"]
-        data = {**json.loads(self.declaration(argv)), "limit_seconds": 1}
-        self.commit_declaration(json.dumps(data))
-        self.stage_product_change()
-        before = self.git("rev-parse", "HEAD")
-        message = self.scratch / "message.txt"
-        message.write_text("feat: product change\n", encoding="utf-8")
-
-        status, _, _ = self.main(
-            "--path",
-            "src/app.py",
-            "--execute",
-            "--then-commit",
-            "--allow-project-gate",
-            "--message-file",
-            str(message),
-            "--capture-base",
-            before,
-            "--capture-output",
-            str(self.scratch / "capture.json"),
-        )
-
-        limit = dispatch.host_gate_lock.LIMIT_EXIT
-        self.assertEqual(limit, status)
-        self.assertEqual(limit, self.launched[-1].returncode)
-        self.assertEqual("HOST_GATE_LIMIT:", self.launched[-1].stderr.split(" ", 1)[0])
-        self.assertEqual(before, self.git("rev-parse", "HEAD"))
 
     def test_a_malformed_declaration_is_a_named_refusal(self) -> None:
         good = json.loads(self.declaration(["true"]))

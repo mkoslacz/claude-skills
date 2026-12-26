@@ -504,11 +504,10 @@ INTEGRATION_GATE_SCHEMA = "plumbrule-integration-gate-v1"
 
 
 class IntegrationGate(NamedTuple):
-    """A gate's command, host gate class and limit."""
+    """A gate's command and host gate class."""
 
     argv: tuple[str, ...]
     lock_class: str
-    limit_seconds: int | None = None
 
 
 def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None:
@@ -554,7 +553,7 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
         raise ValueError(f"the declaration is not JSON: {error}") from error
     required = {"schema", "argv", "reason"}
     if not isinstance(data, dict) or not (
-        required <= set(data) <= required | {"lock_class", "limit_seconds"}
+        required <= set(data) <= required | {"lock_class"}
     ):
         raise ValueError(
             "the declaration must be an object of exactly schema, argv and reason"
@@ -575,11 +574,8 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
         raise ValueError(
             f"lock_class must be one of {', '.join(host_gate_lock.LOCK_CLASSES)}"
         )
-    limit = data.get("limit_seconds")
-    if "limit_seconds" in data and (type(limit) is not int or limit <= 0):
-        raise ValueError("limit_seconds must be a positive whole number")
     lock_class = host_gate_lock.whole_gate_class(argv, lock_class)
-    return IntegrationGate(tuple(argv), lock_class, limit)
+    return IntegrationGate(tuple(argv), lock_class)
 
 
 def _run_declaration(
@@ -1090,7 +1086,7 @@ def full_gate_run(
     checkout is clean before and after; ``log`` is outside the repository. ``exit``
     is recorded even when non-zero, selector values go to
     ``<log>.environment.json``, and outside argv files are recorded as executables.
-    Class and limit: the declaration at HEAD, or at its ancestor ``declared_at``.
+    Its class: the declaration at HEAD, or at its ancestor ``declared_at``.
     """
     root = Path(os.path.realpath(root))
     gate_names = list(gates)
@@ -1175,15 +1171,7 @@ def full_gate_run(
                     stdout=stream,
                     stderr=subprocess.STDOUT,
                     env=environ,
-                    limit=declared.limit_seconds,
                 )
-        except host_gate_lock.HostGateLimit as error:
-            raise HostGateRefusal(
-                "HOST_GATE_LIMIT",
-                host_gate_lock.LIMIT_EXIT,
-                f"{error}; log {log}",
-                ROUTE_GATE_RUN,
-            ) from error
         except (FileNotFoundError, PermissionError) as error:
             log.unlink(missing_ok=True)
             raise RoundEvidenceError(
@@ -3282,6 +3270,15 @@ def committed_parked_cards(
     return list(parked.values())
 
 
+def _comparable(context: Mapping[str, Any]) -> str:
+    """An attempt context as two toolkit versions both write it: up to 16.13.16 the
+    machine's summary also held `cycle_complete`, which only the state says since."""
+    summary = context.get("state")
+    if isinstance(summary, dict):
+        summary = {k: v for k, v in summary.items() if k != "cycle_complete"}
+    return canonical_json({**context, "state": summary})
+
+
 def repair_preflight(
     root: Path,
     guide: str,
@@ -3742,7 +3739,7 @@ def repair_dispatch_context(
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
-            if canonical_json(fresh) != canonical_json(value):
+            if _comparable(fresh) != _comparable(value):
                 raise ValueError(
                     "attempt context is stale or altered; repeat repair-preflight"
                 )

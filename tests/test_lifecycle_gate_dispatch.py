@@ -871,8 +871,6 @@ class CycleStateHookTests(unittest.TestCase):
         """The inline repository with a plain script declared: it reads `VALUE_2`."""
         root = self.inline_repository()
         check = "from pkg import mod\nassert mod.VALUE_2 == 2\n"
-        if "limit_seconds" in fields:
-            check = "import time\ntime.sleep(30)\n"
         (root / "check.py").write_text(check, encoding="utf-8")
         self.git(root, "add", "--", "check.py")
         self.declare(root, [sys.executable, "check.py"], **fields)
@@ -891,7 +889,6 @@ class CycleStateHookTests(unittest.TestCase):
             ("environment", {}, green, (), opt_in, True),
             ("not opted in", {}, green, (), {}, False),
             ("red gate", {}, red, (), opt_in, False),
-            ("past its limit", {"limit_seconds": 1}, green, (), opt_in, False),
         )
         for form in forms:
             for name, fields, changed, flags, environment, admitted in cases:

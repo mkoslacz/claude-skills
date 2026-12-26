@@ -1,23 +1,18 @@
 ---
 type: ai-session
-session_contract: 2
-date: 2026-08-18
+session_contract: 4
 occurred_at: 2026-08-18T09:00:00+02:00
-recorded_at: 2026-08-18T09:00:00+02:00
 tool: codex
-capture: manual
 topic: notatka spoza wzorca nazwy pliku sesji
 outcome: done
-retrieval: [fixture, kontrakt v2, poza wzorcem nazwy]
-artifacts: []
-source_refs: []
-canonical_files: []
-decision_ids: []
+delivery_state: not-applicable
+semantic_summary: "fixture; notatka zgodna z formatem 4 poza wzorcem nazwy"
+retrieval: [fixture, format 4, poza wzorcem nazwy]
 ---
 
 # Fixture — notatka poza wzorcem nazwy pliku
 
-Treść tego pliku jest w pełni zgodna z kontraktem 2, ale jego nazwa nie
+Treść tego pliku jest w pełni zgodna z kontraktem 4, ale jego nazwa nie
 pasuje do wzorca `????-??-??-????-*.md`, więc `find` w `check_session_quality`
 nigdy jej nie widzi. Ma to udowodnić, że linter ostrzega o pominiętych
 plikach zamiast po cichu zgłosić `sprawdzono 0 wpisów`.
@@ -29,8 +24,5 @@ Sprawdzić, że linter ostrzega, gdy zgodna notatka nie pasuje do wzorca nazwy.
 - `check_session_quality` musi liczyć i zgłaszać pominięte pliki `*.md`,
   wykluczając `__manifest.md`.
 
-## Routing pamięci
-
-| Element | Typ | Miejsce kanoniczne albo powód `session-only` | Akcja wykonana | Dowód / źródło | Weryfikacja |
-|---|---|---|---|---|---|
-| dane testowe | środowisko | `session-only: fixture` | nie aktualizowano — dane testowe | ten plik | n/d |
+## Dowody i źródła
+- Ten plik: dane testowe.

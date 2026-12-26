@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import contextvars
+import fcntl
 import fnmatch
 import hashlib
 import importlib.util
@@ -1537,7 +1538,8 @@ def observe(
     from tools import cycle_fold
 
     root = root.resolve()
-    read = cycle_fold.read_ledger(ledger.read_text("utf-8"), str(ledger))
+    ledger_text = ledger.read_text("utf-8")
+    read = cycle_fold.read_ledger(ledger_text, str(ledger))
     rows, name = read.rows, "O(n) digest + cardinality"
     # O(0) is written before the package is committed: there is no state to read.
     bootstrap = iteration == 0 and previous is None and len(rows) <= 1
@@ -1552,7 +1554,6 @@ def observe(
         )
     if not bootstrap:
         _require_committed_lifecycle_corpus(root, boundary="observe: an observation")
-    current = frozenset(canonical_ref(ref) for ref in open_refs(root))
     typed_targets = frozenset(
         canonical_ref(ref)
         for ref in contract._normalise_ref_set(
@@ -1564,10 +1565,10 @@ def observe(
             "observe/lineage: target subset must be duplicate-free"
             f"; {next_step(NEXT_OBSERVE)}"
         )
-    digest = open_set_digest(current)
     columns = _table_columns(ledger, LEDGER_HEADER, step="observe/ledger")
     state = None
     if bootstrap:
+        current = frozenset(canonical_ref(ref) for ref in open_refs(root))
         prior: frozenset[str] | None = None
         left_cell = entered_cell = "— (first observation)"
         left: list[str] = []
@@ -1576,9 +1577,6 @@ def observe(
         loaded = json.loads(previous.read_text(encoding="utf-8"))  # type: ignore[union-attr]
         prior = frozenset(canonical_ref(str(ref)) for ref in loaded["refs"])
         held = f"`{open_set_digest(prior)}` · {len(prior)}"
-        left = sorted(prior - current)
-        entered = sorted(current - prior)
-        left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
         if global_gate_resumption is not None:
             from tools import global_gate_resumption as resumption
 
@@ -1594,6 +1592,10 @@ def observe(
             raise RoundCloseError(
                 "observe: " + "; ".join(state.contradictions) + f"; {next_step()}"
             )
+        current = frozenset(map(canonical_ref, state.cycle.opened))
+        left = sorted(prior - current)
+        entered = sorted(current - prior)
+        left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
         for outcome in outcomes:
             _committed_input(state.cycle.facts, outcome, "the outcome")
         if columns.count(name) != 1:
@@ -1602,6 +1604,7 @@ def observe(
                 "predecessor can be checked against it"
                 f"; {next_step()}"
             )
+    digest = open_set_digest(current)
     # The state judges the committed ledger; this one may hold newer rows. Only
     # the table of O(0) may still be empty.
     if len(read.faults) > (bootstrap and not rows):
@@ -1698,6 +1701,18 @@ def observe(
         )
         newest = rows[-1]
         number = iteration if retry else int(newest["Iter"]) + 1
+        if iteration != number:
+            taken = next((row for row in rows if int(row["Iter"]) == iteration), None)
+            raise RoundCloseError(
+                f"observe/iter: O({iteration}) "
+                + (
+                    f"is already written: | {' | '.join(taken.values())} |"
+                    if taken
+                    else f"does not follow O({newest['Iter']})"
+                )
+                + f"; the next row is O({number})"
+                f"; {next_step(NEXT_OBSERVE.replace('<n>', str(number)))}"
+            )
         if not retry:
             # No row follows a stall in force (R14) while work is owed.
             stop = cycle_fold.stop_in_force(read, state.window or 2)
@@ -1715,18 +1730,10 @@ def observe(
                     f"observation retained; {next_step(NEXT_OBSERVE)}"
                 )
         cells, real_guide = computed(rows[:-1] if retry else rows, number)
-        # A row listing a target outside O(n) is one no launch can place.
-        contract.IterationSnapshot.derive(
-            iteration=0,
-            previous_open=None,
-            current_open=current,
-            target_subset=state.open_targets,
-        )
         targets = sorted(state.open_targets)
         notices = [
             f"{option} {typed} is not used; the row records {real}"
             for option, typed, real in (
-                ("--iter", iteration, number),
                 ("--delivery-round", delivery_round, int(cells[1])),
                 ("--phase", phase, cells[2]),
                 ("--guide", canonical_ref(guide), canonical_ref(real_guide)),
@@ -1756,9 +1763,6 @@ def observe(
                 f"; {next_step(NEXT_OBSERVE)}"
             )
     closing = _closing_stage_row(ledger, guide, terminator)
-    written = append_row(
-        ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
-    )
     snapshot = {
         "schema": "round-close-open-refs-v1",
         "iteration": iteration,
@@ -1767,10 +1771,24 @@ def observe(
         "cardinality": len(current),
         "refs": sorted(current),
     }
-    # Idempotent exactly as the ledger row above is: a re-run of the same
-    # observation reports the file it already wrote rather than refusing on it.
-    if not retained.exists():
-        _write_exclusive(retained, canonical_json(snapshot), step="observe/snapshot")
+    # Two sessions may compute one row; the lock lets only the first write its row and
+    # snapshot, and the second then finds a ledger it has not read.
+    with ledger.open(encoding="utf-8") as shared:
+        fcntl.flock(shared, fcntl.LOCK_EX)
+        if shared.read() != ledger_text:
+            raise RoundCloseError(
+                f"observe/ledger: another session wrote {ledger} while this row was "
+                "computed, so nothing was written; read its newest row first"
+                f"; {next_step(NEXT_OBSERVE)}"
+            )
+        written = append_row(
+            ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
+        )
+        # A re-run of the same observation reports the file it already wrote.
+        if not retained.exists():
+            _write_exclusive(
+                retained, canonical_json(snapshot), step="observe/snapshot"
+            )
     stage_result = None
     if closing is not None:
         stages, row, already = closing
@@ -4072,10 +4090,16 @@ def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]
 
 
 def chain_closing_evidence(
-    root: Path, *, guide: str, verification: str, budget_amendments: Sequence[str] = ()
-) -> tuple[tuple[str, ...], dict[str, Any] | None]:
-    """The committed closing outcomes and retained accounting an effect chain replays.
-    Read each effect segment’s committed closing outcome and its single cumulative accounting candidate from HEAD."""
+    root: Path,
+    *,
+    guide: str,
+    verification: str,
+    budget_amendments: Sequence[str] = (),
+    at_head: bool = False,
+    accounting: Mapping[str, Any] | None = None,
+) -> tuple[tuple[str, ...], Mapping[str, Any] | None]:
+    """The committed closing outcomes an effect chain replays, with ``at_head`` also
+    those a new effect replan starts from, and the accounting given or kept at HEAD."""
     root = root.resolve()
     try:
         guide, guide_text = _committed_text(root, guide)
@@ -4094,24 +4118,25 @@ def chain_closing_evidence(
         )
     except RoundCloseError:
         return (), None
-    found: dict[str, tuple[int, str]] = {}
-    for segment in segments:
-        if segment.source_outcome is None or segment.source_head is None:
-            continue
-        for path, text in _committed_closing_outcomes(
-            root, segment.source_head
-        ).items():
-            source = canonical_ref(_unquoted(_field(text, "Source report")) or "")
-            found[path] = (roots.index(source) if source in roots else len(roots), text)
-    outcomes = tuple(sorted(found, key=lambda path: (found[path][0], path)))
+
+    def rank(item: tuple[str, str]) -> tuple[int, str]:
+        source = canonical_ref(_unquoted(_field(item[1], "Source report")) or "")
+        return roots.index(source) if source in roots else len(roots), item[0]
+
+    found: dict[str, str] = {}
+    heads = [segment.source_head for segment in segments if segment.source_outcome]
+    heads += [canonical_ref(verification)] * at_head
+    for head in filter(None, heads):  # in chain order, at one head in root order
+        found |= sorted(_committed_closing_outcomes(root, head).items(), key=rank)
+    outcomes = tuple(found)
     guard = report_preflight._guard()
     emitted = {
         f"{canonical_ref(path)}#{finding}"
-        for path in outcomes
-        for finding in guard._artifact_from_text(path, found[path][1])[0].findings
+        for path, text in found.items()
+        for finding in guard._artifact_from_text(path, text)[0].findings
     }
-    if not emitted:
-        return outcomes, None
+    if not emitted or accounting is not None:
+        return outcomes, accounting if emitted else None
     candidates: dict[str, tuple[str, dict[str, Any]]] = {}
     for path, text in _head_texts(
         root, ((EVIDENCE_ROOT / "*.json").as_posix(),)
@@ -7363,12 +7388,13 @@ def _launch_refusal(
     head = source.path if source is not None else "none"
     amendments = given["budget_amendments"]
     try:
-        if step == "outcome":
+        if step in {"outcome", "effect"}:
+            if not state.ledger.targets(-1, "exact target subset"):
+                accounting = None  # the launch asks for it only beside open targets
             wave_driver._validate_outcome_observation(
                 root,
                 state.cycle.facts.head,
                 ledger,
-                source=state.outcome_pending[0],
                 guide=guide,
                 verification=head,
                 outcome_accounting=accounting,
@@ -7376,12 +7402,22 @@ def _launch_refusal(
                 budget_amendments=amendments,
             )
             return None
+        found, kept = chain_closing_evidence(
+            root,
+            guide=guide,
+            verification=head,
+            budget_amendments=amendments,
+            at_head=step == "replan" and not state.replan_due,
+            accounting=accounting,
+        )
         if step == "replan":
-            _, summary = replay_chain(
-                root,
+            _, summary = resume_machine(
+                root=root,
                 guide=guide,
                 verification=head,
                 ledger=ledger,
+                outcomes=found,
+                outcome_accounting=kept,
                 budget_amendments=amendments,
             )
             stop = summary["stop_reason"]
@@ -7395,8 +7431,8 @@ def _launch_refusal(
             None,
             cards,
             recheck_readers=False,
-            outcome_accounting=accounting,
-            outcomes=given["outcomes"],
+            outcome_accounting=accounting or kept,
+            outcomes=given["outcomes"] or found,
             global_gate_resumption=given["global_gate_resumption"],
             budget_amendments=amendments,
         )
@@ -7429,7 +7465,11 @@ def cycle_state(
 
     facts = cycle_fold.read(root, ledger=ledger)
     _committed_input(facts, guide, "the guide")
+    # A guide that lost its Goal doc line is asked of the package it follows.
     goal = facts.placing(canonical_ref(guide))[0].record.package.get("Goal doc")
+    if goal is None:
+        first = cycle_fold.guide_chain(facts, guide).segments[0].guide
+        goal = first.record.package.get("Goal doc")
     if goal is None:
         raise RoundCloseError(f"resume: {guide} names no Goal doc; {next_step()}")
     return cycle_fold.fold(facts, goal, amendments=amendments, act=act)
@@ -7446,6 +7486,7 @@ def resume(
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
+    accounting_file: Path | None = None,
 ) -> dict[str, Any]:
     """The state of one cycle as its committed documents give it.
 
@@ -7505,8 +7546,13 @@ def resume(
         *("--verification", state.head.path if state.head else verification),
         *("--ledger", ledger),
         *(part for outcome in outcomes for part in ("--outcome", outcome)),
+        *(("--outcome-accounting", accounting_file) if accounting_file else ()),
     ) + _budget_flags(budget_amendments)
     if step == "budget":
+        if global_gate_resumption is not None:
+            command += (
+                f" --global-gate-resumption {shlex.quote(global_gate_resumption)}"
+            )
         action += "; " + next_step(NEXT_BUDGET_AMENDMENT.format(command=command))
     elif step == "gate":
         action += "; " + next_step(_act_route(command, root, state.head.path))
@@ -7525,7 +7571,7 @@ def resume(
         if refusal is not None:
             action = f"the next launch is refused: {_without_commands(refusal)}"
             summary["next_attempt"] = None
-        elif step == "repair" and state.repair_selection:
+        elif step == "repair" and state.head and state.repair_selection:
             summary["repair_invocation"] = _repair_command(
                 _phase_contract(),
                 root,
@@ -7566,7 +7612,6 @@ WAVE_FIELD = re.compile(r"\*\*Wave:\*\*\s*(\d+)")
 DELIVERY_ROUND_FIELD = re.compile(r"\*\*Delivery round:\*\*\s*(\d+)\s+of\s+(\d+)")
 REPORT_STAMP = re.compile(r"-(\d{8}-\d{4})\.md$")
 CARD_REF_ROW = re.compile(r"^\| `([^`]+#IMPL-\d+)` \|", re.MULTILINE)
-REF_TOKEN = re.compile(r"docs/[^`\s|]+\.md#[A-Z]+-\d+")
 BACKTICKED = re.compile(r"`([^`]+)`")
 
 
@@ -8203,14 +8248,28 @@ def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
 
 
 def _package_identity(text: str) -> dict[str, str]:
+    """The five fields of a Goal package; floor and profile are one lower-case word."""
     fields = _first_fields(text)
     values = {label: _unquoted(fields.get(label)) for label in PACKAGE_IDENTITY}
-    return {label: canonical_ref(value) for label, value in values.items() if value}
+    words = {
+        "Severity floor": fields.get("Severity floor") or fields.get("Severity filter"),
+        "Start profile": fields.get("Start profile"),
+    }
+    return {
+        **{label: canonical_ref(value) for label, value in values.items() if value},
+        **{
+            label: found[0].lower()
+            for label, value in words.items()
+            if (found := re.search(r"\w+", value or ""))
+        },
+    }
 
 
-def _other_package(first: Mapping[str, str], second: Mapping[str, str]) -> bool:
-    """Two artifacts declare different Goal packages: a shared field differs."""
-    return any(second.get(label, value) != value for label, value in first.items())
+def _other_package(first: Mapping[str, str], second: Mapping[str, str]) -> list[str]:
+    """The package fields two artifacts both declare and declare differently."""
+    return [
+        label for label, value in first.items() if second.get(label, value) != value
+    ]
 
 
 def _progress_state(root: Path, guide: str) -> tuple[Any, Any, Any]:
@@ -9261,6 +9320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else None,
                 global_gate_resumption=args.global_gate_resumption,
                 budget_amendments=args.budget_amendment,
+                accounting_file=args.outcome_accounting,
             )
             print(canonical_json(result), end="")
             return int(bool(result["contradictions"]))

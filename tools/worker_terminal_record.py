@@ -440,11 +440,6 @@ def validate_harness_constraint(
     }
 
 
-# Keep the name discoverable to callers that describe the operation rather than
-# the target document's heading.
-validate_constraint_carrier = validate_harness_constraint
-
-
 def _worker_entries(manifest: object) -> list[object]:
     if isinstance(manifest, Mapping) and isinstance(manifest.get("workers"), list):
         return list(manifest["workers"])

@@ -55,7 +55,6 @@ from tools.protected_runtime_record import (
     _NativeRecordAdapter,
     _require_judgment_floor,
     canonical_json,
-    emit_record,
     native_runtimes,
     preflight_and_launch,
     preflight_launch,
@@ -1764,7 +1763,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                         if isinstance(function, ast.Attribute)
                         else None
                     )
-                    if name in {"produce_record", "emit_record"}:
+                    if name in {"produce_record"}:
                         key = f"{relative}::{'.'.join(scope)}"
                         sites[key] = sites.get(key, True) and any(
                             keyword.arg == "judgment_context"
@@ -1784,7 +1783,6 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             {
                 "tools/protected_codex.py::AdmissionBroker.admit": True,
                 "tools/protected_runtime_record.py::_cli": True,
-                "tools/protected_runtime_record.py::emit_record": True,
                 "tools/terminal_owner.py::collect": False,
                 "tools/terminal_recovery.py::_aborted": False,
             },
@@ -3048,7 +3046,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             with self.subTest("writer runtime defaults to the verifier runtime"):
                 same = self.write(root, "same", self.claude_native_records())
                 self.assertEqual(
-                    emit_record(
+                    produce_record(
                         "claude",
                         verifier,
                         self.state(self.CLAUDE_AGENT_ID, self.CLAUDE_AGENT_ID),

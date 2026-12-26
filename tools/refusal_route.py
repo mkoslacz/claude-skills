@@ -8,12 +8,15 @@ nothing from the lifecycle files that raise, so each of them can import it;
 `tests.test_refusal_route_census` reads every raise site of those files for it.
 A wrapper that embeds another refusal's text reads it through `untail`, so its
 message still carries one tail, at its end.
+
+Five hard invariants alone may stop a consumer: a red product gate, a missing
+independent verification, lifecycle loss or mutation, a required operator gate, an
+unavailable runtime. Anything else warns (`advisory_warning`).
 """
 
 from __future__ import annotations
 
 import re
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -22,38 +25,6 @@ REPAIR_SKILL = "toolkit-repair"
 NONE_ROUTE_PREFIX = "none at "
 #: A message's own `Next:` tail: the last one not inside a word, ending the message.
 TAIL = re.compile(r"(?:; )?(?<!\w)Next: (?P<route>(?:(?!Next: )[^\n])+)\Z")
-
-
-class HardInvariant(StrEnum):
-    """The five closed categories that may stop a consumer run with a hard refusal.
-
-    Any check outside these five categories is procedural or formatting-only and
-    emits a non-blocking advisory warning via ``advisory_warning`` instead of
-    halting the consumer run.
-    """
-
-    PRODUCT_GATE_RED = "product-gate-red"
-    MISSING_INDEPENDENT_VERIFY = "missing-independent-verify"
-    LIFECYCLE_LOSS_OR_MUTATION = "lifecycle-loss-or-mutation"
-    OPERATOR_GATE_REQUIRED = "operator-gate-required"
-    RUNTIME_UNAVAILABLE = "runtime-unavailable"
-
-
-HARD_REFUSAL_INVARIANTS: frozenset[HardInvariant] = frozenset(HardInvariant)
-
-
-def require_hard_invariant(invariant: HardInvariant | str) -> HardInvariant:
-    """Validate that a hard refusal declares one of the five closed invariants."""
-
-    if isinstance(invariant, HardInvariant):
-        return invariant
-    try:
-        return HardInvariant(invariant)
-    except ValueError as error:
-        allowed = ", ".join(item.value for item in HardInvariant)
-        raise ValueError(
-            f"unknown hard-refusal invariant {invariant!r}; expected one of: {allowed}"
-        ) from error
 
 
 def advisory_warning(
@@ -75,16 +46,6 @@ def advisory_warning(
     if clean_route:
         record["suggested_route"] = clean_route
     return record
-
-
-def format_advisory_warning(code: str, detail: str, *, route: str | None = None) -> str:
-    """Render one non-blocking advisory warning line without halting execution."""
-
-    record = advisory_warning(code, detail, route=route)
-    line = f"WARNING [{record['code']}]: {record['detail']}"
-    if "suggested_route" in record:
-        line = f"{line} (Suggested: {record['suggested_route']})"
-    return line
 
 
 def next_step(command: str | None = None, *, root: Path = TOOLKIT_ROOT) -> str:

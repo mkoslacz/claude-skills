@@ -1640,7 +1640,9 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             # This fixture owns the emitted progress cell. Real guide/corpus
             # admission is exercised by test_observation_targets and _zero.
             guide = "docs/impl-guides/example.md"
+            opened = frozenset({"docs/audits/source.md#OP-01"})
             state = SimpleNamespace(
+                cycle=SimpleNamespace(opened=opened),
                 contradictions=(),
                 running=False,
                 ledger=SimpleNamespace(spent=lambda index: 1),
@@ -1660,7 +1662,7 @@ class ProgressStatusDisplayTests(unittest.TestCase):
                 patch.object(
                     round_close,
                     "open_refs",
-                    return_value=("docs/audits/source.md#OP-01",),
+                    return_value=tuple(opened),
                 ),
                 patch.object(round_close, "_check_first_observation"),
                 patch.object(round_close, "_require_committed_lifecycle_corpus"),

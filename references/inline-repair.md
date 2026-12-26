@@ -42,8 +42,10 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   the symptom's finding and never the root finding.
 - **Independence.** The orchestrator never marks a card `verified`. A fresh independent
   verification re-measures each card whose declared scope the commit touched, and the closing
-  outcome re-reads every inline `landed` row. An inline repair committed after the last closing
-  outcome owes one closing-outcome pass over its row before the cycle completes.
+  outcome re-reads every inline `landed` row for a finding of this cycle. For a finding of another
+  report, its decision row closes it and the closing outcome does not measure it. An inline repair
+  committed after the last closing outcome owes one closing-outcome pass over its row before the
+  cycle completes if its finding belongs to this cycle.
 - **Placement.** Both sides of the G-64 cut-off, and after it only what G-64 already admits. Never
   between a protected verifier's or outcome owner's start and its report commit, between a wave's
   prepare and its close, or during `close-round`. No severity is excluded.

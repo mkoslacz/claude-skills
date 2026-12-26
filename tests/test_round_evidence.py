@@ -9165,20 +9165,13 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
             }
         )
 
-    def held(self, *extra: str) -> tuple[str, int | None, dict]:
-        """The class and limit one green gate-run held its gate to, and its record."""
+    def held(self, *extra: str) -> tuple[str, dict]:
+        """The class one green gate-run held its gate to, and its record."""
         lock = evidence.host_gate_lock
-        with (
-            patch.object(lock, "hold", wraps=lock.hold) as hold,
-            patch.object(lock, "spawn", wraps=lock.spawn) as spawn,
-        ):
+        with patch.object(lock, "hold", wraps=lock.hold) as hold:
             status, output, error = self.run_gate(*extra)
         self.assertEqual(0, status, error)
-        return (
-            hold.call_args.kwargs["lock_class"],
-            spawn.call_args.kwargs["limit"],
-            json.loads(output),
-        )
+        return hold.call_args.kwargs["lock_class"], json.loads(output)
 
     def test_the_declaration_reader_returns_the_gate_or_names_the_bad_field(
         self,
@@ -9186,26 +9179,18 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         argv = ("sh", "check.sh")
         self.assertIsNone(evidence.integration_gate(self.root))
         self.declare()
-        self.assertEqual((argv, "medium", None), evidence.integration_gate(self.root))
+        self.assertEqual((argv, "medium"), evidence.integration_gate(self.root))
         suite = ["sh", "-c", "python3 tools/concurrent_test_run.py && ruff check ."]
         self.declare(argv=suite)
         self.assertEqual("heavy", evidence.integration_gate(self.root).lock_class)
         self.declare(argv=suite, lock_class="light")
         self.assertEqual("light", evidence.integration_gate(self.root).lock_class)
-        self.declare(lock_class="light", limit_seconds=60)
-        self.assertEqual((argv, "light", 60), evidence.integration_gate(self.root))
         lock_class = "lock_class must be one of light, medium, heavy"
-        limit = "limit_seconds must be a positive whole number"
         shape = "the declaration must be an object of exactly schema, argv and reason"
         for fields, detail in (
             ({"lock_class": "huge"}, lock_class),
             ({"lock_class": None}, lock_class),
-            ({"limit_seconds": 0}, limit),
-            ({"limit_seconds": -1}, limit),
-            ({"limit_seconds": 1.5}, limit),
-            ({"limit_seconds": True}, limit),
-            ({"limit_seconds": "60"}, limit),
-            ({"limit_seconds": None}, limit),
+            ({"limit_seconds": 60}, shape),
             ({"timeout": 60}, shape),
         ):
             with self.subTest(fields=fields):
@@ -9220,8 +9205,8 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
     def test_only_a_commit_declares_and_declared_at_selects_an_ancestor(
         self,
     ) -> None:
-        undeclared = self.held()[2]
-        older = self.declare(lock_class="light", limit_seconds=60)
+        undeclared = self.held()[1]
+        older = self.declare(lock_class="light")
         self.declare(lock_class="medium")
         (self.root / evidence.INTEGRATION_GATE).write_text("{}")
         self.assertEqual("medium", evidence.integration_gate(self.root).lock_class)
@@ -9229,10 +9214,10 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         self.assertEqual("medium", evidence.integration_gate(self.root).lock_class)
         self.fixture_git("checkout", "HEAD", "--", evidence.INTEGRATION_GATE)
 
-        lane, limit, record = self.held()
-        self.assertEqual(("medium", None), (lane, limit))
-        self.assertEqual(("light", 60), self.held("--declared-at", older)[:2])
-        # Class and limit never enter the record, so reuse reads old and new alike.
+        lane, record = self.held()
+        self.assertEqual("medium", lane)
+        self.assertEqual("light", self.held("--declared-at", older)[0])
+        # The class never enters the record, so reuse reads old and new alike.
         self.assertEqual(set(undeclared), set(record))
 
         runs = self.gate_runs()
@@ -9242,40 +9227,6 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
                 status, output, error = self.run_gate("--declared-at", commit)
                 self.assertEqual((1, "", runs), (status, output, self.gate_runs()))
                 self.assertIn(f"--declared-at {commit!r} is not a commit", error)
-
-    def test_a_gate_past_its_declared_limit_leaves_no_record_to_reuse(self) -> None:
-        self.fixture_commit({"hang.sh": "sleep 30\n"})
-        measured = self.declare(argv=["sh", "hang.sh"], limit_seconds=1)
-        log = self.next_log()
-        status, output, error = self.run_gate(argv=("sh", "hang.sh"), log=log)
-        self.assertEqual(
-            (evidence.host_gate_lock.LIMIT_EXIT, ""), (status, output), error
-        )
-        line = error.splitlines()[-1]
-        self.assertEqual(
-            "HOST_GATE_LIMIT: sh hang.sh passed its limit of 1 s",
-            line.split(" and ")[0],
-        )
-        self.assertIn(f"; log {log}; gate-run recorded nothing; Next: ", line)
-        self.assertTrue(log.exists())
-
-        # The slots are free: the next run takes them without waiting.
-        lock = evidence.host_gate_lock
-        with patch.dict(os.environ, {lock.WAIT_ENVIRONMENT: "0"}):
-            self.assertEqual(0, self.run_gate()[0])
-
-        self.publish(f"## {evidence.FULL_GATE_RUNS_HEADING[3:]}\n\n{line}\n")
-        status, output, _error = self.reuse_cli(
-            "--measured",
-            measured,
-            "--implementation-report",
-            FULL_GATE_REPORT,
-            "--gate",
-            "full regression",
-            "--command",
-            "sh hang.sh",
-        )
-        self.assertEqual((1, False), (status, json.loads(output)["reusable"]))
 
     def test_a_clean_run_records_its_real_identity(self) -> None:
         log = self.next_log()

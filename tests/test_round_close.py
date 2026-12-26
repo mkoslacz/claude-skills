@@ -25,9 +25,10 @@ import unittest
 from types import SimpleNamespace
 from collections.abc import Callable
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from functools import partial
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
@@ -1084,7 +1085,18 @@ class RoundCloseObserveTests(GitFixture):
         # The row the state computes is exercised with committed histories in
         # test_observation_targets; here the state is a settled stand-in.
         guide = "docs/impl-guides/guide.md"
+
+        class Reading:
+            """The open set as the state reads it, at each call anew."""
+
+            facts = None
+
+            @property
+            def opened(_self) -> frozenset[str]:
+                return frozenset(subject.open_refs(self.root))
+
         state = SimpleNamespace(
+            cycle=Reading(),
             contradictions=(),
             running=False,
             ledger=SimpleNamespace(spent=lambda index: 1),
@@ -4779,6 +4791,37 @@ Independent walk found the remaining product gap recorded below.
                     ),
                 )
         ordinary, admitted = (json.loads(path.read_text()) for path in contexts)
+        # Up to 16.13.16 the machine's summary also said `cycle_complete`. A context
+        # saved by either version holds under the other; any other key does not.
+        read = partial(
+            round_evidence.repair_dispatch_context,
+            *(self.root.resolve(), self.guide, self.verification, None, ["IMPL-1"]),
+        )
+        fresh = round_evidence.repair_preflight
+        saved = {**ordinary, "state": {**ordinary["state"], "cycle_complete": False}}
+        other = {**ordinary, "state": {**ordinary["state"], "spent_rounds": 9}}
+        for name, held, answer in (
+            ("saved by the old version", saved, None),
+            ("read by the old version", ordinary, saved),
+        ):
+            with self.subTest(name):
+                contexts[0].write_text(json.dumps(held))
+                with (
+                    patch.object(subject, "validate_record_bytes", return_value=[]),
+                    patch.object(
+                        round_evidence,
+                        "repair_preflight",
+                        fresh if answer is None else Mock(return_value=answer),
+                    ),
+                ):
+                    self.assertEqual((), read(contexts[0]))
+        contexts[0].write_text(json.dumps(other))
+        with (
+            patch.object(subject, "validate_record_bytes", return_value=[]),
+            self.assertRaisesRegex(ValueError, "stale or altered"),
+        ):
+            read(contexts[0])
+        contexts[0].write_text(json.dumps(ordinary))
         self.assertEqual(
             (
                 {**ordinary, "inputs": {**ordinary["inputs"], "evidence_only": True}},

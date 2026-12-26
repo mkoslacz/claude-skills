@@ -5,6 +5,107 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.17] - 2026-12-26
+
+A finished cycle closes. Until now `resume`, `observe`, `progress` and the closing check each worked out the state of a cycle in their own way, and often refused what an earlier version had accepted in a commit. One reader, `tools/cycle_fold.py`, now gives all of them one state. This is the first part of package P2 of the source-repair program; the old phase machine still guards the launches and leaves with the second part.
+
+### Changed
+- **`resume` says what is, not only what is wrong.** It prints a state for every lawful history, a squash and an unrelated malformed report included. What is missing stands in `owed` (exit 0). What disagrees stands in `contradictions`, all of it in one run (exit 1). It names a launch only when the check that guards the launch admits it, and it finds the closing outcomes by itself.
+- **"Complete" needs evidence.** A finding counts as measured only when its row says `achieved` or an `EFF` names it. An open finding at or above the floor needs a card or a decision. The last verification needs `PASS` in every global check. A card is as good as its newest measured verdict.
+- **What was committed stays.** A deleted report, a rewritten measurement, a rewritten decision and a rewritten ledger row are found on every reading.
+- **`observe` computes its row** and never writes `success` while work is owed. It takes only the next row number, so a command typed twice writes one row.
+- **`progress` shows the same state as `resume`**, contradictions included, and exits 0 with them.
+- **Drafts are checked before the commit.** A verification that misses a card, drops an open `IV` or hides a downgrade is refused while it can still be edited, and so is a closing outcome that leaves something owed or measures a finding of another report. A `landed` repair of a finding from another report is closed by its decision row and not measured again.
+
+### Removed
+- `round_close.py correct-head` and `correct-source`. A report with a wrong previous head or other `Source reports` is accepted as committed. Corrections written earlier stay readable.
+- `limit_seconds` in `.plumbrule/integration-gate.json` with `HOST_GATE_LIMIT` and exit 124 (`G-478`). **A declaration that still holds the key is refused, and then every `gate-run` refuses.** None of 63 checkouts on the maintainer's host has it.
+- The need to pass `--target-subset`, `--outcome` and `--outcome-accounting` for a reading. The launch checks still use the last two.
+
+### Read this before you update
+- **The first real use is a trial.** Update one computer first. Until a real cycle has closed there, do not work on one cycle from two computers.
+- **Going back to 16.13.16 works, with three exceptions.** 16.13.16 does not read an attempt context that this version saved. A cycle with an open effect needs its accounting file again. It may refuse a cycle that this version calls complete.
+- **A cycle whose newest row ends at an operator gate now says so.** `resume` answers `OPERATOR GATE` where 16.13.16 offered the next repair. After the operator's decision write one row with `observe --terminator none`. The cycle goes on, unless that row is the second one in a row in which nothing moved: then it is a stall, as in 16.13.16, and needs a new scope.
+- An open repair or effect attempt with a saved attempt context goes on after the update. On another computer that still has the older version, run `git fetch` in the toolkit: a report signed here names a commit that computer does not have yet.
+- `progress` is slower, because it reads the whole state: 3 to 18 seconds instead of 1 to 2 in the repositories measured, 30 instead of 11 in this one. `resume` takes about a third less time than before in most of them.
+
+### Known limits
+- **Not every old refusal is gone.** Of 37 earlier findings of the kind "accepted once, refused later", the design prevents 19 and a part of 5 more.
+- Named by 16.13.16 and no longer refused: missing package fields in a report, other `Source reports`, and a failed global check that a later round crossed without permission. The last one is a printed line.
+- Two root outcomes that each report an effect, and two effects one after the other in one row, still have no way on. That comes with the second part.
+- With two source reports, launch the second closing outcome before you write the next ledger row. `resume` says so; a row written by hand in between makes the launch refuse, as before.
+- A wrong decision about a finding of a verification or implementation report, once committed, stays a contradiction after it is corrected in place. The commit check refuses it before that.
+- A report of other work that quotes the heading of a decision register and names a guide or report of a cycle as its Source makes its own open finding owed in that cycle.
+- **The code did not get smaller yet.** 48,002 statements, against 47,651 in 16.13.16; both size limits are due at the end of the package (`G-482`).
+
+### Verification
+- Nine of the eleven cards passed the cycle's fourth and last verification. `IMPL-3` and `IMPL-7` were `partial` in it. Both were repaired after the last round and passed an independent check outside the cycle (`G-492`). The cycle therefore stays open, without its closing outcome, until the second part measures both cards again.
+- 4,140 questions put to 16.13.16's code and to this one on 15 copies of real repositories, and 22,483 synthetic histories. Of 334 readings with `resume`, 164 went from refused to complete, 37 from refused to open, 10 from open to complete; none that was complete is refused or open now. The last repair changed none of the 4,140 answers.
+- 197 real cycles read with the version before the last repair and after it: no difference.
+
+## [16.13.16] - 2026-12-24
+
+Repairs 16.13.15, which lost five things when it made the shared memory simpler. Above all, a session note no longer had to name its evidence: a note about a delivery without a single commit passed the check. A comparison of the old and the new behaviour on the same notes found the losses; the green tests of 16.13.15 did not.
+
+### Fixed
+- **Evidence.** A format 4 note needs the section `## Dowody i źródła` with at least one line of text. "There is no evidence, because …" counts.
+- **Search phrases.** `retrieval` is required again, with at least three phrases.
+- **Commits and files.** A `repo:` reference in `artifacts` or `supersedes` to a commit or a path that does not exist fails the check of a single note and is a warning in the review of a whole vault. The check says nothing about a repository it does not know.
+- **Older notes.** The check of a single note named before the cutover follows the format in that note's own header. In 16.13.15 every edit of such a note gave a false "expected session_contract: 4", which invited a rewrite. A note in a format that is no longer checked gives one warning.
+- **Decisions.** `brain-memory` asks again whom and what a decision applies to, and what was rejected.
+- **A note that cannot be written.** The managed instruction block tells every session to report that with the exact reason.
+
+### Removed
+- `receipt_profile` with its `thin` and `durable` profiles, their size limits and the limit of three references for a short note, from `brain-memory` and `session-wrap-up`. They cut notes short, and the vault's manifest does not know the field. What belongs in a short and in a full note stays. In format 3 notes a declared profile is checked as before.
+
+### To do on each host
+- Run `brain-memory/setup/setup.sh` again with your present profile: the instruction block changed.
+
+### Known limits
+- References inside the text of the evidence section are not checked.
+
+### Verification
+- Each of the five losses has a test that fails on 16.13.15.
+- The check of a real vault in format 3 gives the same output as 16.13.15, line by line. Among 403 notes checked one by one, 400 false format errors are gone, and no note that was right before gets a new error.
+- The hook and the block together have 1,865 characters in Claude Code and 1,959 in Codex.
+
+### Size
+- No byte changed in `tools/*.py` and `references/*.py`.
+
+## [16.13.15] - 2026-12-24
+
+Shared memory gets simpler: a shorter session note, no session index of its own, and session-start instructions less than half as long. An ordinary change without a review cycle, read by independent reviewers before the release.
+
+### Added
+- **Session note format 4.** Eight header fields (`type`, `session_contract`, `occurred_at`, `tool`, `topic`, `outcome`, `delivery_state`, `semantic_summary`) and two sections, `## Cel` and `## Co ustalono`. `tool` may be `antigravity`. A `vault:` reference in `artifacts` or `supersedes` that leads nowhere fails the check of a single note and is a warning in the review of a whole vault. `repo:` references are not read. The vault's own manifest decides which format is in force; nothing changes until it says 4.
+
+### Changed
+- **What every session is told.** The managed block carries the instructions once and the start hook gives only the vault path and the skill: 1,796 characters instead of 4,649 in Claude Code, 1,890 instead of 4,856 in Codex. Nobody is asked to read the whole `AI/Working-Agreement.md` any more: the rules are read from `AI/Rules/`, also by the review and delivery skills.
+- **`memory-curate`** reads the headers of the notes and writes nothing to the vault before you confirm.
+- A cutover with an impossible date or time gives a warning. Before, it switched the check of all notes off in silence. `--since` refuses such a value.
+- The warning about files whose name is not a session name now names them.
+
+### Fixed
+- **The check after writing a note was silent on a host whose configuration has no `skills_root`,** a field no installer writes. The hook now starts the doctor from the installed `brain-memory` skill.
+- A list or a mapping in `tool` or `outcome` is reported as a wrong field. Before, the check crashed.
+
+### Removed
+- The session index and the search over it: `doctor.sh --retrieve`, `--refresh-index` and `--benchmark` with their options. Search goes through the MCP server `brain-vault`, or `rg` over `AI/Sessions/` when that is unavailable.
+- Session note format 2.
+
+### To do on each host
+- Run `brain-memory/setup/setup.sh` again with your present profile: the hooks and the instruction blocks are copies. Codex may ask you to trust its changed hook.
+
+### Known limits
+- `install.sh` (guardian registration), `references/guardian-mode.md` and `session-learnings` still read `skills_root`.
+
+### Verification
+- The check of format 3 notes gives the same output as 16.13.14 on a real vault, except for the one line that now names files.
+- Seven planted defects in format 4 each give one error, and 20 real notes rewritten to it pass.
+
+### Size
+- `session_quality.py` and `doctor.sh` together have 795 lines fewer. No byte changed in `tools/*.py` and `references/*.py`.
+
 ## [16.13.14] - 2026-12-24
 
 Code reviews follow the calls made under a lock, count a defect over the whole repository and ask whether a skill starts at all; writers put no toolkit ids into a project's code and tests ([source](docs/audits/operator-findings-20261223-2215-consumer-quality-q.md) and its [second part](docs/audits/operator-findings-20261223-2255-full-gate-status-q.md), verifications [1](docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0119.md) and [2](docs/impl-guides/consumer-quality-q-impl-guide-20261223-2245-verify-report-20261224-0203.md), [outcome](docs/audits/outcome-review-operator-findings-20261223-2215-consumer-quality-q-20261224-0215.md), decisions [G-490](docs/audits/operator-decisions-20261223-2255-lane-q-gate-wording.md) and [G-491](docs/audits/operator-decisions-20261224-0025-lane-q-consent-rule-rejected.md)). Lane Q of the source-repair program. Text and tests only.

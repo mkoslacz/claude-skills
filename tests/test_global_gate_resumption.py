@@ -411,20 +411,22 @@ class GlobalGateResumptionTests(TestCase):
     def test_act_failed_checks_must_equal_the_handover(self) -> None:
         chain = Chain(self)
         chain.dix()
+        chain.observe(None)
+        chain.commit()
         for stamp, failed in (
             ("1200", "quality gates"),
             ("1201", "full regression, holistic audit"),
         ):
             with self.subTest(failed=failed):
                 act = chain.act(stamp, 1, failed=failed)
-                chain.observe(act)
-                chain.commit()
-                # The launch check judges what the act binds.
+                before = chain.ledger.read_bytes()
+                with self.assertRaisesRegex(ValueError, "continues nothing"):
+                    chain.observe(act)
+                self.assertEqual(before, chain.ledger.read_bytes())
                 with self.assertRaisesRegex(
                     ValueError, "differs from the exact blocked attempt"
                 ):
                     chain.resume(act)
-                git(chain.root, "reset", "-q", "--hard", "HEAD~1")
         with self.assertRaisesRegex(ValueError, "distinct global checks"):
             chain.observe(chain.act("1210", 1, failed="quality gates, smoke"))
 
@@ -1082,6 +1084,25 @@ class PreVerifyResumptionTests(TestCase):
         values = {"failed": PRE_VERIFY_CHECKS, "ledger": TERMINAL, **values}
         return chain.act(stamp, 1, impl=IMPL2, **values)
 
+    def assert_the_act_makes_the_repair_due(self, common, act) -> None:
+        """`resume` names the repair with the act, and the act where nobody gives it."""
+        for given in (act, ()):
+            code, out, err = cli(round_close, "resume", *common, *given)
+            self.assertEqual(0, code, err)
+            state = json.loads(out)
+            phase_, action = state["phase"], state["next_action"]
+            if given:
+                self.assertEqual("verify dirty", phase_)
+                self.assertEqual(
+                    "same-guide selective repair", action.partition(";")[0]
+                )
+            else:
+                waits, _, named = action.partition("; ")
+                self.assertEqual(
+                    "the newest attempt waits for its independent verification", waits
+                )
+                self.assertEqual(f"`{' '.join(act)}` continues it", named)
+
     def test_the_act_reader_returns_the_pre_verify_record(self) -> None:
         chain, _ = self.stopped()
         stated = f"**{global_gate_resumption.BLOCKED_LABEL}:** "
@@ -1267,6 +1288,7 @@ class PreVerifyResumptionTests(TestCase):
         self.assertEqual(identity(VERIFY1), machine.pointers.verification_chain_head)
         paths = ("--root", chain.root, "--ledger", chain.ledger)
         common = (*paths, "--guide", GUIDE, "--verification", VERIFY1)
+        self.assert_the_act_makes_the_repair_due(common, act)
         pre = ("repair-preflight", *common, "--cards", "IMPL-2,IMPL-3")
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
@@ -1344,6 +1366,7 @@ class PreVerifyResumptionTests(TestCase):
         self.assertIsNone(machine.pointers.verification_chain_head)
         self.assertEqual({}, dict(machine.cumulative_outcomes))
         common = (*paths, "--guide", GUIDE, "--verification", "none")
+        self.assert_the_act_makes_the_repair_due(common, act)
         pre = ("repair-preflight", *common, "--cards", "IMPL-1,IMPL-2,IMPL-3")
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
@@ -1766,70 +1789,3 @@ class KeptVerdictOutcomeGapTests(TestCase):
                 ),
             ):
                 self.gaps(shape)
-
-
-class PreVerifyDisplayReaderTests(TestCase):
-    """The display reader names the stopped report from one canonical act section."""
-
-    PATH = "docs/audits/operator-decisions-20260101-1030-x.md"
-    LATEST = IMPL1
-    STOP = global_gate_resumption.PRE_VERIFY
-
-    def named(self, text: str, ref: str | None = None) -> str | None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            (root / self.PATH).parent.mkdir(parents=True)
-            (root / self.PATH).write_text(text, encoding="utf-8")
-            return global_gate_resumption.pre_verify_stopped_implementation(
-                root, ref or f"{self.PATH}#RESUME-01"
-            )
-
-    def act(self, *fields: str, heading: str = "## RESUME-01") -> str:
-        return "\n".join(["# Decisions", "", heading, "", *fields, ""])
-
-    def test_a_canonical_section_names_its_latest_implementation(self) -> None:
-        latest = f"**Latest implementation:** `{self.LATEST}`"
-        for blocked in (
-            (),
-            (f"**Blocked verification:** {self.STOP}",),
-            (f"**Blocked verification:** `{self.STOP}`",),
-        ):
-            with self.subTest(blocked=blocked):
-                self.assertEqual(
-                    identity(self.LATEST), self.named(self.act(latest, *blocked))
-                )
-
-    def test_every_other_shape_names_nothing(self) -> None:
-        latest = f"**Latest implementation:** `{self.LATEST}`"
-        stop = f"**Blocked verification:** {self.STOP}"
-        cases = {
-            "bulleted fields under a titled heading": self.act(
-                f"- {latest}", f"- {stop}", heading="### RESUME-01 — t"
-            ),
-            "bulleted field in a canonical section": self.act(f"- {latest}"),
-            "titled level-two heading": self.act(latest, heading="## RESUME-01 — t"),
-            "unbackticked path": self.act(f"**Latest implementation:** {self.LATEST}"),
-            "duplicated field": self.act(latest, latest),
-            "duplicated under a subheading": self.act(latest, "### Notes", latest),
-            "blocked names a report": self.act(
-                latest, f"**Blocked verification:** `{VERIFY1}`"
-            ),
-            "no latest implementation": self.act(stop),
-            "other act identifier": self.act(latest).replace("RESUME-01", "RESUME-02"),
-            "hidden by a comment": self.act(f"<!-- {latest} -->"),
-        }
-        for name, text in cases.items():
-            with self.subTest(shape=name):
-                self.assertIsNone(self.named(text))
-
-    def test_a_malformed_or_unreadable_reference_names_nothing(self) -> None:
-        text = self.act(f"**Latest implementation:** `{self.LATEST}`")
-        for ref in (
-            f"{self.PATH}",
-            f"{self.PATH}#RESUME-x",
-            "docs/audits/review.md#RESUME-01",
-            f"../{self.PATH}#RESUME-01",
-            "docs/audits/operator-decisions-absent.md#RESUME-01",
-        ):
-            with self.subTest(ref=ref):
-                self.assertIsNone(self.named(text, ref))
