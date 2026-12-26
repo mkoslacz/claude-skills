@@ -35,7 +35,7 @@ A plan gets fewer needless repairs. Before a plan is written, a fresh agent sort
 - An independent session attacked the new state twice; every way it found to a false "complete" is closed and has a test. A second model read the whole change. On this repository the open list, 96 cycles and 137 outputs of `progress` are the same as in 16.13.17.
 
 ### Size
-- 47,612 statements against 48,002 in 16.13.17.
+- 47,616 statements against 48,002 in 16.13.17.
 
 ## [16.13.17] - 2026-12-26
 
