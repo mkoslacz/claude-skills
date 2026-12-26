@@ -73,13 +73,10 @@ def context_binding(context: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def attempt_context_digest(context: object, *, binding: bool = False) -> str | None:
-    """One attempt context's identity: the SHA-256 of its canonical JSON.
+def attempt_context_digest(context: object) -> str | None:
+    """SHA-256 of the canonical attempt binding read from a preflight result.
 
-    Every reader reads the parsed `repair-preflight` result, never its path, and
-    that command prints exactly this form, so the digest is its file's SHA-256.
-    Dispatch compares the binding instead, since the resume display can change.
-    Two paths holding one result are one context
+    Two paths holding one binding are one context even if the resume wording changes
     (`pragmatic-review-report-v163.md#CR-01`). None when absent or unreadable.
     """
     if not isinstance(context, (str, Path)) or not str(context):
@@ -87,8 +84,7 @@ def attempt_context_digest(context: object, *, binding: bool = False) -> str | N
     try:
         value = json.loads(Path(context).read_text(encoding="utf-8"))
         if (
-            binding
-            and isinstance(value, dict)
+            isinstance(value, dict)
             and {
                 "attempted_cards",
                 "inputs",
@@ -119,7 +115,7 @@ def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
         guide=launch.get("guide"),
         feedback=launch.get("resumes") or launch.get("verification"),
         supplement=launch.get("measurement_repairs"),
-        context=attempt_context_digest(value, binding=True) or value,
+        context=attempt_context_digest(value) or value,
         cards=(),
     )
 

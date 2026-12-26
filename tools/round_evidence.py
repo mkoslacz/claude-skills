@@ -3432,6 +3432,20 @@ def repair_preflight(
                 "; ".join(details) + "; " + next_step(ROUTE_REPAIR_PREFLIGHT_PARKED)
             )
         return {"launch_admitted": False, "reason": admitted.reason, "state": summary}
+    if attempt_base is not None and attempt_base != state.cycle.facts.head:
+        at_base = cycle_fold.fold(
+            cycle_fold.read(root, ledger=ledger, revision=attempt_base),
+            package["Goal doc"],
+            amendments=budget_amendments,
+            act=global_gate_resumption,
+        )
+        original = cycle_fold.attempt_admission(
+            at_base, guide, verification, selected, wave=wave, parked=parked_cards
+        )
+        if original.reason is not None or original.round != admitted.round:
+            raise RoundEvidenceError(
+                f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+            )
     corrections: tuple[dict[str, str], ...]
     if cards is None:
         selected, corrections = admitted.cards, ()
@@ -3760,13 +3774,7 @@ def effect_first_pass_admission(
 
 
 def attempt_context_digest(context: object) -> str | None:
-    """One attempt context's identity: the SHA-256 of its canonical JSON.
-
-    Every reader reads the parsed `repair-preflight` result, never its path, and
-    that command prints exactly this form, so the digest is its file's SHA-256.
-    Two paths holding one result are one context
-    (`pragmatic-review-report-v163.md#CR-01`). None when absent or unreadable.
-    """
+    """Identify a saved preflight by its binding, as dispatch and report-kit do."""
     return attempt_identity.attempt_context_digest(context)
 
 
