@@ -3311,6 +3311,21 @@ class ResumeOutputTests(unittest.TestCase):
         clean = cycle.resume_()[1]
         self.assertEqual(({}, []), (clean["awaiting_decision"], clean["dirty"]))
 
+    def test_a_target_iv_does_not_replan_past_a_held_card(self) -> None:
+        cycle = waiting(self, row=True)
+        finding = f"| IV-01 | Gap | medium | `{B}` | src/2.py | unread | repair |\n"
+        feedback = cycle.verify("not checked", "verified", "not checked", ivs=finding)
+        ref = f"{feedback}#IV-01"
+        cycle.row(OP_3, ref)
+        status, state, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        self.assertEqual([ref], state["open_target_ivs"])
+        self.assertEqual({C: "which one?"}, state["awaiting_decision"])
+        self.assertEqual(
+            "a card is waiting for an operator decision", state["next_action"]
+        )
+        self.assertFalse(state["cycle_complete"])
+
 
 class ProgressStateTests(unittest.TestCase):
     """The State line, and a guide outside a Goal package."""
