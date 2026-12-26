@@ -7535,6 +7535,7 @@ def resume(
         print(f"round close: {note}", file=sys.stderr)
     summary: dict[str, Any] = state.summary()
     summary["budget_amendments"] = list(budget_amendments)
+    summary["known_limitations"] = list(state.limitations)
     if outcome_accounting is not None:
         summary["outcome_accounting"] = outcome_accounting
         summary["outcome_evidence_paths"] = sorted(

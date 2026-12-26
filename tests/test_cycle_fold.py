@@ -2455,7 +2455,7 @@ class ResumeOutputTests(unittest.TestCase):
         *("ledger_observed_spent_rounds", "spent_rounds", "round_bound"),
         *("stall_window", "budget_amendments", "budget_state", "next_attempt"),
         *("open_counts", "open_outside_cycle", "cycle_complete", "next_action"),
-        *("launch_admitted", "owed", "contradictions", "gaps"),
+        *("launch_admitted", "owed", "contradictions", "gaps", "known_limitations"),
     }
 
     def test_every_key_is_printed_with_the_type_the_machine_gives(self) -> None:
@@ -4359,6 +4359,30 @@ class KnownLimitationTests(unittest.TestCase):
                 )
                 self.assertEqual(expected, self.opening(self.package(rows=rows)))
 
+    def test_02_agreement_to_one_finding_never_covers_its_namesake(self) -> None:
+        other = "docs/audits/other.md"
+        row = f"| `{other}#CR-01` | known limitation | no loss | trace.log |\n"
+        for agreed, expected in (
+            (self.REF, "known limitation"),
+            ("CR-01", "unplanned"),
+        ):
+            with self.subTest(agreed=agreed):
+                rows = self.triage(
+                    (self.REF, "known limitation"),
+                    reader=self.READER.replace("CR-01", agreed),
+                ).replace("\n\n**Second", f"\n{row}\n**Second")
+                cycle = self.package(rows=rows, sources=(SOURCE, other))
+                cycle.put(other, cycle.text(SOURCE))
+                self.assertEqual(expected, self.opening(cycle)[0])
+                self.assertEqual("unplanned", self.opening(cycle, f"{other}#CR-01")[0])
+
+    def test_02_a_row_written_twice_in_one_table_is_not_judged_again(self) -> None:
+        reader = "**Second reading:** second-model; agrees: none; repair: CR-01"
+        rows = self.triage((self.REF, "known limitation"), reader=reader)
+        line = next(line for line in rows.splitlines() if self.REF in line)
+        cycle = self.package(rows=rows.replace(line, f"{line}\n{line}"))
+        self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+
     def test_02_a_later_guide_that_asks_for_repair_ends_the_limitation(self) -> None:
         rows = self.triage((self.REF, "known limitation"))
         cycle = self.package(rows=rows)
@@ -4380,7 +4404,10 @@ class KnownLimitationTests(unittest.TestCase):
         ):
             with self.subTest(cell=cell):
                 cycle = self.package(
-                    rows=self.triage((cell, "known limitation")),
+                    rows=self.triage(
+                        (cell, "known limitation"),
+                        reader=self.READER.replace("CR-01", self.REF),
+                    ),
                     sources=(SOURCE, other),
                 )
                 cycle.put(other, cycle.text(SOURCE))
@@ -4491,6 +4518,7 @@ class KnownLimitationTests(unittest.TestCase):
         result, notes, progress = self.readings(cycle)
         self.assertTrue(result["cycle_complete"], result)
         self.assertEqual(1, result["open_set_cardinality"])
+        self.assertEqual([self.NOTICE], result["known_limitations"])
         self.assertEqual(
             subject.open_set_digest((self.REF,)), result["open_set_digest"]
         )

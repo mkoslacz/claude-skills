@@ -150,7 +150,8 @@ Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --r
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
 6. **Triage each finding that clears the severity filter above: a fresh agent sorts them, you do
    not.** It gets the findings of this plan's source reports that `finding_guard.py open` lists as
-   `unplanned`, except outcomes the operator asked for and `EFF-nn` rows, which are carded as they are.
+   `unplanned`, or as a `known limitation` of an earlier cycle, except outcomes the operator asked for
+   and `EFF-nn` rows, which are carded as they are.
    Launch it by `references/judgment-routing.md` → `## Triage before a plan`; in a Review Cycle the
    coordinator already has. Copy its table, source blocks and counts unchanged under
    `## Triage notes`, below them the `**Second reading:**` line and the second table, which stands.

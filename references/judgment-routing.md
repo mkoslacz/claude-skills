@@ -49,7 +49,9 @@ or global model switch is needed. This policy governs new launches, not historic
 
 Before the planner starts, launch one fresh owner of class `semantic review`, in one run, on the
 findings of the plan's own source reports that clear the severity filter and are open as `unplanned`,
-a replan's target `IV-nn` included. Leave out outcomes the operator asked for and every `EFF-nn`.
+or as a `known limitation` of an earlier cycle; a replan's target `IV-nn` included, unless its `Reach:` is
+`pipeline`. Leave out outcomes the operator asked for and every `EFF-nn`. Commit the source reports
+first: the script reads one commit. Its `--model` is a Claude model.
 What `known limitation` does, and how the operator restores a finding:
 `references/review-lifecycle.md` → `## Finding decisions`.
 
@@ -84,7 +86,8 @@ second model, every `known limitation` row becomes `repair`: a machine without C
 
 The guide names each of these rows on one line between the two tables. `finding_guard.py check` refuses a
 new guide that rejects something and has no such line, but it does not see a line that leaves out a row.
-A missing model is `no second model`, an empty list `none`:
+A missing model is `no second model`, an empty list `none`. Where two source reports share an ID, write
+the exact `path#ID`:
 
 ```text
 **Second reading:** <model>; agrees: <ID>, <ID>; repair: <ID>

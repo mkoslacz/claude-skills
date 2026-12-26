@@ -233,8 +233,8 @@ class Card:
 class Artifact:
     path: str
     handoff: dict[str, str] = field(default_factory=dict)
-    triage: list[tuple[str, ...]] = field(default_factory=list)
-    second_reading: set[str] | None = None
+    triage: list[list[tuple[str, ...]]] = field(default_factory=list)
+    second_reading: tuple[set[str], set[str]] | None = None
     scope_open_refs: set[str] = field(default_factory=set)
     findings: list[str] = field(default_factory=list)
     finding_carries: dict[str, str] = field(default_factory=dict)
@@ -1018,13 +1018,15 @@ def _parse_triage(lines: list[str], artifact: Artifact) -> None:
             cells = takewhile(
                 lambda row: len(row) >= 2, map(_cells, notes[index + 2 :])
             )
-            artifact.triage.extend(map(tuple, cells))
+            artifact.triage.append([*map(tuple, cells)])
     for line in notes:
         said = re.fullmatch(r"\*\*Second reading:\*\* ([^;<{]+)((?:; [^<{]+)?)", line)
         if said and said[1].strip(" `").casefold() not in {"none", "no second model"}:
             agreed, _, disputed = said[2].partition("repair:")
-            artifact.second_reading = set(re.findall(r"[A-Z]+-\d+", agreed)) - set(
-                re.findall(r"[A-Z]+-\d+", disputed)
+            named = re.compile(r"(?:[^\s,;`]+#)?[A-Z]+-\d+")
+            artifact.second_reading = (
+                {*named.findall(agreed)},
+                {*named.findall(disputed)},
             )
 
 
@@ -5056,7 +5058,7 @@ def known_limitations(
     ]
     if not candidates or not facts.as_written:
         return {}
-    from tools.round_close import source_entries
+    from tools.round_close import _source_tuples
 
     analysis: Analysis = facts.analysis
     identity = analysis.canonical_finding
@@ -5069,32 +5071,41 @@ def known_limitations(
         if path.startswith(DECISION_ROOT)
         and Path(path).name.startswith("operator-decisions-")
         for _, decision in facts.first_versions(path)
-        for row in decision.artifact.triage
+        for table in decision.artifact.triage
+        for row in table
         if _basket(row) == "repair"
     )
     eligible = analysis.findings - excluded
 
+    def named(guide: Document, cell: str) -> str | None:
+        ref = cell.strip(" `*")
+        if FINDING_ID.fullmatch(ref):
+            sources = {
+                _canonical_artifact_path(entry.partition("#")[0])
+                for said in _source_tuples(guide.text)
+                for entry in said
+            }
+            holders = [
+                source
+                for source in sources & facts.documents.keys()
+                if ref in facts.documents[source].artifact.findings
+            ]
+            if len(holders) != 1:
+                return None
+            ref = f"{holders[0]}#{ref}"
+        return identity(ref)
+
     def verdicts(guide: Document) -> dict[str, tuple[tuple[str, ...], bool]]:
         rows: dict[str, tuple[tuple[str, ...], bool]] = {}
-        agreed = guide.artifact.second_reading or set()
-        sources = guide.record.sources or tuple(
-            _canonical_artifact_path(source.partition("#")[0])
-            for source in source_entries(guide.artifact.handoff.get("Source"))
+        agreed, disputed = (
+            {named(guide, cell) for cell in cells}
+            for cells in guide.artifact.second_reading or ((), ())
         )
-        for row in guide.artifact.triage:
-            ref = row[0].strip(" `")
-            if FINDING_ID.fullmatch(ref):
-                matches = {
-                    source
-                    for source in sources
-                    if source in facts.documents
-                    and ref in facts.documents[source].artifact.findings
-                }
-                if len(matches) != 1:
-                    continue
-                ref = f"{next(iter(matches))}#{ref}"
-            ref = identity(ref)
-            rows[ref] = row, ref in rows or ref.rpartition("#")[2] in agreed
+        for table in guide.artifact.triage:
+            earlier = set(rows)
+            for row in table:
+                if ref := named(guide, row[0]):
+                    rows[ref] = row, ref in earlier or ref in agreed - disputed
         return rows
 
     limited: dict[str, str] = {}
