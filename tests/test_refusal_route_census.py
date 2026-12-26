@@ -807,9 +807,6 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "verification_global_checks.refuse": 1,
         "verifier_readiness_errors": 5,
     },
-    "references/review-cycle-phase-contract.py": {
-        "dry_run_planned_sequence": 3,
-    },
 }
 
 _SOURCE = "docs/audits/operator-findings-20261203-1439-toolkit-repair.md"
@@ -1201,21 +1198,6 @@ class RefusalRouteCensusTests(unittest.TestCase):
             if kind not in ROUTE_CLASSES or not reason.strip()
         ]
         self.assertEqual(defects, [])
-
-    def test_the_phase_contract_table_is_read_by_name_and_complete(self) -> None:
-        tables = load_route_tables()
-        self.assertEqual(
-            (
-                table_module_name(PHASE_CONTRACT),
-                tables[PHASE_CONTRACT][1],
-                set(tables[PHASE_CONTRACT][0]),
-            ),
-            (
-                "tests.refusal_routes_review_cycle_phase_contract",
-                True,
-                {"dry_run_planned_sequence"},
-            ),
-        )
 
     def test_an_absent_table_module_is_an_empty_table(self) -> None:
         with mock.patch.object(importlib, "import_module", side_effect=_missing_module):

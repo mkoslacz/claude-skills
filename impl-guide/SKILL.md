@@ -367,9 +367,7 @@ adjudication IV is open, the target-IV replan cards it per `references/historica
    Before committing, run `python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide
    <guide> --wave <N>` for every agent wave. Any later card edit invalidates that check. A refusal is
    a plan defect, repaired while the guide is editable; `declare` repeats the check before launch.
-6. When the plan declares multiple admissions, replay the proposed sequence through `## Plan dry run`
-   (`references/prototype-delivery-phase-machine.md`); refusal is a plan defect. Save, run the
-   lossless check, and display.
+6. Save, run the lossless check, and display.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 
