@@ -2402,6 +2402,32 @@ class ContractShapeTests(unittest.TestCase):
                 emitted_effect_refs=("docs/audits/outcome-b.md#EFF-01",),
             )
 
+    def test_the_phase_contract_performs_no_io(self) -> None:
+        """The recorded measurement, re-run: a later I/O import fails here."""
+
+        tree = ast.parse(CONTRACT_PATH.read_text(encoding="utf-8"))
+        imported: set[str] = set()
+        pathlib_names: set[str] = set()
+        opened: list[str] = []
+        attributes: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.module is not None:
+                    imported.add(node.module.split(".")[0])
+                if node.module == "pathlib":
+                    pathlib_names.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "open":
+                    opened.append(node.func.id)
+            elif isinstance(node, ast.Attribute):
+                attributes.add(node.attr)
+        self.assertEqual(imported & {"os", "subprocess", "glob", "shutil", "io"}, set())
+        self.assertEqual(pathlib_names, {"PurePosixPath"})
+        self.assertEqual(opened, [])
+        self.assertEqual(attributes & {"read_text", "write_text", "open"}, set())
+
 
 class EvidenceAndTransitionTests(unittest.TestCase):
     def test_implementation_evidence_requires_pre_start_admission(self) -> None:
@@ -8169,106 +8195,6 @@ class TerminalAttestationContractTests(unittest.TestCase):
             {report.path for report in attestation.evidence.reports},
             {SOURCE, IMPL_1, VERIFY_1},
         )
-
-
-IV_GUIDE = "docs/impl-guides/target-iv-impl-guide-20260902-1100.md"
-SECOND_GUIDE = "docs/impl-guides/second-impl-guide-20260902-1101.md"
-THIRD_GUIDE = "docs/impl-guides/third-impl-guide-20260902-1102.md"
-SECOND_CARD_A = f"{SECOND_GUIDE}#IMPL-01"
-SECOND_IMPL = "docs/impl-guides/second-impl-report-20260902-1103.md"
-THIRD_VERIFY = "docs/impl-guides/third-verify-report-20260902-1104.md"
-
-
-def planned(kind: str, **fields: object) -> object:
-    """One declared step, addressed by the transition name the plan prints."""
-
-    return CONTRACT.PlannedStep(kind=CONTRACT.PlannedStepKind(kind), **fields)
-
-
-def begin_step(guide: str, cards: frozenset[str]) -> object:
-    return planned("begin_implementation_attempt", guide=guide, attempted_cards=cards)
-
-
-def implementation_step(
-    report: str,
-    order: int,
-    cards: frozenset[str],
-    feedback: str | None = None,
-    *,
-    guide: str = GUIDE,
-) -> object:
-    return planned(
-        "accept_implementation",
-        evidence=implementation(report, order, cards, feedback, guide=guide),
-    )
-
-
-def verification_step(
-    *,
-    report: str,
-    implementation_report: str,
-    implementation_order: int,
-    previous: str | None,
-    outcomes: dict[str, str],
-    guide: str = GUIDE,
-) -> object:
-    return planned(
-        "accept_verification",
-        evidence=verification(
-            report=report,
-            implementation_report=implementation_report,
-            implementation_order=implementation_order,
-            previous=previous,
-            outcomes=outcomes,
-            guide=guide,
-        ),
-    )
-
-
-CLEAN_OUTCOMES = {CARD_A: "verified", CARD_B: "verified"}
-DIRTY_OUTCOMES = {CARD_A: "verified", CARD_B: "failed"}
-
-
-def admissible_round(outcomes: dict[str, str]) -> tuple[object, ...]:
-    """One complete `/start-impl` → report → fresh verification round."""
-
-    return (
-        begin_step(GUIDE, CARDS),
-        implementation_step(IMPL_1, 1, CARDS),
-        verification_step(
-            report=VERIFY_1,
-            implementation_report=IMPL_1,
-            implementation_order=1,
-            previous=None,
-            outcomes=outcomes,
-        ),
-    )
-
-    def test_the_phase_contract_performs_no_io(self) -> None:
-        """The recorded measurement, re-run: a later I/O import fails here."""
-
-        tree = ast.parse(CONTRACT_PATH.read_text(encoding="utf-8"))
-        imported: set[str] = set()
-        pathlib_names: set[str] = set()
-        opened: list[str] = []
-        attributes: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name.split(".")[0] for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                if node.module is not None:
-                    imported.add(node.module.split(".")[0])
-                if node.module == "pathlib":
-                    pathlib_names.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id == "open":
-                    opened.append(node.func.id)
-            elif isinstance(node, ast.Attribute):
-                attributes.add(node.attr)
-        self.assertEqual(imported & {"os", "subprocess", "glob", "shutil", "io"}, set())
-        self.assertEqual(pathlib_names, {"PurePosixPath"})
-        self.assertEqual(opened, [])
-        self.assertEqual(attributes & {"read_text", "write_text", "open"}, set())
 
 
 HISTORICAL_IV = "docs/audits/historical-reader-adjudication-op16-20260923.md#IV-01"
