@@ -3878,6 +3878,38 @@ class NamedAloudTests(unittest.TestCase):
         self.assertEqual([identity(restated)], named(resumed["gaps"]))
         self.assertEqual([identity(restated)], named(resumed["owed"]))
 
+    def test_a_report_cannot_name_two_guides_or_have_both_card_tables(self) -> None:
+        for shape in ("second Source", "second table"):
+            with self.subTest(shape=shape):
+                cycle = finished(self)
+                path = closures.IMPL_1
+                text = cycle.text(path)
+                if shape == "second Source":
+                    other = GUIDE.replace("guide.md", "another-guide.md")
+                    text = text.replace(
+                        "\n## Card results",
+                        f"\n**Source:** `{other}`, `none`\n\n## Card results",
+                    )
+                else:
+                    table = cycle.text(closures.VERIFY_1).split(
+                        "## Card verification", 1
+                    )[1]
+                    table = table.split("\n## ", 1)[0]
+                    text = text.replace(
+                        "\n## Card results",
+                        f"\n## Card verification{table}\n\n## Card results",
+                    )
+                cycle.squash(path, text)
+                status, resumed, _ = cycle.resume_()
+                self.assertEqual(1, status)
+                self.assertTrue(
+                    any(
+                        "ambiguous role or guide" in line
+                        for line in resumed["contradictions"]
+                    ),
+                    resumed,
+                )
+
     def test_an_own_finding_observed_outside_target_scope_is_a_note(self) -> None:
         def emit(path: str, text: str) -> str:
             if path != closures.VERIFY_1:

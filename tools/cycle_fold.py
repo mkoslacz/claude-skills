@@ -361,6 +361,41 @@ class Document:
             rows = round_close.CARD_REF_ROW.findall(self.text)
         return frozenset(canonical_ref(row.rpartition("#")[0]) for row in rows)
 
+    @cached_property
+    def ambiguous_report(self) -> frozenset[str] | None:
+        """The guides a report with conflicting roles or owners names."""
+        text = self.text
+        if not (
+            self.artifact.results
+            or self.artifact.verifications
+            or round_close.CARD_RESULTS.search(text)
+            or round_close.CARD_VERIFICATION.search(text)
+        ):
+            return None
+        visible = "\n".join(report_preflight._visible(text))
+        implementation = self.artifact.results or round_close.CARD_RESULTS.search(
+            visible
+        )
+        verification = (
+            self.artifact.verifications or round_close.CARD_VERIFICATION.search(visible)
+        )
+        if not (implementation or verification):
+            return None
+        owners = {
+            canonical_ref(entries[0])
+            for value in report_preflight.standalone_sources(text)
+            if (entries := round_close.source_entries(value))
+            and OPENED.fullmatch(entries[0])
+        } | {
+            canonical_ref(path)
+            for label in ("Source guide", "Impl guide")
+            for value in round_close._visible_fields(text, label)
+            for path in OPENED.findall(value)
+        }
+        if implementation and verification:
+            return self.guides.union(self.record.links, owners)
+        return frozenset(owners) if len(owners) > 1 else None
+
 
 # --- the reading ---------------------------------------------------------------------
 
@@ -2117,11 +2152,11 @@ def misstated(cycle: Cycle, part: Segment, wrong: list[str], unsaid: list[str]) 
             f"{guide.path}: it names another {', '.join(other)} than {first.path}"
         )
     held = cycle.facts.documents
-    for item in (*(held[ref] for ref in part.turns), *part.checks):
-        if item.artifact.results and item.artifact.verifications:
-            wrong.append(f"{item.path}: it has rows of Card results and verification")
-        if item.record.role == IMPLEMENTATION and not item.artifact.results:
-            wrong.append(f"{item.path}: no row of its Card results can be read")
+    wrong += [
+        f"{item.path}: no row of its Card results can be read"
+        for item in (*(held[ref] for ref in part.turns), *part.checks)
+        if item.record.role == IMPLEMENTATION and not item.artifact.results
+    ]
     for attempt in part.rounds:
         unsaid += [
             f"{report.path}: it names {report.record.feedback} as the head that fed it, "
@@ -2933,6 +2968,11 @@ def fold(
     links = chain(facts, guides, act)
     wrong = [f"{guide.path}: cannot be read: {guide.fault}" for guide in faulty]
     wrong += links.faults
+    wrong += [
+        f"{document.path}: it has an ambiguous role or guide"
+        for document in facts.documents.values()
+        if (owners := document.ambiguous_report) and owners & guides.keys()
+    ]
     first = links.segments[0].guide
     package = {
         "Goal doc": goal,
