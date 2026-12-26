@@ -1082,6 +1082,7 @@ def _rounds(
     """
     by_ref = {report.ref: report for report in reports}
     proven: dict[str, str] = {}
+    disputed = set()
     for report in reports:
         said = report.record.supersedes
         if said is None:
@@ -1090,6 +1091,7 @@ def _rounds(
             round_close.attempt_lineage(facts.clean, report.text, report.path)
             proven[report.ref] = said
         except round_close.RoundCloseError as error:
+            disputed.add(report.ref)
             unproven.append(
                 f"{report.path}: it says it supersedes {said} and does not prove it, "
                 f"so both count: {untail(error)[0]}"
@@ -1102,26 +1104,30 @@ def _rounds(
         return ref
 
     def identity(
-        feedback: str, report: Document | None
-    ) -> attempt_identity.AttemptIdentity:
+        feedback: str, ref: str
+    ) -> tuple[attempt_identity.AttemptIdentity, str | None]:
+        report = by_ref.get(ref)
         act = report.record.act if report is not None else None
         resumed = _act(facts, act)
         if resumed is None or resumed.report or resumed.stopped == report.ref:  # type: ignore[union-attr]
             act = None
-        return replace(
-            attempt_identity.report_identity((guide, feedback), None, ()),
-            context=act,
+        return (
+            replace(
+                attempt_identity.report_identity((guide, feedback), None, ()),
+                context=act,
+            ),
+            ref if ref in disputed else None,
         )
 
-    keys: dict[str, attempt_identity.AttemptIdentity] = {}
-    found: dict[attempt_identity.AttemptIdentity, Document | None] = {}
+    keys: dict[str, tuple[attempt_identity.AttemptIdentity, str | None]] = {}
+    found: dict[
+        tuple[attempt_identity.AttemptIdentity, str | None], Document | None
+    ] = {}
     for check in checks:
         for named in sorted(check.record.reports) or [check.ref]:
             start = original(named)
             if start not in keys:
-                keys[start] = identity(
-                    fed(check.record.previous) or "none", by_ref.get(named)
-                )
+                keys[start] = identity(fed(check.record.previous) or "none", named)
                 found.setdefault(keys[start], check)
     for report in sorted(reports, key=lambda item: facts.order(item.ref)):
         start = original(report.ref)
@@ -1132,11 +1138,11 @@ def _rounds(
                     f"{report.path}: no verification names it, and the previous head "
                     f"it names is no verification of its guide"
                 )
-            keys[start] = identity(feedback or "none", report)
+            keys[start] = identity(feedback or "none", report.ref)
             found.setdefault(keys[start], None)
     stopped = {
         original(resumed.stopped)
-        for name in (given, *(key.context for key in found))
+        for name in (given, *(key.context for key, _ in found))
         if (resumed := _act(facts, str(name))) is not None
     }
     measured = {original(ref) for check in checks for ref in check.record.reports}
@@ -1145,12 +1151,13 @@ def _rounds(
         own = tuple(
             report for report in reports if keys.get(original(report.ref)) == key
         )
-        feedback = str(key.feedback[0])  # type: ignore[index]
+        identity_, _ = key
+        feedback = str(identity_.feedback[0])  # type: ignore[index]
         rounds.append(
             Round(
                 guide,
                 feedback,
-                str(key.context) if key.context else None,
+                str(identity_.context) if identity_.context else None,
                 own,
                 verified,
                 verified is None
@@ -2897,7 +2904,7 @@ def fold(
         )
     links = chain(facts, guides, act)
     wrong = [f"{guide.path}: cannot be read: {guide.fault}" for guide in faulty]
-    wrong += [*links.faults, *links.unproven]
+    wrong += links.faults
     first = links.segments[0].guide
     package = {
         "Goal doc": goal,
@@ -3169,7 +3176,7 @@ def fold(
         window=window,
         owed=tuple(owed),
         contradictions=tuple(dict.fromkeys(wrong)),
-        gaps=(*gaps, *unsaid, *crossed, *unretained(facts, ledger)),
+        gaps=(*gaps, *links.unproven, *unsaid, *crossed, *unretained(facts, ledger)),
         notes=tuple(notes),
         limitations=limitations,
     )

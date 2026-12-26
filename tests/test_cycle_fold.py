@@ -3693,13 +3693,37 @@ class NamedAloudTests(unittest.TestCase):
         state = self.asked(cycle)
         self.assertEqual(
             (2, [identity(closures.IMPL_2)], [identity(closures.IMPL_2)]),
-            (state.spent, named(state.contradictions), named(state.owed)),
+            (state.spent, named(state.gaps), named(state.owed)),
         )
         # The honest form of the same section, a restated report, stays one attempt.
         cycle = finished(self)
         restated = closures.IMPL_1.replace("1100", "1110")
         cycle.put(restated, cycle.text(closures.IMPL_1) + claim)
         self.assertEqual((True, 1), (cycle.state().complete, cycle.state().spent))
+
+    def test_false_supersession_cannot_share_the_original_feedback(self) -> None:
+        cycle = finished(self)
+        original = closures.IMPL_1
+        restated = original.replace("1100", "1110")
+        claim = (
+            f"\n## Superseded report\n\nThis report supersedes `{original}` "
+            "for the same delivery round and attempted card subset.\n"
+        )
+        text = cycle.text(original)
+        row = next(
+            line
+            for line in text.splitlines()
+            if f"{B}`" in line and line.startswith("|")
+        )
+        cycle.put(
+            restated, text.replace(row + "\n", "").replace(f", `{B}`", "") + claim
+        )
+        status, resumed, _ = cycle.resume_()
+        self.assertEqual(
+            (0, 2, False), (status, resumed["spent_rounds"], resumed["cycle_complete"])
+        )
+        self.assertEqual([identity(restated)], named(resumed["gaps"]))
+        self.assertEqual([identity(restated)], named(resumed["owed"]))
 
     def test_a_refused_decision_row_concerns_the_cycle_whose_finding_it_names(
         self,
