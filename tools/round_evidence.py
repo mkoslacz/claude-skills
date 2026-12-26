@@ -3555,21 +3555,13 @@ def repair_preflight(
         )
         _admit_measurement_corrections(state, selected, corrections)
     readers = immutable_readers(corrections)
-    # The attempt this result admits; its context is this result itself.
-    identity = attempt_identity.AttemptIdentity(
-        guide=guide,
-        feedback=verification,
-        supplement=supplement,
-        context=None,
-        cards=tuple(sorted(selected)),
-    )
     return {
         "launch_admitted": True,
         "reason": None,
         "state": summary,
         "delivery_round": admitted.round,
         "base": attempt_base or facts.head,
-        "attempted_cards": list(identity.cards),
+        "attempted_cards": sorted(selected),
         "measurement_corrections": corrections,
         **({"immutable_readers": readers} if readers else {}),
         **({"parked_cards": sorted(parked_cards)} if parked else {}),
