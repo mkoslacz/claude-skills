@@ -2502,16 +2502,22 @@ def _ledger(facts: Facts, parent: str, guides: Mapping[str, Document]) -> Ledger
     return None
 
 
+def named_stop(row: Mapping[str, str]) -> str | None:
+    named = row.get("Terminator", "").strip("* `").lower()
+    named = "round bound" if named == "bound" else named
+    for reason in round_close._phase_contract().StopReason:
+        if named.startswith(reason.value):
+            return str(reason.value)
+    return None
+
+
 def stop_in_force(ledger: Ledger | None, window: int) -> str | None:
     """R14: the stop the newest live row names, or the stall its quiet rows amount to."""
     rows = ledger.rows if ledger is not None else ()
     if not rows:
         return None
-    named = rows[-1].get("Terminator", "").strip("* `").lower()
-    named = "round bound" if named == "bound" else named
-    for reason in round_close._phase_contract().StopReason:
-        if named.startswith(reason.value):
-            return str(reason.value)
+    if named := named_stop(rows[-1]):
+        return named
     quiet = 0
     for row in reversed(rows[1:]):
         if "#" in row.get("exact left(n)", "") or "#" not in row.get(
@@ -2533,7 +2539,7 @@ def crossed_stalls(
         stalled = (
             stop_in_force(ledger._replace(rows=ledger.rows[:length]), window) == "stall"
         )
-        if stalled and not still_stalled:
+        if stalled and (not still_stalled or named_stop(row) == "stall"):
             try:
                 written = round_close._row_commit(
                     facts.root,

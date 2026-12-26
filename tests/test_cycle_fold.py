@@ -2605,6 +2605,25 @@ class UnreadableLineTests(unittest.TestCase):
 class ResumeOutputTests(unittest.TestCase):
     """What `resume` prints and accepts, and which launch check it asks."""
 
+    def test_a_second_recorded_stall_still_blocks_repair(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2, terminator="stall")
+        cycle.delivery(2, {A: "not checked", B: "partial"}, touch=("src/2.py",))
+        cycle.row(OP_2, terminator="stall")
+        state = cycle.resume_()[1]
+        answer = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
+        )
+        self.assertEqual("stall", state["stop_reason"])
+        self.assertEqual(
+            (False, "STALL"), (answer["launch_admitted"], answer["reason"])
+        )
+        self.assertEqual(
+            ["ledger.md: work went on after the stall at O(1)"],
+            list(cycle.state().gaps),
+        )
+
     def test_one_committed_budget_approval_applies_without_a_flag(self) -> None:
         cycle = Package(self)
         approval = approve(cycle, 4)
