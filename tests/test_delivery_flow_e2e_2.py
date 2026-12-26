@@ -5,6 +5,9 @@ The shard reaches shared fixture helpers through the base module by attribute.
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 from tests import test_delivery_flow_e2e as base
 
 
@@ -70,6 +73,18 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
         )
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
+        )
+        context = json.loads(
+            (self.records / "outcome-full_flow" / "launch-context.json").read_text()
+        )
+        self.assertIn(self.goal, context["protected_dispatch"]["source_paths"])
+        binding = json.loads(
+            (self.records / "outcome-full_flow" / "binding.json").read_text()
+        )
+        goal = next(row for row in binding["source_tuple"] if row["path"] == self.goal)
+        self.assertEqual(
+            hashlib.sha256((self.root / self.goal).read_bytes()).hexdigest(),
+            goal["sha256"],
         )
         self.finish_closing_outcome(
             "full_flow",

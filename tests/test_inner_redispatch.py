@@ -3757,7 +3757,7 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
             finally:
                 self.found, self.resumed = found, resumed
 
-    def test_the_discovered_outcomes_and_accounting_reach_the_oracle(self) -> None:
+    def test_the_discovered_outcomes_reach_the_oracle(self) -> None:
         evidence = (("outcome.md",), {"schema": "accounting", "rows": []})
         self.first_pass(return_value=evidence)
         self.found.assert_called_once_with(
@@ -3765,14 +3765,10 @@ class ReplanFirstPassEvidenceTests(RedispatchFixture):
             guide="guide.md",
             verification="head.md",
             budget_amendments=[],
+            draft_guide=None,
         )
-        self.assertEqual(
-            evidence,
-            (
-                self.resumed.call_args.kwargs["outcomes"],
-                self.resumed.call_args.kwargs["outcome_accounting"],
-            ),
-        )
+        self.assertEqual(evidence[0], self.resumed.call_args.kwargs["outcomes"])
+        self.assertNotIn("outcome_accounting", self.resumed.call_args.kwargs)
         self.assertEqual([], self.resumed.call_args.kwargs["budget_amendments"])
 
     def test_the_requests_approvals_reach_the_discovery_and_the_oracle_in_order(

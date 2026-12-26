@@ -149,9 +149,9 @@ class TerminalEffectBranchTests(unittest.TestCase):
             summary["replayed_outcomes"], metadata["terminal_owner"]["outcomes"]
         )
         self.assertEqual(summary["replayed_outcomes"], self.fixture.all_outcomes)
-        self.assertEqual(
-            metadata["protected_dispatch"]["envelope"]["outcome_accounting"],
-            summary["outcome_accounting"],
+        self.assertEqual([], summary["outcome_accounting"]["rows"])
+        self.assertNotIn(
+            "outcome_accounting", metadata["protected_dispatch"]["envelope"]
         )
         self.assertLessEqual(
             set(summary["replayed_outcomes"]),
@@ -240,17 +240,9 @@ class TerminalEffectBranchTests(unittest.TestCase):
             },
             captured,
         )
-        retained = metadata["protected_dispatch"]["envelope"]["outcome_accounting"]
-        self.assertEqual(retained["schema"], fixture.accounting["schema"])
-        self.assertEqual(len(retained["rows"]), len(fixture.accounting["rows"]))
-        for actual, expected in zip(
-            retained["rows"], fixture.accounting["rows"], strict=True
-        ):
-            self.assertEqual(
-                {key: value for key, value in actual.items() if key != "provenance"},
-                {key: value for key, value in expected.items() if key != "provenance"},
-            )
-            self.assertCountEqual(actual["provenance"], expected["provenance"])
+        self.assertNotIn(
+            "outcome_accounting", metadata["protected_dispatch"]["envelope"]
+        )
         projection = self.native.assert_projected(
             result, gate_state="success", next_action="none"
         )

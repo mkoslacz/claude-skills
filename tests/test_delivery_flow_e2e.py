@@ -2380,7 +2380,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                 "root": str(self.root),
                 "toolkit_root": str(ROOT),
                 "expected_base": head,
-                "source_paths": [source, verification, delivered],
+                "source_paths": [source, verification, delivered, self.goal],
                 "envelope": envelope,
                 "instruction": " ".join(["/outcome-review", source, verification]),
             },
@@ -2393,6 +2393,10 @@ class DeliveryFlowFixture(unittest.TestCase):
         }
         sections: dict[str, Any] = {
             "Review moment": {"fields": moment},
+            "Business criteria": {
+                "columns": ["Criterion", "Judgment", "Evidence"],
+                "rows": [["BC-1", "met", "independent fixture reading: present"]],
+            },
             "Measurements": {
                 "columns": [
                     "Finding",

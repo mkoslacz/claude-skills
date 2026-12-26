@@ -89,6 +89,13 @@ def refusal(field: str, value: str, holder: str) -> str:
     return f"outcome needs a fresh independent owner: {field} {value!r} is already used by {holder}"
 
 
+MET_CRITERIA = (
+    "\n## Business criteria\n\n"
+    "| Criterion | Judgment | Evidence |\n|---|---|---|\n"
+    "| BC-1 | met | independent fixture read |\n"
+)
+
+
 class OutcomeResumeFixture:
     """Small real Git history with two roots and a protected, unavailable effect."""
 
@@ -169,6 +176,10 @@ class OutcomeResumeFixture:
             f"**Source:** `{self.guide}`, `{self.impl}`, `none`\n"
             + self.package
             + "**Previous verification-chain head:** `none`\n"
+            "\n## Verification moment\n\n"
+            f"- **Impl guide:** `{self.guide}`\n"
+            f"- **Implementation report:** `{self.impl}`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
             "## Global checks\n| Check | Outcome | Evidence |\n|---|---|---|\n"
             "| full regression | PASS | `python3 -m unittest` exit 0; tests 2/2 |\n"
             "| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |\n"
@@ -184,6 +195,9 @@ class OutcomeResumeFixture:
                 self.guide,
                 "verified",
                 ", ".join(f"`{self.guide}#IMPL-{i}`" for i in (1, 2)),
+            ).replace(
+                f"- Source: `{self.guide}`",
+                f"- Source: `{self.guide}`, `{self.impl}`, `none`",
             ),
         )
         self.achieved = achieved
@@ -346,7 +360,7 @@ class OutcomeResumeFixture:
         )
         return text
 
-    def draft_text(self, *, owner: str) -> str:
+    def draft_text(self, *, owner: str, legacy: bool = False) -> str:
         """The second root's closing outcome as an editable draft that preflight admits.
 
         A report still in review carries its review moment and names the closing
@@ -356,6 +370,8 @@ class OutcomeResumeFixture:
 
         source = self.sources[1]
         text = self.closing_outcome_text(second=True, owner=owner)
+        if not legacy:
+            text += MET_CRITERIA
         payload, defects = report_preflight.admission_payload(text)
         if payload is None or defects:
             raise AssertionError(defects)
@@ -872,28 +888,8 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual((result["spent_rounds"], result["round_bound"]), (1, 2))
         machine, summary = fixture.resume(second=True)
         self.assertEqual(machine.pointers.entering_ref_accounting, ())
-        retained = summary["outcome_accounting"]["rows"]
-        self.assertEqual(len(retained), 1)
-        self.assertEqual(retained[0]["ref"], fixture.effect)
-        self.assertEqual(retained[0]["subject"], "product marker")
-        self.assertEqual(
-            (retained[0]["prior_cycle_count"], retained[0]["current_cycle_cost"]),
-            (0, 1),
-        )
-        self.assertEqual(
-            {proof["path"] for proof in retained[0]["provenance"]},
-            {fixture.outcome, fixture.guide, fixture.verification},
-        )
-        self.assertEqual(
-            {
-                field
-                for proof in retained[0]["provenance"]
-                for field in proof["supports"]
-            },
-            {"subject", "prior_cycle_count", "current_cycle_cost"},
-        )
-        # `resume` hands the accounting on; the launches that use it judge it.
-        self.assertEqual(result["outcome_accounting"], fixture.accounting)
+        self.assertEqual([], summary["outcome_accounting"]["rows"])
+        self.assertEqual([], result["outcome_evidence_paths"])
         with self.assertRaisesRegex(
             subject._phase_contract().ContractViolation, "success|effect|queue"
         ):
@@ -1053,10 +1049,9 @@ class OutcomeResumeTests(unittest.TestCase):
                 self.assertIn("Mode: scoped", error)
                 self.assertNotIn("does not follow the reconstructed chain", error)
 
-    def test_missing_accounting_or_outcome_and_duplicate_outcome_refuse(self):
+    def test_missing_outcome_and_duplicate_outcome_refuse(self):
         fixture = self.fixture
         for options, reason in (
-            ({"accounting": False}, "accounting"),
             ({"outcomes": []}, "cardinality/digest"),
             ({"outcomes": [fixture.outcome, fixture.outcome]}, "duplicate outcome"),
         ):
@@ -1077,24 +1072,35 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual((1, False, [fixture.effect], 1), fixture.said())
         self.assertIn("byte-identical", fixture.launch_refusal())
 
-    def test_accounting_provenance_cost_and_missing_support_refuse(self):
+    def test_legacy_accounting_file_and_missing_option_path_have_no_effect(self):
         fixture = self.fixture
-        original = json.loads(json.dumps(fixture.accounting))
-        for field, value, reason in (
-            ("current_cycle_cost", 2, "cycle/cost"),
-            ("prior_cycle_count", True, "cycle/cost"),
-            ("provenance", [], "cycle/cost"),
-        ):
-            with self.subTest(field=field):
-                fixture.accounting = json.loads(json.dumps(original))
-                fixture.accounting["rows"][0][field] = value
-                # The state does not need the accounting; a launch does.
-                self.assertEqual((0, False, [fixture.effect], 0), fixture.said())
-                self.assertIn(reason, fixture.launch_refusal())
-        fixture.accounting = original
-        fixture.accounting["rows"][0]["provenance"][0]["sha256"] = "0" * 64
-        self.assertEqual((0, False, [fixture.effect], 0), fixture.said())
-        self.assertIn("provenance digest", fixture.launch_refusal())
+        fixture.add_outcome(second=True)
+        fixture.observation(2, 1, {fixture.effect}, set())
+        fixture.commit("observe the open effect")
+        expected = fixture.cli(second=True, accounting=False)
+        fixture.write(
+            "docs/cycle-state/evidence/outcome-accounting.json",
+            json.dumps(fixture.accounting),
+        )
+        fixture.commit("retain legacy accounting")
+        self.assertEqual(expected, fixture.cli(second=True, accounting=False))
+        self.assertEqual(expected, fixture.cli(second=True))
+        self.assertEqual(
+            expected,
+            drive(
+                "resume",
+                "--root",
+                str(fixture.root),
+                "--ledger",
+                str(fixture.ledger),
+                "--guide",
+                fixture.guide,
+                "--verification",
+                fixture.verification,
+                "--outcome-accounting",
+                str(fixture.root / "missing.json"),
+            ),
+        )
 
     def test_a_committed_achieved_root_counts_without_being_named(self):
         fixture = self.fixture
@@ -1220,6 +1226,195 @@ class OutcomeResumeTests(unittest.TestCase):
             (status, json.loads(out)["open_historical_ivs"]),
         )
         self.assertIn("current canonical open set", fixture.launch_refusal())
+
+
+class ClosingOutcomeGoalsTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = OutcomeResumeFixture(Path(temporary.name), achieved=True)
+
+    def draft_errors(self, text):
+        fixture = self.fixture
+        draft = fixture.root / ".git/draft.md"
+        draft.write_text(text)
+        _, output, _ = drive(
+            "preflight",
+            "--root",
+            str(fixture.root),
+            "--role",
+            "outcome",
+            "--draft",
+            str(draft),
+            "--artifact-path",
+            fixture.second_outcome,
+        )
+        return json.loads(output)["errors"]
+
+    def test_due_outcome_draft_refuses_foreign_closing_report(self):
+        fixture = self.fixture
+        foreign = "docs/impl-guides/foreign-verify-report-20260101-1100.md"
+        guide = "docs/impl-guides/foreign.md"
+        fixture.write(
+            foreign,
+            (fixture.root / fixture.verification)
+            .read_text()
+            .replace(fixture.package, "")
+            .replace(fixture.guide, guide),
+        )
+        fixture.write(
+            guide,
+            (fixture.root / fixture.guide).read_text().replace(fixture.package, ""),
+        )
+        fixture.commit("add verification outside the cycle")
+        draft = fixture.draft_text(owner="fresh-second-root")
+        errors = self.draft_errors(draft.replace(fixture.verification, foreign))
+        self.assertTrue(
+            any(
+                f"it is measured at {fixture.verification}" in error for error in errors
+            ),
+            errors,
+        )
+
+    def test_goal_requires_a_judgment_and_evidence_in_a_new_draft(self):
+        fixture = self.fixture
+        draft = fixture.draft_text(owner="fresh-second-root", legacy=True)
+        self.assertTrue(any("BC-1" in error for error in self.draft_errors(draft)))
+        for word, evidence, admitted in (
+            ("met", "reader exit 0", True),
+            ("met", "", False),
+            ("maybe", "reader exit 0", False),
+            ("not measured", "reader unavailable", False),
+        ):
+            with self.subTest(word=word, evidence=evidence):
+                judged = draft + (
+                    "\n## Business criteria\n\n"
+                    "| Criterion | Judgment | Evidence |\n|---|---|---|\n"
+                    f"| BC-1 | {word} | {evidence} |\n"
+                )
+                self.assertEqual(admitted, not self.draft_errors(judged))
+
+    def test_unmeasured_goal_without_a_finding_is_owed(self):
+        fixture = self.fixture
+        report = fixture.closing_outcome_text(second=True)
+        fixture.write(
+            fixture.second_outcome,
+            report
+            + (
+                "\n## Business criteria\n\n"
+                "| Criterion | Judgment | Evidence |\n|---|---|---|\n"
+                "| BC-1 | not measured | reader unavailable |\n"
+            ),
+        )
+        fixture.commit("retain a goal with no business reading")
+        status, output, error = fixture.cli(second=True, accounting=False)
+        state = json.loads(output)
+        self.assertEqual((0, False), (status, state["cycle_complete"]), error)
+        self.assertTrue(any("BC-1" in owed for owed in state["owed"]), state)
+
+    def test_operator_decision_closes_the_effect_of_an_unmet_goal(self):
+        fixture = self.fixture
+        outcome = fixture.second_outcome
+        effect = f"{outcome}#EFF-01"
+        report = fixture.draft_text(owner="fresh-second-root").replace(
+            MET_CRITERIA, MET_CRITERIA.replace("| met |", "| not met |")
+        )
+        report = report.replace(
+            "\n## Handoff",
+            "\n## Findings\n\n"
+            "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| EFF-01 | A | medium | BC-1 | none | marker absent | retain marker |\n"
+            "\n## Expected effects\n\n| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            f"| `{effect}` | marker | independent fixture read | absent |\n"
+            "\n## Handoff",
+        ).replace("- Scope: none", "- Scope: `EFF-01`")
+        self.assertEqual([], self.draft_errors(report))
+        fixture.write(outcome, report)
+        fixture.commit("publish the unmet goal with its effect")
+        status, output, error = fixture.cli(second=True, accounting=False)
+        state = json.loads(output)
+        self.assertEqual((0, False), (status, state["cycle_complete"]), error)
+        self.assertIn(f"{effect}: it is open; BC-1 is not met", state["owed"])
+        fixture.write(
+            "docs/audits/operator-decisions-20260101-1400.md",
+            decision_report(effect, fixture.observation_head, word="rejected"),
+        )
+        fixture.commit("operator approves leaving the criterion unmet")
+        status, output, error = fixture.cli(second=True, accounting=False)
+        self.assertEqual(
+            (0, True), (status, json.loads(output)["cycle_complete"]), error
+        )
+        self.assertIn("BC-1 is not met; an operator decision closed it", error)
+
+    def test_later_class_c_without_an_effect_cannot_finish_an_open_cycle(self):
+        fixture = self.fixture
+        source = fixture.sources[0]
+        later = "docs/audits/outcome-review-source-20260101-1250.md"
+        report = fixture.closing_outcome_text(achieved=True, owner="later-root-reading")
+        report = report.replace("| achieved |", "| C |")
+        fixture.write(later, report)
+        fixture.commit("record a class C without its effect")
+        fixture.add_outcome(second=True)
+        status, output, error = fixture.cli(second=True, accounting=False)
+        state = json.loads(output)
+        self.assertEqual((0, False), (status, state["cycle_complete"]), error)
+        self.assertTrue(any(f"{source}#OP-01" in owed for owed in state["owed"]), state)
+
+    def test_completed_legacy_cycle_stays_complete_after_an_unread_rerun(self):
+        fixture = self.fixture
+        fixture.add_outcome(second=True)
+        later = "docs/audits/outcome-review-source-20260101-1400.md"
+        report = fixture.closing_outcome_text(achieved=True, owner="later-root-reading")
+        fixture.write(later, report.replace("| achieved |", "| C |"))
+        fixture.commit("retain a rerun of an already finished cycle")
+        self.assertEqual((0, True, [], 0), fixture.said(second=True, accounting=False))
+
+    def test_only_the_pending_root_can_launch_at_the_common_head(self):
+        fixture = self.fixture
+        argv = [
+            "launch-outcome",
+            "--root",
+            str(fixture.root),
+            "--guide",
+            fixture.guide,
+            "--verification",
+            fixture.verification,
+            "--head",
+            git(fixture.root, "rev-parse", "HEAD"),
+            "--ledger",
+            str(fixture.ledger),
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+            "--run-nonce",
+            "outcome",
+            "--capture",
+            str(fixture.root / "no-capture.json"),
+            "--out",
+            str(fixture.root / "out"),
+        ]
+        from tests.test_wave_driver import drive as launch
+
+        code, _, error = launch(*argv, "--source", fixture.sources[0])
+        self.assertEqual(2, code)
+        self.assertIn(fixture.sources[1], error)
+        self.assertIn("is due", error)
+
+    def test_verified_work_with_an_open_effect_can_resume_without_accounting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = OutcomeResumeFixture(Path(directory))
+            fixture.add_outcome(second=True)
+            fixture.observation(2, 1, {fixture.effect}, set())
+            fixture.commit("observe the open effect")
+            status, output, error = fixture.cli(second=True, accounting=False)
+            state = json.loads(output)
+            self.assertEqual((0, False), (status, state["cycle_complete"]), error)
+            self.assertEqual([fixture.effect], state["effect_pending"][0]["refs"])
+            self.assertIn("plan the remaining emitted effects", state["next_action"])
+            self.assertNotIn("accounting", state["next_action"])
 
 
 class ClosingOutcomeCommitOrderTests(unittest.TestCase):
@@ -1790,6 +1985,31 @@ class ClosingOutcomeOwnerPreflightTests(unittest.TestCase):
             draft = with_identity(draft, field, "fresh-terminal-owner")
         self.assertEqual(self.errors(draft), [])
 
+    def test_a_closing_draft_cannot_reuse_an_earlier_verifications_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = WorkflowRouteFixture(Path(directory), with_closing=False)
+            later = "docs/impl-guides/first-guide-verify-report-20260101-1250.md"
+            original = (fixture.root / fixture.verification).read_text()
+            fixture.write(
+                later,
+                original.replace(
+                    fixture.admission("verification"),
+                    fixture.admission("remeasurement"),
+                ).replace("`none`", f"`{fixture.verification}`"),
+            )
+            fixture.commit("independent same-attempt remeasurement")
+            draft = fixture.draft_text(owner="verification").replace(
+                fixture.verification, later
+            )
+            errors = self.errors(draft, fixture.second_outcome, fixture)
+            self.assertTrue(
+                any(
+                    f"used by verification {fixture.verification}" in err
+                    for err in errors
+                ),
+                errors,
+            )
+
     def test_a_closing_draft_reusing_a_committed_outcomes_owner_is_refused(self):
         fixture = self.fixture
         holder = f"closing outcome {fixture.outcome}"
@@ -2030,6 +2250,7 @@ class InlineLandedReReadTests(unittest.TestCase):
                 text = fixture.closing_outcome_text(achieved=True).replace(
                     first_row, f"{first_row}\n{row.format(extra)}", 1
                 )
+                text += MET_CRITERIA
                 reasons = cycle_fold.draft_refusals(fixture.root, fixture.outcome, text)
                 self.assertEqual(
                     [extra] if refused else [],
@@ -2325,7 +2546,7 @@ class DecidedInCycleFixture(OutcomeResumeFixture):
             "| `{}` | achieved | product marker | absent | present | "
             "independent fixture read |\n"
         )
-        text = self.closing_outcome_text(achieved=True)
+        text = self.closing_outcome_text(achieved=True) + MET_CRITERIA
         only = row.format(self.refs[0])
         assert text.count(only) == 1
         return text.replace(only, "".join(map(row.format, measured)))
@@ -2413,7 +2634,9 @@ class DecidedInCycleClosingTests(unittest.TestCase):
             self.assertEqual(
                 [],
                 cycle_fold.draft_refusals(
-                    fixture.root, fixture.outcome, fixture.closing_outcome_text()
+                    fixture.root,
+                    fixture.outcome,
+                    fixture.closing_outcome_text() + MET_CRITERIA,
                 ),
             )
 
@@ -2547,7 +2770,7 @@ class DecidedInCycleClosingTests(unittest.TestCase):
     def test_a_draft_at_a_head_its_source_is_not_measured_at_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
-            text = fixture.closing_outcome_text(achieved=True)
+            text = fixture.closing_outcome_text(achieved=True) + MET_CRITERIA
             later = "docs/impl-guides/first-guide-verify-report-20260101-1400.md"
             again = (
                 (fixture.root / fixture.verification)

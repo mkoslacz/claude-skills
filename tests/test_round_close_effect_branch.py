@@ -25,7 +25,7 @@ from tests.test_round_close import (
 )
 from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 from tools import round_close as subject
-from tools import round_evidence
+from tools import round_evidence, wave_driver
 from tools.protected_runtime_record import canonical_json
 from tools.refusal_route import next_step
 
@@ -684,7 +684,7 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((result["phase"], result["next_attempt"]), ("implement", 2))
         self.assertEqual(result["outcome_pending"], [])
         self.assertEqual(result["outcome_accounting"], before["outcome_accounting"])
-        self.assertEqual(len(result["outcome_accounting"]["rows"][0]["provenance"]), 7)
+        self.assertEqual([], result["outcome_accounting"]["rows"])
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
 
     def test_a_not_read_effect_closes_through_the_ordinary_eff_replan(self) -> None:
@@ -721,7 +721,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             (True, [], None),
         )
 
-    def test_completed_branch_is_idempotent_and_retains_emission_cost(self) -> None:
+    def test_completed_branch_is_idempotent_and_retains_round_cost(self) -> None:
         fixture = self.fixture
         status, out, err = fixture.cli(guide=fixture.guide)
         self.assertEqual((status, err), (0, ""))
@@ -750,9 +750,7 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertFalse(state["launch_admitted"])
         self.assertIsNone(state["next_attempt"])
         self.assertEqual(state["outcome_accounting"], accounting)
-        self.assertEqual(
-            state["outcome_accounting"]["rows"][0]["current_cycle_cost"], 1
-        )
+        self.assertEqual([], state["outcome_accounting"]["rows"])
         self.assertEqual(result, fixture.cli())
         self.assertEqual(fixture.ledger.read_bytes(), ledger_before)
         self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), head_before)
@@ -1177,6 +1175,15 @@ class EffectBranchResumeTests(unittest.TestCase):
                 entered={second_ref},
             )
             fixture.commit("the next root effect stays open")
+            observation = wave_driver._validate_outcome_observation(
+                fixture.root,
+                git(fixture.root, "rev-parse", "HEAD"),
+                fixture.ledger,
+                guide=fixture.effect_guide,
+                verification=fixture.effect_verification,
+                source=fixture.outcome,
+            )
+            self.assertEqual(4, observation["iteration"])
             fixture.add_effect_outcome(
                 classification="not read" if retry else "achieved"
             )
@@ -1373,7 +1380,7 @@ class EffectBranchResumeTests(unittest.TestCase):
                 ),
             )
 
-    def test_accounting_citing_the_ledger_survives_the_observation_it_admits(
+    def test_legacy_accounting_citing_the_ledger_does_not_change_observe(
         self,
     ) -> None:
         fixture = self.fixture
@@ -1437,65 +1444,60 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((status, err), (0, ""))
         proof["sha256"] = "0" * 64
         self.assertEqual((0, True, [], 0), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual(
-            (status, out, err),
-            (
-                1,
-                "",
-                "round close blocked: resume/outcome: accounting provenance digest differs"
-                + OUTCOME_NEXT
-                + "\n",
-            ),
-        )
 
-    def test_emitted_ref_provenance_cannot_be_repriced_or_rehashed(self) -> None:
-        fixture = self.fixture
-        fixture.complete_effect_branch()
-        original = json.loads(json.dumps(fixture.accounting))
-        fixture.accounting["rows"][0]["current_cycle_cost"] = 2
-        self.assertEqual((0, True, [], 0), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual((status, out), (1, ""))
-        self.assertEqual(
-            err,
-            "round close blocked: resume/outcome: invalid subject/cycle/cost accounting at emission"
-            + OUTCOME_NEXT
-            + "\n",
-        )
-        fixture.accounting = original
-        path = fixture.lineage[-1]
-        fixture.write(
-            path, (fixture.root / path).read_text() + "Contradictory later edit.\n"
-        )
-        fixture.commit("alter evidence without replacing its historical hash")
-        self.assertEqual((0, True, [], 0), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual((status, out), (1, ""))
-        self.assertEqual(
-            err,
-            "round close blocked: resume/outcome: accounting provenance digest differs"
-            + OUTCOME_NEXT
-            + "\n",
-        )
-
-    def test_closing_outcome_without_accounting_names_option_and_schema(self) -> None:
+    def test_closing_outcome_replays_without_accounting(self) -> None:
         fixture = self.fixture
         fixture.complete_effect_branch()
         self.assertEqual((0, True, [], 0), fixture.said(accounting=False))
-        status, out, err = fixture.launch(accounting=False)
-        self.assertEqual(
-            (status, out, err),
-            (
-                1,
-                "",
-                "round close blocked: resume/outcome: omitted EFF or missing entering-ref accounting; "
-                "pass --outcome-accounting <file> holding an "
-                "outcome-entering-ref-accounting-v1 row for every entering ref"
-                + OUTCOME_NEXT
-                + "\n",
+        machine, state = subject.resume_machine(
+            root=fixture.root,
+            guide=fixture.effect_guide,
+            verification=fixture.effect_verification,
+            ledger=fixture.ledger,
+            outcomes=fixture.all_outcomes,
+        )
+        self.assertTrue(machine.outcomes.empty)
+        self.assertEqual((2, []), (state["spent_rounds"], state["effect_pending"]))
+
+    def test_goal_debt_at_an_effect_head_keeps_the_effect_source_due(self) -> None:
+        fixture = self.fixture
+        fixture.add_effect_guide()
+        fixture.add_effect_attempt()
+        fixture.add_effect_verification()
+        report = fixture.outcome_text(
+            fixture.outcome,
+            fixture.effect_outcome,
+            fixture.effect_verification,
+            [fixture.effect],
+        )
+        fixture.write(
+            fixture.effect_outcome,
+            report
+            + (
+                "\n## Business criteria\n\n"
+                "| Criterion | Judgment | Evidence |\n|---|---|---|\n"
+                "| BC-1 | not measured | reader unavailable |\n"
             ),
         )
+        fixture.commit("retain a business judgment still owed at the effect head")
+        status, output, error = fixture.cli(accounting=False)
+        state = json.loads(output)
+        self.assertEqual(
+            (0, False, []),
+            (status, state["cycle_complete"], state["outcome_pending"]),
+            error,
+        )
+        self.assertIn("fresh independent closing outcome", state["next_action"])
+        head = git(fixture.root, "rev-parse", "HEAD")
+        observation = wave_driver._validate_outcome_observation(
+            fixture.root,
+            head,
+            fixture.ledger,
+            guide=fixture.effect_guide,
+            verification=fixture.effect_verification,
+            source=fixture.outcome,
+        )
+        self.assertEqual(4, observation["iteration"])
 
     def test_cross_branch_outcome_owner_reuse_refuses(self) -> None:
         fixture = self.fixture
@@ -2017,10 +2019,9 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         self.assertEqual(1, len(errors), errors)
         return errors[0].split("; Next:")[0]
 
-    def test_the_committed_outcomes_and_accounting_admit_the_staged_replan(
+    def test_the_committed_outcomes_admit_the_staged_replan(
         self,
     ) -> None:
-        self.retain()
         self.assertEqual([], self.errors(self.replan()))
 
     def test_an_amended_effect_chain_replays_under_its_approval(self) -> None:
@@ -2065,7 +2066,8 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         outcomes, accounting = subject.chain_closing_evidence(
             fixture.root, **arguments, budget_amendments=[approval]
         )
-        self.assertTrue(outcomes and accounting)
+        self.assertEqual(fixture.root_outcomes, outcomes)
+        self.assertIsNone(accounting)
 
     def test_the_outcomes_are_handed_over_in_original_root_order(self) -> None:
         self.retain()
@@ -2077,7 +2079,7 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
             verification=fixture.effect_verification,
         )
         self.assertEqual(fixture.root_outcomes, outcomes)
-        self.assertEqual(fixture.accounting, accounting)
+        self.assertIsNone(accounting)
 
     def test_a_chain_without_an_effect_replan_hands_over_nothing(self) -> None:
         fixture = self.fixture
@@ -2089,156 +2091,30 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
             ),
         )
 
-    def test_absent_accounting_is_refused_by_name(self) -> None:
-        reason = self.reason(self.replan())
-        self.assertEqual(
-            identity_text(
-                "resume/outcome: no committed entering-ref accounting is retained for "
-                f"{self.fixture.effect}; commit one {subject.ACCOUNTING_SCHEMA} file "
-                "under docs/cycle-state/evidence/ naming them"
-            ),
-            identity_text(reason),
-        )
-
-    def test_a_tampered_provenance_digest_is_refused_by_the_accounting_reader(
-        self,
-    ) -> None:
-        accounting = self.fixture.accounting
-        row = accounting["rows"][0]
-        self.retain(
-            dict(
-                accounting,
-                rows=[
-                    dict(
-                        row,
-                        provenance=[
-                            dict(proof, sha256="0" * 64) for proof in row["provenance"]
-                        ],
-                    )
-                ],
-            )
-        )
-        self.assertEqual(
-            "resume/outcome: accounting provenance digest differs",
-            self.reason(self.replan()),
-        )
-
-    def test_two_retained_files_with_distinct_contents_are_ambiguous(self) -> None:
-        accounting = self.fixture.accounting
-        self.retain()
-        self.retain(
-            dict(
-                accounting,
-                rows=[dict(accounting["rows"][0], subject="another marker")],
-            ),
-            RETAINED_ACCOUNTING.replace("round-1", "round-2"),
-        )
-        self.assertEqual(
-            "resume/outcome: ambiguous retained entering-ref accounting: "
-            f"{RETAINED_ACCOUNTING}, "
-            f"{RETAINED_ACCOUNTING.replace('round-1', 'round-2')} "
-            "hold different contents",
-            self.reason(self.replan()),
-        )
-
-    def two_emitted_effects(self) -> tuple[dict, dict]:
-        """A second closing outcome that emits its own `EFF-01`, then both accountings.
-
-        Returns the cumulative accounting (a row per emitted ref) and the earlier
-        per-round subset that names only the first.
-        """
-        fixture = self.fixture
-        source, path = fixture.sources[6], fixture.root_outcomes[6]
-        fixture.write(
-            path,
-            fixture.outcome_text(
-                source,
-                path,
-                fixture.verification,
-                [fixture.ref(6, 1)],
-                unavailable=fixture.ref(6, 1),
-            ),
-        )
-        fixture.commit("the last root outcome emits its own effect")
-        first = fixture.accounting["rows"][0]
-        second = dict(first, ref=f"{path}#EFF-01")
-        return (
-            dict(fixture.accounting, rows=[first, second]),
-            dict(fixture.accounting, rows=[first]),
-        )
-
-    def evidence(self) -> tuple[tuple[str, ...], dict | None]:
-        fixture = self.fixture
-        return subject.chain_closing_evidence(
-            fixture.root,
-            guide=fixture.effect_guide,
-            verification=fixture.effect_verification,
-        )
-
-    def test_a_later_cumulative_file_beside_an_earlier_subset_is_admitted(
-        self,
-    ) -> None:
-        cumulative, subset = self.two_emitted_effects()
-        self.retain(subset)
-        self.retain(cumulative, RETAINED_ACCOUNTING.replace("round-1", "round-2"))
-        self.replan(commit=True)
-        self.assertEqual(cumulative, self.evidence()[1])
-
-    def test_a_file_naming_only_some_emitted_refs_is_not_a_candidate(self) -> None:
-        _, subset = self.two_emitted_effects()
-        self.retain(subset)
-        self.replan(commit=True)
-        self.assertIn(
-            "no committed entering-ref accounting is retained for",
-            self.reason(TARGET_IV_GUIDE),
-        )
-
-    def test_two_retained_files_with_equal_contents_are_one_candidate(self) -> None:
-        self.retain()
-        self.retain(path=RETAINED_ACCOUNTING.replace("round-1", "round-2"))
-        self.assertEqual([], self.errors(self.replan()))
-
-    def test_a_row_for_an_effect_no_outcome_emitted_is_unused(self) -> None:
-        accounting = self.fixture.accounting
-        extra = dict(
-            accounting["rows"][0],
-            ref="docs/audits/outcome-review-unrelated-20260101-1250.md#EFF-01",
-        )
-        self.retain(dict(accounting, rows=[*accounting["rows"], extra]))
-        self.assertEqual(
-            "resume/outcome: unused entering-ref accounting", self.reason(self.replan())
-        )
-
-    def test_an_accounting_file_that_is_untracked_or_staged_is_never_read(
-        self,
-    ) -> None:
+    def test_untracked_staged_and_committed_accounting_do_not_change_admission(self):
         guide = self.replan()
+        expected = self.errors(guide)
+        self.assertEqual([], expected)
         self.retain(commit=False)
-        self.assertIn("no committed entering-ref accounting", self.reason(guide))
+        self.assertEqual(expected, self.errors(guide))
         git(self.fixture.root, "add", RETAINED_ACCOUNTING)
-        self.assertIn("no committed entering-ref accounting", self.reason(guide))
+        self.assertEqual(expected, self.errors(guide))
+        git(
+            self.fixture.root,
+            "commit",
+            "-qm",
+            "retain old accounting",
+            "--",
+            RETAINED_ACCOUNTING,
+        )
+        self.retain(
+            {"rows": "unsupported"}, RETAINED_ACCOUNTING.replace("round-1", "round-2")
+        )
+        self.assertEqual(expected, self.errors(guide))
 
     def test_the_oracle_dispatch_reading_admits_the_committed_chain(self) -> None:
-        self.retain()
         guide = self.replan(commit=True)
         fixture = self.fixture
         round_evidence._oracle_dispatch_reading(
             fixture.root, guide, fixture.effect_verification, fixture.ledger, ["IMPL-9"]
-        )
-
-    def test_the_oracle_dispatch_reading_names_absent_accounting(self) -> None:
-        guide = self.replan(commit=True)
-        fixture = self.fixture
-        with self.assertRaises(round_evidence.RoundEvidenceError) as refusal:
-            round_evidence._oracle_dispatch_reading(
-                fixture.root,
-                guide,
-                fixture.effect_verification,
-                fixture.ledger,
-                ["IMPL-9"],
-            )
-        self.assertIn(
-            round_evidence.ORACLE_DISPATCH_REFUSAL
-            + "resume/outcome: no committed entering-ref accounting",
-            str(refusal.exception),
         )

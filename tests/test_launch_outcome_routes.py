@@ -492,44 +492,30 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 else:
                     self.assertEqual(2, asked()["iteration"])
 
-    def test_the_window_a_replay_reads_decides_the_stall_of_an_outcome_launch(self):
-        from tests.test_cycle_fold import OP_1, OP_2, Package
+    def test_the_goals_window_decides_the_stall_of_an_outcome_launch(self):
+        from tests.test_cycle_fold import GOAL, OP_1, OP_2, Package
+        from tests.test_round_close import drive
 
-        # Two quiet rows with a target: a stall in a window of two, none in one of
-        # three, which only the replay behind an accounting file knows.
-        cycle = Package(self)
-        cycle.verify("verified", "verified")
-        cycle.row()
-        effect = f"{cycle.measure(OP_2, effect=OP_1)}#EFF-01"
-        for _ in range(2):
-            cycle.row(effect)
         for window in (2, 3):
-            with (
-                self.subTest(window=window),
-                patch.object(
-                    round_close,
-                    "resume_machine",
-                    return_value=(None, {"stall_window": window}),
-                ),
-                patch.object(
-                    round_close,
-                    "effect_pending_refs",
-                    return_value=round_close._ledger_refs(effect),
-                ),
-            ):
-                asked = partial(
-                    self.observed,
-                    cycle,
-                    outcome_accounting={"rows": []},
-                    outcome_accounting_supplied=True,
+            with self.subTest(window=window):
+                cycle = Package(
+                    self,
+                    edit=lambda path, text, window=window: (
+                        text + f"\n**Stall window:** {window}\n"
+                        if path == GOAL
+                        else text
+                    ),
                 )
-                if window == 2:
-                    with self.assertRaisesRegex(
-                        wave_driver.WaveDriverError, "`stall` is in force"
-                    ):
-                        asked()
-                else:
-                    self.assertEqual(3, asked()["iteration"])
+                cycle.verify("verified", "verified")
+                cycle.row()
+                effect = f"{cycle.measure(OP_2, effect=OP_1)}#EFF-01"
+                for _ in range(2):
+                    cycle.row(effect)
+                status, output, error = drive(*cycle.argv())
+                self.assertEqual(0, status, error)
+                state = json.loads(output)
+                self.assertEqual(window, state["stall_window"])
+                self.assertEqual("stall" if window == 2 else None, state["stop_reason"])
 
     def observed(self, cycle, **options):
         """What the outcome launch reads of one cycle's newest row, or its refusal."""
@@ -682,139 +668,58 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         )
         self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
 
-    def test_latest_subset_accepts_only_resume_effect_pending_refs(self):
+    def test_verified_effect_uses_the_same_head_as_the_old_outcome_queue(self):
+        from tests.test_round_close_effect_branch import EffectBranchFixture
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = EffectBranchFixture(Path(directory))
+            fixture.add_effect_guide()
+            fixture.add_effect_attempt()
+            fixture.add_effect_verification()
+            head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
+            old, replay = round_close.resume_machine(
+                root=fixture.root,
+                guide=fixture.effect_guide,
+                verification=fixture.effect_verification,
+                ledger=fixture.ledger,
+                outcomes=fixture.root_outcomes,
+                outcome_accounting=fixture.accounting,
+            )
+            state = round_close.cycle_state(
+                fixture.root,
+                fixture.effect_guide,
+                ledger=fixture.ledger,
+            )
+            old.enter_outcome()
+            source = old.begin_next_outcome(fixture.effect_verification)
+            self.assertEqual(
+                (fixture.outcome, fixture.effect_verification),
+                (source, state.due_outcome[1].path),
+            )
+            self.assertEqual(
+                (set(replay["verified"]), replay["spent_rounds"]),
+                (set(state.summary()["verified"]), state.spent),
+            )
+            self.assertEqual("effect", state.next_step()[0])
+            self.assertEqual(
+                4,
+                wave_driver._validate_outcome_observation(
+                    fixture.root,
+                    head,
+                    fixture.ledger,
+                    guide=fixture.effect_guide,
+                    verification=fixture.effect_verification,
+                    source=source,
+                )["iteration"],
+            )
+
+    def test_launch_ignores_a_missing_outcome_accounting_path(self):
         fixture = self.launch_fixture()
-        effect_ref = "docs/audits/outcome-review-source-20260101-1200.md#EFF-01"
-        fixture.write_ledger(f"`{effect_ref}`")
-        outcome_path = (
-            fixture.root / "docs/audits/outcome-review-source-20260101-1200.md"
+        code, result, error = fixture.launch_outcome(
+            "--outcome-accounting",
+            str(fixture.directory / "missing.json"),
         )
-        outcome_path.write_text(
-            "# Closing outcome\n\n"
-            f"**Source report:** `{fixture.SOURCE}`\n"
-            f"**Closing report:** `{fixture.VERIFICATION}`\n"
-            "**Mode:** closing\n",
-            encoding="utf-8",
-        )
-        wave_driver._git(
-            fixture.root,
-            "add",
-            "--",
-            "docs/audits/outcome-review-source-20260101-1200.md",
-        )
-        wave_driver._git(
-            fixture.root, "commit", "--quiet", "--message", "record closing outcome"
-        )
-        fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
-        machine = SimpleNamespace(
-            outcomes=SimpleNamespace(
-                effect_pending=[SimpleNamespace(refs=(effect_ref,))]
-            )
-        )
-        accounting = {"schema": "outcome-entering-ref-accounting-v1", "rows": []}
-        accounting_path = fixture.directory / "outcome-accounting.json"
-        accounting_path.write_text(json.dumps(accounting), encoding="utf-8")
-        with patch.object(
-            round_close, "resume_machine", return_value=(machine, {})
-        ) as replay:
-            code, result, err = fixture.launch_outcome(
-                "--ledger",
-                str(fixture.ledger),
-                "--outcome-accounting",
-                str(accounting_path),
-            )
-
-        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        replay.assert_called_once()
-        self.assertEqual(fixture.root.resolve(), replay.call_args.kwargs["root"])
-        self.assertEqual(fixture.guide_path, replay.call_args.kwargs["guide"])
-        self.assertEqual(fixture.VERIFICATION, replay.call_args.kwargs["verification"])
-        self.assertEqual(fixture.ledger, replay.call_args.kwargs["ledger"])
-        self.assertTrue(replay.call_args.kwargs["_effect_pending_only"])
-        self.assertEqual(accounting, replay.call_args.kwargs["outcome_accounting"])
-
-    def test_latest_effect_pending_subset_without_accounting_keeps_the_refusal(self):
-        fixture = self.launch_fixture()
-        effect_ref = "docs/audits/outcome-review-source-20260101-1200.md#EFF-01"
-        fixture.write_ledger(f"`{effect_ref}`")
-        outcome_path = (
-            fixture.root / "docs/audits/outcome-review-source-20260101-1200.md"
-        )
-        outcome_path.write_text(
-            "# Closing outcome\n\n"
-            f"**Source report:** `{fixture.SOURCE}`\n"
-            f"**Closing report:** `{fixture.VERIFICATION}`\n"
-            "**Mode:** closing\n",
-            encoding="utf-8",
-        )
-        wave_driver._git(
-            fixture.root,
-            "add",
-            "--",
-            "docs/audits/outcome-review-source-20260101-1200.md",
-        )
-        wave_driver._git(
-            fixture.root, "commit", "--quiet", "--message", "record closing outcome"
-        )
-        fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
-
-        with patch.object(round_close, "resume_machine") as replay:
-            code, _result, err = fixture.launch_outcome("--ledger", str(fixture.ledger))
-
-        self.assertEqual(2, code)
-        self.assertIn(
-            "latest O(0) has a non-empty exact target subset",
-            err,
-        )
-        replay.assert_not_called()
-        self.assertFalse(fixture.out.exists())
-
-    def test_malformed_outcome_accounting_uses_resume_validation_text(self):
-        fixture = self.launch_fixture()
-        effect_ref = "docs/audits/outcome-review-source-20260101-1200.md#EFF-01"
-        fixture.write_ledger(f"`{effect_ref}`")
-        outcome_path = (
-            fixture.root / "docs/audits/outcome-review-source-20260101-1200.md"
-        )
-        outcome_path.write_text(
-            "# Closing outcome\n\n"
-            f"**Source report:** `{fixture.SOURCE}`\n"
-            f"**Closing report:** `{fixture.VERIFICATION}`\n"
-            "**Mode:** closing\n",
-            encoding="utf-8",
-        )
-        wave_driver._git(
-            fixture.root,
-            "add",
-            "--",
-            "docs/audits/outcome-review-source-20260101-1200.md",
-        )
-        wave_driver._git(
-            fixture.root, "commit", "--quiet", "--message", "record closing outcome"
-        )
-        fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
-        accounting_path = fixture.directory / "malformed-outcome-accounting.json"
-        accounting_path.write_text(json.dumps({"schema": "wrong", "rows": []}))
-
-        def replay(**kwargs):
-            round_close._outcome_accounting(
-                kwargs["root"], kwargs["outcome_accounting"], current_cycle_cost=None
-            )
-
-        with patch.object(round_close, "resume_machine", side_effect=replay):
-            code, _result, err = fixture.launch_outcome(
-                "--ledger",
-                str(fixture.ledger),
-                "--outcome-accounting",
-                str(accounting_path),
-            )
-
-        self.assertEqual(2, code)
-        self.assertIn(
-            "round close blocked: resume/outcome: unsupported entering-ref accounting",
-            err,
-        )
-        self.assertFalse(fixture.out.exists())
+        self.assertEqual((0, "ok"), (code, result.get("status")), error)
 
     def test_latest_subset_with_any_non_effect_ref_keeps_the_existing_refusal(self):
         fixture = self.launch_fixture()
@@ -963,19 +868,13 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
             encoding="utf-8",
         )
-        machine = SimpleNamespace(
-            outcomes=SimpleNamespace(
-                effect_pending=[SimpleNamespace(refs=(effect_ref,))]
-            )
+        code, _result, error = fixture.launch_outcome(
+            "--ledger",
+            str(fixture.ledger),
+            "--observation",
+            observation,
+            "--outcome-accounting",
+            str(accounting_path),
         )
-        with patch.object(round_close, "resume_machine", return_value=(machine, {})):
-            code, result, err = fixture.launch_outcome(
-                "--ledger",
-                str(fixture.ledger),
-                "--observation",
-                observation,
-                "--outcome-accounting",
-                str(accounting_path),
-            )
-
-        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+        self.assertEqual(2, code)
+        self.assertIn("latest O(0) has a non-empty exact target subset", error)

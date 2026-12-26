@@ -145,7 +145,7 @@ class AdmissionParityFixture(base.DeliveryFlowFixture):
                 "root": str(self.root),
                 "toolkit_root": str(base.ROOT),
                 "expected_base": head,
-                "source_paths": [self.source, verification, self.guide],
+                "source_paths": [self.source, verification, self.guide, self.goal],
                 "envelope": envelope,
                 "instruction": f"/outcome-review {self.source} {verification}",
             }
@@ -187,6 +187,10 @@ class AdmissionParityFixture(base.DeliveryFlowFixture):
                     "Scoped findings": "none — closing",
                     "Scoped card evidence": "none — closing",
                 }
+            },
+            "Business criteria": {
+                "columns": ["Criterion", "Judgment", "Evidence"],
+                "rows": [["BC-1", "met", f"Read {self.source} at {head}"]],
             },
             "Measurements": {
                 "columns": [

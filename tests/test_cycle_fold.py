@@ -3294,11 +3294,7 @@ class ResumeOutputTests(unittest.TestCase):
                 return {json.loads(out)["next_action"] for _, out, _ in answers}
 
             plan = "plan the remaining emitted effects; success is not established"
-            # Neither given nor kept at HEAD: the launch would miss it too.
-            asked = due(cycle)
-            self.assertIn(plan, asked)
-            (refused,) = asked - {plan}
-            self.assertIn("no committed entering-ref accounting", refused)
+            self.assertEqual({plan}, due(cycle))
             evidence = "docs/cycle-state/evidence/accounting.json"
             cycle.put(evidence, json.dumps(accounting))
             self.assertEqual({plan}, due(cycle))
@@ -4098,7 +4094,9 @@ class NothingUnsaidTests(unittest.TestCase):
             owing(OP_1, OP_2), verdict(Package(self, edit=bare).finish().state())
         )
         cycle = finished(self)
-        draft = cycle.text(OUTCOME)
+        from tests.test_round_close_outcome_resume import MET_CRITERIA
+
+        draft = cycle.text(OUTCOME) + MET_CRITERIA
         (cycle.root / OUTCOME).unlink()
         cycle.commit("the outcome is a draft again")
         self.assertEqual(
@@ -4147,7 +4145,7 @@ class NothingUnsaidTests(unittest.TestCase):
             with self.subTest(given=given):
                 self.assertEqual((), cycle.state(amendments=given).gaps)
 
-    def test_the_command_at_a_spent_bound_runs_with_all_the_caller_gave(self) -> None:
+    def test_the_command_at_a_spent_bound_keeps_the_operator_act(self) -> None:
         chain = gates.Chain(self, bound=1)
         chain.dix()
         act = chain.act("1200", 1)
@@ -4171,7 +4169,7 @@ class NothingUnsaidTests(unittest.TestCase):
             _, out, _ = base.drive(*argv, *given)
             said = json.loads(out)["next_action"]
             printed = shlex.split(said[said.index("python3 ") :])[2:]
-            self.assertEqual(sorted([*argv, *given]), sorted(printed))
+            self.assertEqual(sorted([*argv, *given[:2]]), sorted(printed))
             status, again, err = base.drive(*printed)
         self.assertEqual((0, out), (status, again), err)
 

@@ -2839,12 +2839,11 @@ class State:
         owed = {root for root, _ in self.unmeasured} | set(
             self.cycle.unread_effect_roots
         )
-        roots = tuple(
+        return tuple(
             root
             for root in self.cycle.roots
             if root in owed or root == self.criterion_outcome
         )
-        return roots or ((self.criterion_outcome,) if self.criterion_outcome else ())
 
     @cached_property
     def due_outcome(self) -> tuple[str, Document] | None:
@@ -2859,8 +2858,10 @@ class State:
             or self.awaiting_decision
         ):
             return None
-        sources = self.outcome_pending or tuple(
-            ref.rpartition("#")[0] for ref in self.unread_effects
+        sources = (
+            self.outcome_pending
+            or ((self.criterion_outcome,) if self.criterion_outcome else ())
+            or tuple(ref.rpartition("#")[0] for ref in self.unread_effects)
         )
         if sources and (head := _measured_head(self.cycle, sources[0])):
             return sources[0], head
@@ -3114,7 +3115,8 @@ class State:
             )
         clean = self.head is not None and not self.dirty_work
         if self.spent >= self.bound and not (
-            clean and (self.outcome_pending or self.unread_effects)
+            clean
+            and (self.outcome_pending or self.unread_effects or self.criterion_outcome)
         ):
             return "budget", bound
         if not self.begun:
@@ -3165,7 +3167,7 @@ class State:
                 "<each close-round collect.json of --guide's own waves> --collection "
                 "<launch-verify collect-final.json>"
             )
-        if self.unread_effects:
+        if self.unread_effects or self.criterion_outcome:
             return "effect", (
                 "fresh independent closing outcome required for the verified effect "
                 "branch"
