@@ -4629,7 +4629,22 @@ def _triage_defects(
             or _basket(row) != "repair"
             or _canonical_artifact_path(row[0].strip(" `")) not in findings
         ]
-    if artifact.second_reading or KNOWN_LIMITATION not in map(_basket, rows):
+    rejected = {
+        _canonical_artifact_path(row[0].strip(" `*"))
+        for row in rows
+        if _basket(row) == KNOWN_LIMITATION
+    }
+    if artifact.second_reading:
+        agrees, repairs, by_model = artifact.second_reading
+        said = {*map(_canonical_artifact_path, agrees | repairs)}
+        bare = {ref.rpartition("#")[2] for ref in said}
+        return [
+            f"the `**Second reading:**` line does not name {ref}: list it under "
+            "`agrees` or `repair`, as the second model answered"
+            for ref in sorted(rejected - said)
+            if by_model and ref.rpartition("#")[2] not in (said if "#" in ref else bare)
+        ]
+    if not rejected:
         return []
     return [
         "`known limitation` without a readable second reading; run "
@@ -5139,13 +5154,15 @@ def known_limitations(
             set[str](),
             False,
         )
-        agreed = {named(guide, cell) for cell in agrees}
-        agreed -= {named(guide, cell) for cell in repairs}
+        disputed = {named(guide, cell) for cell in repairs}
+        agreed = {named(guide, cell) for cell in agrees} - disputed
         for table in guide.artifact.triage:
             earlier = set(rows)
             for row in table:
                 if ref := named(guide, row[0]):
-                    rows[ref] = row, by_model and (ref in earlier or ref in agreed)
+                    # Only a disputed row is judged again; that second table is final.
+                    again = ref in earlier and ref in disputed
+                    rows[ref] = row, by_model and (again or ref in agreed)
         return rows
 
     limited: dict[str, str] = {}

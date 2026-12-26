@@ -85,8 +85,8 @@ it saw, never its verdict or that a reader exists. This second table is final fo
 second model, every `known limitation` row becomes `repair`: a machine without Codex gets more repairs.
 
 The guide names each of these rows on one line between the two tables. `finding_guard.py check` refuses a
-new guide that rejects something and has no such line, two of them or one in another shape, but it does
-not see a line that leaves out a row; that row then stays owed.
+new guide that rejects something and has no such line, two of them, one in another shape or one that
+leaves out a rejected row. A row counts as judged again only when the line lists it under `repair`.
 A missing model is `no second model`, an empty list `none`. Where two source reports share an ID, write
 the exact `path#ID`:
 

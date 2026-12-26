@@ -4362,6 +4362,22 @@ class KnownLimitationTests(unittest.TestCase):
                 )
                 self.assertEqual(expected, self.opening(self.package(rows=rows)))
 
+    def test_02_a_second_table_counts_only_for_a_row_the_second_reader_disputed(
+        self,
+    ) -> None:
+        for disputed in ("none", "CR-07"):
+            with self.subTest(disputed=disputed):
+                rows = self.triage(
+                    (self.REF, "known limitation"),
+                    (self.REF, "known limitation"),
+                    reader=f"**Second reading:** second-model; agrees: none; repair: {disputed}",
+                )
+                cycle = self.package(rows=rows).finish()
+                result, _, _ = self.readings(cycle)
+                self.assertFalse(result["cycle_complete"])
+                self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
+                self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
+
     def test_02_agreement_to_one_finding_never_covers_its_namesake(self) -> None:
         other = "docs/audits/other.md"
         row = f"| `{other}#CR-01` | known limitation | no loss | trace.log |\n"

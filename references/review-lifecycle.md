@@ -288,7 +288,8 @@ decision. It never interprets filled-cell content; each carve-out appears at its
 
 In an active committed guide's `## Triage notes`, the last row for a finding in tables headed
 `| Finding | Basket |` marks it `known limitation` when the row stood in the first committed version
-and the `**Second reading:**` line lists its ID under `agrees`, or a second table judged it again.
+and the `**Second reading:**` line lists its ID under `agrees`, or under `repair` with a second table
+that judged it again.
 Use exact `path#ID`, or an ID unique among the guide's source reports. An `OP-nn`, `IV-nn` or
 `EFF-nn`, and a finding with a card or decision, never qualifies.
 The finding stays open, and the guide's cycle can finish without it. The operator's word restores it

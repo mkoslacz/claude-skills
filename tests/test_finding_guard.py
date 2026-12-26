@@ -10009,6 +10009,27 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
                 ),
                 1,
             ),
+            (
+                "a row the line leaves out",
+                triaged(rejected, line.format("a", "none"), table, rejected),
+                1,
+            ),
+            (
+                "the namesake of another report",
+                triaged(
+                    rejected.replace("IV-02", "docs/audits/src.md#IV-02"),
+                    line.format("a", "docs/audits/other.md#IV-02"),
+                ),
+                1,
+            ),
+            (
+                "a bare ID for an exact ref",
+                triaged(
+                    rejected.replace("IV-02", "docs/audits/src.md#IV-02"),
+                    line.format("a", "IV-02"),
+                ),
+                0,
+            ),
             ("two lines", triaged(rejected, *[line.format("a", "IV-02")] * 2), 1),
             ("no model", triaged(rejected, line.format("no second model", "none")), 0),
         ):
