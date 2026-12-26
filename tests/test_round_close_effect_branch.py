@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from pathlib import Path
 
 from tests.artifact_layout import identity
@@ -1073,6 +1074,152 @@ class EffectBranchResumeTests(unittest.TestCase):
             fixture.add_root_outcome(6)
             after = check()
             self.assertEqual(0, after.returncode, after.stderr)
+
+    def test_two_roots_emit_effects_measured_in_separate_rounds(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = InCycleEffectBranchFixture(
+                Path(directory), roots_to_publish=6, round_bound=3
+            )
+            second = fixture.root_outcomes[6]
+            second_ref = f"{second}#EFF-01"
+            fixture.write(
+                second,
+                fixture.outcome_text(
+                    fixture.sources[6],
+                    second,
+                    fixture.verification,
+                    [fixture.ref(6, 1)],
+                    unavailable=fixture.ref(6, 1),
+                ).replace(f"{fixture.effect_guide}#IMPL-8", f"{fixture.guide}#IMPL-4"),
+            )
+            second_accounting = deepcopy(fixture.accounting["rows"][0])
+            second_accounting["ref"] = second_ref
+            proof = second_accounting["provenance"][0]
+            proof["path"] = second
+            proof["sha256"] = hashlib.sha256(
+                (fixture.root / second).read_bytes()
+            ).hexdigest()
+            fixture.accounting["rows"].append(second_accounting)
+            fixture.write(
+                "docs/cycle-state/evidence/accounting.json",
+                canonical_json(fixture.accounting),
+            )
+            fixture.commit("publish the second root effect")
+            fixture.add_effect_guide()
+            fixture.add_effect_attempt()
+            fixture.add_effect_verification(observe=False)
+            fixture.record_observation(
+                4,
+                2,
+                {second_ref},
+                set(),
+                {second_ref},
+                guide=fixture.effect_guide,
+                entered={second_ref},
+            )
+            fixture.commit("the next root effect stays open")
+            fixture.add_effect_outcome()
+            before = subject.cycle_state(
+                fixture.root, fixture.effect_guide, ledger=fixture.ledger
+            )
+            self.assertEqual(
+                (False, "replan"), (before.complete, before.next_step()[0])
+            )
+
+            next_guide = "docs/impl-guides/second-effect-impl-guide-20260101-1800.md"
+            guide_text = fixture.guide_text({8: [second_ref]}, effect=True).replace(
+                f"`{fixture.outcome}`", f"`{second}`"
+            )
+            fixture.write(
+                next_guide,
+                guide_text.replace(
+                    f"**Source:** `{second_ref}`",
+                    f"**Source:** `{second_ref}`, `{fixture.effect}`",
+                ),
+            )
+            git(fixture.root, "add", "--", next_guide)
+            self.assertTrue(subject.prospective_replan_errors(fixture.root, next_guide))
+            fixture.write(next_guide, guide_text)
+            git(fixture.root, "add", "--", next_guide)
+            self.assertEqual(
+                [], subject.prospective_replan_errors(fixture.root, next_guide)
+            )
+            fixture.commit("plan the next queued effect")
+            result = round_evidence.repair_preflight(
+                fixture.root,
+                next_guide,
+                fixture.verification,
+                fixture.ledger,
+                None,
+                ["IMPL-8"],
+                outcomes=fixture.all_outcomes,
+                outcome_accounting=fixture.accounting,
+                recheck_readers=False,
+            )
+            self.assertEqual(
+                (True, [f"{next_guide}#IMPL-8"], 3, 2, None),
+                (
+                    result["launch_admitted"],
+                    result["attempted_cards"],
+                    result["state"]["next_attempt"],
+                    result["state"]["spent_rounds"],
+                    result["reason"],
+                ),
+            )
+            _, replay = subject.replay_chain(
+                fixture.root,
+                guide=next_guide,
+                verification=fixture.verification,
+                ledger=fixture.ledger,
+            )
+            self.assertEqual(
+                (result["state"]["next_attempt"], result["state"]["replayed_outcomes"]),
+                (replay["next_attempt"], replay["replayed_outcomes"]),
+            )
+            implementation = next_guide.replace("-guide-", "-report-")
+            verification = next_guide.replace("-impl-guide-", "-verify-report-")
+            fixture.write(
+                implementation, fixture.implementation_text(next_guide, 3, (8,))
+            )
+            fixture.base = fixture.commit("implement the next effect")
+            fixture.write(
+                verification,
+                fixture.verification_text(next_guide, implementation, 3, (8,)),
+            )
+            fixture.record_observation(
+                5, 3, set(), {second_ref}, set(), guide=next_guide
+            )
+            fixture.commit("verify the next effect and observe its closure")
+            after = subject.cycle_state(fixture.root, next_guide, ledger=fixture.ledger)
+            self.assertEqual((False, "effect"), (after.complete, after.next_step()[0]))
+            outcome = "docs/audits/outcome-review-second-effect-20260101-1900.md"
+            fixture.write(
+                outcome,
+                fixture.outcome_text(second, outcome, verification, [second_ref]),
+            )
+            fixture.commit("read the second branch outcome")
+            state = subject.cycle_state(fixture.root, next_guide, ledger=fixture.ledger)
+            self.assertEqual(
+                (True, 3, 3, ()),
+                (state.complete, state.spent, state.completed, state.owed),
+                state.contradictions,
+            )
+            machine, legacy = subject.replay_chain(
+                fixture.root,
+                guide=next_guide,
+                verification=verification,
+                ledger=fixture.ledger,
+                outcomes=(*fixture.all_outcomes, outcome),
+                outcome_accounting=fixture.accounting,
+            )
+            self.assertEqual(
+                (True, 3, []),
+                (
+                    machine.outcomes.empty,
+                    legacy["spent_rounds"],
+                    legacy["effect_pending"],
+                ),
+            )
 
     def test_accounting_citing_the_ledger_survives_the_observation_it_admits(
         self,

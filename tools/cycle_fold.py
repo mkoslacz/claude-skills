@@ -1270,8 +1270,48 @@ def chain(
                 f"{document.path}: its Source is no verification or closing outcome "
                 "of this chain"
             )
+    # Different effects read at a common root head are queued work. The
+    # closing outcome of one branch feeds the next guide without changing
+    # the verification named by its own Source outcome.
+    predecessors = {guide: head for guide, (head, _) in source.items()}
+    effect_sources = {
+        guide: effect for guide, (_, effect) in source.items() if effect is not None
+    }
+    emitted = {effect.ref for effect in effect_sources.values()}
+    measured = (
+        facts.placed(
+            lambda item: (
+                item.record.mode == "closing"
+                and item.record.source_report in emitted
+                and not item.record.findings
+            )
+        )
+        if len(emitted) > 1
+        else {}
+    )
+    for guide, effect in effect_sources.items():
+        siblings = {
+            earlier.ref: other
+            for other, earlier in effect_sources.items()
+            if source[other][0] == source[guide][0]
+            and facts.order(earlier.ref) < facts.order(effect.ref)
+        }
+        closings = [
+            item
+            for item in measured.values()
+            if item.record.source_report in siblings
+            and owner.get(stands(item.record.closing_report) or "")
+            == siblings[item.record.source_report]
+            and (
+                guide not in facts.history or facts.order(item.ref) < facts.order(guide)
+            )
+        ]
+        if closings:
+            prior = max(closings, key=lambda item: facts.order(item.ref))
+            predecessors[guide] = str(stands(prior.record.closing_report))
+
     orders: dict[str, tuple[Document, ...]] = {}
-    followed = {head for head, _ in source.values()}
+    followed = set(predecessors.values())
     for guide, checks in own.items():
         first = {None, *guides[guide].record.sources}
         first |= {source[guide][0]} if guide in source else set()
@@ -1332,8 +1372,8 @@ def chain(
         ),
     )
     route = [owner.get(end, end)]
-    while route[0] in source and owner[source[route[0]][0]] not in route:
-        route.insert(0, owner[source[route[0]][0]])
+    while route[0] in predecessors and owner[predecessors[route[0]]] not in route:
+        route.insert(0, owner[predecessors[route[0]]])
     rounds = {}
     unproven: list[str] = []
     for guide in guides:

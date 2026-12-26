@@ -4128,9 +4128,17 @@ def chain_closing_evidence(
         return roots.index(source) if source in roots else len(roots), item[0]
 
     found: dict[str, str] = {}
-    heads = [segment.source_head for segment in segments if segment.source_outcome]
+    heads = [
+        head
+        for prior, segment in zip(segments, segments[1:], strict=False)
+        if segment.source_outcome
+        for head in (
+            segment.source_head,
+            canonical_ref(prior.links[-1][0]) if prior.links else None,
+        )
+    ]
     heads += [canonical_ref(verification)] * at_head
-    for head in filter(None, heads):  # in chain order, at one head in root order
+    for head in dict.fromkeys(filter(None, heads)):  # chain order, then root order
         found |= sorted(_committed_closing_outcomes(root, head).items(), key=rank)
     outcomes = tuple(found)
     guard = report_preflight._guard()
