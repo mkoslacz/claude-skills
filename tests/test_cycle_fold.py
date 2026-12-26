@@ -4422,6 +4422,40 @@ class KnownLimitationTests(unittest.TestCase):
                     ("unplanned", "no guide"), self.opening(cycle, f"{other}#CR-01")
                 )
 
+    def test_03_a_source_that_is_no_report_leaves_a_bare_id_unique(self) -> None:
+        rows = self.triage((self.REF, "known limitation")).replace(self.REF, "CR-01")
+        for beside, expected in (
+            ("docs/specs/idea.md", "known limitation"),
+            ("docs/audits/lost.md", "unplanned"),
+        ):
+            with self.subTest(beside=beside):
+                cycle = self.package(rows=rows, sources=(SOURCE, beside))
+                self.assertEqual(expected, self.opening(cycle)[0])
+
+    def test_06_a_root_whose_history_is_not_read_makes_no_limitation(self) -> None:
+        cycle = self.package(rows=self.triage((self.REF, "known limitation")))
+        nested = cycle.root / "nested"
+        nested.mkdir()
+        git(cycle.root, "mv", "docs", "nested/docs")
+        git(cycle.root, "commit", "-qm", "move the documents into a folder")
+        run = subprocess.run(
+            [
+                sys.executable,
+                str(
+                    Path(subject.__file__).resolve().parents[1]
+                    / "references/finding_guard.py"
+                ),
+                "open",
+                "--root",
+                str(nested),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn("| known limitation |", run.stdout)
+        self.assertIn(f"`{self.REF}`", run.stdout)
+
     def test_04_reserved_prefixes_cards_and_decisions_keep_their_states(self) -> None:
         for name in ("OP-02", "IV-01", "EFF-01"):
             with self.subTest(name=name):

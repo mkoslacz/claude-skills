@@ -10068,6 +10068,39 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
                 refusals = self.refusals(root, what="restores nothing")
                 self.assertEqual(refused, len(refusals), refusals)
 
+    def test_a_restoration_in_another_shape_is_refused(self) -> None:
+        row = "| `docs/audits/src.md#OP-01` | repair |\n"
+        table = f"| Finding | Basket |\n|---|---|\n{row}"
+        for name, body, refused in (
+            (
+                "other header",
+                f"## Triage notes\n\n{table.replace('Basket', 'Decision')}",
+                1,
+            ),
+            ("other heading", f"## Triage\n\n{table}", 1),
+            (
+                "blank line",
+                f"## Triage notes\n\n{table.replace(row, chr(10) + row)}",
+                1,
+            ),
+            ("fenced", f"## Triage notes\n\n```text\n{table}```\n\nRestored.\n", 1),
+            ("list", "## Triage notes\n\n- `docs/audits/src.md#OP-01`: repair\n", 1),
+            ("prose", "## Answer\n\nThe triage may start tomorrow.\n", 0),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                path = "docs/audits/operator-decisions-20260101-1000.md"
+                self.write(
+                    root,
+                    path,
+                    f"{body}\n## Handoff\n- Source: operator\n- Scope: none\n"
+                    "- State: approved\n- Evidence: operator\n- Next: none\n",
+                )
+                self.git(root, "add", path)
+                refusals = self.refusals(root, what="restores nothing")
+                self.assertEqual(refused, len(refusals), refusals)
+
     def test_a_staged_fenced_guide_is_admitted_and_a_prose_one_refused(self) -> None:
         for name, block, refused in (
             ("fenced", self.FENCED, False),

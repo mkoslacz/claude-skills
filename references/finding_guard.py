@@ -1035,7 +1035,7 @@ def _parse_triage(lines: list[str], artifact: Artifact) -> None:
             {*named.replace("`", "").split(", ")} - {"none"}
             for named in match.groups()[1:]
         )
-        by_model = "no second model" not in match[1].casefold()
+        by_model = not re.match(r"[\W_]*(?:no|none)\b", match[1].casefold())
         artifact.second_reading = agreed, disputed, by_model
 
 
@@ -4605,11 +4605,22 @@ def _proxy_reading_errors(
     return errors
 
 
-def _triage_defects(path: str, artifact: Artifact, findings: set[str]) -> list[str]:
+def _triage_defects(
+    path: str, text: str, artifact: Artifact, findings: set[str]
+) -> list[str]:
     """A triage table that would be read otherwise than its author meant."""
     rows = [row for table in artifact.triage for row in table]
     if _canonical_artifact_path(path).startswith(DECISION_ROOT):
         named = Path(path).name.startswith("operator-decisions-")
+        if (
+            named
+            and not rows
+            and re.search(r"(?im)^(?:#+ .*triage|\|.*\bbasket\b)", text)
+        ):
+            return [
+                "its triage table holds no readable row and restores nothing; copy the "
+                "form in `references/review-lifecycle.md` `## Finding decisions`"
+            ]
         return [
             f"the triage row of {row[0]} restores nothing: name an emitted finding as "
             "`path#ID`, with the basket `repair`, in an `operator-decisions-*.md` report"
@@ -4658,7 +4669,7 @@ def _guide_reading_errors(
     for path in candidates:
         text = (root / path).read_text(encoding="utf-8")
         cards = unrecognised_reading_cards(text) if current[path].cards else []
-        unread = _triage_defects(path, current[path], findings)
+        unread = _triage_defects(path, text, current[path], findings)
         if not cards and not unread:
             continue
         history = _active_at_head(root, prefix, path)
@@ -5074,7 +5085,7 @@ def known_limitations(
         if ref.startswith("docs/impl-guides/")
         and (guide := facts.documents[ref]).artifact.active
         and guide.artifact.triage
-        and facts.first_versions(ref)
+        and ref in facts.history
         and (guide.artifact.cards or "## Cards" in _visible_lines(guide.text))
     ]
     if not candidates or not facts.as_written:
@@ -5106,11 +5117,15 @@ def known_limitations(
                 for said in _source_tuples(guide.text)
                 for entry in said
             }
+            # A named report that is missing may hold the same ID.
             holders = [
                 source
                 for source in sources
-                if source not in facts.documents
-                or ref in facts.documents[source].artifact.findings
+                if source.startswith((DECISION_ROOT, "docs/impl-guides/"))
+                and (
+                    source not in facts.documents
+                    or ref in facts.documents[source].artifact.findings
+                )
             ]
             if len(holders) != 1:
                 return None
