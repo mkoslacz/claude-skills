@@ -2814,13 +2814,14 @@ def replay(
             resume_cards=frozenset(facts["target_cards"]),
             target_findings=frozenset(facts["target_findings"]),
         )
-        contract.CommittedLedgerCostEvidence(
-            resume_scope=resume_scope, **committed_cost
+        contract.validate_committed_ledger_bootstrap(
+            bootstrap_pointers=bootstrap,
+            resume_scope=resume_scope,
+            evidence=contract.CommittedLedgerCostEvidence(
+                resume_scope=resume_scope, **committed_cost
+            ),
+            terminal_context=terminal_context,
         )
-        if bootstrap.target_open_refs != resume_scope.target_findings:
-            raise contract.ScopeViolation(
-                "committed ledger bootstrap target refs must equal the current target findings"
-            )
     decision = contract.admit_package_attempt(
         pointers=bootstrap,
         terminal_context=terminal_context,

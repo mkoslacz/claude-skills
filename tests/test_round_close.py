@@ -2907,6 +2907,11 @@ class RoundCloseReplayTests(unittest.TestCase):
                     identity = succeeds(
                         self, "package-preflight", "--facts", str(self.facts)
                     )
+                    if blocked is None:
+                        draft = self.preflight()
+                        self.assertEqual(
+                            {**result, "schema": "package-preflight-v1"}, draft
+                        )
                 self.assertEqual("package-identity-preflight-v1", identity["schema"])
                 self.assertEqual(
                     (
@@ -2921,6 +2926,77 @@ class RoundCloseReplayTests(unittest.TestCase):
                         result["blocked"],
                         result["inherited_verification_head"],
                     ),
+                )
+
+    def test_both_package_readers_refuse_cost_over_the_bound(self) -> None:
+        self.prepare_committed_resume(spent=51, bound=50)
+        expected = "round close blocked: committed ledger spent rounds exceed the active round bound\n"
+        self.assertEqual(expected, self.refusal())
+        self.assertEqual(
+            expected,
+            refuses(
+                self,
+                "package-preflight",
+                "--root",
+                str(self.directory),
+                "--facts",
+                str(self.facts),
+                "--ledger",
+                str(self.ledger),
+                "--stages",
+                str(self.stages),
+            ),
+        )
+
+    def test_committed_cost_keeps_the_package_refusal_reasons(self) -> None:
+        self.prepare_committed_resume(spent=3, bound=50)
+        cases = (
+            (
+                "terminal_context",
+                "entry_guide",
+                "docs/impl-guides/other.md",
+                "committed ledger terminal context must equal the current package and guide",
+            ),
+            (
+                "terminal_context",
+                "severity_floor",
+                "low",
+                "committed ledger terminal context must equal the current package and guide",
+            ),
+            (
+                "pointers",
+                "closure_guide",
+                "docs/impl-guides/other.md",
+                "committed ledger bootstrap closure guide must equal the package first guide",
+            ),
+            (
+                "pointers",
+                "target_open_refs",
+                [],
+                "committed ledger bootstrap target refs must equal the current target findings",
+            ),
+        )
+        original = self.facts.read_text(encoding="utf-8")
+        package_argv = [
+            "package-preflight",
+            "--root",
+            str(self.directory),
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.ledger),
+            "--stages",
+            str(self.stages),
+        ]
+        for section, key, value, reason in cases:
+            with self.subTest(field=key):
+                facts = json.loads(original)
+                facts[section][key] = value
+                self.save_facts(facts)
+                expected = f"round close blocked: {reason}\n"
+                self.assertEqual(
+                    (expected, expected),
+                    (self.refusal(), refuses(self, *package_argv)),
                 )
 
     def test_a_stage_table_naming_another_guide_refuses_the_replay(self) -> None:
@@ -8297,15 +8373,38 @@ class LedgerInitTests(GitFixture):
     def test_ledger_init_opens_the_first_round_without_starting_the_machine(
         self,
     ) -> None:
-        with patch.object(
-            subject._phase_contract(),
-            "DeliveryPhaseMachine",
-            side_effect=AssertionError,
-        ):
+        contract = subject._phase_contract()
+        facts = subject._package_facts(self.facts)
+        pointers, context = subject._package_bootstrap(contract, facts)
+        machine = contract.DeliveryPhaseMachine(
+            pointers=pointers,
+            terminal_context=context,
+            target_cards=frozenset(facts["target_cards"]),
+            target_findings=frozenset(facts["target_findings"]),
+        )
+        self.assertIsNone(
+            machine.begin_implementation_attempt(
+                guide=pointers.current_guide,
+                attempted_cards=frozenset(facts["attempted_cards"]),
+            )
+        )
+        attempt = machine.pointers.pending_implementation_attempt
+        assert attempt is not None
+        with patch.object(contract, "DeliveryPhaseMachine", side_effect=AssertionError):
             code, out, err = self.init()
-        self.assertEqual(0, code, err)
+        self.assertEqual((0, ""), (code, err))
         result = json.loads(out)
         self.assertEqual(0, result["observation"]["delivery_round"])
+        self.assertIsNone(attempt.verification_feedback)
+        self.assertEqual(
+            {
+                "guide": attempt.guide,
+                "delivery_round": attempt.delivery_round,
+                "round_bound": attempt.round_bound,
+                "attempted_cards": sorted(attempt.attempted_cards),
+            },
+            result["admission"],
+        )
 
     def init(self, *extra: str, stamp: str = STAMP) -> tuple[int, str, str]:
         with patch.object(subject, "_minute_stamp", return_value=stamp):

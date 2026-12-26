@@ -3298,6 +3298,119 @@ def validate_effect_replan_scope(
     return batch
 
 
+def validate_committed_ledger_bootstrap(
+    *,
+    bootstrap_pointers: PhasePointers,
+    resume_scope: ContinuationResumeScope,
+    evidence: CommittedLedgerCostEvidence,
+    terminal_context: TerminalPackageContext,
+) -> tuple[
+    PhasePointers,
+    ContinuationResumeScope,
+    CommittedLedgerCostEvidence,
+    TerminalPackageContext,
+]:
+    """Bind carried rounds to the fresh package and its current scope."""
+    pointers = _normalise_phase_pointers(
+        bootstrap_pointers,
+        boundary="committed ledger cost bootstrap",
+    )
+    exact_scope = _normalise_continuation_resume_scope(
+        resume_scope,
+        boundary="committed ledger cost caller-derived scope",
+    )
+    cost = _normalise_committed_ledger_cost_evidence(
+        evidence,
+        boundary="committed ledger cost rehydration",
+    )
+    exact_terminal_context = _normalise_terminal_package_context(terminal_context)
+    if cost.resume_scope != exact_scope:
+        raise EvidenceViolation(
+            "committed ledger cost scope must equal the caller-derived resume scope"
+        )
+    package = exact_scope.package_identity
+    if (
+        exact_terminal_context.goal_doc != package.goal_doc
+        or exact_terminal_context.goal_sha256 != package.goal_sha256
+        or exact_terminal_context.first_guide != package.first_guide
+        or exact_terminal_context.parent_cycle != package.parent_cycle
+        or exact_terminal_context.severity_floor != package.severity_floor
+        or exact_terminal_context.start_profile != package.start_profile
+        or exact_terminal_context.entry_guide != exact_scope.resume_guide
+        or exact_terminal_context.business_criterion_ids
+        != package.business_criterion_ids
+    ):
+        raise EvidenceViolation(
+            "committed ledger terminal context must equal the current package and guide"
+        )
+    if pointers.delivery_round != 0:
+        raise EvidenceViolation(
+            "committed ledger cost rehydration requires a clean round-zero bootstrap"
+        )
+    if (
+        pointers.pending_implementation_attempt is not None
+        or pointers.latest_implementation_report is not None
+        or pointers.verification_chain_head is not None
+        or pointers.repair_cards
+    ):
+        raise EvidenceViolation(
+            "committed ledger cost bootstrap cannot import an implementation or verification verdict"
+        )
+    if (
+        pointers.effect_source is not None
+        or pointers.current_effect_source is not None
+        or pointers.effect_queue
+    ):
+        raise EvidenceViolation(
+            "committed ledger cost bootstrap cannot import an effect branch"
+        )
+    if pointers.outcome_pending != pointers.root_sources:
+        raise EvidenceViolation(
+            "committed ledger cost bootstrap must keep every current root outcome pending"
+        )
+    if (
+        pointers.global_left
+        or pointers.global_entered
+        or pointers.entering_ref_accounting
+        or pointers.outside_entered
+    ):
+        raise EvidenceViolation(
+            "committed ledger cost rehydration requires a fresh O(0)"
+        )
+    if pointers.current_guide != exact_scope.resume_guide:
+        raise EvidenceViolation(
+            "committed ledger bootstrap guide must equal the current resume guide"
+        )
+    if pointers.root_sources != exact_scope.resume_roots:
+        raise EvidenceViolation(
+            "committed ledger bootstrap roots must equal the current resume roots"
+        )
+    if pointers.closure_guide != package.first_guide:
+        raise EvidenceViolation(
+            "committed ledger bootstrap closure guide must equal the package first guide"
+        )
+    if pointers.round_bound != exact_scope.active_round_bound:
+        raise EvidenceViolation(
+            "committed ledger bootstrap bound must equal the current active bound"
+        )
+    if pointers.severity_floor != package.severity_floor:
+        raise EvidenceViolation(
+            "committed ledger bootstrap severity floor must equal the current package"
+        )
+    if (
+        pointers.target_open_refs != exact_scope.target_findings
+        or pointers.target_subset != exact_scope.target_findings
+    ):
+        raise ScopeViolation(
+            "committed ledger bootstrap target refs must equal the current target findings"
+        )
+    if not exact_scope.target_findings <= pointers.global_open_set:
+        raise ScopeViolation(
+            "committed ledger fresh O(0) must contain every current target finding"
+        )
+    return pointers, exact_scope, cost, exact_terminal_context
+
+
 def admit_package_attempt(
     *,
     pointers: PhasePointers,
@@ -3513,103 +3626,14 @@ class DeliveryPhaseMachine:
     ) -> DeliveryPhaseMachine:
         """Resume from an incomplete history using committed cost alone."""
 
-        pointers = _normalise_phase_pointers(
-            bootstrap_pointers,
-            boundary="committed ledger cost bootstrap",
+        pointers, exact_scope, cost, exact_terminal_context = (
+            validate_committed_ledger_bootstrap(
+                bootstrap_pointers=bootstrap_pointers,
+                resume_scope=resume_scope,
+                evidence=evidence,
+                terminal_context=terminal_context,
+            )
         )
-        exact_scope = _normalise_continuation_resume_scope(
-            resume_scope,
-            boundary="committed ledger cost caller-derived scope",
-        )
-        cost = _normalise_committed_ledger_cost_evidence(
-            evidence,
-            boundary="committed ledger cost rehydration",
-        )
-        exact_terminal_context = _normalise_terminal_package_context(terminal_context)
-        if cost.resume_scope != exact_scope:
-            raise EvidenceViolation(
-                "committed ledger cost scope must equal the caller-derived resume scope"
-            )
-        package = exact_scope.package_identity
-        if (
-            exact_terminal_context.goal_doc != package.goal_doc
-            or exact_terminal_context.goal_sha256 != package.goal_sha256
-            or exact_terminal_context.first_guide != package.first_guide
-            or exact_terminal_context.parent_cycle != package.parent_cycle
-            or exact_terminal_context.severity_floor != package.severity_floor
-            or exact_terminal_context.start_profile != package.start_profile
-            or exact_terminal_context.entry_guide != exact_scope.resume_guide
-            or exact_terminal_context.business_criterion_ids
-            != package.business_criterion_ids
-        ):
-            raise EvidenceViolation(
-                "committed ledger terminal context must equal the current package and guide"
-            )
-        if pointers.delivery_round != 0:
-            raise EvidenceViolation(
-                "committed ledger cost rehydration requires a clean round-zero bootstrap"
-            )
-        if (
-            pointers.pending_implementation_attempt is not None
-            or pointers.latest_implementation_report is not None
-            or pointers.verification_chain_head is not None
-            or pointers.repair_cards
-        ):
-            raise EvidenceViolation(
-                "committed ledger cost bootstrap cannot import an implementation or verification verdict"
-            )
-        if (
-            pointers.effect_source is not None
-            or pointers.current_effect_source is not None
-            or pointers.effect_queue
-        ):
-            raise EvidenceViolation(
-                "committed ledger cost bootstrap cannot import an effect branch"
-            )
-        if pointers.outcome_pending != pointers.root_sources:
-            raise EvidenceViolation(
-                "committed ledger cost bootstrap must keep every current root outcome pending"
-            )
-        if (
-            pointers.global_left
-            or pointers.global_entered
-            or pointers.entering_ref_accounting
-            or pointers.outside_entered
-        ):
-            raise EvidenceViolation(
-                "committed ledger cost rehydration requires a fresh O(0)"
-            )
-        if pointers.current_guide != exact_scope.resume_guide:
-            raise EvidenceViolation(
-                "committed ledger bootstrap guide must equal the current resume guide"
-            )
-        if pointers.root_sources != exact_scope.resume_roots:
-            raise EvidenceViolation(
-                "committed ledger bootstrap roots must equal the current resume roots"
-            )
-        if pointers.closure_guide != package.first_guide:
-            raise EvidenceViolation(
-                "committed ledger bootstrap closure guide must equal the package first guide"
-            )
-        if pointers.round_bound != exact_scope.active_round_bound:
-            raise EvidenceViolation(
-                "committed ledger bootstrap bound must equal the current active bound"
-            )
-        if pointers.severity_floor != package.severity_floor:
-            raise EvidenceViolation(
-                "committed ledger bootstrap severity floor must equal the current package"
-            )
-        if (
-            pointers.target_open_refs != exact_scope.target_findings
-            or pointers.target_subset != exact_scope.target_findings
-        ):
-            raise ScopeViolation(
-                "committed ledger bootstrap target refs must equal the current target findings"
-            )
-        if not exact_scope.target_findings <= pointers.global_open_set:
-            raise ScopeViolation(
-                "committed ledger fresh O(0) must contain every current target finding"
-            )
         machine = cls(
             pointers=pointers,
             target_cards=cast(frozenset[str], exact_scope.resume_cards),
