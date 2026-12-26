@@ -3167,6 +3167,157 @@ class BlockedHandover:
 GLOBAL_STALL_WINDOW = 2
 
 
+def _require_disjoint_source_and_guide_paths(pointers: PhasePointers) -> None:
+    """Allow same-role pointer aliases, never an artifact's source→guide swap."""
+
+    source_paths = {
+        *pointers.root_sources,
+        pointers.work_source,
+        *pointers.outcome_pending,
+    }
+    for path in (
+        pointers.entry_projection,
+        pointers.effect_source,
+        pointers.current_effect_source,
+    ):
+        if path is not None:
+            source_paths.add(path)
+    for batch in pointers.effect_queue:
+        source_paths.add(batch.branch_origin)
+        source_paths.add(batch.source_report)
+
+    guide_paths = {pointers.closure_guide, pointers.current_guide}
+    if pointers.pending_implementation_attempt is not None:
+        guide_paths.add(pointers.pending_implementation_attempt.guide)
+    collisions = source_paths & guide_paths
+    if collisions:
+        raise EvidenceViolation(
+            "one artifact path cannot hold both source and guide roles: "
+            + ", ".join(sorted(collisions))
+        )
+
+
+def _initial_package_scope(
+    pointers: PhasePointers,
+    exact_terminal_context: TerminalPackageContext,
+    target_cards: frozenset[str],
+    target_findings: frozenset[str],
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Validate the scope of a package before its first executable attempt."""
+    _require_disjoint_source_and_guide_paths(pointers)
+    if exact_terminal_context.first_guide != pointers.closure_guide:
+        raise EvidenceViolation(
+            "terminal package first guide must equal the machine closure guide"
+        )
+    if exact_terminal_context.entry_guide != pointers.current_guide:
+        raise EvidenceViolation(
+            "terminal package entry guide must equal the machine entry guide"
+        )
+    if (
+        pointers.severity_floor is not None
+        and exact_terminal_context.severity_floor != pointers.severity_floor
+    ):
+        raise EvidenceViolation(
+            "terminal package severity floor must equal the machine severity floor"
+        )
+    target_cards = _normalise_ref_set(
+        target_cards,
+        boundary="DeliveryPhaseMachine",
+        label="target cards",
+        prefix="IMPL-",
+        nonempty=True,
+    )
+    target_findings = _normalise_ref_set(
+        target_findings,
+        boundary="DeliveryPhaseMachine",
+        label="target findings",
+        nonempty=True,
+    )
+    if pointers.outcome_pending != pointers.root_sources:
+        raise EvidenceViolation(
+            "a new delivery chain starts with every ordered root outcome pending"
+        )
+    if pointers.effect_source is not None:
+        raise EvidenceViolation(
+            "effect_source must be none before an EFF branch is dequeued"
+        )
+    if pointers.current_effect_source is not None or pointers.effect_queue:
+        raise EvidenceViolation("a new delivery chain cannot start inside an effect")
+    if pointers.delivery_round != 0:
+        raise EvidenceViolation(
+            "a new delivery chain must enter its first guide from delivery_round zero"
+        )
+    return target_cards, target_findings
+
+
+def _require_attempt_selection(
+    exact_attempted_cards: frozenset[str], expected: frozenset[str]
+) -> None:
+    if exact_attempted_cards != expected:
+        raise ScopeViolation(
+            "implementation attempt must equal the repair selection; "
+            f"expected {sorted(expected)}, got {sorted(exact_attempted_cards)}"
+        )
+
+
+_BOUND_ACTION = (
+    "operator must approve a budget amendment (references/package-intake.md) "
+    "or open a new bounded run before the next implementation attempt"
+)
+
+
+def _bound_trigger(bound: int, next_round: int) -> str:
+    return (
+        f"delivery round bound reached: {bound} completed implementation → "
+        "fresh-verification attempts; the next /start-impl attempt "
+        f"would start delivery round {next_round} before agents or an "
+        "implementation report are created"
+    )
+
+
+def admit_package_attempt(
+    *,
+    pointers: PhasePointers,
+    terminal_context: TerminalPackageContext,
+    target_cards: frozenset[str],
+    target_findings: frozenset[str],
+    attempted_cards: frozenset[str],
+    spent_rounds: int = 0,
+) -> ImplementationAttemptAdmission | BlockedHandover:
+    """Read the first admission from the approved scope and the proven cost."""
+    pointers = _normalise_phase_pointers(pointers, boundary="DeliveryPhaseMachine")
+    target_cards, target_findings = _initial_package_scope(
+        pointers, terminal_context, target_cards, target_findings
+    )
+    if spent_rounds == pointers.round_bound:
+        return BlockedHandover(
+            stop_reason=StopReason.BOUND,
+            phase_at_stop=Phase.IMPLEMENT,
+            snapshot=replace(pointers, delivery_round=spent_rounds),
+            triggering_evidence=_bound_trigger(pointers.round_bound, spent_rounds + 1),
+            failed_global_checks=(),
+            cycle_target_refs=target_findings,
+            unresolved_target_refs=pointers.target_open_refs,
+            next_action=_BOUND_ACTION,
+            route=HandoverRoute.BUDGET_AMENDMENT,
+        )
+    attempted_cards = _normalise_ref_set(
+        attempted_cards,
+        boundary="begin_implementation_attempt",
+        label="attempted cards",
+        prefix="IMPL-",
+        nonempty=True,
+    )
+    _require_attempt_selection(attempted_cards, target_cards)
+    return ImplementationAttemptAdmission(
+        guide=pointers.current_guide,
+        delivery_round=spent_rounds + 1,
+        attempted_cards=attempted_cards,
+        verification_feedback=None,
+        round_bound=pointers.round_bound,
+    )
+
+
 class DeliveryPhaseMachine:
     """Validate one guide's delivery chain in memory.
 
@@ -3176,36 +3327,6 @@ class DeliveryPhaseMachine:
     the attempt; a dirty verification's exact repair starts the next round.  Outcome
     measurement never advances ``delivery_round``.
     """
-
-    @staticmethod
-    def _require_disjoint_source_and_guide_paths(pointers: PhasePointers) -> None:
-        """Allow same-role pointer aliases, never an artifact's source→guide swap."""
-
-        source_paths = {
-            *pointers.root_sources,
-            pointers.work_source,
-            *pointers.outcome_pending,
-        }
-        for path in (
-            pointers.entry_projection,
-            pointers.effect_source,
-            pointers.current_effect_source,
-        ):
-            if path is not None:
-                source_paths.add(path)
-        for batch in pointers.effect_queue:
-            source_paths.add(batch.branch_origin)
-            source_paths.add(batch.source_report)
-
-        guide_paths = {pointers.closure_guide, pointers.current_guide}
-        if pointers.pending_implementation_attempt is not None:
-            guide_paths.add(pointers.pending_implementation_attempt.guide)
-        collisions = source_paths & guide_paths
-        if collisions:
-            raise EvidenceViolation(
-                "one artifact path cannot hold both source and guide roles: "
-                + ", ".join(sorted(collisions))
-            )
 
     @property
     def pointers(self) -> PhasePointers:
@@ -3240,7 +3361,7 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "a delivery machine cannot replace its authoritative delivery round"
             )
-        self._require_disjoint_source_and_guide_paths(pointers)
+        _require_disjoint_source_and_guide_paths(pointers)
         self._pointers = pointers
 
     @property
@@ -3275,51 +3396,9 @@ class DeliveryPhaseMachine:
             pointers,
             boundary="DeliveryPhaseMachine",
         )
-        self._require_disjoint_source_and_guide_paths(pointers)
-        if exact_terminal_context.first_guide != pointers.closure_guide:
-            raise EvidenceViolation(
-                "terminal package first guide must equal the machine closure guide"
-            )
-        if exact_terminal_context.entry_guide != pointers.current_guide:
-            raise EvidenceViolation(
-                "terminal package entry guide must equal the machine entry guide"
-            )
-        if (
-            pointers.severity_floor is not None
-            and exact_terminal_context.severity_floor != pointers.severity_floor
-        ):
-            raise EvidenceViolation(
-                "terminal package severity floor must equal the machine severity floor"
-            )
-        target_cards = _normalise_ref_set(
-            target_cards,
-            boundary="DeliveryPhaseMachine",
-            label="target cards",
-            prefix="IMPL-",
-            nonempty=True,
+        target_cards, target_findings = _initial_package_scope(
+            pointers, exact_terminal_context, target_cards, target_findings
         )
-        target_findings = _normalise_ref_set(
-            target_findings,
-            boundary="DeliveryPhaseMachine",
-            label="target findings",
-            nonempty=True,
-        )
-        if pointers.outcome_pending != pointers.root_sources:
-            raise EvidenceViolation(
-                "a new delivery chain starts with every ordered root outcome pending"
-            )
-        if pointers.effect_source is not None:
-            raise EvidenceViolation(
-                "effect_source must be none before an EFF branch is dequeued"
-            )
-        if pointers.current_effect_source is not None or pointers.effect_queue:
-            raise EvidenceViolation(
-                "a new delivery chain cannot start inside an effect"
-            )
-        if pointers.delivery_round != 0:
-            raise EvidenceViolation(
-                "a new delivery chain must enter its first guide from delivery_round zero"
-            )
         # A guide is admitted before its first executable attempt.  Round one begins
         # only when that guide's /start-impl evidence is accepted.
         self._round_bound = pointers.round_bound
@@ -3699,18 +3778,8 @@ class DeliveryPhaseMachine:
             next_round = self._spent_delivery_round + 1
             return self.stop(
                 StopReason.BOUND,
-                triggering_evidence=(
-                    "delivery round bound reached: "
-                    f"{self._round_bound} completed implementation → "
-                    "fresh-verification attempts; the next /start-impl attempt "
-                    f"would start delivery round {next_round} before agents or an "
-                    "implementation report are created"
-                ),
-                next_action=(
-                    "operator must approve a budget amendment "
-                    "(references/package-intake.md) or open a new bounded run "
-                    "before the next implementation attempt"
-                ),
+                triggering_evidence=_bound_trigger(self._round_bound, next_round),
+                next_action=_BOUND_ACTION,
                 route=HandoverRoute.BUDGET_AMENDMENT,
             )
         if self.phase is Phase.VERIFY_DIRTY and self._target_iv_replan_due():
@@ -3738,11 +3807,7 @@ class DeliveryPhaseMachine:
             changed_declared_scope=exact_changed_declared_scope,
             parked_cards=parked_cards,
         )
-        if exact_attempted_cards != expected:
-            raise ScopeViolation(
-                "implementation attempt must equal the repair selection; "
-                f"expected {sorted(expected)}, got {sorted(exact_attempted_cards)}"
-            )
+        _require_attempt_selection(exact_attempted_cards, expected)
         corrections = _normalise_measurement_corrections(measurement_corrections)
         for correction in corrections:
             if self.phase is not Phase.VERIFY_DIRTY:

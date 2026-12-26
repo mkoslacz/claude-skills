@@ -2817,25 +2817,22 @@ def replay(
             resume_cards=frozenset(facts["target_cards"]),
             target_findings=frozenset(facts["target_findings"]),
         )
-        machine = contract.DeliveryPhaseMachine.rehydrate_committed_ledger_cost(
-            bootstrap_pointers=bootstrap,
-            resume_scope=resume_scope,
-            evidence=contract.CommittedLedgerCostEvidence(
-                resume_scope=resume_scope, **committed_cost
-            ),
-            terminal_context=terminal_context,
+        contract.CommittedLedgerCostEvidence(
+            resume_scope=resume_scope, **committed_cost
         )
-    else:
-        machine = contract.DeliveryPhaseMachine(
-            pointers=bootstrap,
-            target_cards=frozenset(facts["target_cards"]),
-            target_findings=frozenset(facts["target_findings"]),
-            terminal_context=terminal_context,
-        )
-    blocked = machine.begin_implementation_attempt(
-        guide=bootstrap.current_guide,
+        if bootstrap.target_open_refs != resume_scope.target_findings:
+            raise contract.ScopeViolation(
+                "committed ledger bootstrap target refs must equal the current target findings"
+            )
+    decision = contract.admit_package_attempt(
+        pointers=bootstrap,
+        terminal_context=terminal_context,
+        target_cards=frozenset(facts["target_cards"]),
+        target_findings=frozenset(facts["target_findings"]),
         attempted_cards=frozenset(facts["attempted_cards"]),
+        spent_rounds=spent_rounds,
     )
+    blocked = decision if isinstance(decision, contract.BlockedHandover) else None
     if draft_root is not None and blocked is not None:
         own = _own_command(
             *("package-preflight", "--root", draft_root, "--facts", facts_file),
@@ -2846,18 +2843,18 @@ def replay(
             f"package: no executable next attempt: {blocked.render()}\n"
             f"{handover_step(blocked, route)}"
         )
-    admission = machine.pointers.pending_implementation_attempt
+    admission = decision if blocked is None else None
     return {
         "schema": "package-preflight-v1"
         if draft_root is not None
         else "round-close-replay-v1",
         "metadata_correction_predecessor": predecessor,
         "guide": pointers["current_guide"],
-        "phase": str(machine.phase),
+        "phase": str(contract.Phase.BLOCKED if blocked else contract.Phase.IMPLEMENT),
         "previous_observation": [*observed.rows[-1].values()][:4],
         "committed_ledger_cost": committed_cost,
         "prior_verdict": "unavailable" if committed_cost is not None else "none",
-        "inherited_verification_head": machine.pointers.verification_chain_head,
+        "inherited_verification_head": None,
         "blocked": None if blocked is None else blocked.render(),
         "admission": None
         if admission is None
@@ -9258,14 +9255,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 contract = _phase_contract()
                 facts = _package_facts(args.facts)
                 bootstrap, terminal_context = _package_bootstrap(contract, facts)
-                machine = contract.DeliveryPhaseMachine(
+                contract.admit_package_attempt(
                     pointers=bootstrap,
                     terminal_context=terminal_context,
                     target_cards=frozenset(facts["target_cards"]),
                     target_findings=frozenset(facts["target_findings"]),
-                )
-                machine.begin_implementation_attempt(
-                    guide=bootstrap.current_guide,
                     attempted_cards=frozenset(facts["attempted_cards"]),
                 )
                 result = {

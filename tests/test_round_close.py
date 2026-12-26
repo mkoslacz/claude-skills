@@ -2861,6 +2861,68 @@ class RoundCloseReplayTests(unittest.TestCase):
         )
         self.assertEqual("0", result["previous_observation"][0])
 
+    def test_package_commands_match_the_machine_without_starting_it(self) -> None:
+        contract = subject._phase_contract()
+        for spent in (0, 3, 50):
+            with self.subTest(spent=spent):
+                if spent:
+                    self.prepare_committed_resume(spent=spent, bound=50)
+                facts = subject._package_facts(self.facts)
+                pointers, context = subject._package_bootstrap(contract, facts)
+                if spent:
+                    from dataclasses import replace
+
+                    pointers = replace(
+                        pointers,
+                        current_guide=subject.canonical_ref(pointers.current_guide),
+                    )
+                    context = replace(context, entry_guide=pointers.current_guide)
+                cards = frozenset(facts["target_cards"])
+                findings = frozenset(facts["target_findings"])
+                machine = contract.DeliveryPhaseMachine(
+                    pointers=pointers,
+                    target_cards=cards,
+                    target_findings=findings,
+                    terminal_context=context,
+                )
+                machine._install_delivery_round(spent)
+                blocked = machine.begin_implementation_attempt(
+                    guide=pointers.current_guide, attempted_cards=cards
+                )
+                attempt = machine.pointers.pending_implementation_attempt
+                expected = (
+                    None
+                    if attempt is None
+                    else {
+                        "guide": attempt.guide,
+                        "delivery_round": attempt.delivery_round,
+                        "round_bound": attempt.round_bound,
+                        "attempted_cards": sorted(attempt.attempted_cards),
+                    }
+                )
+                with patch.object(
+                    contract, "DeliveryPhaseMachine", side_effect=AssertionError
+                ):
+                    result = self.replay()
+                    identity = succeeds(
+                        self, "package-preflight", "--facts", str(self.facts)
+                    )
+                self.assertEqual("package-identity-preflight-v1", identity["schema"])
+                self.assertEqual(
+                    (
+                        str(machine.phase),
+                        expected,
+                        None if blocked is None else blocked.render(),
+                        None,
+                    ),
+                    (
+                        result["phase"],
+                        result["admission"],
+                        result["blocked"],
+                        result["inherited_verification_head"],
+                    ),
+                )
+
     def test_a_stage_table_naming_another_guide_refuses_the_replay(self) -> None:
         self.stages.write_text(STAGES, encoding="utf-8")
         error = refuses(
@@ -8231,6 +8293,19 @@ class LedgerInitTests(GitFixture):
             ([self.LEDGER, self.STAGES, self.SNAPSHOT], before),
             (json.loads(out)["staged"], earlier.read_bytes()),
         )
+
+    def test_ledger_init_opens_the_first_round_without_starting_the_machine(
+        self,
+    ) -> None:
+        with patch.object(
+            subject._phase_contract(),
+            "DeliveryPhaseMachine",
+            side_effect=AssertionError,
+        ):
+            code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        result = json.loads(out)
+        self.assertEqual(0, result["observation"]["delivery_round"])
 
     def init(self, *extra: str, stamp: str = STAMP) -> tuple[int, str, str]:
         with patch.object(subject, "_minute_stamp", return_value=stamp):
