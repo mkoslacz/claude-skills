@@ -644,11 +644,11 @@ def read(
     ledger: Path | None = None,
     *,
     as_written: bool = True,
+    revision: str = "HEAD",
 ) -> Facts:
-    """The lifecycle documents at HEAD, their versions, and the ledger the caller names.
+    """The lifecycle documents at a Git revision, their versions, and the named ledger.
 
-    HEAD, never the working tree: when a lifecycle folder holds anything else, the
-    guard reads a copy of what HEAD holds there. ``draft`` maps the
+    The guard reads a copy when the working tree differs from the revision. ``draft`` maps the
     path of a document not committed yet to its text; no state counts it. Without
     ``as_written`` no rule holds a document to its first version, and a shallow
     clone is read.
@@ -656,7 +656,7 @@ def read(
     root = root.resolve()
     guard = report_preflight._guard()
     head, shallow = (
-        _git(root, "rev-parse", "HEAD", "--is-shallow-repository").decode().split()
+        _git(root, "rev-parse", revision, "--is-shallow-repository").decode().split()
     )
     if shallow == "true" and as_written:
         raise round_close.RoundCloseError(
@@ -1561,6 +1561,36 @@ def measured_findings(record: Record) -> frozenset[str]:
     }
 
 
+def closing_readings(cycle: Cycle, outcomes: Sequence[Document]) -> set[str]:
+    """A later class C without its EFF leaves an open cycle owing a new reading."""
+    measured: set[str] = set()
+    facts = cycle.facts
+    for outcome in outcomes:
+        counted = {cycle.finding(ref) for ref in measured_findings(outcome.record)}
+        missing = {
+            cycle.finding(ref)
+            for ref, classes in outcome.record.measured.items()
+            if "C" in classes
+        } & (measured - counted)
+        if missing:
+            written = next(facts.first_versions(outcome.ref), (None,))[0]
+            first = cycle.chain.segments[0].guide
+            introduced = next(facts.first_versions(first.ref), (None,))[0]
+            complete = (
+                written is not None
+                and introduced is not None
+                and facts.ancestor(introduced, f"{written}^")
+                and fold(
+                    read(facts.root, revision=f"{written}^"),
+                    first.record.package["Goal doc"],
+                ).complete
+            )
+            if not complete:
+                measured -= missing
+        measured |= counted
+    return measured
+
+
 def rejected_in_time(cycle: Cycle, ref: str, outcomes: Sequence[Document]) -> bool:
     """R2: a rejection is too late only when the outcome was already committed."""
     reports = [path for path, word in cycle.decided.get(ref, ()) if word == "rejected"]
@@ -1586,11 +1616,7 @@ def unmeasured_findings(cycle: Cycle) -> list[tuple[str, str]]:
     owed = []
     for root in cycle.roots:
         outcomes = cycle.measuring(root, cycle.heads[0])
-        measured = {
-            cycle.finding(ref)
-            for outcome in outcomes
-            for ref in measured_findings(outcome.record)
-        }
+        measured = closing_readings(cycle, outcomes)
         owed += [
             (root, ref)
             for ref in sorted(cycle.carded - measured)
@@ -1620,9 +1646,7 @@ def unmeasured_effects(cycle: Cycle) -> list[str]:
                 and source in {outcome.ref for outcome in cycle.outcomes}
             ):
                 outcomes = cycle.measuring(source, cycle.heads[stage])
-                if not any(
-                    ref in measured_findings(outcome.record) for outcome in outcomes
-                ):
+                if ref not in closing_readings(cycle, outcomes):
                     owed.append(ref)
     return owed
 
@@ -1771,6 +1795,83 @@ def open_effects(cycle: Cycle) -> list[tuple[Document, tuple[str, ...]]]:
             )
         )
     ]
+
+
+def goal_criteria(facts: Facts, goal: str) -> tuple[str, ...]:
+    return tuple(
+        row.split("|")[1].strip()
+        for row in round_close._bc_rows(facts.text(goal) or "")
+    )
+
+
+def criterion_judgments(outcome: Document) -> dict[str, str]:
+    judgments = {}
+    rows = _table(
+        report_preflight._section(
+            report_preflight._visible(outcome.text), "## Business criteria"
+        ),
+        "| Criterion | Judgment | Evidence |",
+    )
+    for row in rows:
+        name = row[0].strip("* `")
+        judgments[name] = (
+            row[1].strip("* `")
+            if len(row) == 3 and row[2] and name not in judgments
+            else ""
+        )
+    return judgments
+
+
+def criterion_effects(outcome: Document) -> dict[str, str]:
+    return {
+        criterion: f"{outcome.ref}#{row[0]}"
+        for row in _table(
+            report_preflight._section(
+                report_preflight._visible(outcome.text), "## Findings"
+            ),
+            "| ID |",
+        )
+        if len(row) > 3 and row[0] in outcome.record.effects
+        for criterion in re.findall(r"\bBC-\d+\b", row[3])
+    }
+
+
+def goal_debt(cycle: Cycle, goal: str) -> tuple[dict[str, str], str | None]:
+    """Keep earlier EFFs open, and read a missing EFF from the latest judgment."""
+    criteria = goal_criteria(cycle.facts, goal)
+    if not criteria:
+        return {}, None
+    unmet: dict[str, str] = {}
+    source = None
+    for outcome in cycle.outcomes:
+        if (
+            outcome.ref in cycle.refused
+            or outcome.record.mode != "closing"
+            or "## Business criteria" not in outcome.text
+            or "## Business criteria" not in report_preflight._visible(outcome.text)
+        ):
+            continue
+        head = _measured_head(cycle, outcome.record.source_report or "")
+        if (
+            head is None
+            or cycle.chain.standing.get(outcome.record.closing_report or "") != head.ref
+        ):
+            continue
+        unmet = {ref: reason for ref, reason in unmet.items() if "#BC-" not in ref}
+        source = None
+        judgments, effects = criterion_judgments(outcome), criterion_effects(outcome)
+        for name in criteria:
+            word = judgments.get(name)
+            if word == "met":
+                continue
+            effect = effects.get(name)
+            ref = cycle.finding(effect) if effect else f"{outcome.ref}#{name}"
+            unmet[ref] = (
+                f"{name} is {word if word in {'not met', 'not measured'} else 'not judged'}"
+            )
+            if not effect:
+                source = outcome.record.source_report
+    return unmet, source
 
 
 def unadmitted(
@@ -2638,6 +2739,7 @@ class State:
     open_targets: frozenset[str]
     unmeasured: tuple[tuple[str, str], ...]
     unread_effects: tuple[str, ...]
+    criterion_outcome: str | None
     spent: int
     completed: int
     bound: int
@@ -2737,7 +2839,32 @@ class State:
         owed = {root for root, _ in self.unmeasured} | set(
             self.cycle.unread_effect_roots
         )
-        return tuple(root for root in self.cycle.roots if root in owed)
+        roots = tuple(
+            root
+            for root in self.cycle.roots
+            if root in owed or root == self.criterion_outcome
+        )
+        return roots or ((self.criterion_outcome,) if self.criterion_outcome else ())
+
+    @cached_property
+    def due_outcome(self) -> tuple[str, Document] | None:
+        """The source and exact measured head of the next closing outcome."""
+        if (
+            self.head is None
+            or not measured_a_card(self.head)
+            or self.contradictions
+            or self.stop
+            or self.dirty_work
+            or self.running
+            or self.awaiting_decision
+        ):
+            return None
+        sources = self.outcome_pending or tuple(
+            ref.rpartition("#")[0] for ref in self.unread_effects
+        )
+        if sources and (head := _measured_head(self.cycle, sources[0])):
+            return sources[0], head
+        return None
 
     @cached_property
     def effect_pending(self) -> list[dict[str, Any]]:
@@ -3030,11 +3157,11 @@ class State:
             return None, "a card is waiting for an operator decision"
         if self.dirty_work:
             return None, "the entries of `owed` are not work a launch can take up yet"
-        if self.outcome_pending:
+        if self.outcome_pending and self.due_outcome:
+            source, head = self.due_outcome
             return "outcome", (
                 "after the committed post-verification O(n) observation, launch "
-                f"/outcome-review {self.outcome_pending[0]} "
-                f"{self.head and self.head.path} with wave_driver.py launch-outcome --collection "
+                f"/outcome-review {source} {head.path} with wave_driver.py launch-outcome --collection "
                 "<each close-round collect.json of --guide's own waves> --collection "
                 "<launch-verify collect-final.json>"
             )
@@ -3626,6 +3753,7 @@ def fold(
     )
     unmeasured = unmeasured_findings(cycle)
     unread_effects = unmeasured_effects(cycle)
+    unmet, criterion_outcome = goal_debt(cycle, goal)
     limits = report_preflight._guard().known_limitations(facts, links.guides)
     uncarded = [
         ref for ref in uncarded_findings(cycle) if ref not in open_targets | below_floor
@@ -3653,8 +3781,13 @@ def fold(
             for card in sorted(cards.unmeasured)
         ),
         *(
-            f"{ref}: it is open"
+            f"{ref}: it is open" + (f"; {unmet[ref]}" if ref in unmet else "")
             for ref in sorted(open_targets - target_ivs - historical)
+        ),
+        *(
+            f"{ref}: {reason}; a new closing outcome must judge it"
+            for ref, reason in unmet.items()
+            if "#BC-" in ref
         ),
         *(f"{head.path}: {check}" for check in unpassed_checks(head) if head),
         *(
@@ -3682,6 +3815,11 @@ def fold(
         ),
     ]
     notes = [f"{ref}: open below the severity floor; it blocks nothing" for ref in low]
+    notes += [
+        f"{ref}: {reason}; an operator decision closed it"
+        for ref, reason in unmet.items()
+        if any(word == "rejected" for _, word in cycle.decided.get(ref, ()))
+    ]
     notes += [
         f"{ref}: entered outside the target scope" for ref in sorted(outside_scope)
     ]
@@ -3760,6 +3898,7 @@ def fold(
         open_targets=open_targets,
         unmeasured=tuple(unmeasured),
         unread_effects=tuple(unread_effects),
+        criterion_outcome=criterion_outcome,
         spent=spent,
         completed=completed,
         bound=bound,
@@ -3791,7 +3930,9 @@ def effect_replan_batch(state: State) -> dict[str, Any] | None:
     batch = state.effect_pending[0]
     outcome = state.cycle.facts.documents[batch["source_report"]]
     source = outcome.record.source_report or ""
-    if outcome not in state.cycle.measuring(source, _measured_head(state, source)):
+    if outcome not in state.cycle.measuring(
+        source, _measured_head(state.cycle, source)
+    ):
         return None
     return batch
 
@@ -3858,14 +3999,13 @@ def _unmeasured(ref: str, source: str) -> str:
     )
 
 
-def _measured_head(state: State, source: str) -> Document | None:
+def _measured_head(cycle: Cycle, source: str) -> Document | None:
     """R3: a root is measured before the first EFF replan, a carded EFF after its own."""
-    cycle = state.cycle
     if source in cycle.roots:
         return cycle.heads[0]
     if source not in {outcome.ref for outcome in cycle.outcomes}:
         return None
-    stage, found = 0, state.head
+    stage, found = 0, cycle.chain.head
     for part in cycle.chain.segments:
         stage += part.effect is not None
         if any(
@@ -3888,7 +4028,7 @@ def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
             for ref in _owed_by(state, source)
         )
         return
-    head = _measured_head(state, source)
+    head = _measured_head(cycle, source)
     if head is None:
         yield (
             f"{source}: no committed verification of this cycle measures it; name a "
@@ -3931,6 +4071,13 @@ def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
             )
         elif classes != {"achieved"} and cycle.finding(ref) not in effects:
             yield f"{ref}: a row that is not `achieved` needs an EFF that names it"
+    judgments, criterion_refs = criterion_judgments(event), criterion_effects(event)
+    for name in goal_criteria(cycle.facts, state.package["Goal doc"]):
+        word = judgments.get(name)
+        if word not in {"met", "not met", "not measured"}:
+            yield f"{name}: give the Goal criterion one judgment and its evidence"
+        elif word != "met" and name not in criterion_refs:
+            yield f"{name}: it is {word}; it needs an EFF that names it"
 
 
 def _head_refusals(chain_: Chain, event: Document) -> Iterator[str]:
@@ -4006,6 +4153,35 @@ def draft_refusals(root: Path, path: str, text: str) -> list[str]:
     event = facts.drafts[canonical_ref(path)]
     closing = facts.documents.get(event.record.closing_report or "")
     source, citing = event.record.source_report, []
+    if source and event.record.mode == "closing":
+        goals = {
+            goal
+            for guide in facts.documents.values()
+            if guide.record.role == GUIDE
+            and (goal := guide.record.package.get("Goal doc"))
+            and source in goal_roots(facts, goal, [])
+        }
+        source_report = facts.documents.get(source)
+        source_head = (
+            facts.documents.get(source_report.record.closing_report or "")
+            if source_report
+            else None
+        )
+        for ref in dict.fromkeys(
+            ref
+            for check in (closing, source_head)
+            if check
+            for ref in sorted(check.guides)
+        ):
+            guide = facts.documents.get(ref)
+            if guide and (goal := guide.record.package.get("Goal doc")):
+                state = fold(facts, goal)
+                if source in state.cycle.roots or any(
+                    source == outcome.ref for outcome in state.cycle.outcomes
+                ):
+                    return refusals(state, event)
+        if len(goals) == 1:
+            return refusals(fold(facts, next(iter(goals))), event)
     if source and event.record.mode != "closing":
         # Such a draft may name no verification: a guide citing its source will do.
         citing = [
