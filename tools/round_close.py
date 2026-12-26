@@ -7392,9 +7392,12 @@ def _launch_refusal(
     amendments = given["budget_amendments"]
     try:
         if step == "repair":
-            admission = cycle_fold.attempt_admission(state, guide, head)
-            if admission.reason is not None:
-                return admission.reason
+            cards = None
+            if state.head is not None or state.chain.segments[-1].source is None:
+                admission = cycle_fold.attempt_admission(state, guide, head)
+                if admission.reason is not None:
+                    return admission.reason
+                cards = sorted(admission.cards)
             effect = state.head is None and state.chain.segments[-1].effect
             outcomes = given["outcomes"] if effect else ()
             if effect and not outcomes:
@@ -7411,7 +7414,7 @@ def _launch_refusal(
                 head,
                 ledger,
                 None,
-                sorted(admission.cards),
+                cards,
                 recheck_readers=False,
                 outcomes=outcomes,
                 outcome_accounting=accounting if effect else None,

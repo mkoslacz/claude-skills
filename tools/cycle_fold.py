@@ -2915,10 +2915,11 @@ class State:
         ):
             return "budget", bound
         if not self.begun:
-            attempt = attempt_admission(self, self.guide.path, self.feedback)
-            if attempt.reason is not None:
-                return None, attempt.reason
             part = self.chain.segments[-1]
+            if part.source is None:
+                attempt = attempt_admission(self, self.guide.path, self.feedback)
+                if attempt.reason is not None:
+                    return None, attempt.reason
             kind = (
                 "admitted EFF replan"
                 if part.effect is not None
@@ -3208,6 +3209,8 @@ def attempt_admission(
         )
     elif state.begun and state.replan_due and not state.active_act:
         reason = "an open target IV requires its replanned guide before another implementation attempt"
+    elif held and not required:
+        reason = "a card is waiting for an operator decision"
     elif state.begun and not required:
         reason = "no dirty cards are available for repair"
     elif state.active_act and parked:

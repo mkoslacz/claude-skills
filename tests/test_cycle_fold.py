@@ -3119,6 +3119,54 @@ class ResumeOutputTests(unittest.TestCase):
             (count, state["next_attempt"], state["next_action"]),
         )
 
+    def test_a_first_attempt_with_only_a_held_card_names_the_decision(self) -> None:
+        cycle = Package(
+            self,
+            {A: (OP_1,)},
+            lambda path, text: text.replace(
+                "### IMPL-1: Card 1\n",
+                "### IMPL-1: Card 1\n\n**Decision needed:** which one?\n",
+            ),
+        )
+        status, resumed, error = cycle.resume_()
+        self.assertEqual(0, status, error)
+        answer = round_evidence.repair_preflight(
+            cycle.root, GUIDE, "none", cycle.ledger, None, [A]
+        )
+        self.assertEqual(
+            (False, "a card is waiting for an operator decision"),
+            (answer["launch_admitted"], resumed["next_action"]),
+        )
+        self.assertEqual(resumed["next_action"], answer["reason"])
+
+    def test_a_record_only_target_iv_keeps_its_first_pass(self) -> None:
+        from tests.test_round_evidence import guide
+
+        cycle = Package(self, {A: (OP_1,)})
+        finding = f"| IV-01 | Gap | medium | `{A}` | src/1.py | unread | repair |\n"
+        head = cycle.verify("verified", ivs=finding)
+        target = f"{head}#IV-01"
+        cycle.row(target)
+        later = cycle.replan(head, target)
+        plan = guide(("Agent 1", "IMPL-1", "none"))
+        cycle.rework(
+            later,
+            "## Handoff",
+            f"{plan[plan.index('## Execution plan') :]}\n## Handoff",
+        )
+        status, resumed, error = cycle.resume_()
+        self.assertEqual(0, status, error)
+        self.assertEqual(
+            "admitted target-IV replan: first attempt of the new guide",
+            resumed["next_action"],
+        )
+        self.assertEqual(
+            ["IMPL-1"],
+            round_evidence.prepare_attempt_cards(
+                cycle.root, later, cycle.text(later), 1, ["IMPL-1"], head, None
+            ),
+        )
+
     def test_the_plan_the_repair_and_the_reading_of_an_effect_are_due_launches(
         self,
     ) -> None:

@@ -3732,6 +3732,12 @@ def prepare_attempt_cards(
             ledger=ledger,
             amendments=inner_redispatch.budget_amendments(request),
         )
+        if (
+            not state.begun
+            and canonical_ref(guide) == state.guide.ref
+            and state.chain.segments[-1].source is not None
+        ):
+            return cards
         skipped = {
             tier.normalise_card(card.rpartition("#")[2])
             for card in state.awaiting_decision.keys()
