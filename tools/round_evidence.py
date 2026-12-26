@@ -3199,21 +3199,7 @@ def committed_parked_cards(
 
 
 def _comparable(context: Mapping[str, Any]) -> str:
-    """The coordinates both current and older preflights bind."""
-    inputs = context.get("inputs", {})
-    state = context.get("state") or {}
-    return canonical_json(
-        {
-            "inputs": {
-                key: canonical_ref(value) if isinstance(value, str) else value
-                for key in ("guide", "verification", "ledger", "supplement")
-                if (value := inputs.get(key)) is not None
-            },
-            "cards": sorted(map(canonical_ref, context["attempted_cards"])),
-            "corrections": context.get("measurement_corrections", []),
-            "round": context.get("delivery_round", state.get("next_attempt")),
-        }
-    )
+    return canonical_json(attempt_identity.context_binding(context))
 
 
 def _admit_measurement_corrections(
@@ -3342,6 +3328,14 @@ def repair_preflight(
         not isinstance(attempt_base, str)
         or round_close.FULL_SHA.fullmatch(attempt_base) is None
         or not facts.ancestor(attempt_base, facts.head)
+        or (writer_start is not None and not facts.ancestor(attempt_base, writer_start))
+        or (
+            verification != "none"
+            and not facts.ancestor(
+                round_close._adding_commit(root, facts.head, verification),
+                attempt_base,
+            )
+        )
     ):
         raise RoundEvidenceError(
             f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
@@ -3896,6 +3890,9 @@ def repair_dispatch_context(
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
+            # Released contexts did not carry a base.
+            if "base" not in value:
+                fresh.pop("base", None)
             if _comparable(fresh) != _comparable(value):
                 raise ValueError(
                     "attempt context is stale or altered; repeat repair-preflight"

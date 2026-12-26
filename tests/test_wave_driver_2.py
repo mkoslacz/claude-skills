@@ -10261,6 +10261,33 @@ class PostCloseSequenceTests(unittest.TestCase):
 class AttemptContextIdentityTests(unittest.TestCase):
     """`pragmatic-review-report-v163.md#CR-01`: an attempt context is its content."""
 
+    def test_an_earlier_wave_survives_a_change_to_rendered_resume_instructions(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            records = Path(temporary)
+            declared = self.attempt_waves(records)
+            value = {
+                "inputs": {"guide": "g.md", "verification": "v.md", "ledger": "l.md"},
+                "base": "a" * 40,
+                "delivery_round": 3,
+                "reservation": "launch:one",
+                "attempted_cards": ["g.md#IMPL-1"],
+            }
+            for name, changes in (
+                ("wave1", {"state": {"repair_invocation": "earlier wording"}}),
+                ("wave2", {"state": {"repair_invocation": "later wording"}}),
+                ("wave2-other", {"reservation": "launch:two"}),
+                ("wave3", {}),
+            ):
+                (records / name / "repair-preflight.json").write_text(
+                    json.dumps({**value, **changes})
+                )
+            runs = subject._attempt_earlier_runs(
+                records, "wave3", 3, declared, self.GUIDE_TEXT, ()
+            )
+            self.assertEqual(["wave1", "wave2"], [run for run, _launch, _path in runs])
+
     def test_the_final_close_reads_an_earlier_wave_whose_context_is_a_copy(
         self,
     ) -> None:

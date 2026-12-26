@@ -55,11 +55,30 @@ def compare(
     }
 
 
-def attempt_context_digest(context: object) -> str | None:
+def context_binding(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The coordinates both current and older preflights bind."""
+    inputs = context.get("inputs", {})
+    state = context.get("state") or {}
+    return {
+        "inputs": {
+            key: canonical_ref(value) if isinstance(value, str) else value
+            for key in ("guide", "verification", "ledger", "supplement")
+            if (value := inputs.get(key)) is not None
+        },
+        "cards": sorted(map(canonical_ref, context["attempted_cards"])),
+        "corrections": context.get("measurement_corrections", []),
+        "round": context.get("delivery_round", state.get("next_attempt")),
+        "base": context.get("base"),
+        "reservation": context.get("reservation"),
+    }
+
+
+def attempt_context_digest(context: object, *, binding: bool = False) -> str | None:
     """One attempt context's identity: the SHA-256 of its canonical JSON.
 
     Every reader reads the parsed `repair-preflight` result, never its path, and
     that command prints exactly this form, so the digest is its file's SHA-256.
+    Dispatch compares the binding instead, since the resume display can change.
     Two paths holding one result are one context
     (`pragmatic-review-report-v163.md#CR-01`). None when absent or unreadable.
     """
@@ -67,7 +86,17 @@ def attempt_context_digest(context: object) -> str | None:
         return None
     try:
         value = json.loads(Path(context).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if (
+            binding
+            and isinstance(value, dict)
+            and {
+                "attempted_cards",
+                "inputs",
+            }
+            <= value.keys()
+        ):
+            value = context_binding(value)
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
@@ -90,7 +119,7 @@ def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
         guide=launch.get("guide"),
         feedback=launch.get("resumes") or launch.get("verification"),
         supplement=launch.get("measurement_repairs"),
-        context=attempt_context_digest(value) or value,
+        context=attempt_context_digest(value, binding=True) or value,
         cards=(),
     )
 

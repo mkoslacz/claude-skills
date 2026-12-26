@@ -2740,6 +2740,24 @@ class ResumeOutputTests(unittest.TestCase):
                 cycle.root, GUIDE, head, None, ["IMPL-2"], saved, recheck_readers=False
             )
 
+    def test_a_context_cannot_start_before_its_feedback_was_committed(self) -> None:
+        cycle = Package(self)
+        before_feedback = git(cycle.root, "rev-parse", "HEAD").strip()
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        head = str(cycle.head)
+        admitted = round_evidence.repair_preflight(
+            cycle.root, GUIDE, head, cycle.ledger, None, [B]
+        )
+        saved = cycle.root / ".git/attempt.json"
+        saved.write_text(json.dumps({**admitted, "base": before_feedback}))
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "stale writer base"
+        ):
+            round_evidence.repair_dispatch_context(
+                cycle.root, GUIDE, head, None, [B], saved, recheck_readers=False
+            )
+
     def test_writer_base_decides_whether_an_answer_owes_a_card(self) -> None:
         cycle = waiting(self, row=True)
         head = str(cycle.head)
