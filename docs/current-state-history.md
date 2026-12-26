@@ -200,6 +200,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   each instruction once, rules are read from `AI/Rules/`, and the post-write hook starts the doctor from the installed skill.
   16.13.16: repairs 16.13.15 (`98528fbb`, `8c0d06ef`): format 4 notes need evidence and search phrases again, `repo:` references
   are resolved, a note older than the cutover is checked by its own format, `receipt_profile` leaves the skills.
+  16.13.17: the closing path, part one of package P2 (guide `…-20261223-1212-closing-path-impl-guide-20261223-1240.md`, four
+  rounds, nine of eleven cards verified; `IMPL-3` and `IMPL-7` repaired after the bound and checked apart, `G-492`):
+  `tools/cycle_fold.py` is the one reader of a cycle's state for `resume`, `observe`, `progress` and the draft checks.
+  `correct-head`, `correct-source` and the gate's `limit_seconds` (`G-478`) are gone. The phase machine still guards the
+  launches; it leaves with part two, which also owes the closing outcome and both size limits (`G-482`).
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
