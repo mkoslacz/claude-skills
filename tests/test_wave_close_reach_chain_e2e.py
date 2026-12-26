@@ -133,7 +133,6 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
             "--skip",
             "retain=fixture writer did not launch a Workflow",
             "--final",
-            "--no-context-budget",
             "--gate-overlay",
             GITLINK,
             "--gate-command",

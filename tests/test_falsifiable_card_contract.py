@@ -3052,11 +3052,11 @@ class ExecutableReadHowTests(unittest.TestCase):
     CORRECTED = (
         "`python3 -c \"import sys;sys.path.insert(0,'.');"
         "from tests.test_skill_behaviour import load_fixture;"
-        "print(load_fixture('context-budget.json')['families'])\"`"
+        "print(load_fixture('families.json')['families'])\"`"
     )
     STRAY_QUOTE = CORRECTED.replace(
-        "load_fixture('context-budget.json')",
-        "load_fixture('context-budget.json\")')",
+        "load_fixture('families.json')",
+        "load_fixture('families.json\")')",
     )
 
     @classmethod

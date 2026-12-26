@@ -83,7 +83,6 @@ class _IntegrationGapChain(_Fixture):
             "--final",
             "--gate-command",
             gate,
-            "--no-context-budget",
             *extra,
         )
         try:

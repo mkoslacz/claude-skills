@@ -745,21 +745,6 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "recorded in this field.",
     ),
     (
-        "context-budget integration paragraph",
-        "start-impl/SKILL.md",
-        "When mandatory-path prose changed, commit those inputs, then run `python3 "
-        "<resolved-toolkit>/tools/context_budget_rerecord.py apply --advance-provenance` "
-        "before the whole-tree run. Declare its three outputs — "
-        "`tests/fixtures/skill-behaviour/context-budget.json`, "
-        "`tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration "
-        "writer's owned set. If the tool requires an output commit, commit its generated "
-        "outputs and repeat that same command: the second pass derives provenance from "
-        "the existing commit, never a future SHA. This intermediate state is not verified. "
-        "Never hand-edit the fixture; require the final verified result and run "
-        "`python3 <resolved-toolkit>/tools/context_budget_rerecord.py check` before the "
-        "final output commit.",
-    ),
-    (
         "card-carrying receipt scope",
         "start-impl/SKILL.md",
         "- **Worker terminal receipts:** {one canonical "
@@ -11114,12 +11099,6 @@ STEP_FOUR_BOUND_MEASUREMENT_SENTENCE = (
     "one recorded\n"
     "   value take an **ordered wave**."
 )
-STEP_FOUR_CONTEXT_BUDGET_EXCEPTION = (
-    "The context-budget re-record is the integration writer's step, so two cards "
-    "that both grow a mandatory-path file are not ordered by this relation; the "
-    "integration writer reconciles their combined effect once, and the relation "
-    "stays unchanged for every other recorded value."
-)
 STEP_FOUR_POST_REMOVAL_SENTENCE = (
     "4. **A card whose subject exists only after a sibling's removal** — it never "
     "runs concurrently\n"
@@ -11331,22 +11310,6 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertEqual(
             step_four_relation_reading(without_binding)["binds_a_recorded_measurement"],
             0,
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_context_budget_rerecord_is_the_relation_three_integration_exception(
-        self,
-    ) -> None:
-        planner = self.planner()
-        self.assertIn(STEP_FOUR_CONTEXT_BUDGET_EXCEPTION, planner)
-        without_exception = planner.replace(STEP_FOUR_CONTEXT_BUDGET_EXCEPTION, "", 1)
-        self.assertNotIn(STEP_FOUR_CONTEXT_BUDGET_EXCEPTION, without_exception)
-        self.assertGreater(
-            step_four_relation_reading(without_exception)[
-                "binds_a_recorded_measurement"
-            ],
-            0,
-            "the exception must not erase relation four itself",
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)

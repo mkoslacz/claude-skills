@@ -14,12 +14,6 @@ OWNER_SINKS = ("blob_at", "history", "read_artifact")
 
 NOT_LIFECYCLE: dict[str, str] = {
     "tools/codex_native.py:admit_workspace": "Reads the execution-budget ledger that admits a writer workspace.",
-    "tools/context_budget_rerecord.py:_budget_at_commit": "Reads the committed budget fixture used by the context-budget tool.",
-    "tools/context_budget_rerecord.py:_installed_skills_at_commit": "Lists installed skill files for a context-budget snapshot.",
-    "tools/context_budget_rerecord.py:apply": "Reads installed skill sources and the selected package path.",
-    "tools/context_budget_rerecord.py:apply_with_provenance": "Reads the context-budget fixture and installed skill source.",
-    "tools/context_budget_rerecord.py:check": "Reads the selected Python module for context-budget measurement.",
-    "tools/context_budget_rerecord.py:measure_commit": "Lists committed skill files for context-budget measurement.",
     "tools/critical_paths.py:check": "Reads the repository's critical-path record, a repository description outside every lifecycle role that the dispatcher classifies documentation.",
     "tools/gate_depth.py:test_reach": "Reads discovered Python test sources to derive import reach; never a lifecycle artifact.",
     "tools/cycle_fold.py:read": "Lists the tracked names under both roots and the cycle-state folders in one call; every name then becomes a folded identity.",

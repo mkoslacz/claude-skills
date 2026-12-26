@@ -537,9 +537,8 @@ class CloseRoundTests(base.StubToolkitFixture):
                 )
 
     def close_round(
-        self, *extra: str, skip_context_install: bool = True, wave: str = "1"
+        self, *extra: str, wave: str = "1"
     ) -> tuple[int, dict[str, Any], str]:
-        skips = ("commit",) + ("context",) if skip_context_install else ("commit",)
         code, out, err = drive(
             "close-round",
             wave,
@@ -554,7 +553,8 @@ class CloseRoundTests(base.StubToolkitFixture):
             str(self.records),
             "--skip",
             "retain=the fixture launched no workflow",
-            *(a for step in skips for a in ("--skip", f"{step}=fixture omits {step}")),
+            "--skip",
+            "commit=fixture omits commit",
             *extra,
         )
         return code, dict(json.loads(out)) if out else {}, err
@@ -962,7 +962,6 @@ class CloseRoundTests(base.StubToolkitFixture):
             subject.close_round_plan(
                 {"agents": []},
                 True,
-                has_context_budget=False,
             ),
         )
 
@@ -980,7 +979,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                 False,
                 root=mirror,
                 wave_paths=paths,
-                has_context_budget=False,
                 **kwargs,
             )
 
@@ -1021,7 +1019,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                 False,
                 root=self.root,
                 wave_paths=("src/a.py",),
-                has_context_budget=False,
             ),
         )
         # The final close's steps and their order are unchanged.
@@ -1033,7 +1030,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                 root=mirror,
                 wave_paths=("tools/alpha.py",),
                 cross_module=True,
-                has_context_budget=False,
             ),
         )
 
@@ -1369,7 +1365,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                 {"agents": []},
                 True,
                 target_gate=("./check.sh",),
-                has_context_budget=False,
             ),
         )
         (self.root / "tools" / "concurrent_test_run.py").unlink()
@@ -1386,7 +1381,6 @@ class CloseRoundTests(base.StubToolkitFixture):
                 "--gate-command",
                 "sh -c 'echo target'",
                 "--no-context-budget",
-                skip_context_install=False,
             )
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         self.assertEqual(
@@ -1426,10 +1420,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         close_step = next(step for step in result["steps"] if step["step"] == "close")
         inner = json.loads(Path(close_step["log"] + ".out").read_text())
         inner_steps = {step["step"]: step for step in inner["steps"]}
-        self.assertEqual(
-            "the target declares no context budget",
-            inner_steps["context"]["skip_reason"],
-        )
+        self.assertEqual(0, list(inner_steps).count("context"))
         self.assertEqual(0, list(inner_steps).count("install"))
 
     @contextmanager
@@ -1753,7 +1744,7 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         head = git(self.root, "rev-parse", "HEAD")
         writers_return("The jobs are still running; the monitors will notify me.")
-        code, out, error = close("commit", "context")
+        code, out, error = close("commit")
         refused = json.loads(out)
         self.assertEqual(
             (1, "failed", "retain"), (code, refused["status"], refused["failed_step"])
@@ -1776,7 +1767,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertFalse((self.run_dir / "collect.json").exists())
 
         writers_return(None)
-        code, out, error = close("commit", "context")
+        code, out, error = close("commit")
         self.assertEqual((0, "ok"), (code, json.loads(out)["status"]), (out, error))
 
     def test_final_handover_uses_the_latest_collection_head_for_integration_base(
@@ -3049,8 +3040,6 @@ class CloseRoundTests(base.StubToolkitFixture):
             "retain=fixture",
             "--skip",
             "commit=fixture",
-            "--skip",
-            "context=fixture",
         )
         self.assertEqual(0, code, err)
         action = json.loads(out)

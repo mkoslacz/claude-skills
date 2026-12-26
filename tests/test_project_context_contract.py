@@ -31,15 +31,14 @@ CLAUDE_MD_TEMPLATE = ROOT / "references" / "claude-md-template.md"
 # Trimming was ranked first and is unavailable for exactly that reason: the material
 # is other cards' delivered work. Making one of the three citations conditional was
 # ranked second and rejected as a lie about the invocation — `learn-project` really
-# does read all three unconditionally, and the fixture's own `what_is_measured`
-# records that an over-count is the useful error direction for a budget.
+# does read all three unconditionally, and an over-count is the useful error
+# direction for a budget.
 #
-# So the number is re-recorded, under this repository's own published rule rather
-# than by eye. `tests/fixtures/skill-behaviour/context-budget.json` `headroom_rule`:
-# ceiling >= measured_max * (1 + headroom_rule_fraction), rounded up to the next
-# 1,000 B. Measured 61,110 B at 5f8e597950f7dd275e2d274f749d9b787c01de72 (this card's
-# base; `learn-project` is in no context family, so this line is the only budget it
-# has). 61,110 x 1.10 = 67,221.0, rounded up to 68,000 B. The decision is recorded in
+# The decision applied the former family headroom formula to this separate budget:
+# measured_max x 1.10, rounded up to the next 1,000 B. Measured 61,110 B at
+# 5f8e597950f7dd275e2d274f749d9b787c01de72 (this card's base; `learn-project` is in no context
+# family, so this line is the only budget it has). 61,110 x 1.10 = 67,221.0, rounded up
+# to 68,000 B. The decision is recorded in
 # docs/audits/operator-decisions-20260904-0055.md.
 #
 # Re-recorded the same way for IMPL-1 of

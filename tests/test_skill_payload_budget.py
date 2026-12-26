@@ -48,6 +48,74 @@ def directory_skill_names(root: Path) -> set[str]:
     }
 
 
+class FamilyHeadroomTests(unittest.TestCase):
+    def test_text_output_warns_only_below_ten_percent_without_failing(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            skill = root / "example" / "SKILL.md"
+            skill.parent.mkdir()
+            prose = "Read `references/shared.md`.\n"
+            skill.write_text(prose, encoding="utf-8")
+            reference = root / "references" / "shared.md"
+            reference.parent.mkdir()
+            fixtures = root / "tests" / "fixtures" / "skill-behaviour"
+            fixtures.mkdir(parents=True)
+            (fixtures / "families.json").write_text(
+                json.dumps(
+                    {
+                        "families": {
+                            "review": {"ceiling_bytes": 100, "skills": ["example"]}
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            for usage, expected in (
+                (90, []),
+                (91, ["context: review leaves 9 B of its 100 B limit"]),
+                (101, ["context: review leaves -1 B of its 100 B limit"]),
+            ):
+                with self.subTest(usage=usage):
+                    reference.write_bytes(b"x" * (usage - len(prose.encode())))
+                    out, err = io.StringIO(), io.StringIO()
+                    with (
+                        mock.patch(
+                            "sys.argv", ["skill_payload_budget.py", "--root", str(root)]
+                        ),
+                        redirect_stdout(out),
+                        redirect_stderr(err),
+                    ):
+                        self.assertEqual(main(), 0, err.getvalue())
+                    self.assertEqual(
+                        expected,
+                        [
+                            line
+                            for line in out.getvalue().splitlines()
+                            if line.startswith("context:")
+                        ],
+                    )
+
+    def test_family_membership_from_before_limits_keeps_the_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            skill = root / "example" / "SKILL.md"
+            skill.parent.mkdir()
+            skill.write_text("# Example\n", encoding="utf-8")
+            fixture = root / "tests/fixtures/skill-behaviour/families.json"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text(
+                json.dumps({"families": {"review": {"skills": ["example"]}}}),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch(
+                    "sys.argv", ["skill_payload_budget.py", "--root", str(root)]
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(main(), 0)
+
+
 class SkillDiscoveryCompletenessTests(unittest.TestCase):
     """EFF-01/IMPL-46: discovery must be provably complete, not merely non-empty.
 

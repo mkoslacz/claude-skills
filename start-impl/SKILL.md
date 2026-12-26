@@ -352,16 +352,7 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
      more records the reason in its own text and the wave report names it. A late regression the
      final run finds is attributed to its wave by diffing `tools/concurrent_test_run.py`'s own
      failing-record-set block against each wave's own block (round 7 `IMPL-3`), never by re-running
-     the whole tree at an earlier wave. The context-budget re-record and whole-tree bullets below
-     therefore run only at the round's last guide execution wave.
-   - When mandatory-path prose changed, commit those inputs, then run
-     `python3 <resolved-toolkit>/tools/context_budget_rerecord.py apply --advance-provenance` before
-     the whole-tree run. Declare its three outputs — `tests/fixtures/skill-behaviour/context-budget.json`,
-     `tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration writer's owned set.
-     If the tool requires an output commit, commit its generated outputs and repeat that same command:
-     the second pass derives provenance from the existing commit, never a future SHA. This intermediate
-     state is not verified. Never hand-edit the fixture; require the final verified result and run
-     `python3 <resolved-toolkit>/tools/context_budget_rerecord.py check` before the final output commit.
+     the whole tree at an earlier wave.
    - Run the full test suite to catch cross-workstream issues; this is the `full` depth. Here that
      is `python3 tools/concurrent_test_run.py --depth full`; in a target repository it is that
      repository's own whole-tree command. A shallower depth requires the recall admission in

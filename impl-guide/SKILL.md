@@ -271,8 +271,6 @@ Done, and `#### Test scenarios` — and, for the third, from what this repositor
    an isolated worktree cannot measure that post-removal subject before the deletion has been
    integrated.
 
-The context-budget re-record is the integration writer's step, so two cards that both grow a mandatory-path file are not ordered by this relation; the integration writer reconciles their combined effect once, and the relation stays unchanged for every other recorded value.
-
 **Fail closed.** A pair whose relation cannot be derived from those declarations shares one agent or
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
 enough.

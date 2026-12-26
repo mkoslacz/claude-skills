@@ -260,7 +260,7 @@ refuses before integration and preserves those reasons in `close.json`.
 ### Single-pass wave close
 
 `wave_driver.py close` executes its ordered close steps in one pass: `integrate`, `reclaim`,
-`context`, `commit`, `collect`, `gate`, and `honouring`.
+`commit`, `collect`, `gate`, and `honouring`.
 Installation remains the release step's `./install.sh`.
 `--cards` selects the exact card set; `--closed-by CARD=SIBLING`, `--integration-path PATH`, and
 `--integration-repair PATH=REASON` preserve sibling closure and integration-path evidence for

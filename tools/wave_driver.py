@@ -17,7 +17,7 @@ never launches: that call belongs to the host harness, the same boundary
 ``tools/codex_wave.py`` already respects.
 
 ``close`` runs the closing half as one ordered pass — integrate, reclaim,
-context re-record, commit, collect, gate and honouring — delegating every step it can to ``tools/round_close.py``,
+commit, collect, gate and honouring — delegating every step it can to ``tools/round_close.py``,
 ``tools/round_evidence.py``, ``tools/worker_terminal_record.py`` and
 ``tools/tier_honouring.py`` rather than re-implementing them.  Every step is its
 own subprocess whose exit status is read; the first failure stops the run and is
@@ -195,15 +195,15 @@ AGY_RECORDS_DIRNAME = "agy"
 CLOSE_STEPS = (
     "integrate",
     "reclaim",
-    "context",
     "commit",
     "collect",
     "gate",
     "honouring",
 )
-CONTEXT_BUDGET_FIXTURE = Path("tests/fixtures/skill-behaviour/context-budget.json")
-#: The repair reason a final close's own committed context outputs carry (OP-02).
-CONTEXT_INTEGRATION_REASON = "context_budget_rerecord.py apply --advance-provenance"
+# Keep the repair reason already recorded for legacy context commits.
+LEGACY_CONTEXT_INTEGRATION_REASON = (
+    "context_budget_rerecord.py apply --advance-provenance"
+)
 
 #: The harness refuses a launch script larger than this. Round-15 wave 1's hand-written
 #: script inlined four ~235 kB briefs, came to 957,849 B and was refused outright, with
@@ -4838,8 +4838,6 @@ class CloseInputs:
     sibling_runs: tuple[str, ...] = ()
     target_gate: tuple[str, ...] = ()
     gate_overlays: tuple[str, ...] = ()
-    has_context_budget: bool = True
-    no_context_budget: bool = False
 
 
 def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]:
@@ -5171,28 +5169,19 @@ def close(
     integration_head: str | None = None
     collected = False
     reclamation: dict[str, Any] | None = None
-    context_staged_paths: set[str] = set()
-    context_message_file: Path | None = None
-    # The context outputs this run's final close committed, kept across a resumed
-    # close so its collect still admits them (OP-02).
+    # A resumed close still admits the paths its old context step committed.
     context_record = run_dir / "context-committed-paths.json"
-    context_committed: set[str] = set()
-    if inputs.final and context_record.is_file():
-        context_committed = set(json.loads(context_record.read_text(encoding="utf-8")))
-
-    def effective_integration() -> tuple[list[str], list[str]]:
-        added = [
-            path
-            for path in sorted(context_committed)
-            if path not in inputs.integration_paths
-        ]
-        return (
-            [*inputs.integration_paths, *added],
-            [
-                *inputs.integration_repairs,
-                *(f"{path}={CONTEXT_INTEGRATION_REASON}" for path in added),
-            ],
-        )
+    legacy_paths = (
+        sorted(set(json.loads(context_record.read_text(encoding="utf-8"))))
+        if inputs.final and context_record.is_file()
+        else []
+    )
+    added = [path for path in legacy_paths if path not in inputs.integration_paths]
+    effective_paths = [*inputs.integration_paths, *added]
+    effective_repairs = [
+        *inputs.integration_repairs,
+        *(f"{path}={LEGACY_CONTEXT_INTEGRATION_REASON}" for path in added),
+    ]
 
     all_agents = [
         agent
@@ -5339,7 +5328,8 @@ def close(
             collect_flags(
                 collect_cards,
                 inputs.closed_by,
-                *effective_integration(),
+                effective_paths,
+                effective_repairs,
                 verification=verification,
                 measurement_repairs=measurement_repairs,
                 attempt_context=attempt_context,
@@ -5466,13 +5456,10 @@ def close(
 
     for name in () if blocked else CLOSE_STEPS:
         if name in skips:
-            omitted_input = {"context": "--final would supply this step"}.get(
-                name, f"{name} was explicitly omitted"
-            )
             step = StepResult(
                 name,
                 "skipped",
-                detail=f"{omitted_input}; operator reason: {skips[name]}",
+                detail=f"{name} was explicitly omitted; operator reason: {skips[name]}",
                 skip_reason=skips[name],
             )
         elif name == "integrate" and (
@@ -5558,56 +5545,6 @@ def close(
                         for entry in kept_entries
                     )
                 step = StepResult(name, "ok", exit_code=0, detail=detail)
-        elif name == "context":
-            if not inputs.final:
-                step = deferred(name, "not the final wave; pass --final")
-            else:
-                from tools.round_evidence import context_rerecord_targets
-
-                targets = set(context_rerecord_targets())
-                already_staged = set(
-                    _git(root, "diff", "--cached", "--name-only").splitlines()
-                )
-                if already_staged and already_staged <= targets:
-                    # Resuming after an interrupted pass-1 or pass-2 commit:
-                    # commit the already-staged context outputs first rather than
-                    # re-running pass 1 against interim bytes.
-                    context_staged_paths = already_staged
-                    context_message_file = run_dir / "context-commit-message.txt"
-                    context_message_file.write_text(
-                        f"chore(context): re-record the context figures wave {wave} moved\n",
-                        encoding="utf-8",
-                    )
-                    step = StepResult(
-                        name,
-                        "ok",
-                        exit_code=0,
-                        detail="done: context outputs already staged for commit",
-                    )
-                else:
-                    step = python_tool(
-                        name,
-                        "context_budget_rerecord.py",
-                        "apply",
-                        "--advance-provenance",
-                        "--root",
-                        str(root),
-                    )
-                    if step.status == "ok":
-                        context_staged_paths = {
-                            path
-                            for path in _git(root, "diff", "--name-only").splitlines()
-                            if path in targets
-                        }
-                        if context_staged_paths:
-                            _git(root, "add", "--", *sorted(context_staged_paths))
-                            context_message_file = (
-                                run_dir / "context-commit-message.txt"
-                            )
-                            context_message_file.write_text(
-                                f"chore(context): re-record the context figures wave {wave} moved\n",
-                                encoding="utf-8",
-                            )
         elif name == "commit":
             if not inputs.final:
                 step = deferred(name, "not the final wave; pass --final")
@@ -5622,29 +5559,13 @@ def close(
                 )
             elif inputs.message_file is None:
                 staged = _git(root, "diff", "--cached", "--name-only").splitlines()
-                if (
-                    context_message_file is not None
-                    and set(staged) == context_staged_paths
-                ):
-                    step = python_tool(
-                        name,
-                        "lifecycle_gate_dispatch.py",
-                        "--root",
-                        str(root),
-                        "--commit-index",
-                        "--message-file",
-                        str(context_message_file),
-                    )
-                else:
-                    step = StepResult(
-                        name,
-                        "failed",
-                        exit_code=1,
-                        detail=(
-                            "a message file is required for staged paths: "
-                            + ", ".join(staged)
-                        ),
-                    )
+                step = StepResult(
+                    name,
+                    "failed",
+                    exit_code=1,
+                    detail="a message file is required for staged paths: "
+                    + ", ".join(staged),
+                )
             else:
                 step = python_tool(
                     name,
@@ -5655,58 +5576,6 @@ def close(
                     "--message-file",
                     str(inputs.message_file),
                 )
-            committed_now: set[str] = set()
-            if step.status == "ok" and context_staged_paths:
-                committed_now |= context_staged_paths
-                # OP-04: finish the two-pass provenance transition before full-gate.
-                pass2 = python_tool(
-                    name,
-                    "context_budget_rerecord.py",
-                    "apply",
-                    "--advance-provenance",
-                    "--root",
-                    str(root),
-                )
-                if pass2.status != "ok":
-                    step = pass2
-                else:
-                    from tools.round_evidence import context_rerecord_targets
-
-                    targets = set(context_rerecord_targets())
-                    pass2_paths = {
-                        path
-                        for path in _git(root, "diff", "--name-only").splitlines()
-                        if path in targets
-                    }
-                    if pass2_paths:
-                        _git(root, "add", "--", *sorted(pass2_paths))
-                        pass2_message = run_dir / "context-commit-pass2-message.txt"
-                        pass2_message.write_text(
-                            f"chore(context): re-record the context figures wave {wave} moved, pass 2\n",
-                            encoding="utf-8",
-                        )
-                        step = python_tool(
-                            name,
-                            "lifecycle_gate_dispatch.py",
-                            "--root",
-                            str(root),
-                            "--commit-index",
-                            "--message-file",
-                            str(pass2_message),
-                        )
-                        if step.status == "ok":
-                            committed_now |= pass2_paths
-            if committed_now:
-                context_committed |= committed_now
-                context_record.write_text(
-                    json.dumps(sorted(context_committed)) + "\n", encoding="utf-8"
-                )
-            if step.status == "ok" and committed_now and integration_head is not None:
-                # The context commits moved HEAD: collect admits them only from a
-                # capture taken there (OP-02).
-                step = integrate_and_capture(name)
-                if step.status == "ok":
-                    integration_head = _git(root, "rev-parse", "HEAD")
         elif name == "collect":
             if integration_head is None or not integration_capture.is_file():
                 step = deferred(name, "integration capture is absent")
@@ -5833,7 +5702,6 @@ def close(
         if admission_status == "partial"
         else "ok"
     )
-    effective_paths, effective_repairs = effective_integration()
     return {
         "command": "close",
         "wave": wave,
@@ -7567,7 +7435,6 @@ def close_round_plan(
     *,
     run_id: str = "run",
     target_gate: Sequence[str] = (),
-    has_context_budget: bool = True,
     collections: Sequence[Path] = (),
     root: Path | None = None,
     wave_paths: Sequence[str] = (),
@@ -8742,29 +8609,10 @@ def close_round(
                 for declaration in inputs.skip_declarations
                 if declaration.partition("=")[0].strip() not in {"retain", "readings"}
             )
-            if not inputs.final:
-                close_skips += tuple(
-                    f"{step}=not the final wave; close-round --final runs this step"
-                    for step in ("context", "commit")
-                    if step not in operator_skips
+            if not inputs.final and "commit" not in operator_skips:
+                close_skips += (
+                    "commit=not the final wave; close-round --final runs this step",
                 )
-            if inputs.final and (
-                not inputs.has_context_budget or inputs.no_context_budget
-            ):
-                if inputs.no_context_budget and "context" in operator_skips:
-                    raise WaveDriverError(
-                        "WAVE_DRIVER_CLOSE: --no-context-budget conflicts with --skip context; "
-                        + next_step(
-                            _driver(
-                                "close-round",
-                                wave,
-                                run_id,
-                                "--final --no-context-budget",
-                            )
-                        )
-                    )
-                if "context" not in operator_skips:
-                    close_skips += ("context=the target declares no context budget",)
             prior_record: Mapping[str, Any] | None = None
             prior_path = run_dir / "close.json"
             try:
@@ -9356,7 +9204,6 @@ def close_round(
             runs[1:],
             run_id=run_id,
             target_gate=inputs.target_gate,
-            has_context_budget=inputs.has_context_budget,
             collections=inputs.collections,
             root=root,
             wave_paths=wave_paths,
@@ -12753,7 +12600,11 @@ def _parser() -> argparse.ArgumentParser:
         type=shlex.split,
         help="target repository gate argv, parsed once as a shlex string and run without a shell; wrap a chain as \"sh -c '<command && command>'\"",
     )
-    closing_round.add_argument("--no-context-budget", action="store_true")
+    closing_round.add_argument(
+        "--no-context-budget",
+        action="store_true",
+        help="Accepted for compatibility and has no effect.",
+    )
     verifying = commands.add_parser(
         "launch-verify",
         help="write every protected-launch input of the final verification",
@@ -13245,8 +13096,6 @@ def main(
             sibling_runs=tuple(args.sibling_runs),
             target_gate=tuple(getattr(args, "gate_command", None) or ()),
             gate_overlays=tuple(getattr(args, "gate_overlay", ())),
-            has_context_budget=(args.root.resolve() / CONTEXT_BUDGET_FIXTURE).is_file(),
-            no_context_budget=getattr(args, "no_context_budget", False),
         )
         if args.command == "close-round":
             result = close_round(

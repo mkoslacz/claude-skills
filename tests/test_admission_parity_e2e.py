@@ -421,7 +421,6 @@ class SelectiveRepairCell(AdmissionParityFixture):
             "--final",
             "--gate-command",
             "python3 -c 'print(\"fixture gate\")'",
-            "--no-context-budget",
         )
         self.assertEqual(
             (

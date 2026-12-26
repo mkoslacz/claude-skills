@@ -505,12 +505,6 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   only to a leading directory whose basename starts `plumbrule-suite-git-` and whose `git` is an
   executable **symlink**, with nothing else inside it; put the counting log outside the directory.
   Check sibling cards, not just the fix under test, before trusting a recorded reading.
-- **`"review": {` appears in several dicts in `tests/test_skill_behaviour.py`.** A regex that walks
-  from `"<family>": {` to the next `    },` will hit `B0_CONTEXT_REMEASUREMENT_HISTORY` first and
-  silently rewrite recorded history. Slice the one constant you mean by index before substituting.
-  Measured: an integrator did exactly this and
-  `test_retained_b0_b2_history_rejects_coordinated_predecessor_rewrite` plus six siblings caught it
-  within one run — the guard works, but it is cheaper to scope the edit.
 
 ## Current state
 
@@ -536,11 +530,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   newest-guide content readers of `tests/test_runtime_execution_contract.py` are `corpus-sweep`
   (16.12.79 had moved them to `whole-tree`, so a defective guide failed only after it was
   immutable); `test_the_newest_guide_readers_run_in_the_staged_gate` pins them (16.12.80).
-- A final `close-round` admits its own `context` step's commits: the committed re-record paths join
-  the effective `--integration-path`/`--integration-repair` set (reason `context_budget_rerecord.py
-  apply --advance-provenance`), the capture is refreshed and `integration_head` moves before
-  `collect`/`readiness`; a resumed close re-reads them from `<run_dir>/context-committed-paths.json`.
-  Its `handover.md` keeps `## Next command` and appends `## Post-close sequence` — the resolved
+- A final `close-round` writes `handover.md` with `## Next command` and `## Post-close sequence` — the resolved
   `report-kit` → signer Workflow (`args.launchedAt`) → `report-author` → `round_close.py report` →
   `launch-verify` → verification commit → `observe`/`resume` → `launch-outcome` commands; follow it
   rather than re-deriving them (16.12.79, extended in 16.12.84). In that sequence
@@ -762,19 +752,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   deleted on measurement, and `candidate-compact-transport-v3` was repaired, measured and deleted —
   its packet carried 9,174 B to transport 2,076 B of originals, 4.42x the material. The non-route
   refusal reason no longer wears the prefix. Mandatory per-invocation context fell with it and both
-  ceilings were **lowered** at the cutover — legal only because the derivation that made the ceiling
-  an equality was deleted first. Both have since grown back and been re-floored: commit `3d8e8bf`
-  raised four family ceilings on an operator decision
-  (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
-  the delegated-launch round (`IMPL-1`/`IMPL-2`/`IMPL-3` of
-  `docs/impl-guides/operator-findings-20260905-1040-delegated-launch-impl-guide-20260905-1040.md`) last
-  re-recorded the maxima from a live re-derivation, so `review` is 190,892 B against
-  a 214,000 B ceiling and `delivery` is 236,097 B against a 266,000 B ceiling. Every figure in that
-  sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
-  truth for all five families — by `tests.test_version_consistency`, which also fails when the
-  raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a
-  floor, ceiling >=
-  measured maximum * 1.10 rounded up to the next 1,000 B, and no longer the equality it once stated. `references/optimization-shadow-contract.md` holds what survived, cited
+  ceilings were lowered at the cutover and later raised on an operator decision
+  (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`).
+  `references/optimization-shadow-contract.md` holds what survived, cited
   conditionally and on no mandatory path, pinned by membership-shape assertions so a relocation
   cannot be replaced by a reclassification.
 - The published Python gate starts through `tools/concurrent_test_run.py`: one process per test
@@ -895,11 +875,6 @@ guard.
 - `test_ci_runs_the_lossless_guard` derives the named workflow step and fail-closed extracts each
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
-- A context receipt's `previous_ceiling_bytes` is read from the base commit's **own** fixture through
-  `git show`, never copied from the predecessor's copy of it, so one wrong link can no longer be
-  carried forward for ever behind a green suite. Reader: the `successor_ceiling_commit` argument of
-  `context_remeasurement_defects`, with `fixture_ceilings_at_commit`, in
-  `tests/test_skill_behaviour.py`.
 - `tools/concurrent_test_run.py`'s `child_environment` now builds each child's environment
   explicitly and pops `LIFECYCLE_GATE_SCOPE`, so an operator who exported the staged gate's selector
   in their shell can no longer silently narrow the one gate that must never narrow. Reader:
@@ -919,10 +894,9 @@ Shared AI memory currently has eight open findings in
 [`docs/audits/vault-review-report-v1.md`](docs/audits/vault-review-report-v1.md); a structurally
 valid session receipt is not implementation or verification proof until its repository-local
 provenance resolves.
-- **A mandatory-path file's binding context-budget family is live-derived.** Pass the file being
-  grown as the final argument; the command derives reached families from `invocation_files()` and
-  their current maxima from `invocation_bytes()`, with no family or skill selected in advance:
-  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_files,invocation_bytes,load_fixture;t=__import__('pathlib').Path(sys.argv[1]).resolve();f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];c=sorted((b[n]['ceiling_bytes']-max(invocation_bytes(s) for s in p['skills'] if t in invocation_files(s)),n) for n,p in f.items() if any(t in invocation_files(s) for s in p['skills']));print(c[0] if c else [])" references/review-lifecycle.md`
+- Per-invocation family limits are the `ceiling_bytes` fields in
+  `tests/fixtures/skill-behaviour/families.json`. The test measures each skill and its mandatory
+  references live. `tools/skill_payload_budget.py` reports families with less than 10% headroom.
 - A downgrade is `failed`, `partial`, or `blocked` and needs an `IV-nn` row that names the
   downgraded card in a cell that *is* that ref or ID by itself — any column, never a sentence
   containing it — on a row whose own ID carries the `IV-` prefix; the guard checks coverage per
@@ -957,11 +931,6 @@ provenance resolves.
   (`ProseAssertionSubjectTests`). Compare exact values with `assertEqual` (a whole stderr line, the
   one display line), or declare `@assertion_subject(PROSE_CONTRACT_SUBJECT)` when the text itself is
   the subject.
-- **Under `--execute --then-commit`, keep each mandatory-path file byte-neutral.** Any
-  byte change there moves recorded context figures. `context_budget_rerecord.py apply
-  --advance-provenance` can only re-record them from inputs already committed, so a gated commit
-  that changes those bytes cannot also pass `tests.test_skill_behaviour`. Otherwise plan the
-  two-pass re-record as separate commits.
 - **The full gate is throughput-bound, not long-pole-bound.** At 18 jobs its elapsed time is about
   total module-seconds / 18; halving the longest module (608 → 302 s) moved 16.12.78 only 670 →
   656 s, while cutting staged-gate work inside E2E `dispatcher_commit()` calls took 16.12.79 from

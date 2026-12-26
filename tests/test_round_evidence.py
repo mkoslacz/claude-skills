@@ -208,35 +208,6 @@ print(json.dumps({"tests": tests, "changed": changed}))
         )
         self.assertEqual({"tests": [], "changed": []}, json.loads(completed.stdout))
 
-    def test_the_targets_are_the_tools_own_declaration(self) -> None:
-        from tools import context_budget_rerecord
-
-        self.assertEqual(
-            context_budget_rerecord.OUTPUTS, evidence.context_rerecord_targets()
-        )
-
-    def test_unsupported_outputs_declarations_refuse(self) -> None:
-        cases = (
-            ('NAME = "declared"\nOUTPUTS = (NAME,)\n', ("declared",)),
-            (
-                'NAME: str = "declared"\nOUTPUTS: tuple[str, ...] = (NAME,)\n',
-                ("declared",),
-            ),
-            ("NAME: str\nOUTPUTS = (NAME,)\n", ()),
-            ("OUTPUTS = ['not a tuple']\n", ()),
-            ("OUTPUTS = (UNBOUND,)\n", ()),
-            ("OTHER = ('not OUTPUTS',)\n", ()),
-            ("OUTPUTS = (\n", ()),
-        )
-        for source, expected in cases:
-            with (
-                self.subTest(source=source),
-                patch.object(Path, "read_text", return_value=source),
-            ):
-                self.assertEqual(expected, evidence.context_rerecord_targets())
-        with patch.object(Path, "read_text", side_effect=OSError("unreadable")):
-            self.assertEqual((), evidence.context_rerecord_targets())
-
 
 class RoundEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -4098,11 +4069,7 @@ class RoundEvidenceTests(unittest.TestCase):
             identity("docs/audits/identity.md"),
             finding_guard._canonical_artifact_path("docs/audits/identity.md"),
         )
-        # The boundary is the wave's plan, the lifecycle directories, and the
-        # context re-record's own outputs, derived from that tool's declaration
-        # rather than listed here — `start-impl` mandates the re-record before
-        # the verdict run, so a boundary refusing its three paths blocks every
-        # round. A declaration widens it further, and only explicitly.
+        # An explicit declaration can widen the wave's plan and lifecycle directories.
         self.assertEqual(
             evidence.integration_boundary(evidence.plan_ownership(plan, 1)),
             sorted(
@@ -4115,7 +4082,6 @@ class RoundEvidenceTests(unittest.TestCase):
                     "docs/plumbrule/cycle-state/",
                     "docs/plumbrule/impl-guides/",
                 }
-                | set(evidence.context_rerecord_targets())
             ),
         )
         self.assertLessEqual(
@@ -4140,12 +4106,6 @@ class RoundEvidenceTests(unittest.TestCase):
                 "docs/plumbrule/specs/s.md",
                 "docs/README.md",
             ],
-        )
-        self.assertEqual(
-            evidence.integration_boundary(
-                evidence.plan_ownership(plan, 1), ["tests/test_codex_wave.py"]
-            )[-1],
-            "tests/test_skill_behaviour.py",
         )
         self.assertIn(
             "tests/test_codex_wave.py",

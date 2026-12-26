@@ -259,15 +259,6 @@ if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
             }
         )
     )
-rerecorded = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PATH")
-if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
-    (root / rerecorded).write_text("{}\\n")
-    if os.environ.get("WAVE_DRIVER_STUB_RERECORD_UNSTAGED") != "1":
-        git("add", "--", rerecorded)
-    second = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PASS2_PATH")
-    if second and [record["tool"] for record in records].count(tool) == 2:
-        (root / second).parent.mkdir(parents=True, exist_ok=True)
-        (root / second).write_text("{}\\n")
 if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_DRIVER_STUB_COMMIT_INDEX") == "1":
     git("commit", "--quiet", "-m", "final wave commit")
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
@@ -5351,14 +5342,13 @@ class StubToolkitFixture(GitFixture):
         "round_evidence.py",
         "worker_terminal_record.py",
         "tier_honouring.py",
-        "context_budget_rerecord.py",
         "wave_driver.py",
         "lifecycle_gate_dispatch.py",
         "launch_preconditions.py",
         "protected_runtime_record.py",
         "context_packet.py",
     )
-    DEFAULT_SKIP_STEPS = ("context", "commit")
+    DEFAULT_SKIP_STEPS = ("commit",)
     PREPARE_CARDS_BY_TEST: dict[str, tuple[str, ...]] = {}
 
     def setUp(self) -> None:
@@ -5487,7 +5477,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             "collect": {"integrate", "reclaim"},
             "gate": {"collect"},
         }.get(missing, set())
-        omitted = {"context", "commit"} | producers
+        omitted = {"commit"} | producers
         for step in sorted(omitted - {missing}):
             arguments += ["--skip", f"{step}=fixture prerequisite omission"]
         return arguments
@@ -5502,7 +5492,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             [
                 "integrate",
                 "reclaim",
-                "context",
                 "commit",
                 "collect",
                 "gate",
@@ -5673,7 +5662,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             for step in result["steps"]
             if step["status"] == "skipped"
         }
-        self.assertEqual(sorted(skipped), ["commit", "context"])
+        self.assertEqual(sorted(skipped), ["commit"])
         for name, step in skipped.items():
             self.assertEqual(step["skip_reason"], f"fixture intentionally omits {name}")
             self.assertIn(step["skip_reason"], step["detail"])
@@ -5756,29 +5745,15 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual("empty fixture has no reclaim input", reclaim["skip_reason"])
         self.assertIsNone(result["reclamation"])
 
-    def test_the_final_close_re_records_context_without_installing(self) -> None:
+    def test_the_final_close_has_no_context_or_install_step(self) -> None:
         code, result, err = self.close_without_defaults(
-            "--final",
-            "--skip",
-            "commit=fixture has no commit message",
+            "--final", "--skip", "commit=fixture has no commit message"
         )
-        self.assertEqual(0, code)
-        self.assertEqual("", err)
-        by_name = {step["step"]: step for step in result["steps"]}
-        statuses = {name: step["status"] for name, step in by_name.items()}
-        self.assertEqual("ok", statuses["context"])
-        self.assertNotIn("install", by_name)
-        self.assertNotIn("skip_reason", by_name["context"])
+        self.assertEqual(0, code, err)
+        self.assertFalse(
+            {"context", "install"} & {step["step"] for step in result["steps"]}
+        )
         self.assertFalse((self.root / "install.sh").exists())
-        self.assertIn(
-            "context_budget_rerecord.py",
-            " ".join(
-                str(part)
-                for step in result["steps"]
-                if step["step"] == "context"
-                for part in step["argv"]
-            ),
-        )
 
     def test_a_close_forwards_a_declared_card_subset_to_collect(self) -> None:
         _, result = self.close(
@@ -5882,8 +5857,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual(["IMPL-1"], json.loads(launch_input.read_text())["cards"])
         code, result, err = self.close_without_defaults(
             "--skip",
-            "context=not final",
-            "--skip",
             "commit=writer commits are integrated",
         )
         self.assertEqual(0, code, err)
@@ -5904,22 +5877,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual(2, code)
         self.assertIn("SKIP_STEP_UNKNOWN", err)
         self.assertEqual({}, result)
-
-    def test_a_final_close_honours_a_declared_context_skip(self) -> None:
-        code, result, err = self.close_without_defaults(
-            "--final",
-            "--skip",
-            "context=operator declared context skip",
-            "--skip",
-            "commit=no message file",
-        )
-        self.assertEqual(0, code, err)
-        context_step = next(
-            step for step in result["steps"] if step["step"] == "context"
-        )
-        self.assertEqual("skipped", context_step["status"])
-        self.assertEqual("operator declared context skip", context_step["skip_reason"])
-        self.assertNotIn("install", [step["step"] for step in result["steps"]])
 
     def test_close_refuses_removed_options(self) -> None:
         for option in ("--no-install", "--next", "--retest"):
@@ -6272,24 +6229,23 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
                 self.close_round_result(final=True)
             self.assertEqual(approvals or [], list(errors.call_args.args[5]))
 
-    def test_nonfinal_close_round_supplies_only_context_and_commit_skips(self) -> None:
+    def test_nonfinal_close_round_supplies_only_a_commit_skip(self) -> None:
         result = self.close_round_result()
         self.assertEqual("ok", result["status"])
         inner = self.inner_close(result)
         steps = {row["step"]: row for row in inner["steps"]}
         self.assertEqual(
             {
-                "context": "not the final wave; close-round --final runs this step",
                 "commit": "not the final wave; close-round --final runs this step",
             },
-            {name: steps[name]["skip_reason"] for name in ("context", "commit")},
+            {name: steps[name]["skip_reason"] for name in ("commit",)},
         )
         self.assertEqual(set(), {"install", "re-test", "prepare-next"} & set(steps))
 
     def test_operator_skip_wins_and_handover_names_next_prepare(self) -> None:
-        result = self.close_round_result(skips=("context=operator chose this reason",))
+        result = self.close_round_result(skips=("commit=operator chose this reason",))
         steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
-        self.assertEqual("operator chose this reason", steps["context"]["skip_reason"])
+        self.assertEqual("operator chose this reason", steps["commit"]["skip_reason"])
 
         result = self.close_round_result()
         self.assertEqual("prepare", shlex.split(result["next_command"])[2])
@@ -6300,14 +6256,13 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
             ),
         )
 
-    def test_final_close_round_keeps_context_live_without_install(self) -> None:
+    def test_final_close_round_has_no_context_or_install_step(self) -> None:
         with patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()):
             result = self.close_round_result(
                 final=True, skips=("commit=fixture leaves final commit to integration",)
             )
         steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
-        self.assertEqual("ok", steps["context"]["status"])
-        self.assertEqual(set(), {"install"} & set(steps))
+        self.assertFalse({"context", "install"} & set(steps))
 
 
 class CloseRetestSubjectTests(StubToolkitFixture):
@@ -6317,7 +6272,7 @@ class CloseRetestSubjectTests(StubToolkitFixture):
         self,
     ) -> None:
         code, result, err = self.close_without_defaults(
-            "--skip", "context=not final", "--skip", "commit=integrated elsewhere"
+            "--skip", "commit=integrated elsewhere"
         )
         self.assertEqual((0, "ok"), (code, result["status"]), err)
         self.assertNotIn("re-test", [step["step"] for step in result["steps"]])
@@ -6331,84 +6286,6 @@ class CloseRetestSubjectTests(StubToolkitFixture):
 
 class CloseSinglePassTests(StubToolkitFixture):
     """IMPL-9: collect and gate every artifact produced by one integrated close."""
-
-    def test_a_final_close_commits_the_re_record_the_context_step_wrote(self) -> None:
-        tracked = self.root / "CLAUDE.md"
-        tracked.write_text("original context figure\n", encoding="utf-8")
-        git(self.root, "add", "--", "CLAUDE.md")
-        git(self.root, "commit", "--quiet", "--message", "fixture context output")
-        self.base = git(self.root, "rev-parse", "HEAD")
-        launch_input = self.records_root / "run-1" / "launch-input.json"
-        launch = json.loads(launch_input.read_text(encoding="utf-8"))
-        launch["base"] = self.base
-        launch_input.write_text(json.dumps(launch), encoding="utf-8")
-
-        with patch.dict(
-            os.environ,
-            {
-                "WAVE_DRIVER_STUB_RERECORD_PATH": "CLAUDE.md",
-                "WAVE_DRIVER_STUB_RERECORD_UNSTAGED": "1",
-                "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
-            },
-        ):
-            code, result = self.close(
-                "--final", omit_default_skips=("context", "commit")
-            )
-
-        self.assertEqual((0, "ok"), (code, result["status"]), result)
-        self.assertEqual("", git(self.root, "status", "--porcelain=v1"))
-        dispatcher = next(
-            call["argv"]
-            for call in self.calls()
-            if call["tool"] == "lifecycle_gate_dispatch.py"
-        )
-        message_file = Path(dispatcher[dispatcher.index("--message-file") + 1])
-        self.assertEqual(self.records_root / "run-1", message_file.parent)
-        self.assertEqual(
-            "chore(context): re-record the context figures wave 1 moved\n",
-            message_file.read_text(encoding="utf-8"),
-        )
-        rerecord_calls = [
-            call["argv"]
-            for call in self.calls()
-            if call["tool"] == "context_budget_rerecord.py"
-        ]
-        self.assertEqual(2, len(rerecord_calls), rerecord_calls)
-        for argv in rerecord_calls:
-            self.assertEqual(["apply", "--advance-provenance"], argv[:2])
-
-    def test_final_close_resumes_when_context_output_is_already_staged(self) -> None:
-        (self.root / "CLAUDE.md").write_text(
-            "# pre-staged context output\n", encoding="utf-8"
-        )
-        git(self.root, "add", "--", "CLAUDE.md")
-        with patch.dict(
-            os.environ,
-            {
-                "WAVE_DRIVER_STUB_RERECORD_PATH": "CLAUDE.md",
-                "WAVE_DRIVER_STUB_RERECORD_UNSTAGED": "1",
-                "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
-            },
-        ):
-            code, result = self.close(
-                "--final", omit_default_skips=("context", "commit")
-            )
-
-        self.assertEqual((0, "ok"), (code, result["status"]), result)
-        self.assertEqual("", git(self.root, "status", "--porcelain=v1"))
-        context_step = next(
-            step for step in result["steps"] if step["step"] == "context"
-        )
-        self.assertIn("already staged", context_step["detail"])
-        rerecord_calls = [
-            call["argv"]
-            for call in self.calls()
-            if call["tool"] == "context_budget_rerecord.py"
-        ]
-        # Pass 1 was reused from the staged index; pass 2 ran after the commit.
-        self.assertEqual(1, len(rerecord_calls), rerecord_calls)
-        self.assertEqual("apply", rerecord_calls[0][0])
-        self.assertIn("--advance-provenance", rerecord_calls[0])
 
     def test_refused_collect_publishes_nothing_and_a_later_success_publishes(
         self,
@@ -6612,13 +6489,14 @@ class CloseSinglePassTests(StubToolkitFixture):
 
         from tools.worker_terminal_record import parse_changed_paths
 
+        (self.root / "operator.md").write_text("staged\n", encoding="utf-8")
+        git(self.root, "add", "--", "operator.md")
         message = self.directory / "final-message.txt"
         message.write_text("chore: final wave\n", encoding="utf-8")
         with patch.dict(
             os.environ,
             {
                 "WAVE_DRIVER_STUB_INTEGRATED_PATH": "My Notes.md",
-                "WAVE_DRIVER_STUB_RERECORD_PATH": "context-rerecord.json",
                 "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
             },
         ):
@@ -6626,7 +6504,7 @@ class CloseSinglePassTests(StubToolkitFixture):
                 "--final",
                 "--message-file",
                 str(message),
-                omit_default_skips=("context", "commit"),
+                omit_default_skips=("commit",),
             )
         self.assertEqual((0, "ok"), (code, result["status"]), result)
         self.assertNotEqual(
@@ -6651,129 +6529,78 @@ class CloseSinglePassTests(StubToolkitFixture):
 
 
 class CloseContextIntegrationTests(StubToolkitFixture):
-    """`OP-02`: a final close's own context commits enter its integration evidence."""
-
-    PASS2_PATH = "tests/fixtures/skill-behaviour/context-budget.json"
-    REASON = "context_budget_rerecord.py apply --advance-provenance"
-
-    def setUp(self) -> None:
-        super().setUp()
-        for path in ("CLAUDE.md", self.PASS2_PATH):
-            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / path).write_text("original\n", encoding="utf-8")
-            git(self.root, "add", "--", path)
-        git(self.root, "commit", "--quiet", "--message", "fixture context outputs")
-        self.base = git(self.root, "rev-parse", "HEAD")
-        launch_input = self.records_root / "run-1" / "launch-input.json"
-        launch = json.loads(launch_input.read_text(encoding="utf-8"))
-        launch["base"] = self.base
-        launch_input.write_text(json.dumps(launch), encoding="utf-8")
-
-    def final_close(
-        self, *extra: str, pass2: bool = False
-    ) -> tuple[int, dict[str, Any]]:
-        environment = {
-            "WAVE_DRIVER_STUB_RERECORD_PATH": "CLAUDE.md",
-            "WAVE_DRIVER_STUB_RERECORD_UNSTAGED": "1",
-            "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
-        }
-        if pass2:
-            environment["WAVE_DRIVER_STUB_RERECORD_PASS2_PATH"] = self.PASS2_PATH
-        with patch.dict(os.environ, environment):
-            return self.close(
-                "--final", *extra, omit_default_skips=("context", "commit")
-            )
-
-    def last_collect(self) -> list[str]:
-        return [
-            call["argv"]
-            for call in self.calls()
-            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
-        ][-1]
-
-    def flag_values(self, argv: list[str], flag: str) -> list[str]:
-        return [
-            value for name, value in zip(argv, argv[1:], strict=False) if name == flag
-        ]
-
-    def assert_integrated(
-        self, result: dict[str, Any], paths: list[str], repairs: list[str]
+    def test_close_round_resumes_with_paths_committed_by_the_old_context_step(
+        self,
     ) -> None:
+        fixture = "tests/fixtures/skill-behaviour/context-budget.json"
+        reason = "context_budget_rerecord.py apply --advance-provenance"
+        for path in ("CLAUDE.md", fixture):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text("{}\n", encoding="utf-8")
+        git(self.root, "add", "--", "CLAUDE.md", fixture)
+        git(self.root, "commit", "--quiet", "-m", "Record legacy context outputs")
+        run_dir = self.records_root / "run-1"
+        writer = run_dir / "worktrees" / "A"
+        (writer / "src" / "a.py").write_text("# committed writer\n", encoding="utf-8")
+        git(writer, "add", "--", "src/a.py")
+        git(writer, "commit", "--quiet", "-m", "Record writer change")
+        record = run_dir / "context-committed-paths.json"
+        record.write_text(json.dumps(["CLAUDE.md", fixture]), encoding="utf-8")
+        (run_dir / "close.json").write_text(
+            json.dumps({"steps": [{"step": "context", "status": "ok"}]}),
+            encoding="utf-8",
+        )
+        with patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()):
+            code, out, err = drive(
+                "close-round",
+                "1",
+                "run-1",
+                "--final",
+                "--no-context-budget",
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--toolkit",
+                str(self.toolkit),
+                "--skip",
+                "retain=fixture launched no workflow",
+                "--integration-path",
+                "CLAUDE.md",
+                "--integration-repair",
+                "CLAUDE.md=caller reason",
+            )
+        self.assertEqual(0, code, err or out)
+        close = next(
+            step for step in json.loads(out)["steps"] if step["step"] == "close"
+        )
+        result = json.loads(Path(close["log"] + ".out").read_text(encoding="utf-8"))
         self.assertEqual("ok", result["status"], result)
         self.assertEqual(
             git(self.root, "rev-parse", "HEAD"), result["integration_head"]
         )
-        collect = self.last_collect()
-        self.assertEqual(paths, self.flag_values(collect, "--integration-path"))
-        self.assertEqual(repairs, self.flag_values(collect, "--integration-repair"))
-        self.assertEqual(paths, result["integration_paths"])
+        self.assertEqual(["CLAUDE.md", fixture], result["integration_paths"])
+        repairs = ["CLAUDE.md=caller reason", f"{fixture}={reason}"]
         self.assertEqual(repairs, result["integration_repairs"])
-        run_dir = self.records_root / "run-1"
-        self.assertEqual(
-            1, len(list(run_dir.glob("capture-integration.superseded-*.json")))
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
         )
-        capture = json.loads((run_dir / "capture-integration.json").read_text())
-        self.assertEqual(result["integration_head"], capture["observed_head"])
-
-    def test_a_pass_one_context_commit_is_integrated(self) -> None:
-        code, result = self.final_close()
-        self.assertEqual(0, code)
-        self.assert_integrated(result, ["CLAUDE.md"], [f"CLAUDE.md={self.REASON}"])
-
-    def test_pass_one_and_pass_two_context_commits_are_integrated(self) -> None:
-        code, result = self.final_close(pass2=True)
-        self.assertEqual(0, code)
-        self.assert_integrated(
-            result,
-            ["CLAUDE.md", self.PASS2_PATH],
-            [f"CLAUDE.md={self.REASON}", f"{self.PASS2_PATH}={self.REASON}"],
-        )
-
-    def test_a_caller_declared_path_keeps_its_reason_and_is_not_duplicated(
-        self,
-    ) -> None:
-        code, result = self.final_close(
-            "--integration-path",
-            "CLAUDE.md",
-            "--integration-repair",
-            "CLAUDE.md=caller reason",
-            pass2=True,
-        )
-        self.assertEqual(0, code)
-        self.assert_integrated(
-            result,
-            ["CLAUDE.md", self.PASS2_PATH],
-            ["CLAUDE.md=caller reason", f"{self.PASS2_PATH}={self.REASON}"],
-        )
-
-    def test_a_resumed_close_reports_the_paths_its_earlier_pass_committed(
-        self,
-    ) -> None:
-        self.assertEqual(0, self.final_close()[0])
-        code, result = self.final_close()
-        self.assertEqual((0, "ok"), (code, result["status"]), result)
-        self.assertEqual(
-            git(self.root, "rev-parse", "HEAD"), result["integration_head"]
-        )
-        self.assertEqual(
-            ["CLAUDE.md"], self.flag_values(self.last_collect(), "--integration-path")
-        )
-
-    def test_a_close_whose_context_changes_nothing_adds_no_path(self) -> None:
-        (self.root / "CLAUDE.md").write_text("{}\n", encoding="utf-8")
-        git(self.root, "commit", "--quiet", "--all", "--message", "settled context")
-        code, result = self.final_close()
-        self.assertEqual((0, "ok"), (code, result["status"]), result)
-        self.assertEqual([], result["integration_paths"])
-        self.assertEqual(
-            [], self.flag_values(self.last_collect(), "--integration-path")
-        )
-        self.assertEqual(
-            [],
-            list(
-                (self.records_root / "run-1").glob("capture-integration.superseded-*")
-            ),
-        )
+        for flag, expected in (
+            ("--integration-path", ["CLAUDE.md", fixture]),
+            ("--integration-repair", repairs),
+        ):
+            self.assertEqual(
+                expected,
+                [
+                    value
+                    for name, value in zip(collect, collect[1:], strict=False)
+                    if name == flag
+                ],
+            )
+        self.assertEqual(["CLAUDE.md", fixture], json.loads(record.read_text()))
+        self.assertEqual(0, [step["step"] for step in result["steps"]].count("context"))
 
 
 class CloseHonouringTests(StubToolkitFixture):
@@ -6920,8 +6747,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         worktrees = [Path(agent["worktree"]) for agent in launch["agents"]]
         code, result, err = self.close_without_defaults(
             "--skip",
-            "context=not final",
-            "--skip",
             "commit=writer commits are integrated",
             "--skip",
             "collect=retention-only close fixture",
@@ -6946,8 +6771,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         calls_path.write_text(json.dumps(calls))
 
         code, result, err = self.close_without_defaults(
-            "--skip",
-            "context=not final",
             "--skip",
             "commit=writer commits are integrated",
             "--skip",
@@ -6991,8 +6814,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
             )
 
         code, result, err = self.close_without_defaults(
-            "--skip",
-            "context=not final",
             "--skip",
             "commit=writer commits are integrated",
             "--skip",

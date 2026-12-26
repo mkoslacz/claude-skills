@@ -1505,7 +1505,6 @@ class DeliveryFlowFixture(unittest.TestCase):
                     "--final",
                     "--gate-command",
                     "python3 -c 'print(\"fixture gate\")'",
-                    "--no-context-budget",
                 ]
             )
         return self.step(

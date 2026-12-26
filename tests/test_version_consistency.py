@@ -168,27 +168,6 @@ FENCED_BLOCK = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 # `TARGET_BYTES`, never a literal, so the next raise moves this guard with the constant.
 PUBLISHED_TARGET = re.compile(r"target(?: is|:) ([0-9][0-9,]*) bytes")
 
-# IMPL-31 (`docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-09`):
-# the same shape one level up. `CLAUDE.md`'s `## Current state` publishes the context-family
-# ledger in prose, the fixture holds it, and nothing compared them — so the paragraph went on
-# asserting ceilings two families' live maxima already exceeded. Both the figures and the commit
-# that moved them are bound: the raise commit `CLAUDE.md` names must be the one the fixture's own
-# `headroom_rule` names, so the two provenances cannot drift apart either.
-CONTEXT_BUDGET_FIXTURE = ("tests", "fixtures", "skill-behaviour", "context-budget.json")
-CONTEXT_LEDGER_REGION = "## Current state"
-# Soft-wrap tolerant on purpose: the ledger is one Markdown paragraph, so a claim routinely
-# straddles a line break and a space-literal pattern would silently stop matching after a reflow.
-CONTEXT_LEDGER_CLAIM = re.compile(
-    r"`(review|delivery|experience|design|memory)`\s+is\s+([\d,]+)\s+B\s+against\s+a\s+"
-    r"([\d,]+)\s+B\s+ceiling"
-)
-CONTEXT_LEDGER_RAISE = re.compile(
-    r"commit\s+`([0-9a-f]{7,40})`\s+raised\s+four\s+family\s+ceilings"
-)
-# The two families the cutover paragraph is about: deleting their figures must be a defect, not a
-# vacuous pass.
-CONTEXT_LEDGER_REQUIRED = ("review", "delivery")
-
 
 def published_target_defects(root: Path, target_bytes: int) -> dict[str, str]:
     """One message per gate document whose published skill-body target is not `target_bytes`.
@@ -219,49 +198,6 @@ def published_target_defects(root: Path, target_bytes: int) -> dict[str, str]:
                 f"{document}: its budget region publishes target {', '.join(wrong)} bytes "
                 f"while TARGET_BYTES is {target_bytes:,}"
             )
-    return defects
-
-
-def context_ledger_defects(root: Path) -> list[str]:
-    """Every disagreement between `CLAUDE.md`'s context ledger and the budget fixture."""
-    fixture = json.loads(
-        root.joinpath(*CONTEXT_BUDGET_FIXTURE).read_text(encoding="utf-8")
-    )
-    families = fixture["families"]
-    region = section_body(
-        (root / "CLAUDE.md").read_text(encoding="utf-8"), CONTEXT_LEDGER_REGION
-    )
-    claimed = {
-        name: (maximum, ceiling)
-        for name, maximum, ceiling in CONTEXT_LEDGER_CLAIM.findall(region)
-    }
-    defects: list[str] = [
-        f"CLAUDE.md: its context ledger publishes no figures for `{name}`"
-        for name in CONTEXT_LEDGER_REQUIRED
-        if name not in claimed
-    ]
-    for name, (maximum, ceiling) in sorted(claimed.items()):
-        live = families[name]
-        if int(maximum.replace(",", "")) != live["measured_max_bytes"]:
-            defects.append(
-                f"CLAUDE.md: `{name}` maximum {maximum} B, fixture "
-                f"{live['measured_max_bytes']:,} B"
-            )
-        if int(ceiling.replace(",", "")) != live["ceiling_bytes"]:
-            defects.append(
-                f"CLAUDE.md: `{name}` ceiling {ceiling} B, fixture "
-                f"{live['ceiling_bytes']:,} B"
-            )
-    raised = CONTEXT_LEDGER_RAISE.search(region)
-    if raised is None:
-        defects.append(
-            "CLAUDE.md: its context ledger names no commit for the ceiling raise"
-        )
-    elif raised.group(1) not in fixture["headroom_rule"]:
-        defects.append(
-            f"CLAUDE.md: it names ceiling-raise commit {raised.group(1)}, which the "
-            "fixture's headroom_rule does not"
-        )
     return defects
 
 
@@ -847,52 +783,6 @@ class VersionConsistencyTests(unittest.TestCase):
             )
             defects = published_target_defects(root, TARGET_BYTES)
             self.assertEqual(set(defects), {"README.md"})
-
-    def test_the_context_ledger_agrees_with_the_budget_fixture(self) -> None:
-        self.assertEqual(context_ledger_defects(ROOT), [])
-
-    def test_a_moved_fixture_ceiling_reddens_the_context_ledger(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "CLAUDE.md").write_text(
-                (ROOT / "CLAUDE.md").read_text(encoding="utf-8"), encoding="utf-8"
-            )
-            fixture_path = root.joinpath(*CONTEXT_BUDGET_FIXTURE)
-            fixture_path.parent.mkdir(parents=True, exist_ok=True)
-            fixture = json.loads(
-                ROOT.joinpath(*CONTEXT_BUDGET_FIXTURE).read_text(encoding="utf-8")
-            )
-            moved = fixture["families"]["review"]["ceiling_bytes"] + 1_000
-            fixture["families"]["review"]["ceiling_bytes"] = moved
-            fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
-            defects = context_ledger_defects(root)
-            self.assertEqual(len(defects), 1, defects)
-            self.assertIn("`review` ceiling", defects[0])
-            self.assertIn(f"{moved:,}", defects[0])
-
-    def test_a_ledger_naming_another_raise_commit_is_detected(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            fixture_path = root.joinpath(*CONTEXT_BUDGET_FIXTURE)
-            fixture_path.parent.mkdir(parents=True, exist_ok=True)
-            fixture_path.write_text(
-                ROOT.joinpath(*CONTEXT_BUDGET_FIXTURE).read_text(encoding="utf-8"),
-                encoding="utf-8",
-            )
-            claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-            named = CONTEXT_LEDGER_RAISE.search(claude)
-            assert named is not None
-            (root / "CLAUDE.md").write_text(
-                claude.replace(named.group(1), "0" * len(named.group(1)), 1),
-                encoding="utf-8",
-            )
-            defects = context_ledger_defects(root)
-            # Membership rather than a length: this fixture is the live one, so a
-            # concurrent figure defect would otherwise turn a real detection into a
-            # count mismatch and hide which half actually fired.
-            self.assertTrue(
-                any("headroom_rule does not" in defect for defect in defects), defects
-            )
 
     def test_every_gate_document_states_the_release_gate(self) -> None:
         # CR-01: no `tests.yml` run has ever produced a job, and none of the three

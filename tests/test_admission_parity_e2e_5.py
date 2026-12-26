@@ -53,7 +53,6 @@ class BlockedWriterCell(cells.AdmissionParityFixture):
             "--final",
             "--gate-command",
             "python3 -c 'print(\"fixture gate\")'",
-            "--no-context-budget",
             *extra,
         )
         return completed.returncode, json.loads(completed.stdout)

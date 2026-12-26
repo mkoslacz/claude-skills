@@ -479,31 +479,22 @@ remains and an uncommitted specification would refuse the report's own gate too.
 Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
 A round's collection measures guide ownership for **every** writer, the integration writer included.
-The integration writer's boundary has exactly **four** sources, and `integration_boundary` in
-`tools/round_evidence.py` is where all four meet:
+The integration writer's boundary has three sources, combined by `integration_boundary` in
+`tools/round_evidence.py`:
 
 1. the union of that wave's agent-line files cells — the round's own admitted plan;
 2. the round's own record — `audits/`, `cycle-state/` and `impl-guides/` under `docs/` or
    `docs/plumbrule/`, the `INTEGRATION_BOUNDARY` constant, which no card grants because no writer
    produces these;
-3. the context re-record's own outputs, which `context_rerecord_targets()` **derives** from
-   `tools/context_budget_rerecord.py`'s own `OUTPUTS` declaration instead of listing them here;
-4. whatever else that round declares by exact path through the repeatable `--integration-path`
+3. whatever else that round declares by exact path through the repeatable `--integration-path`
    argument of `round_evidence.py collect` — which widens the boundary **only** when that round's
    collection records it under `integration_declaration`. A retained collection that widened its
    boundary while recording no declaration is not admissible evidence of its own ownership result.
 
-The third source is live-derived rather than listed: `start-impl` mandates the context-budget
-re-record before the verdict run (`F-46`), and its outputs may not be granted to a writer.
-`context_rerecord_targets()` reads the tool's `OUTPUTS`, so the boundary follows it; an unimportable
-tool widens nothing and refuses. Any path outside the four sources is refused by name; add it to an
-agent line or declare it via `--integration-path`, never widen the constant. Every byte in an
-admitted diff must come from a writer whose agent line grants its path; no unnamed writer may be
-exempted under `orchestrator:integration`.
-
-Re-deriving a past round's declaration cannot replace its record: `tools/context_budget_rerecord.py`'s
-current `OUTPUTS` changes with the tool; round 16's retained collection contains `integration-path`
-zero times, yet today's derivation returns `['tests/test_codex_wave.py']`.
+Any path outside these sources is refused by name; add it to an agent line or declare it via
+`--integration-path`, never widen the constant. Every byte in an admitted diff must come from
+a writer whose agent line grants its path; no unnamed writer may be exempted under
+`orchestrator:integration`.
 
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes

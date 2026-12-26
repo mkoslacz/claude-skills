@@ -11,6 +11,7 @@ import sys
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import TypedDict
 
 # Raise decision: IMPL-28, docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md; 30,000 -> 33,000 on 2026-08-19.
 # Raise decision: docs/audits/operator-findings-20260903-0825-payload-target-saturated.md#OP-01; 33,000 -> 37,000 on 2026-09-03.
@@ -24,9 +25,8 @@ from pathlib import Path
 #       a tree that never existed: waves 1-4 of merged-review-v6 grew start-impl past it. The
 #       same formula would ask for 36,298 * 1.10 = 39,927.8 -> 40,000 today, and it is
 #       deliberately NOT re-applied -- see "Why not a refactor this time" below.
-#   (b) delivery-family headroom, read with
-#       python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes,load_fixture;f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];print(b['delivery']['ceiling_bytes']-max(invocation_bytes(s) for s in f['delivery']['skills']))"
-#       -> 85931 (ceiling 255,000, live maximum 169,069 B). The cited 9,224 B predates commit
+#   (b) delivery-family headroom:
+#       85,931 B (ceiling 255,000, live maximum 169,069 B). The cited 9,224 B predates commit
 #       3d8e8bf, which raised the delivery ceiling 170,000 -> 255,000 on an operator decision.
 # Why not a refactor this time. The paragraph above already reserved that option -- "a refactor of
 # the delivery family remains available as its own finding and its own round" -- and it remains
@@ -50,8 +50,7 @@ from pathlib import Path
 #       python3 tools/skill_payload_budget.py --json -> start-impl 36,985 B
 #       36,985 * 1.10 = 40,683.5 -> 41,000
 #   (b) affordability, the binding context family:
-#       python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes,load_fixture;f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];m=max((invocation_bytes(s),s) for s in f['delivery']['skills']);print(b['delivery']['ceiling_bytes'],m,b['delivery']['ceiling_bytes']-m[0])"
-#       -> 255000 (172876, 'start-impl') 82124
+#       start-impl 172,876 B; headroom 82,124 B under 255,000 B
 # 41,000 was rejected for a measured reason, not a preference: it buys start-impl 4,015 B, and the
 # 3,989 B the previous raise bought was consumed in 31.0 hours (32,996 B at 18ede85 to 36,985 B at
 # f81958a, 128.6 B/h). 43,900 buys 6,915 B, about 54 hours at that rate.
@@ -62,10 +61,8 @@ from pathlib import Path
 # adversarial refuter: splitting the delivery family addresses the per-FAMILY context ceiling, the
 # summed bytes of a skill's whole mandatory invocation set, while this constraint is the byte length
 # of ONE FILE. `delivery` sits at 172,876 B against a 255,000 B ceiling, 67.8%, the loosest of the
-# five families; splitting it relieves no bytes of a per-file target. This repository already
-# recorded that same conflation as IV-11 and guards against it in `per_file_claim_defects`, so the
-# instruction commits the error the codebase elsewhere defends against. Its warning against a third
-# raise stands; only its proposed remedy is wrong.
+# five families; splitting it relieves no bytes of a per-file target. IV-11 already recorded
+# that conflation. The warning against a third raise stands.
 #
 # WHY 43,900 AND NOT MORE. `design-prototype` is 43,942 B and is the single TARGET_EXEMPTIONS entry.
 # `stale_exemptions` fails the run on `item.bytes <= TARGET_BYTES`, so any target at or above 43,942
@@ -148,6 +145,28 @@ _FIGURE_RE = re.compile(r"^([\d,]+) B\b")
 TARGET_EXEMPTIONS: dict[str, str] = {}
 
 
+WORD = re.compile(r"\w+", re.UNICODE)
+REFERENCE = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
+EMPHASIS = re.compile(r"\*{1,3}|__")
+IMPERATIVE_READ = re.compile(r"^(?:[-*]\s+|\d+\.\s+)?Read\b")
+LIST_ITEM = re.compile(r"^([-*]|\d+\.)\s")
+CONDITION_MARKERS = frozenset(
+    {
+        "if",
+        "unless",
+        "only",
+        "optional",
+        "optionally",
+        "when",
+        "whenever",
+        "skip",
+        "needed",
+        "demand",
+        "may",
+    }
+)
+
+
 @dataclass(frozen=True)
 class Measurement:
     skill: str
@@ -161,6 +180,116 @@ def discover(root: Path) -> list[Path]:
         for path in root.glob("*/SKILL.md")
         if path.parent.name not in {"node_modules", ".git"}
     )
+
+
+def all_words(text: str) -> set[str]:
+    """Every word, length included: the condition markers contain `if`."""
+    return set(WORD.findall(text.lower()))
+
+
+def blocks(text: str) -> list[tuple[str, str, str]]:
+    """(nearest heading, list lead-in, joined block) for every block of the body."""
+    body = text.split("---\n", 2)[2] if text.startswith("---\n") else text
+    collected: list[tuple[str, str, str]] = []
+    heading = ""
+    lead_in = ""
+    current: list[str] = []
+
+    def flush() -> None:
+        nonlocal current
+        if current:
+            collected.append((heading, lead_in, " ".join(current)))
+            current = []
+
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        if line.startswith("#"):
+            flush()
+            heading, lead_in = line, ""
+            continue
+        if LIST_ITEM.match(line):
+            if current and not LIST_ITEM.match(current[0]):
+                joined = " ".join(current)
+                if joined.endswith(":"):
+                    lead_in = joined
+            flush()
+            current = [line]
+            continue
+        current.append(line)
+    flush()
+    return collected
+
+
+def mandatory_references(text: str) -> set[str]:
+    """Reference file names read on the non-conditional path.
+
+    Emphasis is stripped per block, after the block/list segmentation above, so
+    stripping can join sentences only inside one block and never merges list items.
+    An imperative "Read X" sentence is judged on its own words alone — an
+    instruction to read is mandatory regardless of heading context, unless the
+    sentence itself is conditioned.
+    """
+    unconditional: set[str] = set()
+    for heading, lead_in, block in blocks(text):
+        for sentence in re.split(r"(?<=[.!?])\s+", EMPHASIS.sub("", block)):
+            names = set(REFERENCE.findall(sentence))
+            if not names:
+                continue
+            if IMPERATIVE_READ.match(sentence.strip()) and not (
+                all_words(sentence) & CONDITION_MARKERS
+            ):
+                unconditional |= names
+                continue
+            context = all_words(f"{heading} {lead_in} {sentence}")
+            if not context & CONDITION_MARKERS:
+                unconditional |= names
+    return unconditional
+
+
+def invocation_files(skill_path: Path) -> list[Path]:
+    references = skill_path.parent.parent / "references"
+    return [skill_path] + [
+        references / name
+        for name in sorted(mandatory_references(skill_path.read_text(encoding="utf-8")))
+        if (references / name).is_file()
+    ]
+
+
+def invocation_bytes(skill_path: Path) -> int:
+    return sum(path.stat().st_size for path in invocation_files(skill_path))
+
+
+class FamilyContextCost(TypedDict):
+    ceiling_bytes: int
+    measured_max_bytes: int
+    measured_max_skill: str
+    headroom_bytes: int
+
+
+def family_context_costs(root: Path) -> dict[str, FamilyContextCost]:
+    fixture = root / "tests/fixtures/skill-behaviour/families.json"
+    if not fixture.is_file():
+        return {}
+    families = json.loads(fixture.read_text(encoding="utf-8"))["families"]
+    costs: dict[str, FamilyContextCost] = {}
+    for family, spec in families.items():
+        ceiling = spec.get("ceiling_bytes")
+        if ceiling is None:
+            continue
+        measured, skill = max(
+            (invocation_bytes(root / skill / "SKILL.md"), skill)
+            for skill in spec["skills"]
+        )
+        costs[family] = {
+            "ceiling_bytes": ceiling,
+            "measured_max_bytes": measured,
+            "measured_max_skill": skill,
+            "headroom_bytes": ceiling - measured,
+        }
+    return costs
 
 
 def measure_orchestration_code(root: Path) -> int:
@@ -312,6 +441,13 @@ def main() -> int:
                 f"the {TARGET_BYTES} B target, under the {HEADROOM_FLOOR_BYTES} B floor; "
                 f"the recorded rule re-derives {rule_target} B{unavailable}"
             )
+        for family, cost in family_context_costs(root).items():
+            ceiling = cost["ceiling_bytes"]
+            headroom = cost["headroom_bytes"]
+            if headroom * 10 < ceiling:
+                print(
+                    f"context: {family} leaves {headroom:,} B of its {ceiling:,} B limit"
+                )
         for skill in sorted(TARGET_EXEMPTIONS):
             print(f"exempt over target: {skill} — {TARGET_EXEMPTIONS[skill]}")
 

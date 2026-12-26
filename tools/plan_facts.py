@@ -133,18 +133,6 @@ def _budget_facts(root: Path) -> dict[str, object]:
     cap = constants.get("ORCHESTRATION_CODE_CAP_BYTES")
     target = constants.get("TARGET_BYTES")
     largest = max(map(budget.measure, skills), key=lambda item: item.bytes)
-    fixture = _read_file(
-        root, "tests/fixtures/skill-behaviour/context-budget.json", text=True
-    )
-    records = json.loads(fixture or "{}").get("families", {})
-    family_fields = ("ceiling_bytes", "measured_max_bytes", "measured_max_skill")
-    families = {
-        name: {
-            **{field: row[field] for field in family_fields},
-            "headroom_bytes": row["ceiling_bytes"] - row["measured_max_bytes"],
-        }
-        for name, row in records.items()
-    }
     return {
         "orchestration_code_bytes": code_bytes,
         "orchestration_code_cap_bytes": cap,
@@ -152,7 +140,7 @@ def _budget_facts(root: Path) -> dict[str, object]:
         "skill_target_bytes": target,
         "largest_skill": {"skill": largest.skill, "bytes": largest.bytes},
         "skill_headroom_bytes": target - largest.bytes if target is not None else None,
-        "families": families,
+        "families": budget.family_context_costs(root),
     }
 
 

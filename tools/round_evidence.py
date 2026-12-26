@@ -13,7 +13,6 @@ commits, launches an agent, changes a gate verdict or maintains lifecycle state.
 from __future__ import annotations
 
 import argparse
-import ast
 import contextlib
 import hashlib
 import importlib.util
@@ -1766,83 +1765,12 @@ def outside_ownership(boundaries: Sequence[str], paths: Sequence[str]) -> list[s
 def integration_boundary(
     ownership: Mapping[str, Sequence[str]], declared: Sequence[str] = ()
 ) -> list[str]:
-    """The unnamed writer's boundary: the wave's admitted plan, the record, the
-    mandatory integration outputs, and whatever else this round declares.
-
-    The prefix list alone refuses the integration writer's own required steps:
-    `start-impl` mandates the context-budget re-record before the verdict run
-    (`F-46`), which writes three paths no agent line grants, so a boundary admitting
-    neither them nor a declaration blocked every round on its first run. The
-    re-record's targets are derived from the tool that writes them, so the boundary
-    moves with the tool. Anything beyond that is `declared`, and `generate_round`
-    records it in the collection under `integration_declaration`; that key, not this
-    argument, is what a later reader has. A declaration that reaches the boundary
-    without reaching the collection widens admission silently.
-    """
+    """Admit the wave's plan, lifecycle directories and paths declared in the collection."""
     return sorted(
         {path for boundaries in ownership.values() for path in boundaries}
         | set(INTEGRATION_BOUNDARY)
-        | set(context_rerecord_targets())
         | {str(path) for path in declared}
     )
-
-
-def context_rerecord_targets() -> tuple[str, ...]:
-    """The paths `tools/context_budget_rerecord.py apply` itself writes.
-
-    Parse that module's declaration instead of importing it: the import reaches
-    tests and changes the caller's environment. Unsupported or unreadable source
-    returns the empty tuple, which refuses rather than silently widening.
-    """
-    try:
-        source = (
-            Path(__file__)
-            .with_name("context_budget_rerecord.py")
-            .read_text(encoding="utf-8")
-        )
-        module = ast.parse(source)
-    except (OSError, UnicodeError, SyntaxError):
-        return ()
-
-    string_names: dict[str, str] = {}
-    outputs: tuple[str, ...] | None = None
-    for statement in module.body:
-        value: ast.expr | None
-        if isinstance(statement, ast.Assign):
-            names = [
-                target.id
-                for target in statement.targets
-                if isinstance(target, ast.Name)
-            ]
-            value = statement.value
-        elif isinstance(statement, ast.AnnAssign) and isinstance(
-            statement.target, ast.Name
-        ):
-            names = [statement.target.id]
-            value = statement.value
-        else:
-            continue
-
-        if "OUTPUTS" in names:
-            if not isinstance(value, ast.Tuple):
-                return ()
-            declared: list[str] = []
-            for element in value.elts:
-                if isinstance(element, ast.Constant) and isinstance(element.value, str):
-                    declared.append(element.value)
-                elif isinstance(element, ast.Name) and element.id in string_names:
-                    declared.append(string_names[element.id])
-                else:
-                    return ()
-            outputs = tuple(declared)
-
-        if value is not None:
-            for name in names:
-                if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    string_names[name] = value.value
-                else:
-                    string_names.pop(name, None)
-    return outputs or ()
 
 
 def card_sections(guide: str) -> dict[str, str]:
@@ -7382,8 +7310,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="PATH",
         help=(
             "one path the unnamed integration writer is declared to carry "
-            "beyond the wave's agent lines, the lifecycle directories and the "
-            "context re-record's own outputs; recorded in the collection under "
+            "beyond the wave's agent lines and the lifecycle directories; "
+            "recorded in the collection under "
             "`integration_declaration`, and repeatable"
         ),
     )

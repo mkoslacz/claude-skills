@@ -206,20 +206,22 @@ class PlanFactsTests(unittest.TestCase):
             budget_source = "ORCHESTRATION_CODE_CAP_BYTES = 100\nTARGET_BYTES = 50\n"
             write_file(root, "tools/skill_payload_budget.py", budget_source)
             write_file(root, "tools/other.py", "# counted\n")
-            skill_content = "# Demo\n"
+            skill_content = "# Demo\n\nRead `references/shared.md`.\n"
+            reference = "ś\n"
+            write_file(root, "references/shared.md", reference)
+            invocation_size = len((skill_content + reference).encode())
             write_file(root, "demo/SKILL.md", skill_content)
             fixture = {
                 "families": {
                     "review": {
                         "ceiling_bytes": 120,
-                        "measured_max_bytes": 80,
-                        "measured_max_skill": "demo",
+                        "skills": ["demo"],
                     }
                 }
             }
             write_file(
                 root,
-                "tests/fixtures/skill-behaviour/context-budget.json",
+                "tests/fixtures/skill-behaviour/families.json",
                 json.dumps(fixture),
             )
             write_file(root, "docs/source.md", "source\n")
@@ -242,12 +244,18 @@ class PlanFactsTests(unittest.TestCase):
                 budgets["families"]["review"],
                 {
                     "ceiling_bytes": 120,
-                    "measured_max_bytes": 80,
+                    "measured_max_bytes": invocation_size,
                     "measured_max_skill": "demo",
-                    "headroom_bytes": 40,
+                    "headroom_bytes": 120 - invocation_size,
                 },
             )
-            (root / "tests/fixtures/skill-behaviour/context-budget.json").unlink()
+            write_file(root, "references/shared.md", reference + "ą")
+            grown = plan_facts.build_facts(root, "docs/source.md")["budgets"]
+            self.assertEqual(
+                invocation_size + len("ą".encode()),
+                grown["families"]["review"]["measured_max_bytes"],
+            )
+            (root / "tests/fixtures/skill-behaviour/families.json").unlink()
             self.assertEqual(
                 plan_facts.build_facts(root, "docs/source.md")["budgets"]["families"],
                 {},
