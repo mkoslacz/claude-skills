@@ -498,7 +498,7 @@ class ConditionTests(unittest.TestCase):
 
     def test_a_check_nobody_can_read_is_owed(self) -> None:
         cycle = finished(self, reworded("-verify-", "full regression", "full tests"))
-        self.reads(cycle, owed=[identity(closures.VERIFY_1)])
+        self.reads(cycle, owed=owing(closures.VERIFY_1, A, B)[1])
 
     def test_a_low_iv_the_ledger_took_as_a_target_holds_the_cycle(self) -> None:
         cycle = Package(self)
