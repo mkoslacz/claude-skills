@@ -86,6 +86,8 @@ class EffectReplanCell(cells.AdmissionParityFixture):
 
         base.git(self.root, "reset", "--quiet", "--hard", before)
         full = self.effect_guide(outcome, refs)
+        without_accounting = self.oracle(full, head, "IMPL-1", "--outcome", outcome)
+        self.assertEqual(1, without_accounting.returncode, without_accounting.stdout)
         admitted = self.oracle(full, head, "IMPL-1", *replay)
         self.assertEqual(0, admitted.returncode, admitted.stderr)
         context = self.directory / "effect-context.json"

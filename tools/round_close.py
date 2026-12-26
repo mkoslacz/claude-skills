@@ -7395,6 +7395,7 @@ def _launch_refusal(
             admission = cycle_fold.attempt_admission(state, guide, head)
             if admission.reason is not None:
                 return admission.reason
+            effect = state.head is None and state.chain.segments[-1].effect
             checked = round_evidence.repair_preflight(
                 root,
                 guide,
@@ -7403,6 +7404,8 @@ def _launch_refusal(
                 None,
                 sorted(admission.cards),
                 recheck_readers=False,
+                outcomes=given["outcomes"] if effect else (),
+                outcome_accounting=accounting if effect else None,
                 global_gate_resumption=given["global_gate_resumption"],
                 budget_amendments=amendments,
             )

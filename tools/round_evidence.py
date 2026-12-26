@@ -3288,6 +3288,89 @@ def repair_preflight(
     if verification != "none":
         verification, _ = round_close._committed_text(root, verification)
     package = round_close._resume_package_tuple(guide_text)
+    inputs = {
+        "guide": guide,
+        "verification": verification,
+        "ledger": ledger_path,
+        "supplement": supplement,
+        **(
+            {"outcomes": list(outcomes), "outcome_accounting": outcome_accounting}
+            if outcomes or outcome_accounting is not None
+            else {}
+        ),
+        **({"parked": list(parked)} if parked else {}),
+        **(
+            {"global_gate_resumption": global_gate_resumption}
+            if global_gate_resumption is not None
+            else {}
+        ),
+        **({"budget_amendments": list(budget_amendments)} if budget_amendments else {}),
+        **({"evidence_only": True} if evidence_only else {}),
+    }
+    replan = round_close._replan_source(root, canonical_ref(guide), guide_text, package)
+    if replan is not None and canonical_ref(verification) in {
+        canonical_ref(replan[0]),
+        canonical_ref(
+            round_close._unquoted(
+                round_close._package_field(replan[1], "Closing report")
+            )
+            or ""
+        ),
+    }:
+        # The replacement guide's first pass still uses the replan admission.
+        machine, replay = round_close.resume_machine(
+            root=root,
+            guide=guide,
+            verification=verification,
+            ledger=ledger,
+            outcomes=outcomes,
+            outcome_accounting=outcome_accounting,
+            global_gate_resumption=global_gate_resumption,
+            budget_amendments=budget_amendments,
+            _pending_attempt=pending_attempt,
+        )
+        reason = replay["stop_reason"]
+        if reason is not None or replay["spent_rounds"] >= replay["round_bound"]:
+            return {
+                "launch_admitted": False,
+                "reason": str(reason).upper() if reason is not None else "BOUND",
+                "state": replay,
+            }
+        required = machine.required_implementation_cards()
+        wanted = required if cards is None else _attempt_refs(root, guide, cards)
+        measurements = (
+            repair_feasibility(
+                root,
+                guide,
+                verification,
+                supplement,
+                cards,
+                recheck_readers=recheck_readers,
+            )
+            if cards is not None
+            else ()
+        )
+        contract = round_close._phase_contract()
+        if wave and not wanted <= required:
+            raise contract.ScopeViolation(
+                f"cards outside the repair selection {sorted(required)}: "
+                f"{sorted(wanted - required)}"
+            )
+        machine.begin_implementation_attempt(
+            guide=canonical_ref(guide),
+            attempted_cards=required if wave else wanted,
+            measurement_corrections=tuple(
+                contract.RepairMeasurementCorrection(**row) for row in measurements
+            ),
+        )
+        return {
+            "launch_admitted": True,
+            "reason": None,
+            "state": replay,
+            "attempted_cards": sorted(wanted),
+            "measurement_corrections": measurements,
+            "inputs": inputs,
+        }
     for path in (
         package["Goal doc"],
         package["Parent cycle"],
@@ -3490,29 +3573,211 @@ def repair_preflight(
         "measurement_corrections": corrections,
         **({"immutable_readers": readers} if readers else {}),
         **({"parked_cards": sorted(parked_cards)} if parked else {}),
-        "inputs": {
-            "guide": identity.guide,
-            "verification": identity.feedback,
-            "ledger": ledger.resolve().relative_to(root.resolve()).as_posix(),
-            "supplement": identity.supplement,
-            **(
-                {"outcomes": list(outcomes), "outcome_accounting": outcome_accounting}
-                if outcomes or outcome_accounting is not None
-                else {}
-            ),
-            **({"parked": list(parked)} if parked else {}),
-            **(
-                {"global_gate_resumption": global_gate_resumption}
-                if global_gate_resumption is not None
-                else {}
-            ),
-            **(
-                {"budget_amendments": list(budget_amendments)}
-                if budget_amendments
-                else {}
-            ),
-            **({"evidence_only": True} if evidence_only else {}),
-        },
+        "inputs": inputs,
+        }
+    for path in (
+        package["Goal doc"],
+        package["Parent cycle"],
+        *budget_amendments,
+        *outcomes,
+    ):
+        if path != "none — standalone goal":
+            round_close._committed_text(root, path)
+    if outcomes:
+        round_close._require_committed_lifecycle_corpus(
+            root, boundary="repair-preflight"
+        )
+    for path in round_close.source_field(
+        round_close._committed_text(root, package["Goal doc"])[1], "Source reports"
+    ):
+        round_close._committed_text(root, path)
+    state = round_close.cycle_state(
+        root,
+        guide,
+        ledger=ledger,
+        amendments=budget_amendments,
+        act=global_gate_resumption,
+    )
+    facts = state.cycle.facts
+    selected = None if cards is None else _attempt_refs(root, guide, cards)
+    for path in state.budget_amendments:
+        round_close._committed_text(root, path)
+    for path in (
+        *state.chain.placed,
+        *(item.decision.partition("#")[0] for item in state.cycle.acts.values()),
+    ):
+        round_close._committed_text(root, path)
+    if state.closing or state.cycle.decided:
+        round_close._require_committed_lifecycle_corpus(
+            root, boundary="repair-preflight"
+        )
+    if attempt_base is not None and (
+        not isinstance(attempt_base, str)
+        or round_close.FULL_SHA.fullmatch(attempt_base) is None
+        or not facts.ancestor(attempt_base, facts.head)
+        or (writer_start is not None and not facts.ancestor(attempt_base, writer_start))
+        or (
+            verification != "none"
+            and not facts.ancestor(
+                round_close._adding_commit(root, facts.head, verification),
+                attempt_base,
+            )
+        )
+    ):
+        raise RoundEvidenceError(
+            f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+        )
+    if (
+        state.running
+        and (pending_attempt is not None or closing)
+        and not (state.stop or state.contradictions)
+    ):
+        part = state.chain.segments[-1]
+        item = part.rounds[-1]
+        current = item.reports[-1]
+        recorded = attempt_identity.report_identity(
+            (item.guide, canonical_ref(verification)),
+            current.record.supplement,
+            current.record.results,
+        )
+        # A close can add receipts to an earlier report of the same attempt.
+        if (
+            closing
+            and selected is not None
+            and current.record.results.keys() <= selected
+        ):
+            pending_attempt = attempt_identity.report_identity(
+                (canonical_ref(guide), canonical_ref(verification)),
+                canonical_ref(supplement) if supplement is not None else None,
+                current.record.results,
+            )
+        expected_feedback = state.head.ref if state.head else "none"
+        if (
+            item.feedback == expected_feedback
+            and pending_attempt is not None
+            and not attempt_identity.compare(recorded, pending_attempt)
+        ):
+            write = round_close._adding_commit(root, facts.head, item.reports[0].path)
+            before = round_close.git(
+                root, "attempt/report-parent", "rev-parse", write + "^"
+            )
+            if attempt_base is not None and not facts.ancestor(attempt_base, before):
+                raise RoundEvidenceError(
+                    f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+                )
+            prior = cycle_fold.read(
+                root, ledger=ledger, revision=attempt_base or before
+            )
+            state = cycle_fold.fold(
+                prior,
+                package["Goal doc"],
+                amendments=budget_amendments,
+                act=global_gate_resumption,
+            )
+    summary = state.summary()
+    entries, unparked = parked_decision_entries(root, guide, parked)
+    parked_refs = []
+    for row in entries:
+        (ref,) = _attempt_refs(root, guide, [row["card"]])
+        if ref not in state.guide.record.cards:
+            unparked.append(
+                f"{row['decision']} parks nothing: {guide} has no {row['card']}"
+            )
+        else:
+            parked_refs.append(ref)
+    parked_cards = frozenset(parked_refs)
+    if len(parked_cards) != len(parked_refs):
+        raise RoundEvidenceError(
+            f"duplicate parked card entries; {next_step(ROUTE_REPAIR_PREFLIGHT_PARKED)}"
+        )
+    held_at = writer_start or attempt_base
+    admitted = cycle_fold.attempt_admission(
+        state,
+        guide,
+        verification,
+        selected,
+        wave=wave,
+        parked=parked_cards,
+        held=(
+            held_cards(root, guide, held_at)
+            if held_at is not None and state.decision_cards
+            else None
+        ),
+    )
+    if admitted.reason is not None:
+        if admitted.reason.startswith("implementation attempt must equal"):
+            if not parked:
+                raise round_close._phase_contract().ScopeViolation(admitted.reason)
+            details = [admitted.reason, *unparked]
+            if selected is not None and admitted.cards - selected:
+                details.insert(
+                    1,
+                    "omitted and not parked: "
+                    + ", ".join(sorted(admitted.cards - selected)),
+                )
+            raise RoundEvidenceError(
+                "; ".join(details) + "; " + next_step(ROUTE_REPAIR_PREFLIGHT_PARKED)
+            )
+        return {"launch_admitted": False, "reason": admitted.reason, "state": summary}
+    if attempt_base is not None and attempt_base != state.cycle.facts.head:
+        at_base = cycle_fold.fold(
+            cycle_fold.read(root, ledger=ledger, revision=attempt_base),
+            package["Goal doc"],
+            amendments=budget_amendments,
+            act=global_gate_resumption,
+        )
+        original = cycle_fold.attempt_admission(
+            at_base, guide, verification, selected, wave=wave, parked=parked_cards
+        )
+        if original.reason is not None or original.round != admitted.round:
+            raise RoundEvidenceError(
+                f"attempt context has a stale writer base; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+            )
+    corrections: tuple[dict[str, str], ...]
+    if cards is None:
+        selected, corrections = admitted.cards, ()
+    else:
+        if (
+            selected is None
+            or len(selected) != len(cards)
+            or any(
+                "#" in card
+                and canonical_ref(card.rpartition("#")[0]) != canonical_ref(guide)
+                for card in cards
+            )
+        ):
+            raise RoundEvidenceError(
+                f"repair cards contain duplicates or unknown guide cards; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+            )
+        corrections = repair_feasibility(
+            root,
+            guide,
+            verification,
+            supplement,
+            cards,
+            recheck_readers=recheck_readers,
+        )
+        _admit_measurement_corrections(state, selected, corrections)
+    readers = immutable_readers(corrections)
+    # The attempt this result admits; its context is this result itself.
+    identity = attempt_identity.AttemptIdentity(
+        guide=guide,
+        feedback=verification,
+        supplement=supplement,
+        context=None,
+        cards=tuple(sorted(selected)),
+    )
+    return {
+        "launch_admitted": True,
+        "reason": None,
+        "state": summary,
+        "delivery_round": admitted.round,
+        "base": attempt_base or facts.head,
+        "attempted_cards": list(identity.cards),
+        "measurement_corrections": corrections,
+        **({"immutable_readers": readers} if readers else {}),
+        **({"parked_cards": sorted(parked_cards)} if parked else {}),
+        "inputs": inputs,
     }
 
 
