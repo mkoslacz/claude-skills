@@ -451,16 +451,28 @@ def prepare_wave(
     root = root.resolve()
     guide = guide.resolve()
     _validate_source(root, base)
+    if verification == "none":
+        verification = None
+    text = guide.read_text(encoding="utf-8")
     if round_evidence.effect_first_pass_admission(
         root,
         guide.relative_to(root).as_posix(),
-        guide.read_text(encoding="utf-8"),
+        text,
         execution_budget,
         cards,
         attempt_context,
         verification,
     ):
         verification = attempt_context = None
+    cards = round_evidence.prepare_attempt_cards(
+        root,
+        guide.relative_to(root).as_posix(),
+        text,
+        wave,
+        cards,
+        verification,
+        execution_budget,
+    )
     guide_text = _repair_wave_guide(
         root,
         guide,

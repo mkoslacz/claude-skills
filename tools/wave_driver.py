@@ -2166,6 +2166,15 @@ def prepare(
                 )
             )
         )
+    cards = round_evidence.prepare_attempt_cards(
+        root.resolve(),
+        guide_path.resolve().relative_to(root.resolve()).as_posix(),
+        text,
+        wave,
+        cards,
+        verification,
+        execution_budget,
+    )
     if verification is not None:
         round_evidence.repair_dispatch_context(
             root,
@@ -8382,27 +8391,85 @@ def close_round(
             )
         inputs = replace(inputs, target_gate=gate)
     attempt = [run for run in prior if inputs.final and run[0] not in siblings]
-    attempt_cards = _combined_round_cards(
-        inputs.cards, [*((run, launch) for run, launch, _path in attempt), *runs]
-    )
-    if (
-        inputs.final
-        and declared.get("verification")
-        and not attempt_identity.record_value(declared, "attempt_context")
-    ):
-        # A context-free repair or replan attempt is whole only here: the oracle
-        # admits its every card before a gate, report or verifier runs
-        # (`pragmatic-review-report-v154.md#CR-01`).
+    attempt_runs = [
+        *((run, launch) for run, launch, _path in attempt),
+        *((run, launched if run == run_id else launch) for run, launch in runs),
+    ]
+    attempt_cards = _combined_round_cards(inputs.cards, attempt_runs)
+    writer_scope, writer_start = attempt_cards, None
+    if inputs.final:
         from tools import round_evidence
 
-        refused = round_evidence.oracle_attempt_errors(
-            root.resolve(),
-            guide,
-            str(declared["verification"]),
-            declared.get("measurement_repairs"),
-            attempt_cards,
-            declared.get("budget_amendments", ()),
+        text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
+        planned_writers = round_evidence.writer_cards(text)
+        launched_cards = [
+            card
+            for _, launch in attempt_runs
+            for agent in launch.get("agents") or ()
+            for card in agent.get("cards") or ()
+        ]
+        held = set()
+        if "**Decision needed:**" in text:
+            writer_bases = {
+                str(launch["base"])
+                for _, launch in attempt_runs
+                if launch.get("agents")
+            }
+            writer_bases.update(
+                str(capture["expected_base"])
+                for path in inputs.captures
+                if (capture := json.loads(path.read_text(encoding="utf-8"))).get(
+                    "agent"
+                )
+            )
+            if writer_bases:
+                writer_start = _git(
+                    root, "merge-base", "--octopus", *sorted(writer_bases)
+                )
+                held = {
+                    tier.normalise_card(card.rpartition("#")[2])
+                    for card in round_evidence.held_cards(root, guide, writer_start)
+                }
+        writer_scope = tuple(
+            card
+            for card in dict.fromkeys(attempt_cards or launched_cards)
+            if tier.normalise_card(card) in planned_writers - held
         )
+    if inputs.final and (
+        declared.get("verification") or writer_start or declared.get("resumes")
+    ):
+        # A close judges the full selection across the attempt's waves.
+        from tools import inner_redispatch, round_evidence
+
+        context = attempt_identity.record_value(declared, "attempt_context")
+        resumption = declared.get("resumes")
+        act = inner_redispatch.resumed_act(root, guide, resumption)
+        feedback = str(
+            act["feedback"] if act else declared.get("verification") or "none"
+        )
+        refused = []
+        if context:
+            round_evidence.repair_dispatch_context(
+                root.resolve(),
+                guide,
+                feedback,
+                declared.get("measurement_repairs"),
+                attempt_cards,
+                Path(context),
+                recheck_readers=False,
+                writer_start=writer_start,
+            )
+        else:
+            refused = round_evidence.oracle_attempt_errors(
+                root.resolve(),
+                guide,
+                feedback,
+                declared.get("measurement_repairs"),
+                attempt_cards or writer_scope,
+                declared.get("budget_amendments", ()),
+                writer_start=writer_start,
+                global_gate_resumption=resumption,
+            )
         if refused:
             raise WaveDriverError(
                 "WAVE_DRIVER_ATTEMPT: " + "; ".join(refused) + "; " + next_step()
@@ -8774,7 +8841,6 @@ def close_round(
                 for path in probe_collections
                 for part in ("--collected", str(path))
             ]
-            readiness_cards = () if final_earlier else attempt_cards
             log.command(
                 name,
                 [
@@ -8785,11 +8851,7 @@ def close_round(
                     str(root),
                     "--guide",
                     physical_path(root, guide),
-                    *(
-                        ("--cards", ",".join(readiness_cards))
-                        if readiness_cards
-                        else ()
-                    ),
+                    *(("--cards", ",".join(writer_scope)) if writer_scope else ()),
                     *collected_flags,
                     "--head",
                     final_head,
@@ -8976,7 +9038,7 @@ def close_round(
                 except claude_models.ModelRefusal:
                     with suppress(claude_models.ModelRefusal):
                         claude_models.refresh()
-            rows, transcript = final_readings(clone, guide, attempt_cards)
+            rows, transcript = final_readings(clone, guide, writer_scope)
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )

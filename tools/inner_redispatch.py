@@ -1696,6 +1696,45 @@ def admit(
         rows = _rows(committed)
         abandonments = _abandonments(committed)
         _validate_abandonments(rows, abandonments)
+        if (
+            parent is not None
+            and own_head
+            and kind in {"planned", "repair"}
+            and _field(guide_text, "Goal doc")
+        ):
+            from tools import round_evidence
+
+            act = resumed_act(root, guide_path, feedback)
+            admission = round_evidence.repair_preflight(
+                root,
+                guide_path,
+                str(act["feedback"] if act else feedback),
+                root / record,
+                None,
+                None,
+                recheck_readers=False,
+                wave=True,
+                global_gate_resumption=str(feedback) if act else None,
+                budget_amendments=budget_amendments(request),
+            )
+            if not admission["launch_admitted"]:
+                raise InnerRedispatchError(
+                    f"INNER_REDISPATCH: {admission['reason']}; {next_step(prepare_command())}"
+                )
+            admitted_cards = {
+                tier_honouring.normalise_card(card.rpartition("#")[2])
+                for card in admission["attempted_cards"]
+            }
+            if any(
+                not admitted_cards.intersection(
+                    map(tier_honouring.normalise_card, agent.cards)
+                )
+                for agent in tier_honouring.read_plan(guide_text)
+                if agent.wave == wave and agent.name in agents
+            ):
+                raise InnerRedispatchError(
+                    f"INNER_REDISPATCH: writer batch is outside the repair selection; {next_step(prepare_command())}"
+                )
         attempt = _pair_identity(guide_path, feedback)
         # Each row's components that differ from this attempt's (guide, feedback).
         differs = [
