@@ -581,9 +581,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available
   PGID/status diagnostics explain the refusal without weakening ownership or signal ordering.
-- `resume` reads every committed closing outcome itself; `--outcome` and `--outcome-accounting` are
-  judged by the checks that replay them (`launch-outcome`, `repair-preflight`). A committed report's
-  wrong value is printed as a contradiction (exit 1) and what is missing as `owed` (exit 0).
+- `resume` reads every committed closing outcome itself. `launch-outcome` asks the same reader
+  which source is due. A committed report's wrong value is printed as a contradiction (exit 1) and
+  what is missing as `owed` (exit 0).
 - The protected terminal owner can assess a consumed one-measurement authorization with an open EFF.
   Its exact permission, native question/reply and later user messages, consumed measurement and
   outcome are bound into admission and terminal evidence. A fresh owner must adjudicate that the
@@ -948,12 +948,11 @@ provenance resolves.
   round touched, earlier waves' repairs included, or `collect` refuses "changed outside guide
   ownership". `wave_driver.py prepare` reserves the dispatch itself; a separate
   `inner_redispatch --reserve` first makes it refuse "dispatch already reserved".
-  `launch-outcome` refuses while the latest `O(n)` has a non-empty target subset: an IV at or above
-  the floor needs its direct target-IV replan (fresh planner, guide Source = the verification
-  report, `prepare --verification <it> --cards …`) and a verified round before the closing outcome. A closing outcome that emits an EFF needs `--outcome-accounting`
-  (`outcome-entering-ref-accounting-v1`, rows `ref`/`subject`/`prior_cycle_count`/
-  `current_cycle_cost`/`provenance`) on `observe` and `resume`, `observe --target-subset` must list
-  every still-open target ref, and after a decision row write the next `O(n)` before `resume`.
+  `launch-outcome` refuses a target subset outside the due outcomes: an IV at or above the floor
+  needs its direct target-IV replan (fresh planner, guide Source = the verification
+  report, `prepare --verification <it> --cards …`) and a verified round before the closing outcome.
+  `observe` reads an emitted EFF from the closing report and records the still-open target refs.
+  After a decision row write the next `O(n)` before `resume`.
 - **An integration repair to a file the writer commit also touches cannot ride the first close.**
   `round_close.py integrate` refuses a pending declared path any picked writer touches. Let
   `close-round --final` integrate first, then re-run it with the `--integration-path`/

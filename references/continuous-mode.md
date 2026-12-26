@@ -99,24 +99,19 @@ Holistic audit must support them. Missing/malformed/contradictory evidence is a 
 refusal, distinct from a measured negative gate. Acceptance at-target counts do not replace test
 totals or require all product findings to be closed.
 
-`resume` reads committed closing outcomes itself; a launch after them still needs each one as
-`--outcome <exact-report-path>`, in original-root order. If they emit EFF, also pass `--outcome-accounting <external-json-path>` with schema
-`outcome-entering-ref-accounting-v1`: one row per exact emitted ref, its `subject`,
-`prior_cycle_count`, `current_cycle_cost`, and `provenance` entries naming a committed `path`,
-its `sha256`, supported fields in `supports`, and a nonempty `reason`. Counts are evidence inputs,
-never inferred from a fresh EFF ID; each current-cycle cost must match implementation work at
-that ref's emission. A later attempt does not rewrite an earlier EFF's accounting.
-The accounting input is a retained invocation input, not another lifecycle state store.
+`resume` reads committed closing outcomes itself. It reports pending original roots and ordered
+effect branches. The outcome launcher asks that same reader which source is due at the clean
+verification head, and binds the Goal document to the protected launch. Each closing outcome
+judges the Goal's criteria and names any unmet or unmeasured criterion as an EFF. An open effect
+holds the cycle until independent measurement or an approved operator decision closes it.
 
-That path anchors historical observations to their original committed snapshots and first-write
-row provenance, validates their deltas. It
-consumes each protected closing outcome through `finish_outcome`, preserves its exact EFF and
-accounting, and reconciles the resulting whole open set with the current canonical guard. Missing,
-changed or contradictory snapshots, admission, accounting or report order refuse. A later EFF
-never changes an old observation's digest and never requires a synthetic new `O(n)`.
-The output retains pending original roots, ordered effect branches, and cumulative validated
-accounting with field provenance even after later roots finish. Original roots run first;
-draining roots while EFF remains reaches `EFFECT_PLAN`, not `SUCCESS`. Resume launches nothing.
+The original roots run first. Draining roots with EFFs still open reaches `EFFECT_PLAN`.
+The reader takes emitted EFFs and round counts from the committed reports. Replay validates
+historical observations against their original snapshots and first-write provenance, consumes
+each protected closing outcome through `finish_outcome` and reconciles the resulting whole open
+set with the canonical guard. Missing or contradictory snapshots, invalid admission and wrong
+report order still refuse replay. A later EFF never changes an old observation's digest and
+never requires a synthetic new `O(n)`. Resume launches nothing.
 
 To continue a queued EFF, the new guide's single `**Source:**` names its exact emitting outcome
 report and its cards cover that batch's EFF refs. Report content and committed provenance determine
@@ -128,11 +123,11 @@ verification and fresh outcome. Missing roots, conflicting successors or out-of-
 refuse instead of being sorted into a plausible history.
 
 Before the EFF guide's first implementation, pass its predecessor's closing verification as
-`--verification`; after its own verification exists, pass that exact current head. Pass the same
-ordered outcomes and cumulative accounting to `round_evidence.py repair-preflight` and to
-`round_close.py observe` when continuing that branch. The attempt context retains these inputs
-and dispatch reconstructs them again. Guide admission itself spends no round; its actual
-implementation admission spends the next round once. Repeated read-only replay spends nothing.
+`--verification`; after its own verification exists, pass that exact current head. Pass the
+ordered outcome reports to `round_evidence.py repair-preflight` and `round_close.py observe`
+when naming the reports explicitly. The attempt context retains the ordered outcome reports
+and dispatch reads them again. Guide admission itself spends no round; its actual implementation
+admission spends the next round once. Repeated read-only replay spends nothing.
 The protected terminal owner uses this same reconstruction and still requires its independent
 Goal assessment and complete measurement evidence. A pending or unavailable effect is not success.
 

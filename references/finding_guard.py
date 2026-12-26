@@ -3711,8 +3711,8 @@ def _fallback_role(path: str) -> StagedRole:
 
 
 # `round_close.retain` produces one flat, bounded directory per delivery round;
-# `round_close.py observe --outcome-accounting` produces one bounded root JSON;
-# and `observe`/`ledger-init` retain the O(0) open set under `round-0/` before
+# older cycles can retain a bounded root JSON, and `observe`/`ledger-init`
+# retain the O(0) open set under `round-0/` before
 # any round is spent. Neither a docs-wide nor an extension-wide exemption
 # describes those producers.
 _RETAINED_EVIDENCE_PATH = re.compile(

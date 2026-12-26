@@ -388,17 +388,15 @@ python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root 
 The final close's `handover.md` `## Post-close sequence` and the `verify.workflow.js` that `launch-verify`
 writes beside its `dispatch-calls.json` are what follow.
 
-After an outcome review emits an `EFF` finding, the next observation and every later resume carry the
-accounting of the entering refs: `observe` takes `--outcome-accounting` with the closing report(s) and
-one `--target-subset` per ref the replay admits, and `resume` takes `--outcome-accounting` beside
-`--outcome`.
+After an outcome review emits an `EFF`, `observe` and `resume` read the closing reports.
+The reader derives which effects are owed and how many rounds their delivery has spent.
 
 ```text
-python3 <resolved-toolkit>/tools/round_close.py observe --root <target-repository> --ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> --guide <guide> --target-subset <ref> --round-cost <cost> --progress-render --gate <gate> --terminator <terminator> --previous <snapshot> --outcome <closing report> --outcome-accounting <accounting.json>
+python3 <resolved-toolkit>/tools/round_close.py observe --root <target-repository> --ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> --guide <guide> --target-subset <ref> --round-cost <cost> --progress-render --gate <gate> --terminator <terminator> --previous <snapshot> --outcome <closing report>
 ```
 
 ```text
-python3 <resolved-toolkit>/tools/round_close.py resume --root <target-repository> --guide <guide> --verification <verification report> --ledger <ledger> --outcome <closing report> --outcome-accounting <accounting.json>
+python3 <resolved-toolkit>/tools/round_close.py resume --root <target-repository> --guide <guide> --verification <verification report> --ledger <ledger> --outcome <closing report>
 ```
 
 ## Compact orchestrator stdout

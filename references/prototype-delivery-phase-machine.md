@@ -328,8 +328,9 @@ anything. No later batch can restore an already achieved effect. Every emitted E
 subject, prior-cycle count, and current-cycle cost before it enters the snapshot.
 
 The public read-only reconstruction is `round_close.py resume` with ordered repeated
-`--outcome <committed-report>` arguments and `--outcome-accounting <json>` for emitted EFF.
-`references/continuous-mode.md` owns its input shape and historical-snapshot validation.
+`--outcome <committed-report>` arguments. The reader derives effect refs and round costs from
+the committed reports. `references/continuous-mode.md` owns the input shape and
+historical-snapshot validation.
 Later EFF enters through `finish_outcome` after the authentic historical observations;
 neither a caller-supplied empty open set nor a new synthetic observation replaces that boundary.
 Committed EFF guide chains replay those outcomes before `accept_effect_guide`, then replay the

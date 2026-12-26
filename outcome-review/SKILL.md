@@ -119,6 +119,19 @@ The integration capture is taken after every orchestrator commit the delegation 
 
 The closing entry requires cumulative clean and accounts for every original root.
 
+For a Goal package, read the Goal document bound to the protected launch. Each closing outcome,
+including an effect branch's fresh outcome, judges every Business acceptance criterion with
+independently read evidence. Record one row per `BC-n` under `## Business criteria`:
+
+| Criterion | Judgment | Evidence |
+|---|---|---|
+| BC-1 | met | Command or observation and the result |
+
+Use one judgment in each row. When a criterion is `not met` or `not measured`, emit an ordinary
+`EFF-nn` finding and name the criterion in its Closed finding cell, even if it has no original
+finding. The cycle stays open until independent evidence or an approved operator decision
+closes that effect.
+
 A verification report's `## Effect readings` row is reused at closing: carry it as an
 `achieved` `## Measurements` row whose Value-now cell cites `reused: <verification report> at <commit>`
 when its value is the effect's target, its Read how equals the source row's, and
