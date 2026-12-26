@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from tests import test_delivery_flow_e2e as base
-from tools import context_packet, report_preflight
+from tools import context_packet, report_preflight, round_close
 from tools.round_evidence import ORACLE_ATTEMPT_REFUSAL
 from tools.refusal_route import next_step
 
@@ -388,9 +388,40 @@ class SelectiveRepairCell(AdmissionParityFixture):
         )
         assert resumed is not None
         self.assertEqual(("verify dirty", 2), (resumed["phase"], len(resumed["dirty"])))
+        old, previous = round_close.resume_machine(
+            root=self.root,
+            guide=self.guide,
+            verification=head,
+            ledger=self.root / self.ledger,
+        )
+        selected = sorted(old.required_implementation_cards())
+        identifiers = ",".join(card.rpartition("#")[2] for card in selected)
+        admitted = self.oracle(self.guide, head, identifiers)
+        self.assertEqual(0, admitted.returncode, admitted.stderr)
+        new = json.loads(admitted.stdout)
+        self.assertEqual(
+            (True, selected, head, previous["next_attempt"], None),
+            (
+                new["launch_admitted"],
+                new["attempted_cards"],
+                new["inputs"]["verification"],
+                new["delivery_round"],
+                new["reason"],
+            ),
+        )
+        self.assertEqual(selected, resumed["repair_selection"])
+        self.assertEqual(previous["next_attempt"], resumed["next_attempt"])
         oracle = self.oracle(self.guide, head, "IMPL-1")
         refused = self.reason(oracle, "round evidence blocked: ")
         self.assertEqual(1, oracle.returncode)
+        with self.assertRaises(
+            round_close._phase_contract().ScopeViolation
+        ) as old_refusal:
+            old.begin_implementation_attempt(
+                guide=base.alias(self.artifact_root, self.guide),
+                attempted_cards=frozenset({selected[0]}),
+            )
+        self.assertEqual(str(old_refusal.exception), refused)
         # One wave of an attempt may hold one card: the oracle bounds it here.
         repair = {"feedback": head, "kind": "repair", "cycle": 1}
         prepared = self.dispatch(
@@ -403,6 +434,10 @@ class SelectiveRepairCell(AdmissionParityFixture):
             head,
         )
         self.assertEqual(0, prepared.returncode, prepared.stderr)
+        launch = json.loads(
+            (self.records / "selective-1" / "launch-input.json").read_text()
+        )
+        self.assertEqual((head, ["IMPL-1"]), (launch["verification"], launch["cards"]))
         self.writer_commits("selective-1", suffix="-repair")
         # The final close knows the whole attempt and reads the oracle's admission.
         closed = self.tool(

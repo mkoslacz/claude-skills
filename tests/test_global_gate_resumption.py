@@ -728,6 +728,17 @@ class ObservedGlobalGateTests(TestCase):
         self.assertEqual([second], new["attempted_cards"])
         self.assertEqual(old_state["next_attempt"], new["delivery_round"])
         self.assertEqual([f"{VERIFY2}#IV-01"], new["state"]["open_target_ivs"])
+        chain.round(
+            3,
+            failed=(),
+            outcomes={first: "not checked", second: "verified"},
+            act=act,
+            feedback=VERIFY2,
+            cards=[second],
+        )
+        resumed = round_close.cycle_state(chain.root, GUIDE, ledger=chain.ledger)
+        self.assertIn(f"{VERIFY2}#IV-01", resumed.cycle.opened)
+        self.assertFalse(resumed.complete)
 
     def setUp(self) -> None:
         self.chain = Chain(self)

@@ -2830,7 +2830,18 @@ class ResumeOutputTests(unittest.TestCase):
             f"resume --guide {gates.GUIDE} --verification {gates.VERIFY1}",
             *("--root", chain.root, "--ledger", chain.ledger),
         )
-        self.assertIn("GLOBAL GATE", json.loads(out)["next_action"])
+        refused, report, err = gates.cli(
+            round_evidence,
+            f"repair-preflight --guide {gates.GUIDE} --verification {gates.VERIFY1} --cards IMPL-1",
+            *("--root", chain.root, "--ledger", chain.ledger),
+        )
+        self.assertEqual(1, refused, err)
+        reason = json.loads(report)["reason"]
+        self.assertEqual(
+            "GLOBAL GATE: the act keeps the card verdicts; no dirty cards to repair",
+            reason,
+        )
+        self.assertEqual(reason, json.loads(out)["next_action"])
         self.assertEqual(
             [act],
             [row["decision"] for row in json.loads(out)["global_gate_resumptions"]],
