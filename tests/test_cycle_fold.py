@@ -4378,6 +4378,21 @@ class KnownLimitationTests(unittest.TestCase):
                 self.assertTrue(any(row.startswith(self.REF) for row in result["owed"]))
                 self.assertEqual(("unplanned", "no guide"), self.opening(cycle))
 
+    def test_02_the_second_table_is_final_and_stands_apart(self) -> None:
+        reader = "**Second reading:** second-model; agrees: none; repair: CR-01"
+        limit = (self.REF, "known limitation")
+        thrice = self.triage(limit, (self.REF, "repair"), reader=reader)
+        glued = self.triage(limit, reader=reader)
+        table = glued[glued.index("| Finding") : glued.index("\n\n**")]
+        for name, rows in (
+            ("third table", f"{thrice}\n{table}\n"),
+            ("glued", glued.replace(table, f"{table}\n{table}")),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    ("unplanned", "no guide"), self.opening(self.package(rows=rows))
+                )
+
     def test_02_agreement_to_one_finding_never_covers_its_namesake(self) -> None:
         other = "docs/audits/other.md"
         row = f"| `{other}#CR-01` | known limitation | no loss | trace.log |\n"

@@ -1011,7 +1011,7 @@ def _cells(line: str) -> list[str]:
 
 
 _READING_LINE = re.compile(
-    r"\*\*Second reading:\*\* ([^;<{]+); agrees: ([^;]+); repair: ([^;]+)"
+    r"\*\*Second reading:\*\* ([^\s;<{][^;<{]*); agrees: ([^;]+); repair: ([^;]+)"
 )
 _READING_LIST = re.compile(
     r"none|`?(?:[^\s,;`]+#)?[A-Z]+-\d+`?(?:, `?(?:[^\s,;`]+#)?[A-Z]+-\d+`?)*"
@@ -1021,8 +1021,10 @@ _READING_LIST = re.compile(
 def _parse_triage(lines: list[str], artifact: Artifact) -> None:
     notes = _section(lines, "## Triage notes")
     for index, line in enumerate(notes[:-1]):
-        if _cells(line)[:2] == ["Finding", "Basket"] and re.fullmatch(
-            r"\|[-:| ]+\|\s*", notes[index + 1]
+        if (
+            _cells(line)[:2] == ["Finding", "Basket"]
+            and not (index and notes[index - 1].startswith("|"))
+            and re.fullmatch(r"\|[-:| ]+\|\s*", notes[index + 1])
         ):
             cells = takewhile(
                 lambda row: len(row) >= 2, map(_cells, notes[index + 2 :])
@@ -4636,13 +4638,20 @@ def _triage_defects(
     }
     if artifact.second_reading:
         agrees, repairs, by_model = artifact.second_reading
+        if by_model and len(artifact.triage) > 2:
+            return ["a triage has one table and at most a second, final one"]
         said = {*map(_canonical_artifact_path, agrees | repairs)}
+        names = [ref.rpartition("#")[2] for ref in rejected]
         bare = {ref.rpartition("#")[2] for ref in said}
         return [
             f"the `**Second reading:**` line does not name {ref}: list it under "
             "`agrees` or `repair`, as the second model answered"
             for ref in sorted(rejected - said)
-            if by_model and ref.rpartition("#")[2] not in (said if "#" in ref else bare)
+            if by_model
+            and (
+                (name := ref.rpartition("#")[2]) not in (said if "#" in ref else bare)
+                or names.count(name) > 1
+            )
         ]
     if not rejected:
         return []
@@ -5156,12 +5165,13 @@ def known_limitations(
         )
         disputed = {named(guide, cell) for cell in repairs}
         agreed = {named(guide, cell) for cell in agrees} - disputed
-        for table in guide.artifact.triage:
+        tables = guide.artifact.triage
+        for table in tables:
             earlier = set(rows)
             for row in table:
                 if ref := named(guide, row[0]):
-                    # Only a disputed row is judged again; that second table is final.
-                    again = ref in earlier and ref in disputed
+                    # Only a disputed row is judged again, once: the second table is final.
+                    again = ref in earlier and ref in disputed and len(tables) == 2
                     rows[ref] = row, by_model and (again or ref in agreed)
         return rows
 

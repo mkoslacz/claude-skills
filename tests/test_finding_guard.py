@@ -10023,6 +10023,21 @@ class ProspectiveGuideReadingGuardTests(_FindingGuardSupport, unittest.TestCase)
                 1,
             ),
             (
+                "one bare ID for two reports",
+                triaged(
+                    f"{table}\n| `docs/audits/src.md#IV-02` | known limitation |"
+                    "\n| `docs/audits/other.md#IV-02` | known limitation |",
+                    line.format("a", "IV-02"),
+                ),
+                2,
+            ),
+            ("no name", triaged(rejected, line.format(" ", "IV-02")), 1),
+            (
+                "a third table",
+                triaged(*[f"{rejected}\n"] * 3, line.format("a", "IV-02")),
+                1,
+            ),
+            (
                 "a bare ID for an exact ref",
                 triaged(
                     rejected.replace("IV-02", "docs/audits/src.md#IV-02"),
