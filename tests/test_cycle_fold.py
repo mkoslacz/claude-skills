@@ -1273,6 +1273,7 @@ class SameStateTests(unittest.TestCase):
         for prefix, field, expected in (
             ("IV", f"**Parent cycle:** `{parent}`", True),
             ("EFF", f"**Parent cycle:** `{parent}`", True),
+            ("IV", "\n\n".join([f"**Parent cycle:** `{parent}`"] * 2), True),
             ("OP", f"**Parent cycle:** `{parent}`", False),
             ("IV", f"**Parent cycle:** `{other}`\n**Goal doc:** `{GOAL}`", False),
             ("EFF", f"```md\n**Parent cycle:** `{parent}`\n```", False),
@@ -3933,6 +3934,18 @@ class NamedAloudTests(unittest.TestCase):
                     resumed,
                 )
 
+    def test_an_empty_card_results_heading_gives_a_verification_no_second_role(
+        self,
+    ) -> None:
+        cycle = finished(self)
+        text = cycle.text(closures.VERIFY_1).replace(
+            "\n## Card verification",
+            f"\n## Card results\n\nSee `{closures.IMPL_1}`.\n\n## Card verification",
+        )
+        self.assertEqual(
+            COMPLETE, verdict(cycle.squash(closures.VERIFY_1, text).state())
+        )
+
     def test_an_own_finding_observed_outside_target_scope_is_a_note(self) -> None:
         def emit(path: str, text: str) -> str:
             if path != closures.VERIFY_1:
@@ -3958,6 +3971,12 @@ class NamedAloudTests(unittest.TestCase):
             ),
         )
         self.assertIn(f"{identity(ref)}: entered outside the target scope", notes)
+
+    def test_a_root_finding_a_row_calls_entered_stays_owed(self) -> None:
+        cycle = uncarded(self, "medium")
+        for _ in range(2):
+            cycle.row(OP_3, targets=())
+            self.assertEqual(owing(OP_3), verdict(cycle.state()))
 
     def test_a_refused_decision_row_concerns_the_cycle_whose_finding_it_names(
         self,

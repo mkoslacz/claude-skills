@@ -1720,7 +1720,9 @@ def observe(
             )
         if not retry:
             # No row follows a stall in force (R14) while work is owed.
-            stop = cycle_fold.stop_in_force(read, state.window or 2)
+            stop = cycle_fold.stop_in_force(
+                read, state.window or _phase_contract().GLOBAL_STALL_WINDOW
+            )
             if stop == "stall" and not state.settled:
                 raise RoundCloseError(
                     f"observe: the cycle stalled at O({newest['Iter']}) and no row "

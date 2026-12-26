@@ -365,19 +365,9 @@ class Document:
     def ambiguous_report(self) -> frozenset[str] | None:
         """The guides a report with conflicting roles or owners names."""
         text = self.text
-        if not (
-            self.artifact.results
-            or self.artifact.verifications
-            or round_close.CARD_RESULTS.search(text)
-            or round_close.CARD_VERIFICATION.search(text)
-        ):
-            return None
-        visible = "\n".join(report_preflight._visible(text))
-        implementation = self.artifact.results or round_close.CARD_RESULTS.search(
-            visible
-        )
-        verification = (
-            self.artifact.verifications or round_close.CARD_VERIFICATION.search(visible)
+        implementation, verification = (
+            self.artifact.results,
+            self.artifact.verifications,
         )
         if not (implementation or verification):
             return None
@@ -1686,12 +1676,17 @@ def open_ivs(cycle: Cycle, cards: Cards) -> tuple[frozenset[str], frozenset[str]
         if name.startswith("IV-")
     }
     left = frozenset(emitted & cycle.opened) - cycle.carded
-    below = frozenset(
+    below = held_low(cycle, cards, left)
+    return left - below, below
+
+
+def held_low(cycle: Cycle, cards: Cards, ivs: frozenset[str]) -> frozenset[str]:
+    """The IVs below the floor that name no downgrade and were never a target."""
+    return frozenset(
         ref
-        for ref in left - cards.downgrades - cycle.promoted
+        for ref in ivs - cards.downgrades - cycle.promoted
         if cycle.rank(ref) > cycle.floor
     )
-    return left - below, below
 
 
 def open_effects(cycle: Cycle) -> list[tuple[Document, tuple[str, ...]]]:
@@ -3007,11 +3002,11 @@ def fold(
                 name.startswith(("IV-", "EFF-")) for name in report.artifact.findings
             )
             and parent_name in report.text
-            and [
+            and {
                 canonical_ref(round_close._unquoted(value) or "")
                 for value in round_close._visible_fields(report.text, "Parent cycle")
-            ]
-            == [parent]
+            }
+            == {parent}
             for name in report.artifact.findings
             if name.startswith(("IV-", "EFF-"))
         )
@@ -3150,11 +3145,7 @@ def fold(
         for name in report.record.findings
     ) | {ref for ref in cycle.parent_findings if "#IV-" in ref}
     historical = (historical & cycle.opened) - cycle.carded - target_ivs - below_floor
-    held_historical = frozenset(
-        ref
-        for ref in historical - cycle.promoted - cards.downgrades
-        if cycle.rank(ref) > cycle.floor
-    )
+    held_historical = held_low(cycle, cards, historical)
     historical -= held_historical
     below_floor |= held_historical
     effects = open_effects(cycle)
@@ -3182,7 +3173,10 @@ def fold(
         if ledger
         else set()
     )
-    outside_scope &= set(uncarded) - set(low)
+    # A root source's finding was there at the intake, whatever a row says entered.
+    outside_scope &= {
+        ref for ref in set(uncarded) - set(low) if ref.rpartition("#")[0] not in roots
+    }
     head = links.head
     owed = [
         *(
