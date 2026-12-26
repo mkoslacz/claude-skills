@@ -8324,6 +8324,7 @@ def close_round(
             )
         inputs = replace(inputs, target_gate=gate)
     attempt = [run for run in prior if inputs.final and run[0] not in siblings]
+    prior_collections: dict[Path, int] = {}
     writer_scope: tuple[str, ...] = ()
     receipt_scope: tuple[str, ...] = ()
     if inputs.final:
@@ -8356,15 +8357,33 @@ def close_round(
         )
         # A collected sibling closure covers the card with that sibling's receipt.
         closures = round_evidence.parse_closed_by(inputs.closed_by)
-        for owner, launch, path in attempt:
+        receipted: set[str] = set()
+        for _, launch, path in attempt:
             if not path.is_file():
+                continue
+            collection = json.loads(path.read_text(encoding="utf-8"))
+            prior_collections[path] = attempt_identity.record_value(launch, "wave")
+            closures.update(collection.get("closed") or {})
+            receipted.update(
+                card
+                for receipt in collection.get("receipts") or ()
+                for card in attempt_identity.record_value(receipt, "cards") or ()
+            )
+        # A --with-run close writes one collection for all its writers.
+        for owner, launch, path in attempt:
+            if path in prior_collections:
+                continue
+            cards = {
+                card
+                for agent in launch.get("agents") or ()
+                for card in attempt_identity.record_value(agent, "cards") or ()
+            }
+            if not cards or not cards <= receipted:
                 number = attempt_identity.record_value(launch, "wave")
                 raise WaveDriverError(
                     f"WAVE_DRIVER_COLLECT: wave {number} ({owner}) has no collect.json; "
                     + next_step(_driver("close-round", number, owner))
                 )
-            collection = json.loads(path.read_text(encoding="utf-8"))
-            closures.update(collection.get("closed") or {})
         covered = tuple(dict.fromkeys((*launched_cards, *closures)))
         receipt_scope = tuple(dict.fromkeys((*writer_scope, *closures)))
         context = attempt_identity.record_value(declared, "attempt_context")
@@ -8462,7 +8481,7 @@ def close_round(
     final_merged_collections: list[Path] = []
 
     def resolve_final_collections() -> list[Path]:
-        paths = [*(path for _run, _launch, path in attempt), *inputs.collections]
+        paths = [*prior_collections, *inputs.collections]
         operator_acts = run_dir / "operator-acts.json"
         if operator_acts.is_file():
             paths.append(operator_acts)
@@ -9331,10 +9350,9 @@ def close_round(
     explicit_collections = {path.resolve() for path in inputs.collections}
     carried_waves = sorted(
         {
-            attempt_identity.record_value(launch, "wave")
-            for _owner, launch, path in attempt
-            if attempt_identity.record_value(launch, "wave") < wave
-            and path.resolve() not in explicit_collections
+            number
+            for path, number in prior_collections.items()
+            if number < wave and path.resolve() not in explicit_collections
         }
     )
     launch_verify = ""
