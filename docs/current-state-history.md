@@ -205,6 +205,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   `tools/cycle_fold.py` is the one reader of a cycle's state for `resume`, `observe`, `progress` and the draft checks.
   `correct-head`, `correct-source` and the gate's `limit_seconds` (`G-478`) are gone. The phase machine still guards the
   launches; it leaves with part two, which also owes the closing outcome and both size limits (`G-482`).
+  16.13.18: an ordinary change without a cycle: a fresh agent sorts audit findings before a plan (`tools/triage-run.sh`,
+  `references/finding-triage.md`), a second model reads what it rejected, and a rejected finding stays open as a
+  known limitation (`G-493`). Recorded text sizes give way to four live limits in `families.json`.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

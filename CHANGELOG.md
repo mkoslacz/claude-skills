@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.18] - 2026-12-26
+
+A plan gets fewer needless repairs. Before a plan is written, a fresh agent sorts the findings of the audits into repairs, repairs at the source and known limitations. A second model of the other family reads what it rejected.
+
+### Added
+- **The sorting agent.** `references/finding-triage.md` is its prompt, `tools/triage-run.sh` starts it on a copy of one commit: its trials run in a sandbox without network and without access to the home directories. `references/judgment-routing.md` says when and how. A session that may not start the script gives the prompt to an ordinary agent, which tries nothing out and rejects nothing for good.
+- **Known limitation, a state of an open finding** (`G-493`). `finding_guard.py open` lists it with the guide that says so, `resume` and `progress` print it, also in a finished cycle, and it does not hold up the end of the cycle. It never covers what the operator asked for (`OP`), what a verification found (`IV`) or an effect (`EFF`). The second model has to agree to the exact finding. A committed row of the operator restores a finding for good.
+- `impl-verify` names up to five things a round made superfluous. `outcome-review` asks whether the same place came back for repair.
+
+### Changed
+- **From the third repair of the same decision within 30 days only its source may be repaired.** No more exceptions beside exceptions.
+- `pragmatic-review` answers in the conversation and saves no report. A failure on record is evidence for keeping a thing and no longer rules its removal out.
+- `toolkit-repair` writes its own defect report, `toolkit-defect-report-v{N}.md`, without a run of `pragmatic-review`.
+- **The size of the skill texts is measured live** against the same four limits per family (`ceiling_bytes` in `tests/fixtures/skill-behaviour/families.json`). `tools/skill_payload_budget.py` prints one line when less than 10% is left.
+
+### Removed
+- The count of attempts per subject, and with it the question to the operator before a third attempt. He is asked when a decision already repaired at its source needs repair again.
+- The recorded text sizes and their history: `context-budget.json`, `tools/context_budget_rerecord.py` and the `context` step of `close` and `close-round`. `--no-context-budget` is accepted and does nothing. **`--skip context=…` is refused; leave it out.**
+- The written reason that a family with less than 10% room needed.
+
+### Known limits
+- In the trials on four audits with 67 findings, 15 of them real, the agent alone kept 11 to 12 of the real ones; with the second model 14 of 15. It rejected 47 of 52 needless ones. One real finding was lost, so read the rejected lines in the plan.
+- It tends to reject a finding about an ordinary edit of a template that no test guards.
+- With a rejected finding in a committed guide, `finding_guard.py open` takes about 20 seconds instead of 5 in this repository.
+- A restoration without a Handoff is a draft, as every such report, and restores nothing.
+
+### Verification
+- An independent session attacked the new state twice; every way it found to a false "complete" is closed and has a test. A second model read the whole change. On this repository the open list, 96 cycles and 137 outputs of `progress` are the same as in 16.13.17.
+
+### Size
+- 47,605 statements against 48,002 in 16.13.17.
+
 ## [16.13.17] - 2026-12-26
 
 A finished cycle closes. Until now `resume`, `observe`, `progress` and the closing check each worked out the state of a cycle in their own way, and often refused what an earlier version had accepted in a commit. One reader, `tools/cycle_fold.py`, now gives all of them one state. This is the first part of package P2 of the source-repair program; the old phase machine still guards the launches and leaves with the second part.
