@@ -538,8 +538,6 @@ class AgyCloseRoundTests(AgyWriterFixture):
             str(self.directory / "launch-records"),
             "--skip",
             "commit=fixture omits commit",
-            "--skip",
-            "context=fixture omits context",
             "--gate-command",
             "python3 -m unittest discover",
         )

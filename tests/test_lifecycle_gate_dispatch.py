@@ -3675,7 +3675,9 @@ _RECIPE_RE = re.compile(
 # reader to run it. Without this the sweep also reports the many descriptive
 # mentions ("`finding_guard.py` derives its graph"), which name no target at all.
 _EXECUTION_VERB_RE = re.compile(
-    r"\b(run|runs|invoke|invokes|execute|executes|use|uses)\b", re.IGNORECASE
+    # `run` in a file name such as `triage-run.sh` tells nobody to run anything.
+    r"\b(run|runs|invoke|invokes|execute|executes|use|uses)\b(?!\.\w)",
+    re.IGNORECASE,
 )
 # IV-37 (`…-1818-…-2044.md`): the window was the preceding *line*, and a soft wrap
 # is one line to CommonMark and two to a line-local reader. `outcome-review/SKILL.md`
@@ -3807,6 +3809,12 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
             ("tools/protected_runtime_record.py",),
         )
         self.assertEqual(unresolved_recipes(resolved, self.executables), ())
+        named = "| `tools/triage-run.sh`; `tools/critical_paths.py` |\n"
+        self.assertEqual(unresolved_recipes(named, self.executables), ())
+        told = named.replace("| `tools/t", "| Re-run `tools/t")
+        self.assertEqual(
+            unresolved_recipes(told, self.executables), ("tools/critical_paths.py",)
+        )
 
     def test_a_bare_backticked_run_instruction_reddens_too(self) -> None:
         # The form the three protected-actor recipes actually used: no `python3`

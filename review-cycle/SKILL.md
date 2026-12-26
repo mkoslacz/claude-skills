@@ -405,7 +405,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | register guardian folder trust and install Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/agy_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
-| triage before a plan; worker packets | `tools/triage-run.sh`; `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
+| triage before a plan; worker packets | `<resolved-toolkit>/tools/triage-run.sh`; `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
 | mechanical pre-flight facts for a planner | `<resolved-toolkit>/tools/plan_facts.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare`, `tools/inner_redispatch.py`, `tools/attempt_identity.py` |
 | launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
