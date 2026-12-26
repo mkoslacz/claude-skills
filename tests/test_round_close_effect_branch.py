@@ -1059,9 +1059,14 @@ class EffectBranchResumeTests(unittest.TestCase):
             )
 
     def test_effect_replan_waits_for_all_original_root_outcomes(self) -> None:
+        for below_floor in (False, True):
+            with self.subTest(below_floor=below_floor):
+                self.check_missing_root_outcome(below_floor=below_floor)
+
+    def check_missing_root_outcome(self, *, below_floor: bool) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = InCycleEffectBranchFixture(
-                Path(directory), roots_to_publish=6, last_root_below_floor=True
+                Path(directory), roots_to_publish=6, last_root_below_floor=below_floor
             )
             guide = fixture.guide_text({8: [fixture.effect]}, effect=True)
 
@@ -1109,10 +1114,12 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (False, (fixture.sources[6],)),
                     (state.complete, state.outcome_pending),
                 )
-                self.assertIn(
-                    f"{fixture.sources[6]}: no closing outcome measures this root at the original verification",
-                    state.owed,
+                owed = (
+                    f"{fixture.sources[6]}: no closing outcome measures this root at the original verification"
+                    if below_floor
+                    else f"{fixture.ref(6, 1)}: no closing outcome of {fixture.sources[6]} measures it"
                 )
+                self.assertIn(owed, state.owed)
             git(fixture.root, "reset", "--hard", "HEAD~4")
             fixture.add_root_outcome(6)
             after = check()
