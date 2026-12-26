@@ -1216,6 +1216,85 @@ class SameStateTests(unittest.TestCase):
         self.assertEqual([identity(C), identity(fourth)], old["repair_selection"])
         self.assertEqual(old["repair_selection"], new["repair_selection"])
 
+    def test_a_low_historical_iv_needs_a_target_and_a_decision_closes_it(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "verified")
+        path = "docs/audits/reader-adjudication-20260101-1700.md"
+        ref = f"{path}#IV-01"
+        cycle.put(path, adjudication(GUIDE, path).replace("| medium |", "| low |"))
+        for opened, targets in (((ref,), ()), ((ref,), (ref,)), ((), ())):
+            if not opened:
+                cycle.rejects(ref)
+                status, decided, err = cycle.resume_()
+                self.assertEqual(0, status, err)
+                self.assertEqual("verify clean", decided["phase"])
+            cycle.row(*opened, targets=targets)
+            _, old = cycle.resume()
+            status, new, err = cycle.resume_()
+            self.assertEqual(0, status, err)
+            self.assertEqual(old["phase"], new["phase"])
+            self.assertEqual(old["open_historical_ivs"], new["open_historical_ivs"])
+
+    def test_a_carried_low_iv_keeps_its_class_without_a_downgrade(self) -> None:
+        cycle = Package(self)
+        row = f"| IV-01 | Probe defect | low | `{A}` | src/1.py | reader drift | repair |\n"
+        cycle.verify("partial", "verified", ivs=row)
+        iv = f"{cycle.head}#IV-01"
+        cycle.row(OP_1, iv, targets=(OP_1,))
+        cycle.put(
+            closures.VERIFY_2,
+            second_report(cycle).replace("| partial |", "| verified |"),
+        )
+        cycle.head = closures.VERIFY_2
+        cycle.row(iv, targets=())
+        _, old = cycle.resume()
+        status, new, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        for key in ("phase", "open_below_floor_ivs", "open_target_ivs", "spent_rounds"):
+            self.assertEqual(old[key], new[key], key)
+        self.assertEqual([identity(iv)], new["open_below_floor_ivs"])
+
+    def test_visible_parent_plan_owns_only_its_iv_and_effect_findings(self) -> None:
+        parent = "docs/cycle-state/plan.md"
+        other = "docs/cycle-state/another-plan.md"
+
+        def bind(path: str, text: str) -> str:
+            return text.replace("`none — standalone goal`", f"`{parent}`")
+
+        cycle = finished(self, bind)
+        cycle.put(
+            parent, f"# Cycle plan\n\n{bind(parent, cycle.package)}**Round bound:** 3\n"
+        )
+        cycle.rework("ledger.md", "`none — standalone goal`", f"`{parent}`")
+        member = subject.cycle_membership(
+            cycle.root, frozenset({identity(SOURCE)}), parent, GOAL
+        )
+        owns, outside = set(), set()
+        for prefix, field, expected in (
+            ("IV", f"**Parent cycle:** `{parent}`", True),
+            ("EFF", f"**Parent cycle:** `{parent}`", True),
+            ("OP", f"**Parent cycle:** `{parent}`", False),
+            ("IV", f"**Parent cycle:** `{other}`\n**Goal doc:** `{GOAL}`", False),
+            ("EFF", f"```md\n**Parent cycle:** `{parent}`\n```", False),
+        ):
+            path = f"docs/audits/standalone-{len(owns) + len(outside)}.md"
+            ref = f"{path}#{prefix}-01"
+            cycle.put(
+                path,
+                f"# Finding\n\n{field}\n\n## Findings\n\n{IV_HEADER}| {prefix}-01 | Gap | medium | holistic | x | y | z |\n\n"
+                + closures.handoff("operator", "reviewed", f"{prefix}-01"),
+            )
+            if "```" not in field:
+                self.assertEqual(expected, member(ref))
+            (owns if expected else outside).add(identity(ref))
+        status, resumed, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        self.assertEqual(outside, set(resumed["open_outside_cycle"]))
+        self.assertEqual(
+            owns, set(resumed["open_historical_ivs"]) | set(named(resumed["owed"]))
+        )
+        self.assertEqual([identity(OUTCOME)], resumed["replayed_outcomes"])
+
     def test_budget_and_fold_share_the_module_stall_window(self) -> None:
         cycle = Package(self)
         cycle.verify("verified", "verified")

@@ -996,7 +996,9 @@ def _members(
     """The reports of these guides by the cards their rows name (R8, R9), and the
     reports without card rows that link to one of them or name their Goal: a reader
     adjudication has no place in the chain, only its findings count."""
-    goal = next(iter(guides.values())).record.package.get("Goal doc")
+    package = next(iter(guides.values())).record.package
+    goal = package.get("Goal doc")
+    parent = package.get("Parent cycle")
     stems = tuple(PurePosixPath(ref).stem for ref in guides)
     needles = (*stems, PurePosixPath(goal).stem) if goal else stems
     reports: dict[str, list[Document]] = {ref: [] for ref in guides}
@@ -1014,6 +1016,7 @@ def _members(
             record.role == ADJUDICATION
             and goal is not None
             and record.package.get("Goal doc") == goal
+            and record.package.get("Parent cycle", parent) == parent
         )
 
     placed = facts.placed(belongs)
@@ -1365,6 +1368,7 @@ class Cycle:
     refused: frozenset[str]
     acts: Mapping[str, Act]
     promoted: frozenset[str]
+    parent_findings: frozenset[str]
 
     def finding(self, ref: str) -> str:
         return str(self.facts.analysis.canonical_finding(ref))
@@ -1373,7 +1377,8 @@ class Cycle:
         """Whether a finding belongs to this cycle: its roots, chain or outcomes."""
         report = ref.rpartition("#")[0]
         return (
-            report in self.chain.reports
+            ref in self.parent_findings
+            or report in self.chain.reports
             or report in self.roots
             or any(outcome.ref == report for outcome in self.outcomes)
         )
@@ -1543,7 +1548,7 @@ def uncarded_findings(cycle: Cycle) -> list[str]:
     return [
         ref
         for ref in sorted(cycle.opened - cycle.carded)
-        if ref.rpartition("#")[0] in own
+        if ref in cycle.parent_findings or ref.rpartition("#")[0] in own
     ]
 
 
@@ -2948,7 +2953,29 @@ def fold(
         bound, window = round_close._budget_amendment(
             facts.root, path, package, bound, window
         )
-    ledger = _ledger(facts, package["Parent cycle"], guides)
+    parent = package["Parent cycle"]
+    ledger = _ledger(facts, parent, guides)
+    parent_name = PurePosixPath(parent).name
+    parent_findings = (
+        frozenset(
+            facts.analysis.canonical_finding(f"{report.ref}#{name}")
+            for report in facts.documents.values()
+            if report.artifact.active
+            and any(
+                name.startswith(("IV-", "EFF-")) for name in report.artifact.findings
+            )
+            and parent_name in report.text
+            and [
+                canonical_ref(round_close._unquoted(value) or "")
+                for value in round_close._visible_fields(report.text, "Parent cycle")
+            ]
+            == [parent]
+            for name in report.artifact.findings
+            if name.startswith(("IV-", "EFF-"))
+        )
+        if facts.text(parent) is not None
+        else frozenset()
+    )
     checked = links.checks
     names = (name, *(PurePosixPath(ref).name for ref in (*links.standing, *roots)))
     found_outcomes = facts.placed(
@@ -2957,6 +2984,7 @@ def fold(
             and not document.guides
             and any(name in document.text for name in names)
             and document.record.role == OUTCOME
+            and document.record.package.get("Parent cycle", parent) == parent
             and (
                 document.record.closing_report in links.standing
                 or document.record.package.get("Goal doc") == goal
@@ -3035,6 +3063,7 @@ def fold(
         )
         if ledger is not None
         else frozenset(),
+        parent_findings=parent_findings,
     )
     chained = (
         *links.guides.values(),
@@ -3073,14 +3102,19 @@ def fold(
     ]
     cards = card_states(cycle)
     target_ivs, below_floor = open_ivs(cycle, cards)
-    historical = (
-        frozenset(
-            cycle.finding(f"{report.ref}#{name}")
-            for report in links.adjudications
-            for name in report.record.findings
-        )
-        & cycle.opened
-    ) - cycle.carded
+    historical = frozenset(
+        cycle.finding(f"{report.ref}#{name}")
+        for report in links.adjudications
+        for name in report.record.findings
+    ) | {ref for ref in cycle.parent_findings if "#IV-" in ref}
+    historical = (historical & cycle.opened) - cycle.carded - target_ivs - below_floor
+    held_historical = frozenset(
+        ref
+        for ref in historical - cycle.promoted - cards.downgrades
+        if cycle.rank(ref) > cycle.floor
+    )
+    historical -= held_historical
+    below_floor |= held_historical
     effects = open_effects(cycle)
     open_targets = (
         cycle.opened & cycle.carded
