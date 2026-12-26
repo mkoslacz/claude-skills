@@ -2657,6 +2657,35 @@ class ResumeOutputTests(unittest.TestCase):
             ),
         )
 
+    def test_resume_only_names_repair_cards_that_have_writers(self) -> None:
+        from tests.test_round_evidence import guide
+
+        plan = guide(("Agent 1", "IMPL-1", "src/1.py"), ("Agent 2", "IMPL-2", "none"))
+        cycle = Package(
+            self,
+            edit=lambda path, text: (
+                text.replace(
+                    "## Handoff",
+                    f"## Execution plan{plan.partition('## Execution plan')[2]}\n## Handoff",
+                )
+                if path == GUIDE
+                else text
+            ),
+        )
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+        code, state, err = cycle.resume_()
+        self.assertEqual(0, code, err)
+        self.assertEqual([A, B], state["dirty"])
+        self.assertEqual([A], state["repair_selection"])
+        self.assertEqual(
+            f"/start-impl {GUIDE} IMPL-1 {cycle.head}", state["repair_invocation"]
+        )
+        preflight = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [A]
+        )
+        self.assertEqual([A], preflight["attempted_cards"])
+
     def test_one_committed_budget_approval_applies_without_a_flag(self) -> None:
         cycle = Package(self)
         approval = approve(cycle, 4)

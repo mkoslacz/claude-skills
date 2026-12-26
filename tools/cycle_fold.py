@@ -2723,6 +2723,21 @@ class State:
         )
 
     @cached_property
+    def writer_cards(self) -> frozenset[str]:
+        from tools import tier_honouring
+        from tools.round_evidence import WRITERLESS_FILES, writer_cards
+
+        known = self.guide.record.cards
+        if not any(marker in self.guide.text for marker in WRITERLESS_FILES):
+            return frozenset(known)
+        planned = writer_cards(self.guide.text)
+        return frozenset(
+            card
+            for card in known
+            if tier_honouring.normalise_card(card.rpartition("#")[2]) in planned
+        )
+
+    @cached_property
     def repair_selection(self) -> tuple[str, ...]:
         """The exact card set of the next attempt on this guide after a dirty head."""
         active = self.active_act
@@ -2731,7 +2746,7 @@ class State:
                 sorted(
                     card
                     for card, sources in self.guide.record.cards.items()
-                    if card not in self.cards.verified
+                    if card in self.writer_cards - self.cards.verified
                     and not self.cycle.closed_by_decision(card, sources)
                 )
             )
@@ -2748,7 +2763,7 @@ class State:
             sorted(
                 card
                 for card in (failing | (answered - self.cards.verified))
-                - self.awaiting_decision.keys()
+                & self.writer_cards - self.awaiting_decision.keys()
                 if not self.cycle.closed_by_decision(card, cards[card])
             )
         )
@@ -3158,27 +3173,12 @@ def attempt_admission(
     held: frozenset[str] | None = None,
 ) -> Admission:
     """Admit an exact attempt or one wave of it, from the same state as resume."""
-    required = frozenset(
-        state.repair_selection if state.begun else state.guide.record.cards
-    )
+    required = frozenset(state.repair_selection) if state.begun else state.writer_cards
     waiting = state.awaiting_decision
     held = frozenset(waiting) if held is None else held
-    required = (required | (waiting.keys() - held)) - held
-    known, optional = state.guide.record.cards.keys(), held
-    if (
-        " — files: none — " in state.guide.text
-        or " — files: `none` — " in state.guide.text
-    ):
-        from tools import tier_honouring
-        from tools.round_evidence import writer_cards
-
-        writers = writer_cards(state.guide.text)
-        optional |= {
-            card
-            for card in known
-            if tier_honouring.normalise_card(card.rpartition("#")[2]) not in writers
-        }
-        required -= optional
+    known = state.guide.record.cards.keys()
+    optional = held | (known - state.writer_cards)
+    required = (required | waiting.keys()) - optional
     selected = required if cards is None else cards
     latest = state.ledger.rows[-1] if state.ledger and state.ledger.rows else {}
     known_guides = {state.guide.ref}
