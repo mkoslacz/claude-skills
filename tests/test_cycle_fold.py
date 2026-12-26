@@ -3102,6 +3102,39 @@ class ResumeOutputTests(unittest.TestCase):
         )
         self.assertIs(admitted["launch_admitted"], True)
 
+    def test_a_legacy_copy_in_the_ledger_describes_the_same_repair(self) -> None:
+        cycle = Package(self)
+        row = f"| IV-01 | Gap | medium | `{A}` | src/1.py | reader drift | repair |\n"
+        origin = f"{cycle.verify('partial', 'verified', ivs=row)}#IV-01"
+        cycle.row(OP_1, origin)
+        cycle.edit = reworded(
+            closures.VERIFY_2,
+            "\n**Previous verification",
+            "\n- **Previous verification",
+        )
+        feedback = cycle.verify(
+            "partial",
+            "not checked",
+            ivs=row.replace("reader drift", f"carried from `{origin}`"),
+        )
+        carried = f"{feedback}#IV-01"
+        cycle.row(OP_1, origin, carried, targets=(OP_1, carried))
+        old, summary = cycle.resume()
+        cards = sorted(old.required_implementation_cards())
+        self.assertEqual([identity(A)], cards)
+        admitted = round_evidence.repair_preflight(
+            cycle.root, GUIDE, feedback, cycle.ledger, None, cards
+        )
+        self.assertEqual(
+            (True, summary["next_attempt"], cards),
+            (
+                admitted["launch_admitted"],
+                admitted.get("delivery_round"),
+                admitted.get("attempted_cards"),
+            ),
+            admitted["reason"],
+        )
+
     def test_a_waiting_card_leaves_the_other_card_due_for_repair(self) -> None:
         count, state = self.asked(waiting(self, row=False))
         self.assertEqual(

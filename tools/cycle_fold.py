@@ -2816,7 +2816,8 @@ class State:
         """The newest ledger row already states this state's round and targets."""
         if self.ledger is None or not self.ledger.rows:
             return False
-        targets, cycle = self.ledger.targets(), self.cycle
+        cycle = self.cycle
+        targets = {cycle.finding(ref) for ref in self.ledger.targets()}
         # An effect of this head needs no row while another root is unread.
         read = {
             outcome.ref
@@ -3437,8 +3438,10 @@ def fold(
         outcomes=outcomes,
         refused=frozenset(refused),
         acts=acts,
-        promoted=frozenset().union(
-            *(ledger.targets(index) for index in range(len(ledger.rows)))
+        promoted=frozenset(
+            facts.analysis.canonical_finding(ref)
+            for index in range(len(ledger.rows))
+            for ref in ledger.targets(index)
         )
         if ledger is not None
         else frozenset(),
