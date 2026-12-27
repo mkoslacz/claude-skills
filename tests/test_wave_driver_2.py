@@ -2361,6 +2361,25 @@ class CloseRoundTests(base.StubToolkitFixture):
             ),
         )
 
+    def test_close_round_final_names_a_reading_that_could_not_start(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            side_effect=(
+                OSError("fixture reading could not start"),
+                subprocess.CompletedProcess([], 0, "SECOND_READING", ""),
+            ),
+        ):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            ["no reading (fixture reading could not start)", "SECOND_READING"],
+            [row["result"] for row in readings],
+        )
+
     def test_close_round_final_records_nonzero_reading_output(self) -> None:
         with patch.object(
             subject,
