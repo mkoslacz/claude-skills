@@ -292,13 +292,13 @@ exact invocation/paths, references/untrusted-content.md i zakaz implementation r
 v2: owner wybiera read-source; v1 czyta pełne oryginały.
 brak fresh execution kończy BLOCKED; brak protected capability kończy BLOCKED.
 delivery_round = /start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) nie liczą się.
-Po {N}-tej próbie dokończ dopuszczony verify i outcome. Przed próbą {N + 1} potrzebna jest decyzja
-o budżecie. Zastój odczytaj z resume, które stosuje bieżący stall_window.
+BOUND dla próby {N + 1} po {N}-tym verify, bez zgody na większy budżet; najpierw dokończ dopuszczony
+verify i outcome. Zastój odczytaj z resume, które stosuje bieżący stall_window.
 SUKCES tylko po dokładnym `"cycle_complete":true` z round_close.py resume.
 BLOCKED kończy Goal, gdy resume podaje `"next_attempt":null` i powód w next_action: limit,
 zastój, bramka lub sprzeczność. Podaj powód, otwarte cele i krok dla operatora z resume.
-Decyzja o zamknięciu finding, wersji lub zakresie i bramki card/non-converging subject/paperwork gate,
-wymagają odpowiedzi operatora. Próba, która nie zrealizowała żadnej karty, kończy bieg z powodem.
+proposed decision (rejected/discharged/landed)/version bump/scope change/decision-needed
+card/non-converging subject/paperwork gate: BLOCKED i pytanie do operatora. Próba, która nie zrealizowała żadnej karty, kończy bieg z powodem.
 Sam brak kolejnej próby nie kończy Goal, gdy bieżący verify lub outcome jest do wykonania.
 ```
 

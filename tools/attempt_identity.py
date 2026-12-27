@@ -109,10 +109,18 @@ def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
     stopped attempt's verification.
     """
     value = record_value(launch, "attempt_context")
+    guide, feedback, supplement = (
+        canonical_ref(path) if isinstance(path, str) else path
+        for path in (
+            launch.get("guide"),
+            launch.get("resumes") or launch.get("verification"),
+            launch.get("measurement_repairs"),
+        )
+    )
     return AttemptIdentity(
-        guide=launch.get("guide"),
-        feedback=launch.get("resumes") or launch.get("verification"),
-        supplement=launch.get("measurement_repairs"),
+        guide=guide,
+        feedback=feedback,
+        supplement=supplement,
         context=attempt_context_digest(value) or value,
         cards=(),
     )

@@ -3056,11 +3056,16 @@ class ResumeOutputTests(unittest.TestCase):
         cycle = Package(self)
         approvals = [approve(cycle, bound) for bound in (4, 5)]
         amendment = ("--budget-amendment", approvals[0])
+        # One approval follows another; each acts by itself, in its own order.
         status, implicit, _ = cycle.resume_()
-        self.assertEqual(1, status)
         self.assertEqual(
-            ["multiple budget approvals: " + ", ".join(approvals)],
-            implicit["contradictions"],
+            (0, 5, approvals, []),
+            (
+                status,
+                implicit["round_bound"],
+                implicit["budget_amendments"],
+                implicit["contradictions"],
+            ),
         )
         cycle.verify("verified", "verified")
         cycle.row()
@@ -3313,12 +3318,15 @@ class ResumeOutputTests(unittest.TestCase):
         )
         self.assertEqual(f"{A}: waiting for a decision: which one?", answer["reason"])
 
-    def test_full_first_attempt_requires_every_unmarked_writer(self) -> None:
+    def test_a_first_attempt_may_take_a_part_of_its_plan(self) -> None:
         cycle = Package(self)
-        with self.assertRaisesRegex(ValueError, "must equal the repair selection"):
-            round_evidence.repair_preflight(
-                cycle.root, GUIDE, "none", cycle.ledger, None, [A]
-            )
+        # A large plan may start in parts; the card left out stays owed.
+        part = round_evidence.repair_preflight(
+            cycle.root, GUIDE, "none", cycle.ledger, None, [A]
+        )
+        self.assertEqual(
+            (True, [A]), (part["launch_admitted"], part["attempted_cards"])
+        )
         wave = round_evidence.repair_preflight(
             cycle.root,
             GUIDE,
@@ -3331,6 +3339,67 @@ class ResumeOutputTests(unittest.TestCase):
         self.assertEqual(
             (True, [A]), (wave["launch_admitted"], wave["attempted_cards"])
         )
+        self.assertIn(identity(B), named(cycle.state().owed))
+        # Once the first part is verified, the next attempt takes the rest.
+        cycle.verify("verified", "not checked")
+        cycle.row(OP_2)
+        state = cycle.resume_()[1]
+        self.assertEqual(
+            (False, [B], 2),
+            (state["cycle_complete"], state["repair_selection"], state["next_attempt"]),
+        )
+        rest = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
+        )
+        self.assertEqual(
+            (True, [B]), (rest["launch_admitted"], rest["attempted_cards"])
+        )
+
+    def test_a_dirty_card_is_owed_first_and_a_left_out_one_may_wait(self) -> None:
+        cycle = Package(self, {A: (OP_1,), B: (OP_2,)})
+        cycle.verify("partial", "not checked")
+        cycle.row(OP_1, OP_2)
+
+        def ask(*cards: str) -> bool:
+            return round_evidence.repair_preflight(
+                cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, cards
+            )["launch_admitted"]
+
+        self.assertEqual([A, B], cycle.resume_()[1]["repair_selection"])
+        self.assertTrue(ask(A) and ask(A, B))
+        with self.assertRaisesRegex(ValueError, "must equal the repair selection"):
+            ask(B)
+
+    def test_another_verification_of_one_attempt_lifts_no_stall(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        cycle.delivery(2, {A: "not checked", B: "partial"}, touch=("src/2.py",))
+        cycle.row(OP_2)
+        cycle.row(OP_2)
+        self.assertEqual("stall", cycle.state().stop)
+        head = str(cycle.head)
+        text = cycle.text(head)
+        cycle.put(
+            head.replace("-1230.md", "-1245.md").replace("-1300.md", "-1315.md"),
+            text.replace("verifier-2", "verifier-9"),
+        )
+        self.assertEqual("stall", cycle.state().stop)
+
+    def test_a_repeated_approval_changes_nothing_and_a_lower_one_is_named(
+        self,
+    ) -> None:
+        cycle = Package(self)
+        first = approve(cycle, 6)
+        again = cycle.put(
+            first.replace(".md", "-again.md"), cycle.text(first), "approve once more"
+        )
+        self.assertTrue(again)
+        state = cycle.state()
+        self.assertEqual((6, ()), (state.bound, state.contradictions))
+        approve(cycle, 5)
+        state = cycle.state()
+        self.assertEqual((6, 1), (state.bound, len(state.contradictions)))
 
     def test_a_record_only_target_iv_keeps_its_first_pass(self) -> None:
         from tests.test_round_evidence import guide
@@ -3908,9 +3977,6 @@ class VerificationDraftTests(unittest.TestCase):
         self.launch_until_model(cycle, report)
         self.assertEqual([], self.asked(cycle, draft))
         remeasured = draft.replace(f"| `{A}` | not checked |", f"| `{A}` | verified |")
-        self.assertTrue(
-            any("Re-measured set" in reason for reason in self.asked(cycle, remeasured))
-        )
         declared_attempt = (
             remeasured + f"\n## Verification chain\n- Attempted set: `{A}`\n"
         )
@@ -3922,7 +3988,7 @@ class VerificationDraftTests(unittest.TestCase):
         )
         self.assertEqual(
             [
-                f"a card measured outside the attempted set must be listed by exact ref in `Re-measured set`: {A}"
+                f"a card measured outside the attempted set must be listed by exact ref in `Re-measured set`: {B}"
             ],
             [reason for reason in published if "Re-measured set" in reason],
         )

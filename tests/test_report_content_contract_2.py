@@ -647,14 +647,8 @@ class IterationLedgerContractTests(unittest.TestCase):
         # Why the file itself can never be the append target.
         self.assertIn("It is never appended to this plan file", normalized)
         self.assertIn("the immutability guard forbids rewriting one", normalized)
-        # Where the rows go instead, and the naming convention that makes the file
-        # itself never collide with a same-day rerun.
-        self.assertIn(
-            "{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md",
-            normalized,
-        )
-        self.assertIn("minute-stamped", normalized)
-        self.assertIn("never a day stamp", normalized)
+        # Where the rows go instead.
+        self.assertIn("Rows go into the committed live ledger", normalized)
 
 
 class LandedDecisionContractTests(unittest.TestCase):
@@ -5016,7 +5010,6 @@ def projection_contract_defects(text: str) -> list[str]:
             "cannot mint a lifecycle/terminal outcome",
             "Missing path/commit/digest",
             "falls back to the full output",
-            "frozen v1 attestation",
             "runtime-cost-receipt-v1",
             "tools/durable_projection.py",
             "unique event",

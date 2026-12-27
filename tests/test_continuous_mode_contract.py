@@ -945,7 +945,7 @@ def shipped_tool_names() -> set[str]:
     return {
         path.name
         for path in TOOLS_DIRECTORY.glob("*.py")
-        # Both modules still serve retained terminal launches.
+        # Both still serve retained terminal launches; W2 step 7 removes them with this line.
         if path.name not in {"__init__.py", "terminal_owner.py", "terminal_recovery.py"}
     }
 

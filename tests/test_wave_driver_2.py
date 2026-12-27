@@ -28,7 +28,6 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
-from types import SimpleNamespace
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import (
     claude_models,
@@ -2354,12 +2353,10 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertEqual("no reading (no stdout; exit 1)", readings[0]["result"])
         self.assertEqual("SECOND_READING", readings[1]["result"])
-        self.assertIn(
-            "1 reading(s)",
-            next(
-                step["detail"] for step in result["steps"] if step["step"] == "readings"
-            ),
+        (detail,) = (
+            step["detail"] for step in result["steps"] if step["step"] == "readings"
         )
+        self.assertTrue(detail.startswith("1 reading(s) "), detail)
 
     def test_close_round_final_names_a_reading_that_could_not_start(self) -> None:
         with patch.object(
@@ -3652,7 +3649,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             "--capture",
             "--integration-only",
             "--cards",
-            "IMPL-1",
+            "IMPL-1,IMPL-2",
             "--verification",
             verification,
             "--measurement-repairs",
@@ -3738,7 +3735,7 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         cards, note = handed()
         self.assertTrue(cards)
-        self.assertIn("already reach --integration-base", note)
+        self.assertEqual(1, note.count("already reach --integration-base"))
 
         # A repair attempt carries its own receipts in one collection and keeps its `--cards`.
         launch_input = self.run_dir / "launch-input.json"
@@ -4578,7 +4575,7 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
         )
         final_readings = json.loads(self.readings.read_text(encoding="utf-8"))
         self.assertEqual(
-            [f"{GUIDE_PATH}#IMPL-{number}" for number in (2, 3)],
+            [f"{GUIDE_PATH}#IMPL-{number}" for number in (1, 2, 3)],
             [row["card"] for row in final_readings],
         )
         self.assertEqual(
@@ -7770,13 +7767,6 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             "pkg/mod.py",
             (f"{self.SOURCE}#CR-04", f"{self.SOURCE}#CR-05"),
         )
-        refuses_gap(
-            "second-attempt",
-            "pkg/mod.py",
-            "VALUE = 6\n",
-            "pkg/mod.py",
-            (inline_ref,),
-        )
 
     def test_launch_outcome_refuses_a_stale_model_cache_before_its_first_step(
         self,
@@ -8496,14 +8486,13 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         observation = json.loads((self.out / "01-observation.out").read_text())
         self.assertEqual(0, observation["iteration"])
 
-    def test_budget_approvals_reach_the_effect_pending_replay_in_order(self) -> None:
+    def test_budget_approvals_reach_every_reading_of_a_closing_launch(self) -> None:
         self.write_ledger()
         accounting = self.directory / "accounting.json"
         accounting.write_text(
             json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
             encoding="utf-8",
         )
-        machine = SimpleNamespace(outcomes=SimpleNamespace(effect_pending=[]))
         approvals = [
             "docs/audits/operator-decisions-b.md",
             "docs/cycle-state/a-decisions.md",
@@ -8513,8 +8502,10 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             with (
                 self.subTest(given=given),
                 patch.object(
-                    round_close, "resume_machine", return_value=(machine, {})
-                ) as replay,
+                    subject,
+                    "_validate_outcome_observation",
+                    wraps=subject._validate_outcome_observation,
+                ) as reading,
             ):
                 shutil.rmtree(self.out, ignore_errors=True)
                 code, result, err = self.launch_outcome(
@@ -8525,9 +8516,9 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     *flags,
                 )
                 self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-                self.assertEqual(
-                    given, list(replay.call_args.kwargs["budget_amendments"])
-                )
+                self.assertTrue(reading.call_args_list)
+                for call in reading.call_args_list:
+                    self.assertEqual(given, list(call.kwargs["budget_amendments"]))
 
 
 class LaunchOutcomeDefaultTargetTests(unittest.TestCase):

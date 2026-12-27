@@ -273,7 +273,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             ledger=self.helper.ledger,
         )
 
-    def test_a_legacy_observation_correction_block_holds_the_next_launch(
+    def test_a_legacy_observation_correction_block_changes_nothing(
         self,
     ) -> None:
         ledger = self.helper.ledger
@@ -295,7 +295,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             str(ledger),
         )
         self.assertEqual((0, ""), (code, error))
-        self.assertIsNone(json.loads(out)["repair_invocation"])
+        self.assertTrue(json.loads(out)["repair_invocation"].startswith("/start-impl "))
         self.assertEqual(
             f"round close blocked: resume: {ledger} carries a "
             "`## Observation metadata correction` block, which this toolkit no "

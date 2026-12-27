@@ -1916,16 +1916,17 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
 
 
 class ContractShapeTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_reference_dispatches_to_the_executable_oracle_and_global_checks(
         self,
     ) -> None:
         text = REFERENCE.read_text(encoding="utf-8")
-        self.assertIn("`references/review-cycle-phase-contract.py`", text)
+        self.assertIn("run `round_close.py resume`", text)
         for required in (
             "full regression suite",
             "quality-gate block",
             "holistic consistency audit",
-            "Markdown artifacts and Git remain authoritative",
+            "come from the committed documents",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, text)
@@ -2061,6 +2062,7 @@ class ContractShapeTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_every_phase_printout_carries_all_pointers_sets_and_costs(self) -> None:
         text = REFERENCE.read_text(encoding="utf-8")
         start = text.index("## Mandatory phase printout")
@@ -2071,10 +2073,7 @@ class ContractShapeTests(unittest.TestCase):
         for field in MANDATORY_PHASE_FIELDS:
             with self.subTest(field=field):
                 self.assertIn(f"{field}:", printout)
-        self.assertIn("After the guide", collapsed)
-        self.assertIn("every implementation and verification pass", collapsed)
-        self.assertIn("each outcome measurement", collapsed)
-        self.assertIn("every terminal transition", collapsed)
+        self.assertIn("For a live run use the fields from `resume`", collapsed)
         self.assertIn("Legacy refs remain visible", collapsed)
         self.assertIn("never become target cards", collapsed)
 

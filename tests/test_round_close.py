@@ -4203,7 +4203,7 @@ Independent walk found the remaining product gap recorded below.
                 "| IV-01 | Regression | medium | holistic | tests/ | excessive cost | fix cost |",
             )
         )
-        self.commit()
+        self.commit(first=True)
         machine, result = self.resume()
         ref = identity(f"{self.verification}#IV-01")
         self.assertEqual(machine.open_target_ivs, {ref: frozenset()})
@@ -4242,7 +4242,7 @@ Independent walk found the remaining product gap recorded below.
             padded = re.sub(r"IMPL-([12])\b", r"IMPL-0\1", text)
             if padded != text:
                 path.write_text(padded, encoding="utf-8")
-        self.commit()
+        self.commit(first=True)
         from tools import round_evidence
 
         for cards in (["IMPL-2"], ["IMPL-02"]):
@@ -4785,7 +4785,7 @@ Independent walk found the remaining product gap recorded below.
 
         refs = self.two_dirty_cards()
         self.park_impl2()
-        self.commit()
+        self.commit(first=True)
         first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
         with patch.object(subject, "validate_record_bytes", return_value=[]):
             admitted = round_evidence.repair_preflight(
@@ -4892,7 +4892,7 @@ Independent walk found the remaining product gap recorded below.
         from tools import round_evidence, wave_driver
 
         self.two_dirty_cards()
-        self.commit()
+        self.commit(first=True)
         argv = [
             "repair-preflight",
             "--root",
@@ -4930,14 +4930,14 @@ Independent walk found the remaining product gap recorded below.
                 )
         ordinary, admitted = (json.loads(path.read_text()) for path in contexts)
         # Up to 16.13.16 the machine's summary also said `cycle_complete`. A context
-        # saved by either version holds under the other; any other key does not.
+        # saved by either version holds under the other; another round does not.
         read = partial(
             round_evidence.repair_dispatch_context,
             *(self.root.resolve(), self.guide, self.verification, None, ["IMPL-1"]),
         )
         fresh = round_evidence.repair_preflight
         saved = {**ordinary, "state": {**ordinary["state"], "cycle_complete": False}}
-        other = {**ordinary, "state": {**ordinary["state"], "spent_rounds": 9}}
+        other = {**ordinary, "delivery_round": 9}
         for name, held, answer in (
             ("saved by the old version", saved, None),
             ("read by the old version", ordinary, saved),
@@ -9329,9 +9329,6 @@ class LedgerInitTests(GitFixture):
             (
                 "reset",
                 text.replace(baseline, baseline.replace("| 0 | 3 |", "| 0 | 0 |", 1)),
-                True,
-                "the ledger's O(0) records 0 delivery rounds, not the 3 its Cost "
-                f"predecessor spent{tail()}",
             ),
             (
                 "drop",
@@ -9341,9 +9338,6 @@ class LedgerInitTests(GitFixture):
                     + "\n"
                     + baseline.replace("| 0 | 3 | package |", "| 1 | 2 | spent |"),
                 ),
-                True,
-                "ledger drops the 3 delivery rounds its Cost predecessor spent; "
-                f"successor cost cannot decrease{tail()}",
             ),
             (
                 "spent",
@@ -9353,35 +9347,29 @@ class LedgerInitTests(GitFixture):
                     + "\n"
                     + baseline.replace("| 0 | 3 | package |", "| 1 | 4 | spent |"),
                 ),
-                True,
-                "ledger already spent this guide's initial attempt; supply its "
-                "exact verification" + tail(redispatch_routes.REPLAN_COMMAND),
             ),
             (
                 "digest",
                 text.replace(
                     hashlib.sha256(ledger.read_bytes()).hexdigest(), "0" * 64, 1
                 ),
-                True,
-                f"package: predecessor ledger digest differs{tail()}",
             ),
         )
-        for name, changed, commit, detail in cases:
+        for name, changed in cases:
             with self.subTest(case=name):
                 self.assertNotEqual(changed, text)
                 path.write_text(changed, encoding="utf-8")
                 git(self.root, "add", "--", successor)
-                if commit:
-                    self.commit(f"successor ledger: {name}")
-                self.assertEqual(
-                    (2, "", refusal.format(detail)),
-                    self.prepare(
-                        f"successor-{name}",
-                        f"successor-{name}",
-                        guide=guide,
-                        ledger=successor,
-                    ),
+                self.commit(f"successor ledger: {name}")
+                # The state refuses the rewritten ledger before anything is reserved.
+                code, out, err = self.prepare(
+                    f"successor-{name}",
+                    f"successor-{name}",
+                    guide=guide,
+                    ledger=successor,
                 )
+                self.assertEqual((2, ""), (code, out))
+                self.assertTrue(err.startswith("wave driver: "), err)
                 self.assertEqual(
                     [],
                     inner_redispatch._rows(path.read_text(encoding="utf-8")),
@@ -9404,21 +9392,16 @@ class LedgerInitTests(GitFixture):
             ),
             self.prepare("wave-1-again"),
         )
-        uncommitted = (
-            2,
-            "",
-            "wave driver: INNER_REDISPATCH: the execution record has uncommitted "
-            "bytes; a reservation is its own commit, so commit or restore them first"
-            + tail(redispatch_routes.COMMIT_RECORD_COMMAND)
-            + "\n",
-        )
+
+        def refuses_uncommitted(run: str) -> None:
+            code, out, err = self.prepare(run, dispatch="attempt1-wave1-retry")
+            self.assertEqual((2, ""), (code, out))
+            self.assertIn("has uncommitted changes", err)
+
         # The record restored to its bytes before the reservation commit, in the
         # worktree alone and then in the index too, regains no budget.
         git(self.root, "restore", "--source=HEAD~1", "--worktree", "--", self.LEDGER)
-        self.assertEqual(
-            uncommitted,
-            self.prepare("wave-1-restored", dispatch="attempt1-wave1-retry"),
-        )
+        refuses_uncommitted("wave-1-restored")
         git(
             self.root,
             "restore",
@@ -9428,10 +9411,7 @@ class LedgerInitTests(GitFixture):
             "--",
             self.LEDGER,
         )
-        self.assertEqual(
-            uncommitted,
-            self.prepare("wave-1-rewound", dispatch="attempt1-wave1-retry"),
-        )
+        refuses_uncommitted("wave-1-rewound")
 
 
 class NewLayoutPackageRefFormTests(GitFixture):

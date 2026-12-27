@@ -817,7 +817,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             ),
             (),
         )
-        result["state"]["spent_rounds"] = 0
+        result["state"]["next_attempt"] = 1
         context.write_text(json.dumps(result))
         with self.assertRaisesRegex(
             round_evidence.RoundEvidenceError, "attempt context is stale or altered"
@@ -931,14 +931,10 @@ class EffectBranchResumeTests(unittest.TestCase):
                 context,
             )
         self.assertEqual(
-            (
-                "invalid attempt context: resume: effect chain omits an unsuperseded "
-                f"implementation report: {identity(fixture.effect_impl)}; committed attempt cards "
-                f"['{identity(fixture.effect_guide)}#IMPL-8', '{identity(fixture.effect_guide)}#IMPL-9'] "
-                f"differ from context cards ['{identity(fixture.effect_guide)}#IMPL-8']; "
-                f"{next_step(round_evidence.ROUTE_REPAIR_PREFLIGHT)}"
-            ),
-            identity_text(str(card_refusal.exception)),
+            "invalid attempt context: attempt is no longer admitted: an implementation "
+            "attempt is already admitted; run /impl-verify; "
+            f"{next_step(round_evidence.ROUTE_REPAIR_PREFLIGHT)}",
+            str(card_refusal.exception),
         )
 
         other_feedback = json.loads(out)
@@ -1005,7 +1001,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             ),
         )
 
-    def test_pending_attempt_context_refuses_duplicate_unsuperseded_reports(
+    def test_an_attempt_reported_twice_keeps_its_context_and_one_round(
         self,
     ) -> None:
         fixture = self.fixture
@@ -1023,7 +1019,9 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         fixture.commit("publish duplicate unsuperseded effect attempt report")
 
-        with self.assertRaises(round_evidence.RoundEvidenceError) as refusal:
+        # The same attempt reported twice is one attempt and costs one round.
+        self.assertEqual(
+            (),
             round_evidence.repair_dispatch_context(
                 fixture.root,
                 fixture.effect_guide,
@@ -1031,14 +1029,12 @@ class EffectBranchResumeTests(unittest.TestCase):
                 None,
                 ["IMPL-8"],
                 context,
-            )
-        self.assertEqual(
-            "invalid attempt context: resume: effect chain omits an unsuperseded "
-            "implementation report: "
-            f"{identity(fixture.effect_impl)}, {identity(duplicate)}; "
-            f"{next_step(round_evidence.ROUTE_REPAIR_PREFLIGHT)}",
-            identity_text(str(refusal.exception)),
+            ),
         )
+        state = subject.cycle_state(
+            fixture.root, fixture.effect_guide, ledger=fixture.ledger
+        )
+        self.assertEqual(2, state.spent)
 
     def test_missing_or_reordered_original_outcomes_cannot_admit_effect(self) -> None:
         fixture = self.fixture

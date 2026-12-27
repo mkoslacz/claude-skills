@@ -1865,6 +1865,17 @@ def criterion_effects(outcome: Document) -> dict[str, str]:
     }
 
 
+def open_criterion_effects(cycle: Cycle) -> dict[str, str]:
+    """The open EFF of each unmet criterion: another root need not report it again."""
+    return {
+        name: ref
+        for outcome in cycle.outcomes
+        if outcome.ref not in cycle.refused
+        for name, effect in criterion_effects(outcome).items()
+        if (ref := cycle.finding(effect)) in cycle.opened
+    }
+
+
 def goal_debt(cycle: Cycle, goal: str) -> tuple[dict[str, str], str | None]:
     """Keep earlier EFFs open, and read a missing EFF from the latest judgment."""
     criteria = goal_criteria(cycle.facts, goal)
@@ -1872,6 +1883,7 @@ def goal_debt(cycle: Cycle, goal: str) -> tuple[dict[str, str], str | None]:
         return {}, None
     unmet: dict[str, str] = {}
     source = None
+    reported = open_criterion_effects(cycle)
     for outcome in cycle.outcomes:
         if (
             outcome.ref in cycle.refused
@@ -1892,7 +1904,7 @@ def goal_debt(cycle: Cycle, goal: str) -> tuple[dict[str, str], str | None]:
             word = judgments.get(name)
             if word == "met":
                 continue
-            effect = effects.get(name)
+            effect = effects.get(name) or reported.get(name)
             ref = cycle.finding(effect) if effect else f"{outcome.ref}#{name}"
             unmet[ref] = (
                 f"{name} is {word if word in {'not met', 'not measured'} else 'not judged'}"
@@ -2720,7 +2732,8 @@ def stop_in_force(ledger: Ledger | None, window: int) -> str | None:
 def crossed_stalls(
     cycle: Cycle, ledger: Ledger, window: int, reports: Sequence[Document]
 ) -> tuple[list[str], bool]:
-    """A stall in committed history can be described after work crossed it."""
+    """A stall in committed history can be described after work crossed it: a guide
+    or an attempt, not another verification of the same attempt."""
     facts = cycle.facts
     crossed, later_work = [], False
     still_stalled = False
@@ -2961,7 +2974,8 @@ class State:
 
     @cached_property
     def repair_selection(self) -> tuple[str, ...]:
-        """The exact card set of the next attempt on this guide after a dirty head."""
+        """The cards the next attempt on this guide may take: the dirty ones, and
+        those an earlier attempt left out of a plan it took in parts."""
         available = self.writer_cards - self.awaiting_decision.keys()
         active = self.active_act
         if active is not None and not active.kept:
@@ -2985,7 +2999,12 @@ class State:
         return tuple(
             sorted(
                 card
-                for card in (failing | (answered - self.cards.verified)) & available
+                for card in (
+                    failing
+                    | (answered - self.cards.verified)
+                    | (self.cards.unmeasured & cards.keys())
+                )
+                & available
                 if not self.cycle.closed_by_decision(card, cards[card])
             )
         )
@@ -3071,12 +3090,16 @@ class State:
             return False
         cycle = self.cycle
         targets = {cycle.finding(ref) for ref in self.ledger.targets()}
-        # An effect of this head needs no row while another root is unread.
+        # An effect needs no row while another root is unread, nor before the first
+        # verification of the guide that takes it up.
+        part = self.chain.segments[-1]
+        starting = part.effect is not None and not part.checks
         read = {
             outcome.ref
-            for root in cycle.roots
-            for outcome in cycle.measuring(root, self.head)
-            if self.outcome_pending
+            for outcome in cycle.outcomes
+            if starting
+            or self.outcome_pending
+            and any(outcome in cycle.measuring(root, self.head) for root in cycle.roots)
         }
         needed = {ref for ref in self.open_targets if ref.partition("#")[0] not in read}
         return (
@@ -3428,6 +3451,8 @@ def attempt_scope(
 ) -> tuple[frozenset[str], str | None]:
     available = state.attempt_selection - parked
     required = (available & state.writer_cards) - state.decision_cards.keys()
+    if state.begun:
+        required -= state.cards.unmeasured
     known = state.guide.record.cards.keys()
     writerless = known - state.writer_cards - parked
     selected = available if cards is None else cards
@@ -3448,7 +3473,8 @@ def attempt_scope(
     if (selected | parked) - known:
         return required, "repair cards contain duplicates or unknown guide cards"
     outside = selected - available - writerless
-    if not wave and (required - selected or outside):
+    # A first attempt may take a large plan in parts: what it leaves out stays owed.
+    if not wave and (state.begun and required - selected or outside):
         return required, (
             "implementation attempt must equal the repair selection; "
             f"expected {sorted(required)}, got {sorted(selected)}"
@@ -3591,11 +3617,17 @@ def fold(
         wrong.append(f"{goal}: {untail(error)[0]}")
     approved = [*approvals(facts, package, wrong if not amendments else None)]
     if not amendments:
-        candidates = [path for path, value, _ in approved if value > bound]
-        if len(candidates) > 1:
-            wrong.append("multiple budget approvals: " + ", ".join(candidates))
-        elif candidates:
-            amendments = candidates
+        # One approval follows another; a later one that lowers the bound is refused,
+        # and one that repeats it changes nothing.
+        amendments, last = [], bound
+        for _, value, path in sorted(
+            (facts.order(canonical_ref(path)), value, path)
+            for path, value, _ in approved
+            if value > bound
+        ):
+            if value != last:
+                amendments.append(path)
+            last = value
     for path in amendments:
         try:
             bound, window = round_close._budget_amendment(
@@ -3609,21 +3641,31 @@ def fold(
     live = [links.head.ref] if links.head and unpassed_checks(links.head) else []
     if newest and newest[0].check is None:
         live.extend(report.ref for report in newest[0].reports[-1:])
+    # An act nobody can read is named only while no readable one binds the stop.
     candidates = [
         ref
         for stopped in live
-        for ref in global_gate_resumption.candidate_acts(facts.clean, stopped)
+        for ref in global_gate_resumption.binding_acts(facts.clean, stopped)
+    ] or [
+        ref
+        for stopped in live
+        for ref in global_gate_resumption.candidate_acts(facts.clean, stopped)[:1]
     ]
+    act = canonical_ref(act) if act else None
+    if act is not None and any(
+        report.record.act == act for item in links.rounds for report in item.reports
+    ):
+        act = None  # the resumed attempt's own report names it already
     if act is None and len(candidates) > 1:
         wrong.append("multiple Global-gate resumption acts: " + ", ".join(candidates))
     elif act is None and candidates:
-        act = candidates[0]
+        act = canonical_ref(candidates[0])
     if act is not None:
         before_act = len(wrong)
         try:
             current = global_gate_resumption.read(facts.clean, act)
-            if current["round_bound"] != bound:
-                wrong.append(f"{act}: its round bound differs from {bound}")
+            if current["round_bound"] > bound:  # a later approval may raise it
+                wrong.append(f"{act}: its round bound exceeds {bound}")
             if current["guide"] != links.segments[-1].guide.ref:
                 wrong.append(
                     f"{act}: its guide differs from {links.segments[-1].guide.path}"
@@ -3931,7 +3973,7 @@ def fold(
     stop = stop_in_force(ledger, stall_window)
     if ledger is not None:
         passed, past_latest = crossed_stalls(
-            cycle, ledger, stall_window, (*links.guides.values(), *checked, *reports)
+            cycle, ledger, stall_window, (*links.guides.values(), *reports)
         )
         crossed.extend(passed)
         if past_latest:
@@ -4145,7 +4187,7 @@ def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
     criteria = goal_criteria(cycle.facts, state.package["Goal doc"])
     if judgments and tuple(judgments) != criteria:
         yield "Business criteria must list exactly the Goal criteria in Goal order"
-    criterion_refs = criterion_effects(event)
+    criterion_refs = {**open_criterion_effects(cycle), **criterion_effects(event)}
     for name in criteria:
         word = judgments.get(name)
         if word not in {"met", "not met", "not measured"}:
@@ -4194,7 +4236,7 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
             elif not unpassed_checks(event):
                 attempted = admitted.cards
     yield from report_preflight.remeasurement_declaration_errors(
-        report_preflight._visible(event.text), event.artifact, attempted
+        report_preflight._visible(event.text), event.artifact
     )
     for ref in (*record.links, *sorted(event.guides)):
         if guide := cycle.chain.guides.get(ref):

@@ -442,6 +442,10 @@ class WriterlessQuestionTests(HeldDecisionChainCell):
         self.assertFalse((self.records / "no-writer" / "launch-input.json").exists())
 
 
+class NewMiddleQuestionTests(MiddleQuestionTests):
+    artifact_root = base.LAYOUT_NEW_ROOT
+
+
 class SiblingClosureTests(base.DeliveryFlowFixture):
     package_cards = chain.THREE_CARD_PACKAGE
 
@@ -498,3 +502,7 @@ class LateAnswerInReplanTests(chain.LayoutNewChainTests):
         self.writer_commits(run_id)
         HeldDecisionChainCell.answer(self, f"{replan}#IMPL-2")
         self.close_round(path, run_id, 1, final=True)
+
+
+class NewSiblingClosureTests(SiblingClosureTests):
+    artifact_root = base.LAYOUT_NEW_ROOT

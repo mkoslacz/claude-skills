@@ -5312,13 +5312,9 @@ def prospective_replan_errors(
             cycle_fold.read(root, ledger=ledger) if budget_amendments is None else None
         )
         if facts is not None:
-            budget_amendments = [
-                path
-                for path, _, _ in sorted(
-                    cycle_fold.approvals(facts, package),
-                    key=lambda approval: approval[1],
-                )
-            ]
+            budget_amendments = cycle_fold.fold(
+                facts, package["Goal doc"]
+            ).budget_amendments
         if _unquoted(_package_field(replan[1], "Mode")) == "closing":
             artifact, _ = report_preflight._guard()._artifact_from_text(physical, text)
             contract = _phase_contract()
@@ -7306,7 +7302,7 @@ def _launch_refusal(
     if source is None and not state.chain.rounds and step != "repair":
         return None  # no launch check replays the first attempt of a new package
     head = source.path if source is not None else "none"
-    amendments = given["budget_amendments"]
+    amendments = state.budget_amendments
     try:
         if step == "repair":
             cards = None

@@ -82,10 +82,10 @@ feedback argument is rejected. It must be one exact committed repository-relativ
 
 For a committed cycle, read `round_close.py resume` at the exact guide, verification head and
 live ledger. Use its repair selection and pass those inputs to `repair-preflight`. Initial and
-replanned attempts use their own launch admission before any reservation or agent launch. If
-admission refuses, report the reason and stop before writing a lifecycle report. Once admission
-clears, the repair's declaration is generated with `--cards` before the agent launches.
-A repair card closed entirely by a sibling's bytes, with no writer of its own, is
+replanned attempts use their own launch admission before any reservation or agent launch. On a
+refusal, report its reason and stop without attempting cards or emitting a lifecycle report; do not
+launch agents. Once admission clears, the repair's declaration is generated with `--cards` before the
+agent launches. A repair card closed entirely by a sibling's bytes, with no writer of its own, is
 declared with `--closed-by <card>=<sibling>` and needs no launch record; note which sibling's
 closure covers it in the report.
 

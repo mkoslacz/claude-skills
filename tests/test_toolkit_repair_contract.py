@@ -137,7 +137,7 @@ STEP_OBLIGATIONS = {
     "the fix": (
         "fast unit test",
         "`chain_matrix` cell",
-        "`cycle_complete` and `terminal` in both layouts",
+        "`cycle_complete` in both layouts",
         "the lawful route the refusal now names",
         "the refused variant stays the cell's negative control, still refused",
         "no `no_chain_shape` exemption",

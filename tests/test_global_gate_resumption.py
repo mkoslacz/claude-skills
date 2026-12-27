@@ -740,7 +740,7 @@ class ObservedGlobalGateTests(TestCase):
             cards=[second],
         )
         resumed = round_close.cycle_state(chain.root, GUIDE, ledger=chain.ledger)
-        self.assertIn(f"{VERIFY2}#IV-01", resumed.cycle.opened)
+        self.assertTrue({f"{VERIFY2}#IV-01"} <= resumed.cycle.opened)
         self.assertFalse(resumed.complete)
 
     def setUp(self) -> None:

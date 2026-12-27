@@ -7683,6 +7683,10 @@ CENSUS_REPORTLESS_HELPERS = {
     ),
 }
 RECEIPT_ROLE_EXEMPTIONS = {
+    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests"
+    ".test_filled_delivery_condition_reads_resume_before_dispatch": (
+        "It fills the Goal condition template of this tree; no report is its subject."
+    ),
     "tests/test_report_preflight.py::ProbeBatchReferenceTests": (
         "renders a synthetic draft at the fixture `MechanicalReportDraftTests.REPORT_PATH`, "
         "whose guide no tracked report names, so no committed report reaches its assertions"
@@ -7752,10 +7756,6 @@ RECEIPT_ROLE_EXEMPTIONS = {
     "tests/test_falsifiable_card_contract.py::CoverageFloorLimitTests": (
         "`gate_documents` reads `active_instruction_markdown`, which drops every "
         "`docs/` path before the count"
-    ),
-    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests.test_filled_delivery_condition_delegates_every_transition_to_phase_machine": (
-        "reads the newest goal document and `references/` templates, a goal document "
-        "and never an implementation or verification report"
     ),
     "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests.test_the_filled_condition_template_stays_under_the_bound": (
         "reads the newest goal document and `references/` templates, a goal document "
@@ -9030,12 +9030,11 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         self.declare(argv=suite, lock_class="light")
         self.assertEqual("light", evidence.integration_gate(self.root).lock_class)
         lock_class = "lock_class must be one of light, medium, heavy"
-        shape = "the declaration must be an object of exactly schema, argv and reason"
         for fields, detail in (
             ({"lock_class": "huge"}, lock_class),
             ({"lock_class": None}, lock_class),
-            ({"limit_seconds": 60}, shape),
-            ({"timeout": 60}, shape),
+            ({"limit_seconds": 60}, "unknown declaration keys: limit_seconds"),
+            ({"timeout": 60}, "unknown declaration keys: timeout"),
         ):
             with self.subTest(fields=fields):
                 self.declare(**fields)
@@ -9044,7 +9043,11 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
                 self.assertEqual(detail, str(refused.exception))
         status, output, error = self.run_gate()
         self.assertEqual((1, "", 0), (status, output, self.gate_runs()))
-        self.assertIn(f"{evidence.INTEGRATION_GATE} at HEAD: {shape}; Next: ", error)
+        self.assertIn(
+            f"{evidence.INTEGRATION_GATE} at HEAD: unknown declaration "
+            "keys: timeout; Next: ",
+            error,
+        )
 
     def test_only_a_commit_declares_and_declared_at_selects_an_ancestor(
         self,

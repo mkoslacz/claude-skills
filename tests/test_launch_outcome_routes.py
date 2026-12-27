@@ -905,4 +905,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             str(accounting_path),
         )
         self.assertEqual(2, code)
-        self.assertIn("latest O(0) has a non-empty exact target subset", error)
+        self.assertEqual(
+            1, error.count("latest O(0) has a non-empty exact target subset")
+        )

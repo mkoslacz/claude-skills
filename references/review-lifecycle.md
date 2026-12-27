@@ -205,7 +205,7 @@ The complete immutable report or terminal ledger is authoritative. It retains ev
 row, detailed evidence, routing and protected-admission envelope, gate/probe result, and the four
 independent cost dimensions. Runtime tokens and spend may be literal `unavailable`; local counts
 and timings may not: a local count is discharged by its number, never by naming the file that holds
-it. Only after that artifact is saved, staged-role checked, committed, and
+it. `references/prototype-delivery-phase-machine.md` keeps the format of retained deliveries. Only after that artifact is saved, staged-role checked, committed, and
 digest-read may chat or a non-terminal Goal turn emit exactly:
 
 ```text

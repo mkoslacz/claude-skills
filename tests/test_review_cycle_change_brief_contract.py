@@ -579,7 +579,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_each_terminator_report_ends_with_one_wrap_up_question(self) -> None:
         text = read(SKILL_PATH)
-        heading = "### How the run ends"
+        heading = "### The four terminators, each ending in a report"
         terminators = section(text, heading)
         questions = [
             line.strip()
@@ -657,6 +657,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("placeholder never persists", entry_reference)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_replans_keep_profile_and_legacy_reaudit_instructions(self) -> None:
         phase_reference = normalized(
             section(
@@ -873,6 +874,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_delivery_resume_defaults_to_run_and_reads_committed_evidence(
         self,
     ) -> None:

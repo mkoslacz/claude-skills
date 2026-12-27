@@ -64,7 +64,6 @@ WRITER_OUTPUTS = {
     "review-cycle/SKILL.md": (
         "{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md",
         "{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md",
-        "{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md",
     ),
     "start-impl/SKILL.md": (
         "{implementation-guide-directory}/{scope-stem}-impl-report-YYYYMMDD-HHMM.md",
@@ -149,7 +148,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "review-cycle/SKILL.md": (
         5,
-        "ad12f15733dce0a6d27aeb2ccea2fedb3f46bee492dc1d11537b42a7c66dcfd0",
+        "5ec7f974f7c20826431a6b39c4ae3b8c5dc195fe122758af72b9587fe5bea881",
     ),
     "session-wrap-up/SKILL.md": (
         2,

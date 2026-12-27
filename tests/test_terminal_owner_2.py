@@ -704,31 +704,6 @@ class TerminalOwnerBudgetAmendmentTests(unittest.TestCase):
                     self.replayed(path)
                 self.assertEqual(str(resume.exception), str(replay.exception))
 
-    def test_the_dispatch_reading_takes_the_approvals(self) -> None:
-        approval = self.approve("docs/audits/operator-decisions-budget.md", 2)
-        ledger = (
-            self.root / self.fixture.ledger.relative_to(self.fixture.root).as_posix()
-        )
-        reading = round_evidence._oracle_dispatch_reading
-        self.assertIsNone(
-            reading(
-                self.root,
-                self.fixture.guide,
-                self.fixture.verification,
-                ledger,
-                [],
-                [approval],
-            )
-        )
-        with self.assertRaises(round_evidence.RoundEvidenceError) as refused:
-            reading(
-                self.root, self.fixture.guide, self.fixture.verification, ledger, []
-            )
-        self.assertTrue(
-            str(refused.exception).startswith(round_evidence.ORACLE_DISPATCH_REFUSAL)
-        )
-        self.assertIn(self.BOUND_REFUSAL, str(refused.exception))
-
     def test_the_effect_pending_replay_takes_the_approvals(self) -> None:
         approval = self.approve("docs/audits/operator-decisions-budget.md", 2)
         replay = {

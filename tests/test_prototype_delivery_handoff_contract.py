@@ -7,6 +7,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPL_GUIDE = ROOT / "impl-guide" / "SKILL.md"
@@ -835,6 +837,7 @@ class ActiveMergeProjectionContractTests(unittest.TestCase):
                     documented_projection_errors(merge.replace(token, "", 1))
                 )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_package_and_cycle_keep_one_queue_for_combined_dispatch(
         self,
     ) -> None:

@@ -3805,6 +3805,10 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
 
     def test_a_guide_whose_impl_is_done_takes_no_start_row(self) -> None:
         table = self.stage_table()
+        report = self.root / "docs/impl-guides/fixture-report.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("# A finished report\n", encoding="utf-8")
+        git(self.root, "add", "--", report.relative_to(self.root).as_posix())
         round_close.stage_row(
             stages=table,
             guide=self.guide,
@@ -3819,6 +3823,8 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
 
     def test_a_ledger_with_no_paired_table_takes_no_start_row(self) -> None:
         git(self.root, "rm", "--quiet", "--", self.stage_table().as_posix())
+        # A committed table that disappears is a contradiction, so none ever was.
+        git(self.root, "update-ref", "-d", "HEAD")
         git(self.root, "commit", "--quiet", "--message", "no table")
         self.assert_start_skipped("no stage table is paired", "stage_row_none")
 

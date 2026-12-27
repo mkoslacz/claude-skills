@@ -434,18 +434,12 @@ class RecardReplanCell(ReplanAdmissionFixture):
         self.assertEqual(
             (0, f"the next launch is refused: {PROVENANCE_REFUSAL}"), resumed(approval)
         )
-        self.assertEqual(
-            (0, "BOUND: no further attempt without an operator-approved budget"),
-            (lambda status, action: (status, untail(action)[0]))(*resumed()),
-        )
-
-        # Prepare reads the same admission once its request names the approval.
-        self.prepare_refusal(
-            path, guide, f"{ORACLE_DISPATCH_REFUSAL}{PROVENANCE_REFUSAL}", (approval,)
-        )
-        self.prepare_refusal(
-            path, guide, f"{ORACLE_DISPATCH_REFUSAL}resume: {BOUND_REFUSAL}"
-        )
+        # The committed approval acts by itself, for `resume` and for prepare.
+        self.assertEqual(resumed(approval), resumed())
+        for named in ((approval,), ()):
+            self.prepare_refusal(
+                path, guide, f"{ORACLE_DISPATCH_REFUSAL}{PROVENANCE_REFUSAL}", named
+            )
 
 
 class LegacyRecardReplanTests(RecardReplanCell):

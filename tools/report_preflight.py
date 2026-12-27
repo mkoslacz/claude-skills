@@ -1958,16 +1958,14 @@ def _card_refs(value: str) -> set[str]:
     return refs
 
 
-def remeasurement_declaration_errors(
-    lines: list[str], artifact: Any, attempted: frozenset[str] | None = None
-) -> list[str]:
+def remeasurement_declaration_errors(lines: list[str], artifact: Any) -> list[str]:
     """A card measured outside the attempted set is a declared re-measurement.
 
     Resume derives re-measured cards from the measured rows, so the report must
     name each of them by exact ref in `Re-measured set` before it is committed.
     """
     chain = _section(lines, "## Verification chain")
-    cards = attempted or _card_refs(
+    cards = _card_refs(
         _field(_section(lines, "## Verification moment"), "Attempted cards")
         or " ".join(line for line in chain if line.startswith("- Attempted set:"))
     )

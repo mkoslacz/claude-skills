@@ -312,8 +312,8 @@ class TerminalEffectGateTests(unittest.TestCase):
             self.fixture.ledger.read_bytes(), self.fixture.historical_bytes
         )
         metadata = json.loads(self.context.read_text())
-        self.assertNotIn(
-            "outcome_accounting", metadata["protected_dispatch"]["envelope"]
+        self.assertIsNone(
+            metadata["protected_dispatch"]["envelope"].get("outcome_accounting")
         )
 
     def test_retired_accounting_values_do_not_change_the_terminal_task(self):

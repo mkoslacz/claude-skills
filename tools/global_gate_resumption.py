@@ -424,9 +424,10 @@ def report_errors(text: str, root: Path) -> list[str]:
                     "global-gate resumption: verification and implementation must bind the same act"
                 )
         order = close.DELIVERY_ROUND_FIELD.search(text)
-        if order is None or (int(order[1]), int(order[2])) != (
-            act["implementation_order"] + 1,
-            act["round_bound"],
+        if (
+            order is None
+            or int(order[1]) != act["implementation_order"] + 1
+            or int(order[2]) < act["round_bound"]
         ):
             raise close.RoundCloseError(
                 "global-gate resumption: resumed report must spend the next existing delivery round"

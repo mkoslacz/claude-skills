@@ -8100,13 +8100,16 @@ class StagedDraftRefusalTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_gate_refuses_a_defective_staged_outcome_of_a_target(self) -> None:
-        from tests.test_round_close_outcome_resume import OutcomeResumeFixture
+        from tests.test_round_close_outcome_resume import (
+            MET_CRITERIA,
+            OutcomeResumeFixture,
+        )
 
         entry_point = "test_bound_staged_verifications_and_outcomes_owe_nothing"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             fixture = OutcomeResumeFixture(root, with_closing=False)
-            sound = fixture.closing_outcome_text(achieved=True)
+            sound = fixture.closing_outcome_text(achieved=True) + MET_CRITERIA
             row = next(x for x in sound.splitlines() if x.endswith("fixture read |"))
             outcomes: dict[str, tuple[int, int, str]] = {}
             for case, text in (

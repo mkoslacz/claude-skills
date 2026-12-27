@@ -585,6 +585,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_filled_condition_template_stays_under_the_bound(self) -> None:
         # D2-A / D3-A: the substitutions come from the one goal doc this gate reads
         # (the staged one, else the newest), never a MAX over the historical corpus.
@@ -593,7 +594,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         filled = self.template
         for placeholder, value in substitutions.items():
             filled = filled.replace(placeholder, value)
-        self.assertIn("card/non-converging subject/paperwork gate,", filled)
+        self.assertIn("card/non-converging subject/paperwork gate", filled)
         self.assertNotIn("binarną pętlę", filled)
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -1075,6 +1076,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_parent_review_cycle_activates_goal_without_a_second_user_prompt(
         self,
     ) -> None:
@@ -1171,6 +1173,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 self.assertIn(obligation, collapsed)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_filled_delivery_condition_reads_resume_before_dispatch(
         self,
     ) -> None:
@@ -1234,7 +1237,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
         self.assertLess(
             filled.index("Po rozliczeniu wszystkich roots"),
-            filled.index("Przed próbą"),
+            filled.index("BOUND dla próby"),
         )
         self.assertIn("SUKCES tylko po dokładnym", collapsed)
         self.assertIn("BLOCKED kończy Goal", collapsed)

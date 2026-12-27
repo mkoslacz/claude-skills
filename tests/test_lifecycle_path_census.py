@@ -47,6 +47,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/round_evidence.py:_all_plan_ownership": "Builds a wave-and-agent lookup key, not a Git object name.",
     "tools/round_evidence.py:_capture_unadmitted": "Builds an agent-evidence lookup key from a decision reference.",
     "tools/round_evidence.py:integration_gate": "Lists the integration-gate declaration file before reading its blob.",
+    "tools/round_evidence.py:writer_cards": "Builds a wave-and-agent lookup key, not a Git object name.",
     "tools/round_evidence.py:tree": "Lists a commit tree for writer-provenance inventory.",
     "tools/round_evidence.py:unadmitted_writer_acts": "Lists operator decision registers, which are not lifecycle report artifacts.",
     "tools/terminal_owner.py:_gate_blob": "Reads the JSON gate-evidence file named by the terminal record.",

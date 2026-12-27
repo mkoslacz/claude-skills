@@ -3339,7 +3339,7 @@ def repair_preflight(
             ledger=ledger,
             outcomes=outcomes or None,
             global_gate_resumption=global_gate_resumption,
-            budget_amendments=budget_amendments,
+            budget_amendments=state.budget_amendments,
             pending_attempt=pending_attempt,
         )
         reason = replay["stop_reason"]

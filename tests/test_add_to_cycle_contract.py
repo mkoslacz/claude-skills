@@ -45,7 +45,6 @@ NEVER_SECTION = "What this skill never does"
 DURABLE_STATE_REFERENCE = "references/continuous-mode.md"
 # The phase vocabulary a condition may name. The file is Python, not Markdown, so
 # a skill citing it is citing a contract with an enumerated type behind it.
-PHASE_CONTRACT_REFERENCE = "references/review-cycle-phase-contract.py"
 
 OUTCOME_TABLE_HEADER = re.compile(r"^\|\s*Outcome\s*\|", re.MULTILINE)
 TABLE_ROW = re.compile(r"^\|(?P<cells>.*)\|\s*$")
@@ -193,16 +192,15 @@ class AdmissionRuleTests(unittest.TestCase):
     def test_each_condition_is_readable_rather_than_a_judgement(self) -> None:
         """A condition has to be something two readers resolve the same way.
 
-        `refuse` is selected by the index, `queue` and `admit` by the phase, so
-        each condition names the reading it is taken from: the staged-index
-        command, or the phase contract that enumerates the vocabulary.
+        `refuse` is selected by the index, `queue` and `admit` by what `resume`
+        prints, so each condition names the reading it is taken from.
         """
         sections = outcome_section_conditions(self.text)
         self.assertIn("git diff --cached --name-only", sections["refuse"])
         for outcome in ("queue", "admit"):
             with self.subTest(outcome=outcome):
                 self.assertIn("index is empty", sections[outcome])
-        self.assertIn(PHASE_CONTRACT_REFERENCE, self.text)
+                self.assertIn("`resume`", sections[outcome])
 
     def test_the_skill_disclaims_every_second_state_store_word(self) -> None:
         self.assertEqual(state_store_defects(self.text), [])

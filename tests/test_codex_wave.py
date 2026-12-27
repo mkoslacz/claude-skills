@@ -1711,7 +1711,9 @@ class CodexWaveCloseTests(unittest.TestCase):
                 ):
                     self.assertEqual(1, subject.main(["close", *selected, *argv[1:]]))
                     close.assert_not_called()
-                    self.assertIn("CODEX_WAVE_CLOSE_BASE", errors.getvalue())
+                    self.assertEqual(
+                        1, errors.getvalue().count("CODEX_WAVE_CLOSE_BASE")
+                    )
         path.unlink()
         git(fixture.root, "reset", "--hard", first)
         first_wave.producing_commits()
@@ -1722,21 +1724,22 @@ class CodexWaveCloseTests(unittest.TestCase):
             path: path.read_text()
             for path in first_records.glob("agent-*-launch-context.json")
         }
-        for path, launch in contexts.items():
-            path.write_text(
-                json.dumps({**json.loads(launch), "attempt_context": "other"})
-            )
-        with (
-            patch.object(
-                subject,
-                "close_integration",
-                side_effect=subject.CodexWaveError("unexpected integration"),
-            ) as close,
-            redirect_stderr(errors := io.StringIO()),
-        ):
-            self.assertEqual(1, subject.main(argv))
-        close.assert_not_called()
-        self.assertIn("CODEX_WAVE_CLOSE_BASE", errors.getvalue())
+        stopped = {"feedback": "docs/audits/operator-decisions-1.md#RESUME-01"}
+        for other in ({"attempt_context": "other"}, {"execution_budget": stopped}):
+            for path, launch in contexts.items():
+                path.write_text(json.dumps({**json.loads(launch), **other}))
+            with (
+                self.subTest(other=other),
+                patch.object(
+                    subject,
+                    "close_integration",
+                    side_effect=subject.CodexWaveError("unexpected integration"),
+                ) as close,
+                redirect_stderr(errors := io.StringIO()),
+            ):
+                self.assertEqual(1, subject.main(argv))
+                close.assert_not_called()
+                self.assertEqual(1, errors.getvalue().count("CODEX_WAVE_CLOSE_BASE"))
         for path, launch in contexts.items():
             path.write_text(launch)
         for wave, selected, expected in (

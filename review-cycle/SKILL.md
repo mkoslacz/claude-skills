@@ -5,7 +5,7 @@ description: >
   execution: create the source, guide, and Goal package, implement and verify through outcome
   review, and continue IV/EFF work to a terminator. Explicit `plan-only` will emit the package and
   stop before implementation. Entries: `delivery` from an artifact, reference-backed `capability`,
-  reference-free `direct-change`, or `full` from an opening code review. Trigger for
+  reference-free `direct-change`, or a longer code-review route. Trigger for
   "review cycle", "run/orchestrate the cycle", "drive it until nothing is open", "zaplanuj
   dorobienie przez review cycle", "cykl przeglądu", "odpal cały cykl", and "poprowadź pętlę".
   Termination is the floor, a stall, a gate, or the bound — never "until zero".
@@ -286,7 +286,7 @@ Read severity from each source row in its native vocabulary (when it is not, see
 Fresh `IV-nn`/`EFF-nn` identities are emitted while old ones close, so an empty global set is not
 the success condition. `resume` reads the cycle's own floor and drained closing queue.
 
-### How the run ends
+### The four terminators, each ending in a report
 
 Each round's summary and each terminator report print one `Critical path` line in this shape: `Critical path: planner Xm · wave-1 max Ym · … · full-gate Zm`, using existing timestamps and receipts for the planner's launch and return, each wave's slowest agent from its close's collected receipts, and the full gate from the runner's own `Ran … in X s` line; print `unavailable` for an unreadable figure; this line is never a gate or threshold and never enters a DoD.
 
@@ -295,15 +295,15 @@ Each round's summary and each terminator report print one `Critical path` line i
 | floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); then run `evidence_retention.py close` on its evidence run |
 | stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
-| gate | a gate requires a committed operator act | `BLOCKED`, with the specific failed check or operator question |
+| gate | an operator gate fired, or a failed global check needs a committed operator act | `BLOCKED`, with the failed check or the exact question and complete handover |
 
 No terminator ends silently. A contradiction between committed documents is a stop to repair, not a
 terminator: `resume` names it and admits no launch; without a lawful repair, report `BLOCKED` with it.
 `Terminator` holds one phase-contract `LEDGER_TERMINATORS` value: floor met `success`, bound `round bound`, stall `stall`, gate its stop reason, running `none`; detail goes in Progress.
 Each terminator report also prints the `**Commit:**` of the last `code-review-report-vN.md` across both declared audit roots naming one, then `git diff --shortstat <it> HEAD` (`not an ancestor of HEAD` if `git merge-base --is-ancestor <it> HEAD` exits 1), or `none`.
 End each terminator report with "Run `/session-wrap-up`? (yes/no)"; yes runs it, no does nothing; BLOCKED walkthrough first; no new state or auto-run.
-With a stop in force and no admitted next attempt, report `BLOCKED` and quote the reason from
-`resume.next_action`. At an operator decision, produce the `guide-me` walkthrough in the reply: the
+**`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and
+each of the three ends the driven turn by quoting `resume`'s reason and **producing the `guide-me` walkthrough in the reply**: the
 exact question, why it cannot be answered without the operator, one row per option with what it
 costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path.
 
@@ -340,7 +340,7 @@ Only in that mode, five of the six gates above defer instead of ending the run: 
 its unanswered state has a conservative default the run can hold without touching the tree. The
 non-converging-subject gate has none; the paperwork-spinning gate holds the corrective default of
 writing nothing further about that subject while every other subject proceeds. The mode adds no
-terminator — the four in `### How the run ends` remain the only ones and it composes them.
+terminator — the four in `## Termination` remain the only ones and it composes them.
 
 ## Cost — stated before implementation starts
 
@@ -590,6 +590,7 @@ and outcome sessions = `{total}`.
 ```
 
 Rows go into the committed live ledger (`package-intake.md`); evidence stays in reports, not chat.
+It is never appended to this plan file: the immutability guard forbids rewriting one.
 At a pre-verification global-gate stop, commit the hand-written ledger described in
 `references/review-cycle-scheduling.md`. Use the live ledger with `resume`; a committed
 legacy attestation can be read with `durable_projection.py` using its path and full commit.

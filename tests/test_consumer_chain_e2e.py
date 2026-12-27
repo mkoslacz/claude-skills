@@ -1704,7 +1704,8 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
         )
         preflight = self.oracle(self.guide, verification, "IMPL-1", *under)
         self.assertEqual(0, preflight.returncode, preflight.stderr)
-        self.assertEqual(1, self.oracle(self.guide, verification, "IMPL-1").returncode)
+        # The committed approval and act also act by themselves.
+        self.assertEqual(0, self.oracle(self.guide, verification, "IMPL-1").returncode)
         context = self.directory / f"{path}-resumed-context.json"
         context.write_text(preflight.stdout, encoding="utf-8")
 

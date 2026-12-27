@@ -210,7 +210,7 @@ refusal or terminal status is added.
 
 ### R4 — A terminator that fires
 
-**The mode composes the four terminators `review-cycle/SKILL.md` `### How the run ends` already defines —
+**The mode composes the four terminators `review-cycle/SKILL.md` `## Termination` already defines —
 floor met, stall, round bound, operator gate — and redefines none of them.** It adds no fifth. A
 fifth terminator here would be a defect.
 

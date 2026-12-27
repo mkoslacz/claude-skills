@@ -308,15 +308,9 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
         row = (self.root / self.ledger).read_text().rsplit("| 1 |", 1)[1]
         self.assertNotIn(identity(iv), row.split("\n", 1)[0])
         self.commit_observation(observed)
-        action, notes = self.plain_resume(resume_args)
-        self.assertEqual(
-            (
-                "GLOBAL GATE",
-                f"round close: {self.act}: a committed resumption act that acts only "
-                "when --global-gate-resumption names it",
-            ),
-            (action.partition(":")[0], notes),
-        )
+        # The committed act acts by itself, exactly as when it is named.
+        plain = self.tool("round_close.py", *resume_args)
+        self.assertEqual(0, plain.returncode, plain.stderr)
         resume_command = shlex.join(
             [
                 "python3",
@@ -352,6 +346,7 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
                 )
                 + "\n"
             )
+        self.assertEqual(json.loads(plain.stdout), resumed)
         self.assertEqual(
             ("verify dirty", None, 2, [identity(iv)], [], []),
             (

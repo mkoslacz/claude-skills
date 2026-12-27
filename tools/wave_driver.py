@@ -8335,6 +8335,7 @@ def close_round(
     prior_collections: dict[Path, int] = {}
     writer_scope: tuple[str, ...] = ()
     receipt_scope: tuple[str, ...] = ()
+    left_out: list[str] = []
     if inputs.final:
         from tools import inner_redispatch, round_evidence
 
@@ -8375,7 +8376,8 @@ def close_round(
         writer_scope = tuple(dict.fromkeys((*writer_scope, *captured)))
         # A collected sibling closure covers the card with that sibling's receipt.
         closures = round_evidence.parse_closed_by(inputs.closed_by)
-        receipted: set[str] = set()
+        # This close receipts its own cards, those of a stopped earlier run included.
+        receipted = set(_combined_round_cards((), runs))
         for _, launch, path in attempt:
             if not path.is_file():
                 continue
@@ -8404,6 +8406,11 @@ def close_round(
                 )
         covered = tuple(dict.fromkeys((*launched_cards, *closures)))
         receipt_scope = tuple(dict.fromkeys((*writer_scope, *closures)))
+        if not declared.get("verification"):
+            due = round_evidence.writer_cards(
+                read_artifact(root, physical_path(root, guide), encoding="utf-8")
+            )
+            left_out = sorted(due - set(map(tier.normalise_card, covered)))
         context = attempt_identity.record_value(declared, "attempt_context")
         resumption = declared.get("resumes")
         act = inner_redispatch.resumed_act(root, guide, resumption)
@@ -9593,6 +9600,12 @@ def close_round(
                 if carried_waves
                 else "The cumulative collections already reach --integration-base."
             )
+            + (
+                f" Not in this attempt, still owed: {', '.join(left_out)}; a later "
+                "attempt on this guide takes them."
+                if left_out
+                else ""
+            )
         )
     else:
         plan = plan_section(
@@ -9937,7 +9950,10 @@ def _validate_outcome_observation(
     if state is not None and source is not None:
         if not state.described and not decision_closed:
             _, action = state.next_step()
-            raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {action}")
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: {action}; "
+                + next_step(f"{ROUND_CLOSE_CLI} resume --ledger {ledger_path}")
+            )
         _require_due_outcome(state, source, verification)
     return {
         "iteration": iteration,
@@ -9949,14 +9965,18 @@ def _validate_outcome_observation(
 
 def _require_due_outcome(state: Any, source: str, verification: str) -> None:
     if state.due_outcome is None:
-        raise WaveDriverError("WAVE_DRIVER_OUTCOME: no closing outcome is due")
+        raise WaveDriverError(
+            "WAVE_DRIVER_OUTCOME: no closing outcome is due; "
+            + next_step(f"{ROUND_CLOSE_CLI} resume")
+        )
     due_source, due_head = state.due_outcome
     if (canonical_ref(source), canonical_ref(verification)) != (
         due_source,
         due_head.ref,
     ):
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: {due_source} at {due_head.path} is due"
+            f"WAVE_DRIVER_OUTCOME: {due_source} at {due_head.path} is due; "
+            + next_step(f"{ROUND_CLOSE_CLI} resume")
         )
 
 

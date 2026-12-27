@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -55,6 +56,10 @@ class DodReadingChainCell(base.DeliveryFlowFixture):
         relative = base.rooted(self.artifact_root, SIBLING)
         sibling = committed.replace(MARKED, bullets).replace(
             "### IMPL-1:", "## Cards\n\n### IMPL-1:", 1
+        )
+        # A package's own first guide: a replan guide would need its one Source.
+        sibling = re.sub(
+            r"(\*\*First guide:\*\*) `[^`]+`", rf"\1 `{identity(relative)}`", sibling
         )
         (self.root / relative).write_text(sibling, encoding="utf-8")
         base.git(self.root, "add", "--", relative)

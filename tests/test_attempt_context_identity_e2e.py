@@ -14,13 +14,12 @@ still refuses, naming each path with its digest. The fixture is reached through
 
 from __future__ import annotations
 
-import hashlib
 import json
 import unittest
 
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
-from tools.round_evidence import canonical_json
+from tools.round_evidence import attempt_context_digest, canonical_json
 from tools.refusal_route import next_step
 from tools import report_kit
 
@@ -141,10 +140,7 @@ class AttemptContextIdentityCell(cells.AdmissionParityFixture):
             "--catalogue",
             str(self.claude_catalogue),
         )
-        digests = [
-            hashlib.sha256(context.read_bytes()).hexdigest()
-            for context in (contexts[0], other)
-        ]
+        digests = [attempt_context_digest(context) for context in (contexts[0], other)]
         self.assertEqual(
             (
                 True,

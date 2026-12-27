@@ -173,22 +173,29 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         open_ivs: list[str],
         *,
         contradicted: bool = False,
+        stopped: bool = False,
         verification: str | None = None,
     ) -> str:
         """The machine's refusal of a history whose state `resume` prints.
 
         ``open_ivs`` is that state's: a decision closes its IV whenever it was
-        committed, and an omission without one leaves it open.
+        committed, so the repair may start; an omission without one leaves it open.
+        ``stopped`` is a launch the state admits and its committed inputs do not.
         """
         verification = verification or self.helper.verification
         code, out, _ = self.public(verification)
         state = json.loads(out)
         self.assertEqual(
-            (int(contradicted), open_ivs, None, contradicted),
+            (
+                int(contradicted),
+                open_ivs,
+                contradicted or bool(open_ivs) or stopped,
+                contradicted,
+            ),
             (
                 code,
                 state["open_target_ivs"],
-                state["repair_invocation"],
+                state["repair_invocation"] is None,
                 bool(state["contradictions"]),
             ),
         )
@@ -211,7 +218,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
             "the reconstructed canonical set; the open set changed "
             "since O(1); write O(2) with round_close.py observe first"
             f"{tail(subject.NEXT_OBSERVE.replace('<n>', '2'))}\n",
-            self.refused([]),
+            self.refused([], stopped=True),
         )
         observed = self.observe()
         self.assertEqual(([self.iv], []), (observed["left"], observed["entered"]))
@@ -358,7 +365,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
             "round close blocked: resume: a decision closure is read only from a "
             "lifecycle corpus identical to HEAD; uncommitted: "
             f"docs/audits/draft notes.md{tail(subject.NEXT_COMMIT)}\n",
-            self.refused([]),
+            self.refused([], stopped=True),
         )
         draft.unlink()
         self.assertEqual([], self.resumed()["open_target_ivs"])
@@ -601,7 +608,7 @@ Independent walk: IMPL-2 still has a gap.
                     "round close blocked: resume: a decision closure is read only "
                     "from a lifecycle corpus identical to HEAD; uncommitted: "
                     f"{self.DECISION}{tail(subject.NEXT_COMMIT)}\n",
-                    self.refused([]),
+                    self.refused([], stopped=True),
                 )
                 git(
                     self.root,
@@ -641,7 +648,7 @@ Independent walk: IMPL-2 still has a gap.
                 path = self.root / draft
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("# Draft\n")
-                self.assertIn(f"uncommitted: {draft}", self.refused([]))
+                self.assertIn(f"uncommitted: {draft}", self.refused([], stopped=True))
                 path.unlink()
 
     # R20: the closure carries the admitted row's own word.
@@ -1216,7 +1223,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         goal = self.root / "docs/impl-guides/first-guide-goal.md"
         digest = hashlib.sha256(goal.read_bytes()).digest()
         ledger = self.helper.ledger.read_bytes()
-        flags = self.budget_chain()
 
         def replay(*args: str) -> dict[str, Any]:
             code, out, err = self.public(paths["g1"], paths["v5"], *args)
@@ -1226,6 +1232,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         original = replay()
         self.assertEqual("exhausted", original["budget_state"])
         self.assertIsNone(original["next_attempt"])
+        flags = self.budget_chain()
         for chain, expected in ((flags[:2], 10), (flags, 15)):
             result = replay(*chain)
             self.assertEqual(result["budget_amendments"], list(chain[1::2]))
@@ -1244,7 +1251,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 "ledger_iteration",
             ):
                 self.assertEqual(result[key], original[key], key)
-        self.assertEqual(original, replay())
+        # Named or not, the committed approvals act alike.
+        self.assertEqual(result, replay())
         self.assertEqual(digest, hashlib.sha256(goal.read_bytes()).digest())
         self.assertEqual(ledger, self.helper.ledger.read_bytes())
 
@@ -1334,7 +1342,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self,
     ) -> None:
         paths = build_replan_history(self.helper, bound=5, through_round_six=False)
-        flags = self.budget_chain()
         common = ("--root", self.root, "--guide", paths["g1"])
         common += ("--verification", paths["v5"], "--ledger", self.helper.ledger)
         call = ("repair-preflight", *common, "--cards", "IMPL-3,IMPL-4")
@@ -1363,6 +1370,11 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 bound["launch_admitted"],
             ),
         )
+        flags = self.budget_chain()
+        unnamed = json.loads(both()[1])
+        self.assertEqual(
+            (True, 15), (unnamed["launch_admitted"], unnamed["state"]["round_bound"])
+        )
         code, out, err = both(*flags[:2])
         admitted = json.loads(out)
         self.assertEqual(
@@ -1382,14 +1394,14 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.helper.commit()
         for label in ("New round bound", "uncommitted"):
             with self.subTest(label=label):
-                _, _, resumed = gate.cli(subject, "resume", *common, *flags)
+                _, resumed, resume_error = gate.cli(subject, "resume", *common, *flags)
                 code, out, refused = both(*flags)
-                self.assertEqual((1, ""), (code, out))
-                self.assertIn(label, refused)
-                self.assertEqual(
-                    resumed.partition("blocked: ")[2],
-                    refused.partition("blocked: ")[2],
-                )
+                self.assertEqual(1, code)
+                self.assertIn(label, out + refused)
+                if (
+                    label != "uncommitted"
+                ):  # the state reads HEAD, the launch its inputs
+                    self.assertIn(label, resumed + resume_error)
             lowering.write_text(base.budget_decision(15) + "edited\n")
 
     def sixth_observation(self, paths: Mapping[str, str]) -> tuple[str, ...]:
@@ -1462,12 +1474,13 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             ):
                 (self.root / flags[-1]).write_text(text)
                 self.helper.commit()
-                code, _, error = self.public(paths["g1"], paths["v6"], *flags)
+                code, out, error = self.public(paths["g1"], paths["v6"], *flags)
                 self.assertEqual(1, code, error)
-                for refusal in (error, base.refuses(self, *observe, *flags)):
-                    self.assertIn(flags[-1], refusal)
-                    self.assertIn(label, refusal)
-                    self.assertEqual(1, refusal.count("Next:"))
+                refusal = base.refuses(self, *observe, *flags)
+                self.assertEqual(1, refusal.count("Next:"))
+                for told in (" ".join(json.loads(out)["contradictions"]), refusal):
+                    self.assertIn(flags[-1], told)
+                    self.assertIn(label, told)
                 self.assertEqual(before, self.helper.ledger.read_bytes())
                 self.assertFalse((self.root / subject.EVIDENCE_ROOT).exists())
 
@@ -1499,20 +1512,9 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual(replay["spent_rounds"], 6)
         self.assertEqual(replay["next_attempt"], 7)
         self.assertEqual(replay["ledger_iteration"], 6)
-        # An approval acts only when it is named; the state then has no attempt left.
+        # The committed approvals act by themselves, exactly as when they are named.
         code, out, err = self.public(paths["g1"], paths["v6"])
-        unnamed = json.loads(out)
-        self.assertEqual(
-            (0, 5, "exhausted", None, [], 2),
-            (
-                code,
-                unnamed["round_bound"],
-                unnamed["budget_state"],
-                unnamed["next_attempt"],
-                unnamed["budget_amendments"],
-                sum(flag in err for flag in flags[1::2]),
-            ),
-        )
+        self.assertEqual((0, replay), (code, json.loads(out)))
 
     def staged_replan_text(
         self, helper: base.RoundCloseResumeTests, paths: dict[str, str]
@@ -1853,10 +1855,10 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             code, out, err = self.public(paths["g0"], paths["v5"], *chain)
             self.assertEqual(code, 0, err)
             self.assertEqual(json.loads(out)["stall_window"], expected)
-        # Under the Goal's own window the later rows lifted the stall (R14).
+        # The committed approvals act by themselves, the later one last.
         state = json.loads(self.public(paths["g0"], paths["v5"])[1])
         self.assertEqual(
-            (2, None, 6),
+            (4, None, 6),
             (state["stall_window"], state["stop_reason"], state["next_attempt"]),
         )
 
@@ -1958,7 +1960,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            "BOUND: no further attempt without an operator-approved budget",
+            "BOUND: 6/6 rounds spent; no further attempt without an "
+            "operator-approved budget",
             untail(result["next_action"])[0],
         )
         self.assertEqual([f"{identity(paths['g1'])}#IMPL-4"], result["dirty"])
@@ -3367,19 +3370,19 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             )
         return code, json.loads(out) if out else err.strip()
 
-    def launch_refusal(self, paths: Mapping[str, str]) -> tuple[int, str]:
-        """The machine's refusal of a history whose attempts `resume` reads as the
-        canonical one, naming every report that claims to correct another in vain.
-
-        A verification's own previous head places the attempt it names, whatever the
-        report, or a correction of it, says.
+    def launch_refusal(
+        self, paths: Mapping[str, str], *, unproven: int = 1
+    ) -> tuple[int, str]:
+        """The machine's refusal of a history `resume` reads, where each report that
+        claims to correct another in vain is named and counts as its own attempt.
         """
         code, state = self.resume(paths)
         self.assertEqual(
-            (1, True, 6, None, [f"{identity(paths['g1'])}#IMPL-4"]),
+            (0, [], unproven, 6 + unproven, None, [f"{identity(paths['g1'])}#IMPL-4"]),
             (
                 code,
-                all("does not prove it" in entry for entry in state["contradictions"]),
+                state["contradictions"],
+                sum("does not prove it" in entry for entry in state["gaps"]),
                 state["spent_rounds"],
                 state["next_attempt"],
                 state["dirty"],
@@ -3591,9 +3594,9 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                 f"{paths['i6']} than its permitted same-attempt correction{tail()}",
             ),
         )
-        # `progress` reads the same chain: one attempt, however many reports.
+        # `progress` reads the same chain: what nobody can prove counts on its own.
         code, progress = self.progress(paths)
-        self.assertEqual((0, 6), (code, progress["spent_rounds"]))
+        self.assertEqual((0, 7), (code, progress["spent_rounds"]))
 
     def test_a_correction_carrying_more_in_its_supersession_section_refuses(
         self,
@@ -3620,16 +3623,16 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         (self.root / second).write_text((self.root / first).read_text())
         self.helper.commit()
         self.assertEqual(
-            self.launch_refusal(paths),
+            self.launch_refusal(paths, unproven=2),
             (
                 1,
                 f"round close blocked: resume: {paths['i6']} has more than one "
                 f"superseding report{tail()}",
             ),
         )
-        # `progress` reads the same chain: one attempt, however many reports.
+        # `progress` reads the same chain: what nobody can prove counts on its own.
         code, progress = self.progress(paths)
-        self.assertEqual((0, 6), (code, progress["spent_rounds"]))
+        self.assertEqual((0, 8), (code, progress["spent_rounds"]))
 
     def test_a_correction_to_another_wrong_head_or_uncommitted_is_read(self) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
@@ -5496,9 +5499,10 @@ class BudgetAmendmentPreflightTests(unittest.TestCase):
                         priced["inputs"]["budget_amendments"],
                     ),
                 )
+                # A committed approval also acts when nobody names it.
                 code, out, err = gate.cli(tool, *call)
-                self.assertEqual((1, ""), (code, err))
-                self.assertEqual("BOUND", json.loads(out)["reason"])
+                self.assertEqual((0, ""), (code, err))
+                self.assertEqual(2, json.loads(out)["state"]["round_bound"])
 
 
 if __name__ == "__main__":

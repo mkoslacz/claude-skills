@@ -2104,6 +2104,13 @@ def _closed_cards(
     return cards
 
 
+def _resumed_act(launch: Mapping[str, Any]) -> str | None:
+    """The resumption act a launch continues under: its attempt is not the stopped one."""
+    budget = launch.get("execution_budget")
+    feedback = budget.get("feedback") if isinstance(budget, Mapping) else None
+    return feedback if "#RESUME-" in str(feedback) else None
+
+
 def _round_start(
     args: argparse.Namespace, guide: Path, cards: Sequence[str] | None
 ) -> tuple[str, tuple[str, ...], bool]:
@@ -2152,6 +2159,13 @@ def _round_start(
         if args.attempt_context
         else None,
     }
+    acts = set()
+    for path in records.glob("agent-*-launch-context.json"):
+        with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            launch = json.loads(path.read_text(encoding="utf-8"))
+            if attempt_identity.record_value(launch, "wave") == wave:
+                acts.add(_resumed_act(launch))
+    act = acts.pop() if len(acts) == 1 else None
     bases = set()
     for directory in dict.fromkeys((records, *pool.glob("codex-wave-*/records"))):
         launches = list(directory.glob("agent-*-launch-context.json"))
@@ -2164,6 +2178,7 @@ def _round_start(
                 if (
                     0 < number <= wave
                     and attempt_identity.same_dispatch(launch, declared)
+                    and _resumed_act(launch) == act
                     and _base_in_round(root, first_possible, start, base)
                 ):
                     matching.setdefault((number, start), set()).add(launch["agent"])

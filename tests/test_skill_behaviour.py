@@ -1484,7 +1484,7 @@ class ReviewCycleSeverityMappingCitationTests(unittest.TestCase):
             "\n".join(severity_floor),
             "the Severity floor section no longer cites references/severity-mapping.md",
         )
-        steps_area = text.split("| 6 | code re-review", 1)[1]
+        steps_area = text.split("| 5 | re-plan if target work remains", 1)[1]
         self.assertIn(
             f"references/{SEVERITY_MAPPING}",
             steps_area[:600],
