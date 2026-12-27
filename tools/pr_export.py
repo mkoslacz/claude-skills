@@ -41,7 +41,7 @@ UNCODED_CUT_ROOTS = {
     "docs/learnings/": "session-learnings/SKILL.md",
     "docs/context/": "learn-project/SKILL.md",
     "docs/specs/": "operator-brief/SKILL.md",
-    "docs/handover/": "tools/terminal_recovery.py",
+    "docs/handover/": "pr-export/SKILL.md",
 }
 FINDING_ID_PATTERN = re.compile(r"\b(?:CR|IV|OP|EFF)-\d+\b")
 LEAK_PATTERNS = {

@@ -951,17 +951,16 @@ class PrExportSkillAndToolTextTests(unittest.TestCase):
     @test_level(INTEGRATION_LEVEL)
     def test_uncoded_roots_are_bound_to_their_reader_files(self) -> None:
         with synthetic_repository():
-            source = (ROOT / "tools/pr_export.py").read_text(encoding="utf-8")
             owners = {
                 "docs/learnings/": "session-learnings/SKILL.md",
                 "docs/context/": "learn-project/SKILL.md",
                 "docs/specs/": "operator-brief/SKILL.md",
-                "docs/handover/": "tools/terminal_recovery.py",
+                "docs/handover/": "pr-export/SKILL.md",
             }
+            self.assertEqual(owners, pr_export.UNCODED_CUT_ROOTS)
             for prefix, owner in owners.items():
                 with self.subTest(prefix=prefix):
                     owner_text = (ROOT / owner).read_text(encoding="utf-8")
-                    self.assertEqual(source.count(prefix), 1)
                     self.assertEqual(prefix in owner_text, True)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
