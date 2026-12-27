@@ -1885,21 +1885,24 @@ class CodexWaveCloseTests(unittest.TestCase):
     def test_close_cli_runs_no_phase_for_a_bare_operator_and_passes_an_sh_wrapper(
         self,
     ) -> None:
+        fixture = WaveFixture(self)
         close = [
             "close",
+            "--root",
+            str(fixture.root),
             "--guide",
-            "g.md",
+            str(fixture.guide),
             "--wave",
             "1",
             "--base",
-            "b" * 40,
+            fixture.base,
             "--integration",
             "--integration-base",
-            "c" * 40,
+            fixture.base,
             "--records",
-            "r",
+            str(fixture.records),
             "--worktrees",
-            "w",
+            str(fixture.worktrees),
             "--final",
         ]
         with (
@@ -1930,7 +1933,7 @@ class CodexWaveCloseTests(unittest.TestCase):
                     phase.assert_called_once()
                     final.assert_called_once()
                     self.assertEqual(admitted, final.call_args.kwargs["target_gate"])
-                    self.assertEqual("b" * 40, final.call_args.kwargs["base"])
+                    self.assertEqual(fixture.base, final.call_args.kwargs["base"])
 
     def test_final_close_forwards_argv_runs_selected_readings_and_keeps_gate_evidence(
         self,
