@@ -1285,6 +1285,29 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
             ),
             errors,
         )
+        other_goal = "docs/impl-guides/shared-source-goal.md"
+        other_guide = "docs/impl-guides/shared-source-guide.md"
+        other_plan = "docs/impl-guides/shared-source-plan.md"
+        for original, copy in (
+            (fixture.goal, other_goal),
+            (fixture.guide, other_guide),
+        ):
+            fixture.write(
+                copy,
+                (fixture.root / original)
+                .read_text()
+                .replace(fixture.goal, other_goal)
+                .replace(fixture.guide, other_guide)
+                .replace(fixture.parent, other_plan),
+            )
+        fixture.write(other_plan, "# Cycle plan\n\n**Round bound:** 2\n")
+        fixture.commit("plan another cycle from the same source")
+        self.assertEqual([], self.draft_errors(draft))
+        errors = self.draft_errors(draft.replace(fixture.verification, foreign))
+        self.assertTrue(
+            any(f"it is measured at {fixture.verification}" in e for e in errors),
+            errors,
+        )
 
     def test_goal_requires_a_judgment_and_evidence_in_a_new_draft(self):
         fixture = self.fixture
@@ -1293,6 +1316,9 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
         for word, evidence, admitted in (
             ("met", "reader exit 0", True),
             ("met", "", False),
+            ("met", "—", False),
+            ("met", "`TBD`", False),
+            ("met", "n/a", False),
             ("maybe", "reader exit 0", False),
             ("not measured", "reader unavailable", False),
         ):
@@ -1303,6 +1329,44 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
                     f"| BC-1 | {word} | {evidence} |\n"
                 )
                 self.assertEqual(admitted, not self.draft_errors(judged))
+
+    def test_goal_requires_the_exact_ordered_criteria(self):
+        fixture = self.fixture
+        goal = fixture.root / fixture.goal
+        goal.write_text(goal.read_text() + "| BC-2 | retained | independent read |\n")
+        fixture.commit("record a second business criterion")
+        draft = fixture.draft_text(owner="fresh-second-root")
+        row1 = "| BC-1 | met | independent fixture read |\n"
+        row2 = row1.replace("BC-1", "BC-2")
+        self.assertEqual([], self.draft_errors(draft + row2))
+        for rows in (row2 + row1, row1 + row2 + row2.replace("BC-2", "BC-3")):
+            with self.subTest(rows=rows):
+                self.assertTrue(self.draft_errors(draft.replace(row1, rows)))
+
+    def test_committed_criteria_heading_without_a_table_stays_complete(self):
+        fixture = self.fixture
+        fixture.write(
+            fixture.second_outcome,
+            fixture.closing_outcome_text(second=True)
+            + "\n## Business criteria\n\nSee Goal.\n",
+        )
+        fixture.commit("record a legacy outcome with a prose note on criteria")
+        machine, _ = fixture.resume(second=True)
+        self.assertTrue(machine.outcomes.empty)
+        self.assertEqual((0, True, [], 0), fixture.said(second=True, accounting=False))
+
+    def test_committed_placeholder_evidence_leaves_a_criterion_owed(self):
+        fixture = self.fixture
+        fixture.write(
+            fixture.second_outcome,
+            fixture.closing_outcome_text(second=True)
+            + MET_CRITERIA.replace("independent fixture read", "—"),
+        )
+        fixture.commit("record a judgment whose evidence is still owed")
+        status, output, error = fixture.cli(second=True, accounting=False)
+        state = json.loads(output)
+        self.assertEqual((0, False), (status, state["cycle_complete"]), error)
+        self.assertTrue(any("BC-1" in owed for owed in state["owed"]), state)
 
     def test_unmeasured_goal_without_a_finding_is_owed(self):
         fixture = self.fixture
@@ -1334,7 +1398,7 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
             "\n## Findings\n\n"
             "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
             "|---|---|---|---|---|---|---|\n"
-            "| EFF-01 | A | medium | BC-1 | none | marker absent | retain marker |\n"
+            "| EFF-01 | A | medium | `BC-1` | none | marker absent | retain marker |\n"
             "\n## Expected effects\n\n| Finding | Observable | Read how | Value at emission |\n"
             "|---|---|---|---|\n"
             f"| `{effect}` | marker | independent fixture read | absent |\n"
@@ -1343,6 +1407,8 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
         self.assertEqual([], self.draft_errors(report))
         fixture.write(outcome, report)
         fixture.commit("publish the unmet goal with its effect")
+        machine, _ = fixture.resume(second=True)
+        self.assertEqual({effect}, subject.effect_pending_refs(machine))
         status, output, error = fixture.cli(second=True, accounting=False)
         state = json.loads(output)
         self.assertEqual((0, False), (status, state["cycle_complete"]), error)
@@ -1383,6 +1449,29 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
 
     def test_only_the_pending_root_can_launch_at_the_common_head(self):
         fixture = self.fixture
+        from tools import wave_driver
+
+        machine, replay = fixture.resume()
+        state = subject.cycle_state(fixture.root, fixture.guide, ledger=fixture.ledger)
+        source = machine.begin_next_outcome(fixture.verification)
+        due_source, due_head = state.due_outcome
+        self.assertEqual((source, fixture.verification), (due_source, due_head.path))
+        self.assertEqual(
+            (set(replay["verified"]), replay["spent_rounds"]),
+            (set(state.summary()["verified"]), state.spent),
+        )
+        head = git(fixture.root, "rev-parse", "HEAD")
+        self.assertEqual(
+            1,
+            wave_driver._validate_outcome_observation(
+                fixture.root,
+                head,
+                fixture.ledger,
+                guide=fixture.guide,
+                verification=fixture.verification,
+                source=source,
+            )["iteration"],
+        )
         argv = [
             "launch-outcome",
             "--root",
@@ -1392,7 +1481,7 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
             "--verification",
             fixture.verification,
             "--head",
-            git(fixture.root, "rev-parse", "HEAD"),
+            head,
             "--ledger",
             str(fixture.ledger),
             "--model",

@@ -1804,19 +1804,22 @@ def goal_criteria(facts: Facts, goal: str) -> tuple[str, ...]:
     )
 
 
-def criterion_judgments(outcome: Document) -> dict[str, str]:
-    judgments = {}
-    rows = _table(
-        report_preflight._section(
-            report_preflight._visible(outcome.text), "## Business criteria"
-        ),
-        "| Criterion | Judgment | Evidence |",
+def criterion_judgments(outcome: Document) -> dict[str, str] | None:
+    section = report_preflight._section(
+        report_preflight._visible(outcome.text), "## Business criteria"
     )
-    for row in rows:
+    header = "| Criterion | Judgment | Evidence |"
+    if not any(line.startswith(header) for line in section):
+        return None
+    judgments = {}
+    for row in _table(section, header):
         name = row[0].strip("* `")
         judgments[name] = (
             row[1].strip("* `")
-            if len(row) == 3 and row[2] and name not in judgments
+            if len(row) == 3
+            and row[2].strip("* `").casefold()
+            not in report_preflight.CLASS_PLACEHOLDERS
+            and name not in judgments
             else ""
         )
     return judgments
@@ -1832,7 +1835,7 @@ def criterion_effects(outcome: Document) -> dict[str, str]:
             "| ID |",
         )
         if len(row) > 3 and row[0] in outcome.record.effects
-        for criterion in re.findall(r"\bBC-\d+\b", row[3])
+        for criterion in round_close.effect_criteria(row[3])
     }
 
 
@@ -1847,8 +1850,7 @@ def goal_debt(cycle: Cycle, goal: str) -> tuple[dict[str, str], str | None]:
         if (
             outcome.ref in cycle.refused
             or outcome.record.mode != "closing"
-            or "## Business criteria" not in outcome.text
-            or "## Business criteria" not in report_preflight._visible(outcome.text)
+            or (judgments := criterion_judgments(outcome)) is None
         ):
             continue
         head = _measured_head(cycle, outcome.record.source_report or "")
@@ -1859,7 +1861,7 @@ def goal_debt(cycle: Cycle, goal: str) -> tuple[dict[str, str], str | None]:
             continue
         unmet = {ref: reason for ref, reason in unmet.items() if "#BC-" not in ref}
         source = None
-        judgments, effects = criterion_judgments(outcome), criterion_effects(outcome)
+        effects = criterion_effects(outcome)
         for name in criteria:
             word = judgments.get(name)
             if word == "met":
@@ -4073,8 +4075,12 @@ def _outcome_refusals(state: State, event: Document) -> Iterator[str]:
             )
         elif classes != {"achieved"} and cycle.finding(ref) not in effects:
             yield f"{ref}: a row that is not `achieved` needs an EFF that names it"
-    judgments, criterion_refs = criterion_judgments(event), criterion_effects(event)
-    for name in goal_criteria(cycle.facts, state.package["Goal doc"]):
+    judgments = criterion_judgments(event) or {}
+    criteria = goal_criteria(cycle.facts, state.package["Goal doc"])
+    if judgments and tuple(judgments) != criteria:
+        yield "Business criteria must list exactly the Goal criteria in Goal order"
+    criterion_refs = criterion_effects(event)
+    for name in criteria:
         word = judgments.get(name)
         if word not in {"met", "not met", "not measured"}:
             yield f"{name}: give the Goal criterion one judgment and its evidence"
@@ -4182,8 +4188,14 @@ def draft_refusals(root: Path, path: str, text: str) -> list[str]:
                     source == outcome.ref for outcome in state.cycle.outcomes
                 ):
                     return refusals(state, event)
-        if len(goals) == 1:
-            return refusals(fold(facts, next(iter(goals))), event)
+        if goals:
+            return list(
+                dict.fromkeys(
+                    error
+                    for goal in sorted(goals)
+                    for error in refusals(fold(facts, goal), event)
+                )
+            )
     if source and event.record.mode != "closing":
         # Such a draft may name no verification: a guide citing its source will do.
         citing = [

@@ -121,7 +121,7 @@ The closing entry requires cumulative clean and accounts for every original root
 
 For a Goal package, read the Goal document bound to the protected launch. Each closing outcome,
 including an effect branch's fresh outcome, judges every Business acceptance criterion with
-independently read evidence. Record one row per `BC-n` under `## Business criteria`:
+independently read evidence. Record one row per `BC-n` in Goal order under `## Business criteria`:
 
 | Criterion | Judgment | Evidence |
 |---|---|---|

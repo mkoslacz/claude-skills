@@ -3733,6 +3733,17 @@ class _ClosingOutcomeReplay:
         }
 
 
+def effect_criteria(closed_finding: str) -> list[str]:
+    return re.findall(r"\bBC-\d+\b", closed_finding)
+
+
+def _closing_source(text: str) -> str:
+    # The Review moment repeats the report's source to bind its admission.
+    return canonical_ref(
+        _unquoted(_package_field(_metadata_region(text), "Source report")) or ""
+    )
+
+
 def _replay_outcome_group(
     *,
     root: Path,
@@ -3789,9 +3800,7 @@ def _replay_outcome_group(
         history.previous_commit = added
         source = machine.begin_next_outcome(machine.pointers.verification_chain_head)
         artifact, _ = guard._artifact_from_text(physical, text)
-        source_report = canonical_ref(
-            _unquoted(_package_field(text, "Source report")) or ""
-        )
+        source_report = _closing_source(text)
         fields = {
             key: _unquoted(_package_field(text, key))
             for key in ("Closing report", "Mode")
@@ -3855,8 +3864,13 @@ def _replay_outcome_group(
             )
             found = set()
             for _, row in findings:
+                criteria = effect_criteria(row[3]) if len(row) >= 7 else []
                 refs = (
-                    {canonical_ref(ref) for ref in BACKTICKED.findall(row[3])}
+                    {
+                        canonical_ref(ref)
+                        for ref in BACKTICKED.findall(row[3])
+                        if ref not in criteria
+                    }
                     if len(row) >= 7
                     else set()
                 )
@@ -3865,7 +3879,7 @@ def _replay_outcome_group(
                     or not all(row[:7])
                     or row[0] not in artifact.findings
                     or row[0] in found
-                    or not (refs or re.search(r"\bBC-\d+\b", row[3]))
+                    or not (refs or criteria)
                     or not refs <= outstanding
                     or refs & carried
                     or any(measured[ref] != row[1].strip("* `") for ref in refs)
