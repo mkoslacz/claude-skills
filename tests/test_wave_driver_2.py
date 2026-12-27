@@ -2352,8 +2352,14 @@ class CloseRoundTests(base.StubToolkitFixture):
             [{"card", "command", "result"}, {"card", "command", "result"}],
             [set(row) for row in readings],
         )
-        self.assertEqual("(no stdout; exit 1)", readings[0]["result"])
+        self.assertEqual("no reading (no stdout; exit 1)", readings[0]["result"])
         self.assertEqual("SECOND_READING", readings[1]["result"])
+        self.assertIn(
+            "1 reading(s)",
+            next(
+                step["detail"] for step in result["steps"] if step["step"] == "readings"
+            ),
+        )
 
     def test_close_round_final_records_nonzero_reading_output(self) -> None:
         with patch.object(

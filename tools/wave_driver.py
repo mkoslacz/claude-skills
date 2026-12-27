@@ -6167,7 +6167,7 @@ def final_readings(
     """Run the selected cards' guide-time readings in *clone*: rows and transcript.
 
     No *cards* selects every guide card. A reading that prints nothing records
-    `(no stdout; exit N)`, and a non-zero exit follows what it printed (`G-24`);
+    `no reading (no stdout; exit N)`, and a non-zero exit follows what it printed (`G-24`);
     a selected card with no reading is refused by name. Both final closes, the
     Claude `close-round` and `codex_wave.py close --final`, write these rows.
     """
@@ -6193,12 +6193,17 @@ def final_readings(
             result = command.removeprefix("manual — ").strip()
             transcript.append(f"{card}: {command}")
         else:
-            done = run_guide_reading(command, cwd=clone)
-            result = done.stdout.strip()
-            if result and done.returncode:
-                result += f" (exit {done.returncode})"
-            result = result or f"(no stdout; exit {done.returncode})"
-            transcript.append(f"{card}: exit {done.returncode}: {command}")
+            try:
+                done = run_guide_reading(command, cwd=clone)
+            except OSError as error:
+                result = f"no reading ({error})"
+                transcript.append(f"{card}: {result}: {command}")
+            else:
+                result = done.stdout.strip()
+                if result and done.returncode:
+                    result += f" (exit {done.returncode})"
+                result = result or f"no reading (no stdout; exit {done.returncode})"
+                transcript.append(f"{card}: exit {done.returncode}: {command}")
         rows.append({"card": f"{guide}#{card}", "command": command, "result": result})
     if not rows:
         raise WaveDriverError(
@@ -6206,6 +6211,11 @@ def final_readings(
             + next_step(NEXT_CLOSE_SKIP_READINGS)
         )
     return rows, transcript
+
+
+def _readings_detail(rows: Sequence[Mapping[str, str]], path: Path) -> str:
+    count = sum(not row["result"].startswith("no reading (") for row in rows)
+    return f"{count} reading(s) in {path}"
 
 
 def target_gate_arguments(
@@ -8905,7 +8915,7 @@ def close_round(
                         name,
                         "ok",
                         0,
-                        f"{reach_note}{len(rows)} reading(s) in {readings_file}",
+                        reach_note + _readings_detail(rows, readings_file),
                     ),
                     "\n".join(transcript) + "\n",
                 )
@@ -8933,7 +8943,7 @@ def close_round(
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )
-            detail = f"{len(rows)} reading(s) in {readings_file}"
+            detail = _readings_detail(rows, readings_file)
             if not runtime_is_claude:
                 detail = (
                     f"Claude model refresh skipped for runtime {declared_runtime}; "

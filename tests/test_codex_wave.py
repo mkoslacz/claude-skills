@@ -2076,7 +2076,7 @@ class CodexWaveCloseTests(unittest.TestCase):
         self.assertEqual(0, result["target_gate_exit"])
         written = json.loads(Path(result["readings_path"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            ["seven (exit 7)", "(no stdout; exit 0)", "ok"],
+            ["seven (exit 7)", "no reading (no stdout; exit 0)", "ok"],
             [row["result"] for row in written],
         )
         claude, _transcript = wave_driver.final_readings(
