@@ -232,7 +232,6 @@ NEXT_RESUME = (
     "--verification <verification report> --ledger <ledger>"
 )
 NEXT_RESUME_OUTCOME = f"{NEXT_RESUME} --outcome <closing report>"
-NEXT_TERMINAL = f"{_TOOL} terminal --context <launch-context.json>"
 NEXT_CORRECT_SUPPLEMENT = (
     f"{_TOOL} correct-supplement --root <target> --report <implementation report> "
     "--supplement <supplement> --output <same-guide report with a later stamp>"
@@ -251,7 +250,7 @@ NEXT_BUDGET_AMENDMENT = (
 )
 NEXT_GLOBAL_GATE_ACT = (
     "commit one approved Global-gate resumption act binding {report} "
-    "(tools/global_gate_resumption.py), then {command} --global-gate-resumption <act>"
+    "(references/review-cycle-scheduling.md), then {command} --global-gate-resumption <act>"
 )
 NEXT_GLOBAL_GATE_PICK = (
     "the operator picks one of the approved Global-gate resumption acts binding "
@@ -1720,11 +1719,21 @@ def observe(
                 read, state.window or _phase_contract().GLOBAL_STALL_WINDOW
             )
             if stop == "stall" and not state.settled:
+                command = _own_command(
+                    "resume",
+                    "--root",
+                    root,
+                    "--guide",
+                    state.guide.path,
+                    "--verification",
+                    state.feedback,
+                    "--ledger",
+                    ledger.resolve(),
+                ) + _budget_flags(budget_amendments)
                 raise RoundCloseError(
                     f"observe: the cycle stalled at O({newest['Iter']}) and no row "
-                    "may follow; the operator decides how the work goes on, and "
-                    "`terminal` attests the stall only where its replay accepts it"
-                    f"; {next_step(NEXT_TERMINAL)}"
+                    "may follow; the operator decides how the work goes on"
+                    f"; {next_step(command)}"
                 )
             if newest[name] != held:
                 raise RoundCloseError(
@@ -3768,7 +3777,7 @@ def _replay_outcome_group(
     if machine.phase is _phase_contract().Phase.BLOCKED:
         raise RoundCloseError(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
-            f"; {next_step(NEXT_TERMINAL)}"
+            f"; {next_step(NEXT_RESUME)}"
         )
     if machine.phase is _phase_contract().Phase.VERIFY_CLEAN:
         machine.enter_outcome()
@@ -6520,7 +6529,7 @@ def resume_machine(
             raise RoundCloseError(
                 f"resume: {what} follows the terminal {stopped[0].stop_reason} stop; "
                 "history after a stop is contradictory"
-                f"; {next_step(NEXT_TERMINAL)}"
+                f"; {next_step(NEXT_RESUME)}"
             )
 
     def replay_observations(where: int, number: int, remeasurement: int = 0) -> None:
@@ -7463,11 +7472,9 @@ def resume(
     summary: dict[str, Any] = state.summary()
     summary["known_limitations"] = list(state.limitations)
     step, action = state.next_step()
-    if (
-        step is None
-        and state.active_act
-        and state.active_act.kept
-        and not state.repair_selection
+    if step is None and (
+        state.awaiting_decision
+        or (state.active_act and state.active_act.kept and not state.repair_selection)
     ):
         summary["next_attempt"] = None
     command = _own_command(

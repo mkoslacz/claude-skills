@@ -2605,6 +2605,95 @@ class UnreadableLineTests(unittest.TestCase):
 class ResumeOutputTests(unittest.TestCase):
     """What `resume` prints and accepts, and which launch check it asks."""
 
+    def test_goal_exits_with_the_reason_for_each_committed_stop(self) -> None:
+        for reason in ("bound", "stall", "gate", "contradiction"):
+            with self.subTest(reason=reason):
+                edit = {
+                    "bound": reworded("", "**Round bound:** 3", "**Round bound:** 1"),
+                    "gate": NothingUnsaidTests.failing,
+                }.get(reason, lambda _path, text: text)
+                cycle = Package(self, edit=edit)
+                cycle.verify("verified", "partial")
+                cycle.row(OP_2)
+                if reason == "stall":
+                    cycle.row(OP_2)
+                    cycle.row(OP_2)
+                elif reason == "contradiction":
+                    text = cycle.text(GUIDE)
+                    cycle.put(GUIDE, text.replace("### IMPL-2:", "### IMPL-3:"))
+                status, state, err = cycle.resume_()
+                self.assertEqual(int(reason == "contradiction"), status, err)
+                self.assertEqual(
+                    (False, None, None),
+                    (
+                        state["cycle_complete"],
+                        state["next_attempt"],
+                        state["repair_invocation"],
+                    ),
+                )
+                expected = {
+                    "bound": "1/1 rounds spent",
+                    "stall": "STALL:",
+                    "gate": "full regression is not PASS",
+                }.get(reason)
+                if expected is None:
+                    self.assertTrue(state["contradictions"])
+                    expected = state["contradictions"][0]
+                self.assertIn(expected, state["next_action"])
+
+    def test_goal_can_finish_the_last_allowed_round(self) -> None:
+        cycle = Package(
+            self, edit=reworded("", "**Round bound:** 3", "**Round bound:** 1")
+        )
+        cycle.verify("verified", "verified")
+        cycle.row()
+        status, state, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        self.assertEqual(
+            (False, None, 1, 1),
+            (
+                state["cycle_complete"],
+                state["next_attempt"],
+                state["spent_rounds"],
+                state["round_bound"],
+            ),
+        )
+        self.assertIn("outcome", state["next_action"])
+        cycle.measure(OP_1, OP_2)
+        _, state, _ = cycle.resume_()
+        self.assertEqual(
+            (
+                True,
+                None,
+                "cycle complete: clean verification chain and achieved closing outcomes",
+            ),
+            (state["cycle_complete"], state["next_attempt"], state["next_action"]),
+        )
+
+    def test_goal_stays_blocked_when_a_decision_settles_the_last_target(self) -> None:
+        cycle = Package(self, {A: (OP_1,)}).finish()
+        outcome = "docs/audits/outcome-review-scoped-20260101-1700.md"
+        cycle.measure(OP_1, path=outcome, owner="study", mode="scoped", effect=OP_1)
+        effect = f"{outcome}#EFF-01"
+        cycle.row(effect, terminator="stall")
+        cycle.rejects(effect)
+        status, state, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        self.assertEqual(
+            (
+                False,
+                None,
+                {effect: DECISION},
+                "settled after a stop: stall; nothing is owed",
+            ),
+            (
+                state["cycle_complete"],
+                state["next_attempt"],
+                state["closed_after_stop"],
+                state["next_action"],
+            ),
+        )
+
     def test_a_second_recorded_stall_still_blocks_repair(self) -> None:
         cycle = Package(self)
         cycle.verify("verified", "partial")
@@ -3222,8 +3311,12 @@ class ResumeOutputTests(unittest.TestCase):
             cycle.root, GUIDE, "none", cycle.ledger, None, [A]
         )
         self.assertEqual(
-            (False, "a card is waiting for an operator decision"),
-            (answer["launch_admitted"], resumed["next_action"]),
+            (False, None, "a card is waiting for an operator decision"),
+            (
+                answer["launch_admitted"],
+                resumed["next_attempt"],
+                resumed["next_action"],
+            ),
         )
         self.assertEqual(f"{A}: waiting for a decision: which one?", answer["reason"])
 

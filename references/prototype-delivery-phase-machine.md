@@ -1,10 +1,14 @@
 # Prototype delivery phase machine
 
-Read this reference when a Review Cycle delivery run needs selective repair, repeated verification,
-more than one source report, or outcome work. `references/review-cycle-phase-contract.py` is the
-executable oracle for the rules below. Markdown artifacts and Git remain authoritative: callers
-derive inputs from exact committed paths, run the model in memory, and discard it. Never serialize
-the object, append state to this file, or introduce a registry, receipt, cache, or sidecar.
+For a live delivery, run `round_close.py resume` with the exact guide, verification head and
+live ledger. Its `phase`, `repair_selection`, `open_target_ivs`, `outcome_pending`,
+`effect_pending`, `spent_rounds`, `round_bound`, `owed`, `contradictions` and
+`next_action` come from the committed documents. Use the named launch's admission. Record the
+observation with `observe` and keep gate/measurement evidence in the reports. For Goal's two
+exits read `references/goal-loop.md`. A pre-verification stop uses the five-line handover in
+`references/review-cycle-scheduling.md`.
+
+The snapshot and attestation examples below describe the format of retained deliveries.
 
 ## Exact inputs
 
@@ -29,9 +33,9 @@ The caller establishes evidence order from Git; a timestamp or filename sort is 
 
 ## Mandatory phase printout
 
-After the guide, every implementation and verification pass, each outcome measurement, and every
-terminal transition, print this complete snapshot into the reply. Values are exact paths, refs, or
-ordered sets; `none` and the empty set are explicit values, never omitted fields.
+A retained snapshot lists exact paths, refs, and ordered sets. `none` and the empty set are
+explicit values. For a live run use the fields from `resume` and the committed reports and
+ledger instead of rendering this snapshot.
 
 ```text
 entry_projection: {exact presentation path | none}
@@ -95,9 +99,8 @@ captured plan value, so a caller cannot alter those fields after admission.
 
 `delivery_round` counts one executable `/start-impl` attempt ending in its fresh independent
 `/impl-verify`, never a guide execution wave, workstream, phase, outcome, or `O(n)` observation. Before
-agents run, `begin_implementation_attempt` checks the legal phase, exact selection, and bound; only an
-accepted admission records the pending attempt and starts its round. `accept_implementation` then
-accepts evidence only for that pending attempt and never increments the counter. The initial guide
+agents run, the launch checks the current state, exact selection and bound. The admitted attempt
+starts its round. Its linked implementation report records the same attempt. The initial guide
 prepares round 1; all waves stay inside it. Every dirty exact repair starts the next round, unless an
 open target IV requires its separate replan first. A clean verify may then run outcome, which does not
 increment the counter. A target-IV or EFF guide resets its guide/cards/chain but spends a round only
@@ -113,9 +116,8 @@ Before a guide has any report, `round_close.py replay` bootstraps the spent roun
 successor keeps them with `round_close.py ledger-init --cost-predecessor <old ledger>@<full sha>`
 (`references/package-intake.md`). Once current-guide reports exist, `round_close.py resume`
 reconstructs the rounds and dirty cards, and `repair-preflight` says whether a repair may run. The
-tools rebuild a committed cost through `DeliveryPhaseMachine.rehydrate_committed_ledger_cost` with
-`CommittedLedgerCostEvidence` (ledger path, commit, digest, spent rounds), and the next attempt is
-checked against the existing bound.
+tools read the committed ledger path, commit, digest and spent rounds, then check the next
+attempt against the existing bound.
 
 A fresh verifier that is blocked before protected admission has no semantic verification to accept.
 Its immutable `pre-admission-blocked-v1` report is nevertheless the feedback head for the
@@ -126,6 +128,8 @@ must then be the terminal producer of the HEAD used for the next fresh verifier 
 report commit may land between that writer's terminal record and the protected verifier admission.
 
 ## Conformance phases
+
+For the phase labels in retained reports, the prior transition table reads as follows.
 
 | Current phase | Required evidence | Legal next phase |
 |---|---|---|
@@ -143,6 +147,8 @@ implementation report is always illegal. A report for another guide, a stale ord
 previous chain head, or a non-target card fails closed.
 
 ### Full-pipeline closing re-audit
+
+These rules describe older full-pipeline evidence. For live delivery read `resume` after closing outcome.
 
 Construct the initial oracle with `requires_closing_reaudit=True`. When outcomes drain, leave it in
 `outcome`; `declare_success` must fail until the fresh closing re-audit is accepted. Run
@@ -301,13 +307,11 @@ the recorded set from sixteen refs to zero and continue through the ordinary out
 A merge is a presentation projection only. It preserves active native `OP-nn`, `IV-nn`, and
 `EFF-nn` refs (and every established review type), is never copied into `root_sources` or
 `effect_source`, and may be the initial `entry_projection`/`work_source` only. The guide records
-the ordered original report paths and exact target refs; this executable oracle receives those
-Markdown-derived facts and no projection state.
+the ordered original report paths and exact target refs for `package-preflight`.
 
 Package admission likewise contributes its ordinary emitted `OP-nn` report, not the package. A
 combined guide can retain that OP report beside other original reports, but no package stable ID,
-projection row, or admission helper becomes an outcome source. No caller recreates an executor or
-queue: `DeliveryPhaseMachine` remains the only conditional dispatch model.
+projection row, or admission helper becomes an outcome source. `resume` reads the live queue.
 
 ## Outcome queue
 
@@ -359,6 +363,10 @@ Documentation or passing tests without independent card verification never open 
 
 ## Blocked ledger
 
+For a live stop, quote the reason and route from `resume`. Before verification, commit the
+five-line ledger in `references/review-cycle-scheduling.md` and bind it in the operator act.
+The following shape describes earlier saved handovers.
+
 The cycle-wide plan-selected bound `N` (default 5) is executable **implementation →
 fresh-verification attempts**, not guides, guide execution waves, workstreams, phases, outcomes, or
 `O(n)` observations. Initial implementation → verify is round 1; every dirty repair → fresh verify is
@@ -389,6 +397,9 @@ condition. `round_close.py resume` reconciles only the cycle's own refs, lists a
 `open_outside_cycle`, and reports `cycle_complete` at a clean chain plus drained, achieved outcomes.
 
 ## Frozen v1 terminal attestation
+
+This section describes retained evidence. Read a committed attestation with `durable_projection.py`
+and the exact artifact path and commit. For a live run only `resume` supplies the Goal verdict.
 
 The cycle ends at `cycle_complete`; this attestation is optional and runs only when the operator
 requests one. The full terminal artifact remains authoritative. After the oracle first reaches
@@ -425,6 +436,9 @@ binary loop only as BLOCKED and never matches required SUCCESS. This is process-
 registry, cache, sidecar, or lifecycle artifact.
 
 ### Public terminal-owner driver
+
+The former driver commands below identify the provenance of retained records. Live cycles read
+`resume` at the current guide, verification head and live ledger.
 
 `python3 <resolved-toolkit>/tools/round_close.py terminal --context <launch-context.json>`
 runs a fresh independent owner in the orchestrator's actual runtime family: Claude Code uses its

@@ -77,6 +77,7 @@ GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
 #: `cycle_complete` exactly as `round_close.py resume` prints it, in compact canonical
 #: JSON: the only form the Goal evaluator's exact match can see.
 PRINTED_CYCLE_COMPLETE = canonical_json({"cycle_complete": True})[1:-1]
+PRINTED_NO_NEXT_ATTEMPT = canonical_json({"next_attempt": None})[1:-1]
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 PROTOTYPE_PHASE_REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 
@@ -1091,7 +1092,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "Never turn a `run` request into copy/paste instructions", collapsed
         )
         self.assertIn("return the exact package to the parent", planner)
-        self.assertIn("`run` activates Goal or drives phases directly", cycle)
+        self.assertIn("`run` activates Goal or follows `resume` directly", cycle)
         self.assertIn("Goal is unavailable", cycle)
         self.assertIn(
             "Invoke `/impl-guide ... --goal` in both modes and on every host", cycle
@@ -1122,25 +1123,14 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 self.assertIn(obligation, activation_payload)
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_full_pipeline_condition_carries_the_closing_code_rereview(self) -> None:
-        collapsed = " ".join(self.goal_loop_text.split())
-        activation_payload = " ".join(self.template.split())
+    def test_full_pipeline_uses_the_same_resume_verdict(self) -> None:
         self.assertIn(
             "**Review Cycle pipeline:** {none | full | delivery | capability | direct-change}",
             self.goal_loop_text,
         )
-        self.assertIn("For `full`, construct the oracle", collapsed)
-        self.assertIn("fresh no-history `/redo-code-review`", collapsed)
-        self.assertIn("requires_closing_reaudit=True", collapsed)
-        self.assertIn("/impl-guide {exact redo report} {floor}{PROFILE}", collapsed)
-        self.assertIn("accept_full_reaudit", collapsed)
-        self.assertNotIn("re-enter the same guide", collapsed)
-        self.assertIn("Gdy pipeline=full", activation_payload)
-        self.assertIn("fresh /redo-code-review", activation_payload)
-        self.assertIn("pozostaw oracle w outcome", activation_payload)
-        self.assertIn("/impl-guide <exact-redo-report>", activation_payload)
-        self.assertIn("accept_full_reaudit", activation_payload)
-        self.assertIn("dopiero wtedy state=success", activation_payload)
+        self.assertIn(PRINTED_CYCLE_COMPLETE, self.template)
+        self.assertIn(PRINTED_NO_NEXT_ATTEMPT, self.template)
+        self.assertNotIn("accept_full_reaudit", self.template)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_goal_directive_carries_per_turn_multi_agent_opt_in(
@@ -1163,22 +1153,17 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self,
     ) -> None:
         collapsed = " ".join(self.goal_loop_text.split())
-        self.assertIn(
-            "**MUST** read and dispatch to "
-            "`references/prototype-delivery-phase-machine.md`",
-            collapsed,
-        )
         for obligation in (
-            "active invocations",
-            "complete durable phase/terminal evidence",
-            "blocked ledger",
-            "never changes the delivery state to SUCCESS",
+            "the current guide, verification head and live ledger",
+            "the literal success field from `round_close.py resume`",
+            "`next_attempt` null and the reason in `next_action`",
+            "finish a due verification or closing outcome first",
         ):
             with self.subTest(obligation=obligation):
                 self.assertIn(obligation, collapsed)
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_filled_delivery_condition_delegates_every_transition_to_phase_machine(
+    def test_filled_delivery_condition_reads_resume_before_dispatch(
         self,
     ) -> None:
         # D2-A / D3-A: filled from the one goal doc this gate reads, as
@@ -1190,10 +1175,12 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         collapsed = " ".join(filled.split())
 
         self.assertNotRegex(filled, re.compile(r"ważon|weighted", re.IGNORECASE))
-        self.assertIn("references/prototype-delivery-phase-machine.md", filled)
-        self.assertIn("references/review-cycle-phase-contract.py", filled)
         self.assertIn(
-            "zapisz pełny snapshot, BC, routing/admission, gates, target delta i cost",
+            "round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger>",
+            filled,
+        )
+        self.assertIn(
+            "Zapisz BC, routing/admission, gates, target delta i cost",
             collapsed,
         )
         for field in (
@@ -1235,13 +1222,14 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
         self.assertLess(
             filled.index("/outcome-review <current-source> <verification_chain_head>"),
-            filled.index("zmierzonych roots"),
+            filled.index("Po rozliczeniu wszystkich roots"),
         )
         self.assertLess(
-            filled.index("zmierzonych roots"),
-            filled.index("begin_implementation_attempt dla próby"),
+            filled.index("Po rozliczeniu wszystkich roots"),
+            filled.index("Przed próbą"),
         )
-        self.assertIn("BLOCKED nigdy nie pasuje do SUCCESS", collapsed)
+        self.assertIn("SUKCES tylko po dokładnym", collapsed)
+        self.assertIn("BLOCKED kończy Goal", collapsed)
         self.assertIn("Initial: /start-impl <guide>", collapsed)
         self.assertIn(
             "/start-impl <guide> <repair-IDs> <exact-verify-report>", collapsed
@@ -1441,10 +1429,10 @@ def protected_owner_defects(
     return []
 
 
-def terminal_projection_integration_defects(
+def resume_projection_integration_defects(
     goal_text: str, review_text: str, prototype_text: str
 ) -> list[str]:
-    """Check the active generators, terminal owner, and cheap consumer as one seam."""
+    """Check the live Goal exit and the separate retained evidence contract."""
 
     defects: list[str] = []
     try:
@@ -1454,7 +1442,7 @@ def terminal_projection_integration_defects(
         condition = _fenced_block_after_heading(goal_text, "Condition-string template")
         terminal = section_body(prototype_text, "## Frozen v1 terminal attestation")
     except (AssertionError, ValueError):
-        return ["active Goal/terminal generator section missing"]
+        return ["Goal or retained evidence section missing"]
     collapsed_surface = " ".join(surface.split())
     collapsed_condition = " ".join(condition.split())
     collapsed_terminal = " ".join(terminal.split())
@@ -1463,21 +1451,20 @@ def terminal_projection_integration_defects(
         f"Goal evaluator contract omits {fragment}"
         for fragment in (
             "cheap mechanical evaluator checks the condition",
-            "exact-match the protected frozen-v1 terminal marker and required terminal state, or the `cycle_complete` field `round_close.py resume` prints",
-            "protected frozen v1 terminal attestation, or `cycle_complete`, satisfies the evaluator",
-            "only when the operator requests one, and a cycle that ends at `cycle_complete` owes none",
+            "the literal success field from `round_close.py resume`",
+            "A spent bound, stall, gate, or contradiction with no admitted next attempt ends with `BLOCKED`",
+            "At the round bound, finish a due verification or closing outcome first",
         )
         if fragment not in collapsed_goal
     )
     defects.extend(
         f"Goal projection surface omits {fragment}"
         for fragment in (
-            "authoritative report or terminal ledger",
+            "authoritative report or live ledger",
             "exactly the eight fields",
-            "accumulated full terminal ledger exactly once",
-            "direct phase driver passes the sealed expected object and marker to `terminal_goal_handoff`",
-            "only its reserved matched line reaches the transcript",
-            "never judges prose, BC rows, snapshots, costs, projections, or raw markers",
+            f"At SUCCESS, quote the literal `{PRINTED_CYCLE_COMPLETE}` field",
+            f"At BLOCKED, quote `{PRINTED_NO_NEXT_ATTEMPT}` and the reason and operator route from `next_action`",
+            "Include the committed report or ledger reference",
             "target_refs_and_counts` reports cycle-wide total/open/closed counts",
             "never shrinks to the active IV/EFF/re-review branch",
         )
@@ -1493,18 +1480,14 @@ def terminal_projection_integration_defects(
             PROTOCOL_REFERENCE,
             "complete mechanical launch envelope",
             "protected capability kończy BLOCKED",
-            "accumulated full terminal ledger dokładnie raz",
-            "terminal_goal_handoff(expected, marker, state)",
-            "Tylko jego exact matched line spełnia Goal",
-            "raw marker nie",
-            "BLOCKED nigdy nie pasuje do SUCCESS",
-            "na żądanie operatora protected owner mintuje attestation",
-            f"Bez żądania wystarczy exact `{PRINTED_CYCLE_COMPLETE}` z round_close.py resume",
+            f"SUKCES tylko po dokładnym `{PRINTED_CYCLE_COMPLETE}` z round_close.py resume",
+            f"BLOCKED kończy Goal, gdy resume podaje `{PRINTED_NO_NEXT_ATTEMPT}` i powód w next_action",
+            "Sam brak kolejnej próby nie kończy Goal, gdy bieżący verify lub outcome jest do wykonania.",
         )
         if fragment not in collapsed_condition
     )
     defects.extend(
-        f"terminal phase owner omits {fragment}"
+        f"retained attestation contract omits {fragment}"
         for fragment in (
             "writes exactly one new immutable terminal ledger",
             "Stage-role check and commit that ledger, then digest-read it",
@@ -1525,10 +1508,9 @@ def terminal_projection_integration_defects(
     defects.extend(
         f"Review Cycle generator omits {fragment}"
         for fragment in (
-            "eight-field compact projection after staged-role check, commit, and digest",
-            "write the accumulated full ledger exactly once",
-            "The protected terminal is an optional attestation, run only when the operator asks for one",
-            "An attestation, when requested, follows `references/prototype-delivery-phase-machine.md` → Public terminal-owner driver",
+            "Commit the authoritative report or ledger row before returning its eight-field compact projection",
+            "End at `cycle_complete`, or report `BLOCKED` with the reason and route from `next_action`",
+            "the five-line example and exact successor command",
         )
         if fragment not in review_collapsed
     )
@@ -2136,21 +2118,17 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
         self,
     ) -> None:
         self.assertEqual(
-            terminal_projection_integration_defects(
+            resume_projection_integration_defects(
                 self.goal, self.review, self.prototype
             ),
             [],
         )
         mutations = (
+            ("goal", "cheap mechanical evaluator", "cheap semantic lifecycle judge"),
             (
                 "goal",
-                "cheap mechanical evaluator",
-                "cheap semantic lifecycle judge",
-            ),
-            (
-                "goal",
-                "accumulated full terminal ledger exactly once",
-                "optional terminal summary",
+                "Include the\n  committed report or ledger reference",
+                "Use a chat summary",
             ),
             (
                 "prototype",
@@ -2159,23 +2137,19 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             ),
             (
                 "review",
-                "write the accumulated full ledger exactly once",
-                "write an optional summary",
+                "Commit\n   the authoritative report or ledger row before",
+                "Write an optional summary after",
             ),
-            (
-                "review",
-                "An attestation, when requested, follows",
-                "An attestation always follows",
-            ),
+            ("review", "with the reason and route from `next_action`", "with no words"),
             (
                 "goal",
-                "na żądanie operatora protected owner",
-                "protected owner",
-            ),
-            (
-                "goal",
-                f"`{PRINTED_CYCLE_COMPLETE}`",
+                f"`{PRINTED_CYCLE_COMPLETE}` z round_close.py resume",
                 "`cycle_complete: true`",
+            ),
+            (
+                "goal",
+                f"`{PRINTED_NO_NEXT_ATTEMPT}` i powód w next_action",
+                "`next_attempt: null`",
             ),
         )
         sources = {
@@ -2184,7 +2158,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             "prototype": self.prototype,
         }
         self.assertEqual(
-            terminal_projection_integration_defects(
+            resume_projection_integration_defects(
                 self.goal, self.review, self.prototype
             ),
             [],
@@ -2195,7 +2169,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 changed = dict(sources)
                 changed[owner] = changed[owner].replace(old, new, 1)
                 self.assertNotEqual(
-                    terminal_projection_integration_defects(
+                    resume_projection_integration_defects(
                         changed["goal"], changed["review"], changed["prototype"]
                     ),
                     [],
@@ -2301,7 +2275,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
         condition = " ".join(
             _fenced_block_after_heading(self.goal, "Condition-string template").split()
         )
-        for actor in ("/impl-verify", "/outcome-review", "/redo-code-review"):
+        for actor in ("/impl-verify", "/outcome-review"):
             self.assertIn(actor, condition)
         for fragment in (
             "no-history agent",
@@ -2323,7 +2297,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 ].replace(raw_fragment, "weakened launch", 1)
                 self.assertNotEqual(mutated, self.goal)
                 self.assertNotEqual(
-                    terminal_projection_integration_defects(
+                    resume_projection_integration_defects(
                         mutated, self.review, self.prototype
                     ),
                     [],
@@ -2332,18 +2306,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class MechanicalTerminalAttestationTests(unittest.TestCase):
-    """B6: Goal's cheap evaluator can only match a protected frozen v1 marker.
-
-    IMPL-6: every test here either mints/mutates a synthetic terminal
-    attestation via `tests.test_review_cycle_phase_contract`'s own fixture
-    machinery, or (`test_active_generators_persist_full_evidence_before_
-    compact_terminal_output`) duplicates a direct check already covered as
-    `staged-artifact` by `IndependentMeasurementRoutingTests.
-    test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority`
-    (same `terminal_projection_integration_defects(self.goal, self.review,
-    self.prototype)` call) before mutating in-memory copies. No signal is lost
-    by keeping this class off the staged path.
-    """
+    """The retained attestation, including target and digest integrity."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -2351,24 +2314,22 @@ class MechanicalTerminalAttestationTests(unittest.TestCase):
         cls.review = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
         cls.prototype = PROTOTYPE_PHASE_REFERENCE.read_text(encoding="utf-8")
 
-    def test_active_generators_persist_full_evidence_before_compact_terminal_output(
+    def test_goal_and_retained_attestation_require_committed_evidence(
         self,
     ) -> None:
         self.assertEqual(
-            terminal_projection_integration_defects(
+            resume_projection_integration_defects(
                 self.goal, self.review, self.prototype
             ),
             [],
         )
         mutated = self.goal.replace(
-            "full terminal ledger dokładnie raz",
+            "committed report or ledger reference",
             "chat summary only",
             1,
         )
         self.assertNotEqual(
-            terminal_projection_integration_defects(
-                mutated, self.review, self.prototype
-            ),
+            resume_projection_integration_defects(mutated, self.review, self.prototype),
             [],
         )
         branch_local = self.prototype.replace(
@@ -2377,9 +2338,7 @@ class MechanicalTerminalAttestationTests(unittest.TestCase):
             1,
         )
         self.assertNotEqual(
-            terminal_projection_integration_defects(
-                self.goal, self.review, branch_local
-            ),
+            resume_projection_integration_defects(self.goal, self.review, branch_local),
             [],
         )
 

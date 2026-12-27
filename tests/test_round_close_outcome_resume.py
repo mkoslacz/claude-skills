@@ -1838,8 +1838,7 @@ class CycleScopedReconcileTests(unittest.TestCase):
         self.assertIs(result["cycle_complete"], True)
         self.assertEqual(
             result["next_action"],
-            "cycle complete: clean verification chain and achieved closing outcomes; "
-            "no terminal is owed (an attestation runs only on operator request)",
+            "cycle complete: clean verification chain and achieved closing outcomes",
         )
         fixture.write("docs/audits/extra.md", iv_report("extra.md", fixture.goal))
         fixture.commit()

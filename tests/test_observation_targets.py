@@ -165,9 +165,20 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual((1, "", "3"), (code, out, self.row()[0]))
         self.assertEqual(
             "round close blocked: observe: the cycle stalled at O(3) and no row may "
-            "follow; the operator decides how the work goes on, "
-            "and `terminal` attests the stall only where its replay accepts it; "
-            + next_step(subject.NEXT_TERMINAL)
+            "follow; the operator decides how the work goes on; "
+            + next_step(
+                subject._own_command(
+                    "resume",
+                    "--root",
+                    self.root.resolve(),
+                    "--guide",
+                    self.helper.guide,
+                    "--verification",
+                    self.helper.verification,
+                    "--ledger",
+                    self.helper.ledger.resolve(),
+                )
+            )
             + "\n",
             err,
         )

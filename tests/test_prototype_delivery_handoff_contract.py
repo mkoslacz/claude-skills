@@ -835,7 +835,7 @@ class ActiveMergeProjectionContractTests(unittest.TestCase):
                     documented_projection_errors(merge.replace(token, "", 1))
                 )
 
-    def test_package_and_cycle_delegate_combined_dispatch_to_the_one_phase_machine(
+    def test_package_and_cycle_keep_one_queue_for_combined_dispatch(
         self,
     ) -> None:
         package = ADMISSION.read_text(encoding="utf-8")
@@ -846,7 +846,7 @@ class ActiveMergeProjectionContractTests(unittest.TestCase):
             "one clean common verification-chain head",
             "one fresh outcome measurement per original report",
             "replaces only its own queued branch",
-            "`DeliveryPhaseMachine` remains the only conditional dispatch model",
+            "`resume` reads the live queue",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, route)

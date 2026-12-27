@@ -2191,7 +2191,7 @@ class ContractShapeTests(unittest.TestCase):
                 skill.replace(
                     "Print `O(n)` as one SHA-256 digest over its canonically "
                     "ordered refs plus that set's cardinality —\nthe bounded form "
-                    "`references/prototype-delivery-phase-machine.md` pins, where "
+                    "`round_close.py observe` writes, where "
                     "cardinality alone\nnever satisfies the check. Print exact "
                     "identities in `left(n)`, `entered(n)`, and the target\n"
                     "subset; counts never replace them there.",

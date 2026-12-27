@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
+from tests.contract_support import ROOT
 from tests import test_review_cycle_phase_contract as phase
 from tests.artifact_layout import identity
 from tests.test_round_close import LEDGER, git, machine_refusal
@@ -1383,16 +1384,26 @@ class PreVerifyResumptionTests(TestCase):
 
     def test_a_first_attempts_stop_resumes_from_no_verification(self) -> None:
         """Round 1 stops before any verification; `--verification none` resumes it."""
-        chain = Chain(self, cards=3)
         recorded = {"stop": "global gate", "phase": "verify", "impl": IMPL1}
         recorded.update(failed=PRE_VERIFY_CHECKS, head="none")
-        chain.write(
-            {IMPL1: chain.impl_text(1), TERMINAL: TERMINAL_TEXT.format(**recorded)}
+        self.first_attempt_resumption(TERMINAL_TEXT.format(**recorded))
+
+    def test_schedule_example_resumes_from_no_verification(self) -> None:
+        scheduling = (ROOT / "references/review-cycle-scheduling.md").read_text()
+        example = scheduling.split("## Hand-written pre-verify stop\n", 1)[1]
+        ledger = example.split("```text\n", 1)[1].split("```", 1)[0]
+        self.first_attempt_resumption(
+            ledger.replace(
+                "docs/impl-guides/example-impl-report-20260101-1100.md", IMPL1
+            ).replace("full regression, quality gates", PRE_VERIFY_CHECKS),
+            TERMINAL.replace("-ledger-", "-terminal-ledger-"),
         )
+
+    def first_attempt_resumption(self, ledger: str, path: str = TERMINAL) -> None:
+        chain = Chain(self, cards=3)
+        chain.write({IMPL1: chain.impl_text(1), path: ledger})
         chain.commit()
-        ref = chain.act(
-            "1340", 1, impl=IMPL1, failed=PRE_VERIFY_CHECKS, ledger=TERMINAL
-        )
+        ref = chain.act("1340", 1, impl=IMPL1, failed=PRE_VERIFY_CHECKS, ledger=path)
         record = global_gate_resumption.read(chain.root, ref)
         self.assertEqual(
             ("none", 1), (record["feedback"], record["implementation_order"])

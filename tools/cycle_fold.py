@@ -3061,11 +3061,15 @@ class State:
     def next_step(self) -> tuple[str | None, str]:
         """The launch that is due, if one is, or the `budget` or `gate` act it waits
         for, and the next action in today's words."""
-        bound = "BOUND: no further attempt without an operator-approved budget"
+        bound = (
+            f"BOUND: {self.spent}/{self.bound} rounds spent; "
+            "no further attempt without an operator-approved budget"
+        )
         if self.contradictions:
             return None, (
-                "resolve every entry of `contradictions`; the cycle cannot go on "
-                "while its documents disagree"
+                "CONTRADICTIONS: "
+                + "; ".join(self.contradictions)
+                + "; resolve these contradictions before continuing"
             )
         if self.stop is not None:
             if self.settled:
@@ -3083,9 +3087,7 @@ class State:
             )
         if self.complete:
             return None, (
-                "cycle complete: clean verification chain and achieved closing "
-                "outcomes; no terminal is owed (an attestation runs only on operator "
-                "request)"
+                "cycle complete: clean verification chain and achieved closing outcomes"
             )
         if self.running:
             from tools import global_gate_resumption
@@ -3107,8 +3109,9 @@ class State:
             )
         if self.gated:
             return "gate", (
-                "GLOBAL GATE: the head verification has a global check that did not "
-                "pass; only an operator resumption act continues the cycle"
+                f"GLOBAL GATE: {self.gate_report}: "
+                + "; ".join(unpassed_checks(self.head))
+                + "; only an operator resumption act continues the cycle"
             )
         if self.head is not None and not measured_a_card(self.head):
             return None, (

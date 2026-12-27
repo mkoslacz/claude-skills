@@ -32,8 +32,8 @@ in the cycle plan's metadata header.
 
 Read `references/goal-loop.md` before emission. The whole pipeline must fit its filled-string ceiling.
 
-For repair, cumulative verification, multiple sources, or effects, **MUST** dispatch to
-`references/prototype-delivery-phase-machine.md`.
+For repair, cumulative verification, multiple sources, or effects, follow
+`round_close.py resume` and the named launch's admission.
 
 ## What this skill produces
 
@@ -101,11 +101,8 @@ The lists below are both persisted plan and executable procedure.
 4. Closing `/outcome-review` on every
    original source and the closing report requires cumulative clean; loop target IV/EFF work
    until a terminator fires.
-5. At drained `outcome`, run fresh `/redo-code-review`; `accept_full_reaudit` either closes a clean
-   report or admits its target CRs through a new
-   `/impl-guide {fresh report} {floor}{PROFILE}`.
-   `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`; planner is
-   vendor-neutral.
+5. Read `round_close.py resume` after closing outcomes and follow its next action until
+   it reports complete or gives the blocked reason.
 
 The delivery chain below uses **outcome** for the closing pass.
 
@@ -116,8 +113,8 @@ report → `/outcome-review`, looped under the same terminators. The initial gui
 attempt; every dirty result repairs only its exact selection in another `/start-impl` → fresh verify
 attempt. Outcome is legal only after cumulative clean. It runs no opening review or `/redo-code-review`.
 
-Before every `/start-impl`, print `begin_implementation_attempt` admission: phase, cards and bound
-pass before agents. `accept_implementation` attaches its report without another round. Cumulatively
+Before every `/start-impl`, use the launch's admission for the exact guide, head, cards and bound.
+Its matching implementation report spends no additional round. Cumulatively
 dirty cards take precedence over target-IV replan: same-guide repair carries every IV through
 verification. Once clean, admit the required IV guide before another attempt.
 A `Reach: pipeline` IV opens no repair attempt.
@@ -196,8 +193,7 @@ planning pass (initial and every IV/EFF replan) and `operator-brief` source auth
 fresh no-history subagent at the resolved `planning` rung (`references/judgment-routing.md`),
 never inline in the coordinator when the runtime supports subagents. An in-scope `IV-nn`
 must name a card whose exact `Source:` traces to a target `OP-nn`; any other entered ref gates
-before carding. Only `full` may admit its exact fresh `CR-nn` set through `accept_full_reaudit`;
-simultaneous outside refs still gate. Success covers target lineage, never unrelated backlog.
+before carding. Success covers target lineage; outside refs remain visible without entering it.
 
 ### Verification workspace dispatch
 
@@ -209,8 +205,8 @@ and never hosts a verifier or report staging. Record the choice before dispatch.
 
 ## Scheduling the next invocations
 
-Derive what runs next; never assume it. Legality is what `references/review-cycle-phase-contract.py`
-returns for each owed candidate, called not paraphrased. Print every candidate; each unscheduled one
+Run `round_close.py resume` with the current guide, verification head and live ledger. Use its
+next action and check the exact inputs at the named launch. Print every candidate; each unscheduled one
 carries exactly one of three reasons, never one "skipped": `not legal yet`, `legal but conflicting`,
 `deliberately serialised`. It orders only: it never widens scope, and a candidate the contract
 refuses stays refused — a schedule that runs one is invalid. When this step runs, read
@@ -230,10 +226,10 @@ Each observation (the `n` in `O(n)`, never a delivery round) runs
 - `|O(n)|` — printed, never a terminator.
 
 Print `O(n)` as one SHA-256 digest over its canonically ordered refs plus that set's cardinality —
-the bounded form `references/prototype-delivery-phase-machine.md` pins, where cardinality alone
+the bounded form `round_close.py observe` writes, where cardinality alone
 never satisfies the check. Print exact identities in `left(n)`, `entered(n)`, and the target
 subset; counts never replace them there. Derive the subset from source rows and card-linked
-`IV-nn`; only `accept_full_reaudit` may add `full`'s at-or-above-floor CRs. Every other entered
+`IV-nn`. Every unrelated entered
 ref fires the scope gate before carding. A verdict is a measurement with a timestamp: re-confirm
 each open ref before carding it — one backlog decayed 66% over two weeks, another 29%.
 
@@ -250,7 +246,7 @@ initial `/start-impl` → verify is round 1, every dirty exact repair → fresh 
 IV/EFF guide spends one only when its first `/start-impl` starts. Outcomes, guides, waves,
 phases, and `O(n)` observations consume none. The plan-selected positive integer `N` is cycle-wide,
 default 5; only an operator budget amendment (`references/package-intake.md`) changes it. The
-`N`th verification and outcome are legal; `BOUND` fires in `begin_implementation_attempt` before
+`N`th verification and outcome are legal; launch admission checks `BOUND` before
 `/start-impl` attempt `N + 1`, agents, or a report.
 
 For immutable packages repeat `--budget-amendment` on both commands, one path per committed
@@ -262,7 +258,8 @@ python3 <resolved-toolkit>/tools/round_close.py observe --root <repo> --guide <g
 ```
 
 `repair-preflight` takes them too. `pre-verify-global-gate-resumption`, a gate stop before
-verification, binds the `Blocked terminal ledger`: `references/review-cycle-scheduling.md`.
+verification, binds the `Blocked terminal ledger`. Use the five-line example and exact successor
+command in `references/review-cycle-scheduling.md` → Hand-written pre-verify stop.
 
 ### 4. Severity floor
 
@@ -287,25 +284,25 @@ Read severity from each source row in its native vocabulary (when it is not, see
 ### 5. Why zero is not the default terminator
 
 Fresh `IV-nn`/`EFF-nn` identities are emitted while old ones close, so an empty global set is not
-the general success condition. The floor is — and where the phase machine dispatches, its stricter
-target-lineage and drained-queue rules.
+the success condition. `resume` reads the cycle's own floor and drained closing queue.
 
-### The four terminators, each ending in a report
+### How the run ends
 
 Each round's summary and each terminator report print one `Critical path` line in this shape: `Critical path: planner Xm · wave-1 max Ym · … · full-gate Zm`, using existing timestamps and receipts for the planner's launch and return, each wave's slowest agent from its close's collected receipts, and the full gate from the runner's own `Ran … in X s` line; print `unavailable` for an unreadable figure; this line is never a gate or threshold and never enters a DoD.
 
 | Terminator | Condition | The closing report says |
 |---|---|---|
-| floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); then run `evidence_retention.py close` on its evidence run; no terminal is owed |
+| floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); then run `evidence_retention.py close` on its evidence run |
 | stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
-| gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
+| gate | a gate requires a committed operator act | `BLOCKED`, with the specific failed check or operator question |
+| contradiction | committed documents disagree | `BLOCKED`, with the named contradiction |
 
 No terminator ends silently. `Terminator` holds one phase-contract `LEDGER_TERMINATORS` value: floor met `success`, bound `round bound`, stall `stall`, gate its stop reason, running `none`; detail goes in Progress.
 Each terminator report also prints the `**Commit:**` of the last `code-review-report-vN.md` across both declared audit roots naming one, then `git diff --shortstat <it> HEAD` (`not an ancestor of HEAD` if `git merge-base --is-ancestor <it> HEAD` exits 1), or `none`.
 End each terminator report with "Run `/session-wrap-up`? (yes/no)"; yes runs it, no does nothing; BLOCKED walkthrough first; no new state or auto-run.
-**`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and
-each of the three ends the driven turn by **producing the `guide-me` walkthrough in the reply**: the
+With a stop in force and no admitted next attempt, report `BLOCKED` and quote the reason from
+`resume.next_action`. At an operator decision, produce the `guide-me` walkthrough in the reply: the
 exact question, why it cannot be answered without the operator, one row per option with what it
 costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path.
 
@@ -316,7 +313,7 @@ Six gates, enumerated; each ends the run `blocked` with complete state and an op
 1. **A proposed decision row (`rejected`, `discharged`, or `landed`).** Only an operator-confirmed
    row closes a finding; when `references/inline-repair.md` admits a fix, its row is no proposal.
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
-3. **A scope change.** Do not adopt beyond target lineage; `full`'s checkpoint CRs are its sole exception.
+3. **A scope change.** Do not adopt beyond target lineage.
 4. **Any card the guide marks as needing a decision.** Copy its exact card ref into the gate table.
 5. **A subject that is not converging.** Only when a decision that was already repaired at its source
    needs repair again: name both repairs and the cost of the attempts so far, and ask whether to try
@@ -376,19 +373,17 @@ No byte ceiling: the floor and round bound constrain scope.
    --format='%(refname:short)'`, then `git rev-list --count HEAD..<branch>`. Record each parked
    branch and its lifecycle-commit count beside `O(0)`, empty explicitly; a parked ref is reported,
    not re-planned. Then compose exact invocations, terminators, gates, legacy boundary, attempt
-   costs, and the mandatory `begin_implementation_attempt` preflight before each `/start-impl`.
+   costs, and the launch admission before each `/start-impl`.
 4. Validate the baseline with `git cat-file -t {SHA}` = `commit`.
 5. Invoke `/impl-guide ... --goal` in both modes and on every host with Parent cycle; this and every
    later plan comes after `references/judgment-routing.md` → `## Triage before a plan`. Before
    emission or activation, pass package preflight under `references/goal-loop.md`; refusal leaves
-   a draft and never permits bypassing replay.
+   a draft until package preflight admits it.
 6. Save `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`, embedding that same condition,
    never a second one. `plan-only` prints the package and stops before `/start-impl`.
-7. `run` activates Goal or drives phases directly through outcome and IV/EFF work. Stop only at a
-   terminator. Persist every complete snapshot in its authoritative report; return only the
-   eight-field compact projection after staged-role check, commit, and digest. At the terminator,
-   write the accumulated full ledger exactly once. The protected terminal is an optional
-   attestation, run only when the operator asks for one.
+7. `run` activates Goal or follows `resume` directly through outcome and IV/EFF work. Commit
+   the authoritative report or ledger row before returning its eight-field compact projection.
+   End at `cycle_complete`, or report `BLOCKED` with the reason and route from `next_action`.
 
 ## Which tool performs each step of a round
 
@@ -426,7 +421,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
 | state, stages, observations | `<resolved-toolkit>/tools/round_close.py` resume/stage-row/observe; `tools/cycle_fold.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
-| terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py`; global-gate resumption `<resolved-toolkit>/tools/global_gate_resumption.py` |
+| stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; the act format is in `references/review-cycle-scheduling.md` |
 | bind four round behavioural judgments and comment decisions to reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit writer/integrator/final-wave verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
 | retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain`/`replay` |
@@ -442,6 +437,11 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | author finding, card and report prose a tool then renders | unowned — `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01` |
 | write each writer's commit message for the integrating tool | unowned — `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01` |
 
+For a material transfer, copy `dirty` and every open target ref from `resume` into the
+operator decision row. Take the refs from `open_target_ivs`, `open_historical_ivs` and the
+`owed` entries that say the ref is open. Name the destination document and keep the committed
+decision with the blocked handover.
+
 The four operator acts stay operator acts. When a run is continuous,
 `references/continuous-mode.md` `## What stays with the operator, and why` records why each is kept
 and only defers its question into the decision register; a deferral is never an answer.
@@ -453,8 +453,7 @@ After round preparation, `/impl-guide`, implementation, `/impl-verify`, repair, 
 `progress-status`'s display for the current guide before moving to the next step. Extend the
 existing reader; a second reader parsing the same registers would be the duplicate state store
 `references/review-lifecycle.md` forbids. Every figure it prints is derived from the registers and
-graph, never passed in from this run's memory. This never substitutes for the terminal report or
-the iteration ledger: it is the after-every-stage read a fresh session can run without replaying
+graph, never passed in from this run's memory. This points to the authoritative reports and iteration ledger: it is the after-every-stage read a fresh session can run without replaying
 the cycle, and printing it twice for one stage is not a defect — skipping it for a stage that ran is.
 
 The emitted display has a durable receipt in the round record. The complete three-part display — the
@@ -496,11 +495,10 @@ planning scope. Otherwise: scope from the entry artifact.}
 | # | Step | Invocation | Fresh session | Notes |
 |---|---|---|---|---|
 | 1 | package | `/impl-guide {exact source report path} {floor}{PROFILE} --goal` or `/impl-guide {exact current guide or verification report} --goal` | no | always executed during bootstrap; plan a source once or reuse the existing guide; record guide, goal-doc, condition, roots, and resume artifact |
-| 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
+| 2 | implement | `{preflight: check exact guide/cards through launch admission; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
 | 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
 | 4b | closing measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
 | 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | after `references/goal-loop.md` IV/EFF check, its output replaces the current guide |
-| 6 | code re-review (`full` only) | `/redo-code-review`; target CRs: `/impl-guide {fresh report} {floor}{PROFILE}` → `accept_full_reaudit` | yes | at drained outcome: clean closes; target replaces the guide and resumes step 2, counters intact |
 
 Each row uses `{PROFILE}`: empty for `default`, exact ` --runtime-profile promoted` for `promoted`;
 planner is vendor-neutral. Row 5's `{floor}` maps a non-native vocabulary via
@@ -533,17 +531,15 @@ cumulative clean and consumes no round; an IV/EFF row 1 only prepares its later 
 | pending implementation attempt | preflight admission before agents; `none` once its report is accepted |
 | original roots | ordered guide source paths; never substitute a projection or package |
 | resume artifact | entry guide or verification report; `none` for a new source |
-| resumed phase/evidence | replay committed chain; seed its exact linked impl + verify reports; never infer `implement` from a path |
+| resumed phase/evidence | read `round_close.py resume` at the exact guide, verification head and live ledger |
 | cost | per executable `/start-impl` → fresh-verify attempt; waves stay inside that round |
 | invocation interface | open — every named interface card is independently verified |
 
-## Delivery phase snapshot
-{When the phase machine dispatches, persist every exact pointer in the authoritative report/ledger:
-pending implementation admission, ordered queue, global `O(n)`/`left(n)`/`entered(n)`, target
-subset, and per-entering-ref subject/cycle/cost, per
-`references/prototype-delivery-phase-machine.md`. After staged-role check, commit, and digest, chat
-returns only the exact eight-field compact projection from `references/review-lifecycle.md`.
-`delivery_round` keeps the identity defined above.}
+## Delivery state
+{Use `resume` for current guide, head, cards, open targets, budget, outcome queue and next action.
+Use the committed ledger for global `O(n)`/`left(n)`/`entered(n)` and the target subset. After
+staged-role check, commit, and digest, give the eight-field compact projection from
+`references/review-lifecycle.md`.}
 
 ## Goal package and activation
 
@@ -585,7 +581,7 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 Σ attempt costs: `Σ(2 + implementation_agents(round))` through `{bound}` rounds, plus exact guide
 and outcome sessions = `{total}`.
 
-## Iteration ledger — one row per open-set observation, accumulated for one terminal artifact
+## Iteration ledger — one row per open-set observation
 `Iter` is the `O(n)` observation, never the delivery-round counter.
 | Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator | Round bound |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -593,20 +589,16 @@ and outcome sessions = `{total}`.
 ```
 
 Rows go into the committed live ledger (`package-intake.md`); evidence stays in reports, not chat.
-The accumulated terminal ledger's header names its live ledger with `**Live register:**` and carries no `**Cycle plan:**`.
-It is never appended to this plan file: the immutability guard forbids rewriting one.
-At a terminator (floor met, stall, bound, or gate), write rows
-once to `{implementation-guide-directory}/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md`:
-a new minute-stamped artifact, never a day stamp, never appended again.
-An attestation, when requested, follows `references/prototype-delivery-phase-machine.md` → Public
-terminal-owner driver.
+At a pre-verification global-gate stop, commit the hand-written ledger described in
+`references/review-cycle-scheduling.md`. Use the live ledger with `resume`; a committed
+legacy attestation can be read with `durable_projection.py` using its path and full commit.
 
 ## Edge cases
 
 - **No goal loop.** `run` drives phases directly; `plan-only` keeps the package. Never return a
   `run` to the operator merely because Goal is unavailable.
 - **Mid-flight.** A named guide/report, or an unnamed but unambiguous in-session one, defaults to
-  `delivery run`; resolve and print an unnamed one, replay it, resolve its Goal doc, First guide,
+  `delivery run`; resolve and print an unnamed one, read it with `resume`, resolve its Goal doc, First guide,
   and Parent cycle, and block a second-generation mismatch. Ask only when more than one candidate
   exists; it is not source data.
 - **An attempted guide with no Goal tuple.** Adopt the package in place against that exact
@@ -614,8 +606,6 @@ terminal-owner driver.
   successor; `references/goal-loop.md` owns its preconditions and what still ends `BLOCKED`.
 - **A user asks for a change while legacy findings are open.** Select the matching change entry,
   never `delivery` because an old report exists. Root success in new OP refs; gate legacy work.
-- **Fresh re-review.** With no history and before success, call `accept_full_reaudit`; it closes or
-  admits a new guide without resetting cycle counters.
 - **External open-set movement.** Re-derive `O(n)` each iteration and compare with the immediately
   preceding observation, never emission-time `O(0)`.
 - **An entry artifact that plans nothing.** With no cards there is no delivery step: stop and

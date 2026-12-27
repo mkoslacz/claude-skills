@@ -222,7 +222,7 @@ def read(root: Path, ref: str) -> dict[str, Any]:
 def _check_terminal_ledger(
     root: Path, ledger: str, implementation: str, record: dict[str, Any]
 ) -> None:
-    """A pre-verify stop is read from the frozen handover its terminal ledger keeps.
+    """Read the five stop fields in the ledger bound by a pre-verify act.
 
     The ledger must record the global-gate stop of exactly this attempt, awaiting
     its verification, and no verification of the attempt may be committed. The

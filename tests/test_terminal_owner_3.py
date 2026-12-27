@@ -304,7 +304,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(4) follows the terminal stall stop; "
             "history after a stop is contradictory; "
-            + next_step(round_close.NEXT_TERMINAL)
+            + next_step(round_close.NEXT_RESUME)
             + "\n",
             errors,
         )
@@ -341,7 +341,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(
             f"round close blocked: resume: implementation report {later} follows the "
             "terminal stall stop; history after a stop is contradictory; "
-            + next_step(round_close.NEXT_TERMINAL)
+            + next_step(round_close.NEXT_RESUME)
             + "\n",
             errors,
         )
@@ -469,9 +469,20 @@ class TerminalOwnerStallTests(unittest.TestCase):
                         1,
                         "",
                         "round close blocked: observe: the cycle stalled at O(3) and no "
-                        "row may follow; the operator decides how the work goes on, "
-                        "and `terminal` attests the stall only where its replay accepts it; "
-                        + next_step(round_close.NEXT_TERMINAL)
+                        "row may follow; the operator decides how the work goes on; "
+                        + next_step(
+                            round_close._own_command(
+                                "resume",
+                                "--root",
+                                self.root.resolve(),
+                                "--guide",
+                                self.fixture.guide,
+                                "--verification",
+                                self.fixture.verification,
+                                "--ledger",
+                                ledger.resolve(),
+                            )
+                        )
                         + "\n",
                         before,
                     ),
@@ -546,9 +557,20 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual((1, ""), (code, out))
         self.assertEqual(
             "round close blocked: observe: the cycle stalled at O(3) and no row may "
-            "follow; the operator decides how the work goes on, "
-            "and `terminal` attests the stall only where its replay accepts it; "
-            + next_step(round_close.NEXT_TERMINAL)
+            "follow; the operator decides how the work goes on; "
+            + next_step(
+                round_close._own_command(
+                    "resume",
+                    "--root",
+                    self.root.resolve(),
+                    "--guide",
+                    self.fixture.guide,
+                    "--verification",
+                    self.fixture.verification,
+                    "--ledger",
+                    self.fixture.ledger.resolve(),
+                )
+            )
             + "\n",
             err,
         )

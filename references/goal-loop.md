@@ -4,15 +4,9 @@ Single source of truth for **impl-guide goal mode** (`--goal`). Standalone impl-
 for Claude Code's built-in `/goal`; a parent Review Cycle `run` consumes and activates that same
 package directly so the operator owes no second prompt.
 
-For a delivery package that carries selective repair, cumulative verification, multiple effect sources,
-or an outcome queue, **MUST** read and dispatch to `references/prototype-delivery-phase-machine.md`.
-This file keeps the goal-specific handoff shape while that reference owns transitions, active
-invocations, the complete durable phase/terminal evidence, and blocked ledger. Carry those facts
-into the Goal condition without moving authority into chat. A binary evaluator ending on BLOCKED
-stops execution; it never changes the delivery state to SUCCESS.
-
-`/goal` drives repeated turns when available. `review-cycle` is the toolkit orchestrator: in `run`
-it submits this condition directly, or drives the same phase machine itself when Goal is unavailable.
+For a delivery package, read the current guide, verification head and live ledger with
+`round_close.py resume`. Read it on each turn and follow its next action. In `run`,
+`review-cycle` submits that condition directly, or follows the same steps when Goal is unavailable.
 
 ## How `/goal` consumes the package (binding constraints)
 
@@ -20,9 +14,9 @@ These come from the `/goal` contract and they shape every template below:
 
 - `/goal <condition>` takes a natural-language condition (**≤ 4000 chars**). The condition **is the directive** — setting it starts a turn immediately, no separate prompt.
 - After each turn a cheap mechanical evaluator checks the condition **from the transcript only** —
-  it does **not** run commands, read files, interpret evidence, or mint authority. It can only
-  exact-match the protected frozen-v1 terminal marker and required terminal state, or the
-  `cycle_complete` field `round_close.py resume` prints when no attestation was requested.
+  it does **not** run commands, read files, interpret evidence, or mint authority. Give it
+  the literal success field from `round_close.py resume`, or the blocked result with
+  `next_attempt` null and the reason in `next_action`.
 - A "no" verdict starts another turn, passing the reason as guidance. A "yes" clears the goal.
 - The loop is bounded **inside the condition** (e.g. "or stop after N iterations").
 
@@ -31,9 +25,10 @@ Two consequences are baked into the templates:
 1. **Every nonterminal turn writes complete evidence to its authoritative report/ledger first, then
    returns only the eight-field compact projection.** Exact target deltas and evidence paths stay
    visible without copying full card, BC, gate, routing, or cost rows into the transcript.
-2. **Only a protected frozen v1 terminal attestation, or `cycle_complete`, satisfies the evaluator.**
-   The cheap evaluator exact-matches the marker for SUCCESS or BLOCKED, or that resume field, and
-   interprets neither prose nor projection.
+2. **Goal ends at one of two readings of `resume`.** `cycle_complete` true ends with success.
+   A spent bound, stall, gate, or contradiction with no admitted next attempt ends with
+   `BLOCKED`. Quote the reason and any operator action. At the round bound, finish a due
+   verification or closing outcome first.
 
 ## The verifiable-condition requirement (MUST, do this first)
 
@@ -195,13 +190,11 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 1. A `delivery_round` is exactly one `/start-impl` implementation attempt plus its fresh independent
    verify. The initial guide prepares round 1; every dirty exact repair → fresh verify is the next
    round. Closing outcomes, guide execution waves, workstreams, phases, and `O(n)` observations
-   do not consume a round; an IV/EFF guide spends one only at its first `/start-impl`. Before agents,
-   `begin_implementation_attempt` admits that exact attempt and its cards; report acceptance spends none.
-2. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
-   its legal next phase and persist its complete snapshot in the authoritative report/ledger. After
-   that artifact is staged-role checked, committed, and digested, return only the eight-field compact
-   projection. Replay a verification resume with its exact
-   linked implementation report and prior chain rather than resetting it to `implement`.
+   do not consume a round; an IV/EFF guide spends one only at its first `/start-impl`.
+   Use `resume` and the launch's own admission before starting agents.
+2. Run `round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger>`.
+   Use its exact repair selection, current head, open targets, and next action. Use `none` for
+   the first verification head. Commit each report or observation, then read the state again.
    Every `/impl-guide` IV, EFF, or full re-plan copies this Goal doc, First guide, Parent cycle,
    severity floor, and Start profile onto the new guide. It includes `--runtime-profile promoted`
    only when this goal-doc records `promoted`; never infer it from a failure or the current model.
@@ -222,26 +215,13 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
    Account for ordered original roots against that same head, then drain effect branches in order. An
    emitted EFF replaces only its branch head; achieved emits nothing.
-6. Run **Business-verify** for every BC and persist the complete pass/fail table in the authoritative
-   terminal ledger before success. The compact reply carries only its artifact/digest proof.
-7. For `full`, construct the oracle with `requires_closing_reaudit=True`; drained outcomes stay at
-   `outcome` and cannot declare success. Dispatch fresh no-history `/redo-code-review`. If its exact
-   report has target CRs, run `/impl-guide {exact redo report} {floor}{PROFILE}` and pass the **new**
-   guide/report ledger plus any `PriorOpenRecurrenceLink` evidence for previously open same-subject refs
-   to `accept_full_reaudit`. It validates that package atomically, preserves cycle-wide counters, and returns to
-   `implement`. For this invocation, `{PROFILE}` is the empty suffix when Start profile is `default`
-   and exactly ` --runtime-profile promoted` when Start profile is `promoted`; resolve it before the
-   planner runs. The placeholder never reaches the planner, whose input stays runtime- and
-   vendor-neutral. With no at-or-above-floor CR, that checkpoint records the report and declares
-   success.
+6. In closing `/outcome-review`, measure every BC and persist the pass/fail table with evidence
+   in the outcome report. Read `resume` again after the report is committed.
 
 ## Durable turn evidence and compact transcript surface
 
-- Persist the complete mandatory phase snapshot from
-  `references/prototype-delivery-phase-machine.md`, all package identity, BC and test-count evidence,
-  routing/admission facts, gate results, target deltas, and cost rows in the authoritative report or
-  terminal ledger. Deleting any durable row is a defect even if the chat projection still contains
-  its summary.
+- Persist package identity, BC and test-count evidence, routing/admission facts, gate results,
+  target deltas, and cost rows in the authoritative report or live ledger.
 - A nonterminal reply contains exactly the eight fields owned by
   `references/review-lifecycle.md`: `artifact_path`, `artifact_commit`, `artifact_sha256`,
   `target_refs_and_counts`, `highest_severity_rows`, `gate_state`, `cost_vector`, and `next_action`.
@@ -249,17 +229,15 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 - `target_refs_and_counts` reports cycle-wide total/open/closed counts from the immutable union of
   every admitted OP/IV/EFF/CR ref and the current open subset. It never shrinks to the active
   IV/EFF/re-review branch or drops the original roots.
-- At SUCCESS or BLOCKED, write the accumulated full terminal ledger exactly once, stage-role check,
-  commit, and digest it; the protected phase owner mints the frozen v1 terminal attestation only when
-  the operator requests one, and a cycle that ends at `cycle_complete` owes none.
-  The direct phase driver passes the sealed expected object and marker to `terminal_goal_handoff`;
-  only its reserved matched line reaches the transcript. The cheap evaluator exact-matches that
-  line and never judges prose, BC rows, snapshots, costs, projections, or raw markers.
+- At SUCCESS, quote the literal `"cycle_complete":true` field. At BLOCKED, quote
+  `"next_attempt":null` and the reason and operator route from `next_action`. Include the
+  committed report or ledger reference. Preserve any pre-verification stop using
+  `references/review-cycle-scheduling.md` → Hand-written pre-verify stop.
 
 ## Guardrails
 - Max delivery rounds: the plan-selected positive bound `N` (default 5) of executable
   implementation → fresh-verification attempts. The `N`th may reach its cumulative-clean outcome;
-  `begin_implementation_attempt` for attempt `N + 1` is `BLOCKED` before agents or an implementation
+  admission for attempt `N + 1` is `BLOCKED` before agents or an implementation
   report.
 - Stall: two consecutive open-set ledger observations with globally empty `left(n)` is `BLOCKED`.
 - Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
@@ -267,7 +245,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.
 - Scope, recurrence, material-decision, and operator gates are `BLOCKED`, never success.
 
-## Iteration ledger (accumulated durably; emitted exactly once at a terminator)
+## Iteration ledger
 `Iter` is an `O(n)` observation, not a `delivery_round`.
 | Iter | Delivery round | Phase | Exact snapshot | BC met | Global gates | State |
 |---|---|---|---|---|---|---|
@@ -282,15 +260,15 @@ Review Cycle `run` also submits it directly. The condition string is Polish oper
 (commands, paths, IDs, field names, exact states).
 
 ```text
-Prowadź {GOAL-DOC PATH} według references/prototype-delivery-phase-machine.md i
-references/review-cycle-phase-contract.py. Review Cycle `run` lub jawna aktywacja przez operatora
+Prowadź {GOAL-DOC PATH}. Review Cycle `run` lub jawna aktywacja przez operatora
 zezwala na bounded multi-agent; samo wygenerowanie condition nie zezwala.
-Wyznacz fazę; zapisz pełny snapshot, BC, routing/admission, gates, target delta i cost
-w report/ledger. Po staged-role check, commit i digest wypisz compact projection:
+Czytaj round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger>.
+Zapisz BC, routing/admission, gates, target delta i cost w report/ledger.
+Po staged-role check, commit i digest wypisz compact projection:
 artifact_path, artifact_commit, artifact_sha256, target_refs_and_counts,
 highest_severity_rows, gate_state, cost_vector, next_action; bez authority.
-Przed /start-impl: begin_implementation_attempt exact guide/cards; tylko admitted attempt uruchamia
-agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
+Przed /start-impl sprawdź dopuszczenie guide i kart. Dopiero wtedy uruchom agentów.
+Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
 Najpierw napraw cumulatively dirty cards na tym samym guide; pełna regresja, gates i holistic audit.
 Każdy otwarty IV zachowaj w repair verify. Po domknięciu dirty cards stosuj kolejność IV/EFF
@@ -302,8 +280,9 @@ Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_
 Każdy original root/effect source rozlicz w świeżej sesji:
 /outcome-review <current-source> <verification_chain_head> przeciw temu samemu head;
 opróżniaj effect_queue kolejno: EFF zastępuje tylko własny branch head, achieved nic nie emituje.
-Zapisz pass/fail {BC-1..BC-n}; nie osłabiaj testów.
-Fresh /impl-verify, każdy /outcome-review i /redo-code-review: osobny no-history agent z jawnym model+effort i validated
+Po rozliczeniu wszystkich roots wróć do resume.
+Zapisz pass/fail {BC-1..BC-n} z dowodem w closing outcome; nie osłabiaj testów.
+Fresh /impl-verify i każdy /outcome-review: osobny no-history agent z jawnym model+effort i validated
 exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
 <resolved-toolkit>` bez zmian, zgodnie z references/worker-execution-protocol.md → Stable launch prefix.
 Potem complete mechanical
@@ -311,20 +290,15 @@ launch envelope z references/runtime-execution.md; semantic input tylko
 exact invocation/paths, references/untrusted-content.md i zakaz implementation reasoning;
 v2: owner wybiera read-source; v1 czyta pełne oryginały.
 brak fresh execution kończy BLOCKED; brak protected capability kończy BLOCKED.
-Gdy pipeline=full, pozostaw oracle w outcome: fresh /redo-code-review. Target CR:
-/impl-guide <exact-redo-report> <severity_floor><PROFILE>; PROFILE="" dla start_profile=default;
-PROFILE=" --runtime-profile promoted" dla start_profile=promoted; nie wpisuj nazwy modelu ani
-dostawcy. accept_full_reaudit z nowym guide/report ledger zachowuje counters i wraca do implement.
-Bez target CR zapisz checkpoint, dopiero wtedy state=success. SUKCES wymaga pustych
-target_open_refs/effect_queue, zmierzonych roots, outcome bez EFF i zielonych gates/BC.
 delivery_round = /start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) nie liczą się.
-begin_implementation_attempt dla próby {N + 1} po {N}-tym verify, dwa puste left(n),
-proposed decision (rejected/discharged/landed)/version bump/scope change/decision-needed
-card/non-converging subject/paperwork gate, niezielony gate lub zero kart: BLOCKED z immutable handoverem.
-Przy SUCCESS/BLOCKED zapisz accumulated full terminal ledger dokładnie raz, staged-role check,
-commit i digest; na żądanie operatora protected owner mintuje attestation; driver: terminal_goal_handoff(expected, marker, state).
-Tylko jego exact matched line spełnia Goal; raw marker nie. BLOCKED nigdy nie pasuje do SUCCESS,
-choć kończy Goal. Bez żądania wystarczy exact `"cycle_complete":true` z round_close.py resume.
+Po {N}-tej próbie dokończ dopuszczony verify i outcome. Przed próbą {N + 1} potrzebna jest decyzja
+o budżecie. Dwa puste left(n) przy otwartych celach oznaczają zastój.
+SUKCES tylko po dokładnym `"cycle_complete":true` z round_close.py resume.
+BLOCKED kończy Goal, gdy resume podaje `"next_attempt":null` i powód w next_action: limit,
+zastój, bramka lub sprzeczność. Podaj powód, otwarte cele i krok dla operatora z resume.
+Decyzja o zamknięciu finding, wersji lub zakresie i bramki card/non-converging subject/paperwork gate,
+wymagają odpowiedzi operatora. Próba, która nie zrealizowała żadnej karty, kończy bieg z powodem.
+Sam brak kolejnej próby nie kończy Goal, gdy bieżący verify lub outcome jest do wykonania.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.
@@ -335,17 +309,16 @@ The success branch and every stop branch are all "condition met" — that is wha
   fresh-verification attempt; repair attempts count separately, while a clean outcome does not. Only
   `/start-impl` attempt `N + 1` needs an explicit operator budget amendment
   (`references/package-intake.md`) or a new operator-bounded run; nothing raises `N` automatically.
-- **Global-empty-left stall = 2 observations:** the executable phase contract measures identity
+- **Global-empty-left stall = 2 observations:** `round_close.py observe` measures identity
   movement, not a derived count.
-- **Success is the phase machine's success state:** global legacy remains reported but does not block;
+- **Success requires `cycle_complete` from `resume`:** global legacy remains reported but does not block;
   any target OP/IV/EFF, pending root/effect outcome, or incomplete global gate does.
 - **No test-count drop / no test weakening:** the loop's main failure mode is reward-hacking the verifier (deleting or softening tests to raise completion). Business-verify against real app behavior plus this integrity rule are the defenses.
 
 ## Business-verify (the BC step) — not a separate skill
 
-It is an inline playbook step, not a new command:
+The closing outcome owner runs it as part of the existing measurement:
 - **Runnable app** → run it and exercise each BC end-to-end (this is the reward-hacking-resistant path; unit tests can't fake it).
 - **Library / CLI / no UI** → behavioral check via integration tests or code inspection against each BC.
-- Always persist a complete **BC pass/fail table** in the authoritative terminal ledger. The reply
-  carries only the committed artifact/digest projection and protected terminal marker; the evaluator
-  never interprets the table.
+- Persist a complete **BC pass/fail table** in the closing outcome report. The transcript
+  carries the committed artifact/digest projection and the verdict from `resume`.
