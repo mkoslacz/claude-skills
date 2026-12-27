@@ -1301,19 +1301,35 @@ def chain(
         if len(emitted) > 1
         else {}
     )
-    for guide, effect in effect_sources.items():
+
+    def reaches(head: str | None, start: str) -> bool:
+        """Whether a verification ends the branch ``start`` opened, IV replans included."""
+        guide, seen = owner.get(head or ""), set()
+        while guide is not None and guide not in seen:
+            if guide == start:
+                return True
+            seen.add(guide)
+            guide = owner.get(source[guide][0]) if guide in source else None
+        return False
+
+    for guide in effect_sources:
+        # The guides give the order of the branches: one plan follows another,
+        # while one commit may hold the outcomes of several roots.
         siblings = {
             origins[earlier.ref]
             for other, earlier in effect_sources.items()
-            if source[other][0] == source[guide][0]
-            and facts.order(earlier.ref) < facts.order(effect.ref)
+            if other != guide
+            and source[other][0] == source[guide][0]
+            and (guide not in facts.history or facts.order(other) < facts.order(guide))
         }
         closings = [
             item
             for item in measured.values()
             if origins[str(item.record.source_report)] in siblings
-            and owner.get(stands(item.record.closing_report) or "")
-            == emitted[str(item.record.source_report)]
+            and reaches(
+                stands(item.record.closing_report),
+                emitted[str(item.record.source_report)],
+            )
             and (
                 guide not in facts.history or facts.order(item.ref) < facts.order(guide)
             )
@@ -1797,6 +1813,9 @@ def open_effects(cycle: Cycle) -> list[tuple[Document, tuple[str, ...]]]:
     ]
 
 
+EMPTY_EVIDENCE = report_preflight.CLASS_PLACEHOLDERS | {"...", "…", "not measured"}
+
+
 def goal_criteria(facts: Facts, goal: str) -> tuple[str, ...]:
     return tuple(
         row.split("|")[1].strip()
@@ -1805,24 +1824,31 @@ def goal_criteria(facts: Facts, goal: str) -> tuple[str, ...]:
 
 
 def criterion_judgments(outcome: Document) -> dict[str, str] | None:
+    """The judged Goal criteria, or None where the report has no row that judges one."""
     section = report_preflight._section(
         report_preflight._visible(outcome.text), "## Business criteria"
     )
-    header = "| Criterion | Judgment | Evidence |"
-    if not any(line.startswith(header) for line in section):
-        return None
-    judgments = {}
-    for row in _table(section, header):
+    header = next(
+        (
+            line
+            for line in section
+            if [cell.strip() for cell in line.split("|")]
+            == ["", "Criterion", "Judgment", "Evidence", ""]
+        ),
+        None,
+    )
+    judgments: dict[str, str] = {}
+    for row in _table(section, header) if header else ():
+        if row == ["Criterion", "Judgment", "Evidence"]:
+            continue  # a header without its separator line
         name = row[0].strip("* `")
-        judgments[name] = (
-            row[1].strip("* `")
-            if len(row) == 3
-            and row[2].strip("* `").casefold()
-            not in report_preflight.CLASS_PLACEHOLDERS
+        proven = (
+            len(row) == 3
+            and row[2].strip("*_ `").casefold() not in EMPTY_EVIDENCE
             and name not in judgments
-            else ""
         )
-    return judgments
+        judgments[name] = row[1].strip("* `") if proven else ""
+    return judgments or None
 
 
 def criterion_effects(outcome: Document) -> dict[str, str]:
@@ -3327,11 +3353,7 @@ def decision_cards(facts: Facts, guide: Document) -> dict[str, str]:
         for question in critical_paths._field_values(
             body, critical_paths.DECISION_FIELD
         )
-        # Older guides retained the decision field to document an approved narrowing.
-        if question
-        and not question.lower().startswith(
-            ("none", "already answered, nothing is asked and the card does not wait:")
-        )
+        if question and not re.match(r"none\b(?!\s+of\b)", question, re.IGNORECASE)
     }
     return {
         card: questions[name]

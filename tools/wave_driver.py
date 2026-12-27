@@ -8362,6 +8362,17 @@ def close_round(
                 for card in attempt_identity.record_value(agent, "cards") or ()
             )
         )
+        # A captured writer delivered its cards although no launch input names it.
+        captured = tuple(
+            card
+            for agent in tier.read_plan(
+                read_artifact(root, physical_path(root, guide), encoding="utf-8")
+            )
+            if agent.wave == wave and agent.name in got
+            for card in agent.cards
+        )
+        launched_cards = tuple(dict.fromkeys((*launched_cards, *captured)))
+        writer_scope = tuple(dict.fromkeys((*writer_scope, *captured)))
         # A collected sibling closure covers the card with that sibling's receipt.
         closures = round_evidence.parse_closed_by(inputs.closed_by)
         receipted: set[str] = set()

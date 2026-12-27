@@ -218,9 +218,8 @@ and its cards source only the open target IVs, plus each open historical adjudic
 A current independent `Probe defect` IV may authorize a reader correction while its card is dirty;
 it does not need to wait for the IV replan or for a previously verified correction card.
 `references/measurement-corrections.md` owns the immutable supplement and artifact reader.
-Pass its `RepairMeasurementCorrection` rows into the ordinary
-`begin_implementation_attempt(measurement_corrections=...)`. The oracle requires the exact current
-head, the IV's admitted card, the unchanged target source and a selected cumulatively dirty card.
+Pass it to the ordinary repair launch (`references/measurement-corrections.md`). The launch check
+requires the exact current head, the IV's admitted card, the unchanged target source and a selected cumulatively dirty card.
 The fixed preserved-acceptance field forbids weakening the source, `at_target` or other conjuncts.
 This is the same-guide next attempt, with the same guide/roots, closed cards and round counter.
 The supplement gives the existing card owner only the IV's exact reader-file ownership.
@@ -335,12 +334,10 @@ The public read-only reconstruction is `round_close.py resume` with ordered repe
 `--outcome <committed-report>` arguments. The reader derives effect refs and round costs from
 the committed reports. `references/continuous-mode.md` owns the input shape and
 historical-snapshot validation.
-Later EFF enters through `finish_outcome` after the authentic historical observations;
-neither a caller-supplied empty open set nor a new synthetic observation replaces that boundary.
-Committed EFF guide chains replay those outcomes before `accept_effect_guide`, then replay the
-branch's ordinary implementation, verification and fresh outcome in order. Launch checks and the
-protected terminal owner share that reconstruction, including the original emission cost;
-neither can replace the branch with a success bootstrap.
+A later EFF enters with the closing outcome that reports it, after the authentic historical
+observations; no caller-supplied empty open set and no synthetic observation replaces it. The state
+reads the committed outcomes before the EFF guide, then the branch's own implementation,
+verification and fresh outcome, in order.
 
 EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
 proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
@@ -490,9 +487,7 @@ For a consumed one-measurement permission, `operator_gate` may name existing evi
 The driver checks committed bytes, original native question/reply, exact command, actual child
 start, protected measurement owner/base, outcome linkage and unchanged attempt accounting.
 It binds permission, consumption and subsequent native user messages into the protected task and
-published evidence. Cumulative outcome accounting and its field provenance remain bound to the
-instruction, envelope and terminal artifact after later roots finish; the owner must adjudicate
-those exact subject/cycle/cost inputs against their sources. The fresh owner must independently
+published evidence. The fresh owner must independently
 assess whether this is a single-use
 permission, whether it was consumed, and whether later messages extended it. Context text alone
 cannot establish an operator gate; changed evidence at collection refuses. An open EFF and this

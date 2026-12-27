@@ -17,7 +17,7 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   including a newly added test, may fill the primary slot if it is named and meets both primary
   limits. Two test paths require one to fill that primary slot. The same bound applies at staged
   admission and committed validation. Lifecycle artifacts and dependency manifests are excluded.
-  One inline attempt per finding. The finding's published `Read how` is an executable command.
+  Each attempt meets the bound by itself; their number has no limit. The finding's published `Read how` is an executable command.
 - **The commit.** Stage the fix, then commit it through the inline form of the index-commit route:
 
   ```text
@@ -35,7 +35,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   `Inline-repair: <exact path#ID>`. The full gate still runs at the next close, verification and
   release.
 - **The closure.** An ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading
-  (for a missing test, the new test's revert probe); its `Value at decision` records the readings
+  (for a missing test, the new test's revert probe); it names the attempt whose commit moved the
+  reading. Its `Value at decision` records the readings
   at `<commit>^` and at `<commit>`, which differ; its `Confirmed by` names the operator's standing
   authorization above. It is not a proposed decision row, so `review-cycle`'s first operator gate
   and the Goal condition's proposed-decision stop do not fire on it. The guard refuses and strips
@@ -50,7 +51,9 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
 - **Placement.** Both sides of the G-64 cut-off, and after it only what G-64 already admits. Never
   between a protected verifier's or outcome owner's start and its report commit, between a wave's
   prepare and its close, or during `close-round`. No severity is excluded.
-- **Escalation.** Anything outside the bound, a second attempt, a failed gate, a reading that does
-  not move, or any judgment call (a DoD reading, a scope choice) takes the full route.
+- **Another attempt.** After a failed gate or a reading that does not move, try again in place, each
+  attempt as its own commit inside the bound.
+- **Escalation.** Anything outside the bound, or any judgment call (a DoD reading, a scope choice),
+  takes the full route.
 - **P1.** Integration-owner patches and operator-confirmed `landed` fixes take the same targeted
   gate through `--commit-index --targeted-gate`, without the bound and without the trailer.

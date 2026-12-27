@@ -1149,7 +1149,10 @@ class EffectBranchResumeTests(unittest.TestCase):
     def test_first_root_retains_its_place_when_its_effect_is_reemitted(self) -> None:
         self.measure_two_root_effects(retry=True)
 
-    def measure_two_root_effects(self, *, retry: bool) -> None:
+    def test_outcomes_of_two_roots_in_one_commit_keep_both_branches(self) -> None:
+        self.measure_two_root_effects(retry=False, joined=True)
+
+    def measure_two_root_effects(self, *, retry: bool, joined: bool = False) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = InCycleEffectBranchFixture(
                 Path(directory),
@@ -1182,6 +1185,12 @@ class EffectBranchResumeTests(unittest.TestCase):
                 canonical_json(fixture.accounting),
             )
             fixture.commit("publish the second root effect")
+            if joined:
+                added = git(
+                    fixture.root, "log", "--format=%H", "--", fixture.outcome
+                ).split()[-1]
+                git(fixture.root, "reset", "--soft", f"{added}^")
+                fixture.commit("publish the outcomes of every root")
             fixture.add_effect_guide()
             fixture.add_effect_attempt()
             fixture.add_effect_verification(observe=False)
@@ -1370,6 +1379,18 @@ class EffectBranchResumeTests(unittest.TestCase):
                     ),
                 )
             )
+            for parent in (
+                "docs/cycle-state/another-plan.md",
+                "none — standalone goal",
+            ):
+                with self.subTest("draft of another cycle", parent=parent):
+                    foreign = re.sub(
+                        r"(\*\*Parent cycle:\*\*) `[^`]+`",
+                        rf"\1 `{parent}`",
+                        guide_text,
+                    )
+                    self.assertNotEqual(guide_text, foreign)
+                    self.assertTrue(draft(next_guide, foreign))
             with self.subTest("draft next branch"):
                 self.assertEqual([], draft(next_guide, guide_text))
             delivery = 4 if retry else 3

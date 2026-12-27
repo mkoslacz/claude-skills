@@ -93,6 +93,13 @@ resumption act.
   repair-preflight` under one argument declaration. Check `budget_amendments`, `round_bound`,
   `stall_window` and `next_attempt` in resume JSON. The decisions preserve spent rounds and grant
   no launch.
+- **Resumption after a failed verification.** An act is one `## RESUME-nn` section with `Status`
+  `approved`, `Kind` `global-gate-resumption-v1`, `Scope`, `Guide`, `Round bound`, `Failed global
+  checks`, `Operator message`, and `Blocked verification` and `Latest implementation`, each with its
+  own `… commit` and `… SHA256` line. Scope `same guide; all unverified cards; no imported verdicts`
+  re-evidences every unverified card; `same guide; dirty cards; verdicts kept for a gate declared
+  after the stop` keeps the blocked report's verdicts. Commit it after the blocked report and pass
+  it as `--global-gate-resumption`.
 - **`pre-verify-global-gate-resumption`.** When the same-head host gate stops a round before any
   verification of the attempt, there is no blocked report to bind. The operator's
   `global-gate-resumption-v1` act then omits `Blocked verification`, or writes

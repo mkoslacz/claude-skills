@@ -1319,6 +1319,9 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
             ("met", "—", False),
             ("met", "`TBD`", False),
             ("met", "n/a", False),
+            ("met", "_TBD_", False),
+            ("met", "...", False),
+            ("met", "not measured", False),
             ("maybe", "reader exit 0", False),
             ("not measured", "reader unavailable", False),
         ):
@@ -1400,6 +1403,28 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
         state = json.loads(output)
         self.assertEqual((0, False), (status, state["cycle_complete"]), error)
         self.assertTrue(any("BC-1" in owed for owed in state["owed"]), state)
+
+    def test_padding_or_missing_rows_never_change_what_a_criteria_table_says(self):
+        for table, complete in (
+            (
+                "| Criterion | Judgment     | Evidence           |\n"
+                "|-----------|--------------|--------------------|\n"
+                "| BC-1      | not measured | reader unavailable |\n",
+                False,
+            ),
+            ("| Criterion | Judgment | Evidence |\n", True),
+        ):
+            with self.subTest(table=table):
+                self.setUp()
+                fixture = self.fixture
+                report = fixture.closing_outcome_text(second=True)
+                fixture.write(
+                    fixture.second_outcome,
+                    report + "\n## Business criteria\n\n" + table,
+                )
+                fixture.commit("retain a differently written criteria table")
+                state = json.loads(fixture.cli(second=True, accounting=False)[1])
+                self.assertEqual(complete, state["cycle_complete"])
 
     def test_operator_decision_closes_the_effect_of_an_unmet_goal(self):
         fixture = self.fixture

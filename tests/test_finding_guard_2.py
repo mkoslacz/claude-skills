@@ -4311,17 +4311,33 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     self.assert_inline_refused(analysis, ref, reason)
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_second_inline_commit_or_a_trailer_naming_another_finding_is_refused(
+    def test_a_later_inline_attempt_closes_the_finding_inside_the_same_bound(
         self,
     ) -> None:
-        """One inline attempt per finding, and the trailer names that finding alone."""
+        for name, second, admitted in (
+            ("the second attempt moves the reading", range(1, 3), True),
+            ("the second attempt leaves the bound", range(1, 8), False),
+        ):
+            with (
+                self.subTest(case=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                ref = self.inline_tree(root)
+                for changed in (range(2, 3), second):
+                    self.write(root, "pkg/mod.py", inline_module(changed))
+                    commit = self.inline_commit(root, ref)
+                analysis = self.inline_decision(root, ref, commit)
+                self.assertEqual(admitted, not analysis.errors, analysis.errors)
+                self.assertEqual(admitted, ref not in self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_trailer_naming_another_finding_is_refused(
+        self,
+    ) -> None:
+        """The trailer names the finding its row closes, and that finding alone."""
         other = identity("docs/audits/inline.md#OP-09")
         cases = {
-            "a second attempt": (
-                (inline_module(range(2, 3)), inline_module(range(1, 3))),
-                ("ref", "ref"),
-                "already carries Inline-repair for it, so this is a second attempt",
-            ),
             "another finding": (
                 (inline_module(range(1, 2)),),
                 ("other",),
@@ -4516,7 +4532,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             "including a newly added test, may fill the primary slot if it is named "
             "and meets both primary limits",
             "Lifecycle artifacts and dependency manifests are excluded.",
-            "One inline attempt per finding.",
+            "their number has no limit",
             "Never between a protected verifier's or outcome owner's start and its "
             "report commit, between a wave's prepare and its close, or during "
             "`close-round`.",

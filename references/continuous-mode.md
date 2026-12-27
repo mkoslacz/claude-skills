@@ -107,10 +107,10 @@ holds the cycle until independent measurement or an approved operator decision c
 
 The original roots run first. Draining roots with EFFs still open reaches `EFFECT_PLAN`.
 The reader takes emitted EFFs and round counts from the committed reports. Replay validates
-historical observations against their original snapshots and first-write provenance, consumes
-each protected closing outcome through `finish_outcome` and reconciles the resulting whole open
-set with the canonical guard. Missing or contradictory snapshots, invalid admission and wrong
-report order still refuse replay. A later EFF never changes an old observation's digest and
+historical observations against their original snapshots and first-write provenance, reads
+each protected closing outcome and reconciles the resulting whole open set with the canonical
+guard. Missing or contradictory snapshots and invalid admission still refuse replay; the order of
+`--outcome` arguments means nothing. A later EFF never changes an old observation's digest and
 never requires a synthetic new `O(n)`. Resume launches nothing.
 
 To continue a queued EFF, the new guide's single `**Source:**` names its exact emitting outcome
@@ -210,7 +210,7 @@ refusal or terminal status is added.
 
 ### R4 — A terminator that fires
 
-**The mode composes the four terminators `review-cycle/SKILL.md` `## Termination` already defines —
+**The mode composes the four terminators `review-cycle/SKILL.md` `### How the run ends` already defines —
 floor met, stall, round bound, operator gate — and redefines none of them.** It adds no fifth. A
 fifth terminator here would be a defect.
 

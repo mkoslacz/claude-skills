@@ -5294,6 +5294,12 @@ def prospective_replan_errors(
         replan = _replan_source(root, canonical_ref(physical), text, package)
         if replan is None:
             return []
+        first = _resume_package_tuple(_committed_text(root, package["First guide"])[1])
+        if other := _other_package(first, package):
+            raise RoundCloseError(
+                f"resume: guide {guide} names another {', '.join(other)} than "
+                f"{package['First guide']}; {next_step()}"
+            )
         if ledger is None:
             parent = package["Parent cycle"]
             if parent.casefold() in inner_redispatch.STANDALONE_PARENTS:

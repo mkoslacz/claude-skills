@@ -2964,8 +2964,7 @@ def inline_repair_refusal(
     ``commit`` is a trailered `landed` delivery commit's full SHA, judged on its
     own changes; without it the staged set is read against ``HEAD``, which is
     what `tools/lifecycle_gate_dispatch.py --inline-repair` checks before it
-    commits. Either way, an earlier commit carrying the trailer for the same
-    finding makes this a second attempt.
+    commits. Each attempt is judged alone; their number has no limit.
     """
     if commit is None:
         diff = _git(
@@ -2993,28 +2992,6 @@ def inline_repair_refusal(
         added, _, counted = record.partition("\t")
         removed, _, path = counted.partition("\t")
         numstat.append((added, removed, path))
-    target = _canonical_artifact_path(finding_ref)
-    history = _git(
-        root,
-        "log",
-        "-z",
-        "--fixed-strings",
-        "--regexp-ignore-case",
-        f"--grep={target.rpartition('/')[2]}",
-        INLINE_REPAIR_FORMAT,
-        "--end-of-options",
-        commit or "HEAD",
-    )
-    if isinstance(history, str):
-        return history
-    if history.returncode:
-        return f"its history is unreadable: {history.stderr.strip()}"
-    for sha, refs in _inline_repair_trailers(history.stdout).items():
-        if sha != commit and target in refs:
-            return (
-                f"{sha[:12]} already carries {INLINE_REPAIR_TRAILER} for it, so this "
-                "is a second attempt"
-            )
     finding, effect = finding_rows(root, artifacts, finding_ref)
     return inline_repair_bound(numstat, " ".join([*finding, *effect]))
 

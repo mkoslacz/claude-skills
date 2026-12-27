@@ -296,9 +296,10 @@ Each round's summary and each terminator report print one `Critical path` line i
 | stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | a gate requires a committed operator act | `BLOCKED`, with the specific failed check or operator question |
-| contradiction | committed documents disagree | `BLOCKED`, with the named contradiction |
 
-No terminator ends silently. `Terminator` holds one phase-contract `LEDGER_TERMINATORS` value: floor met `success`, bound `round bound`, stall `stall`, gate its stop reason, running `none`; detail goes in Progress.
+No terminator ends silently. A contradiction between committed documents is a stop to repair, not a
+terminator: `resume` names it and admits no launch; without a lawful repair, report `BLOCKED` with it.
+`Terminator` holds one phase-contract `LEDGER_TERMINATORS` value: floor met `success`, bound `round bound`, stall `stall`, gate its stop reason, running `none`; detail goes in Progress.
 Each terminator report also prints the `**Commit:**` of the last `code-review-report-vN.md` across both declared audit roots naming one, then `git diff --shortstat <it> HEAD` (`not an ancestor of HEAD` if `git merge-base --is-ancestor <it> HEAD` exits 1), or `none`.
 End each terminator report with "Run `/session-wrap-up`? (yes/no)"; yes runs it, no does nothing; BLOCKED walkthrough first; no new state or auto-run.
 With a stop in force and no admitted next attempt, report `BLOCKED` and quote the reason from
@@ -339,7 +340,7 @@ Only in that mode, five of the six gates above defer instead of ending the run: 
 its unanswered state has a conservative default the run can hold without touching the tree. The
 non-converging-subject gate has none; the paperwork-spinning gate holds the corrective default of
 writing nothing further about that subject while every other subject proceeds. The mode adds no
-terminator — the four in `## Termination` remain the only ones and it composes them.
+terminator — the four in `### How the run ends` remain the only ones and it composes them.
 
 ## Cost — stated before implementation starts
 
