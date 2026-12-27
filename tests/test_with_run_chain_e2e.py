@@ -874,6 +874,91 @@ class LegacyWithRunChainTests(WithRunChainCell):
         self.exercise_with_run("legacy_with_run_chain")
 
 
+class SharedAttemptCollectionTests(base.DeliveryFlowFixture):
+    package_cards = (
+        base.FixtureCard("IMPL-1", "OP-01", 1, "src/a.py"),
+        base.FixtureCard("IMPL-2", "OP-02", 1, "src/b.py"),
+        base.FixtureCard("IMPL-3", "OP-03", 2, "src/c.py"),
+        base.FixtureCard("IMPL-4", "OP-04", 3, "src/d.py"),
+    )
+
+    def prepare_final_close(self, *, shared: bool, explicit: bool) -> tuple[str, ...]:
+        for run, card in (("w1a", "IMPL-1"), ("w1b", "IMPL-2")):
+            self.prepare("shared-collection", run, cards=card)
+            self.writer_commits(run)
+        siblings = ("--with-run", "w1b") if shared else ()
+        self.close_round("shared-collection", "w1a", 1, extra=siblings)
+        self.assertFalse((self.records / "w1b" / "collect.json").exists())
+        first = json.loads((self.records / "w1a" / "collect.json").read_text())
+        self.assertEqual(
+            {"IMPL-1", "IMPL-2"} if shared else {"IMPL-1"},
+            {card for receipt in first["receipts"] for card in receipt["cards"]},
+        )
+        self.prepare("shared-collection", "w2", wave=2)
+        self.writer_commits("w2")
+        self.close_round("shared-collection", "w2", 2)
+        self.prepare("shared-collection", "w3", wave=3)
+        self.writer_commits("w3")
+        if not explicit:
+            return ()
+        return tuple(
+            arg
+            for run in ("w1a", "w2")
+            for arg in ("--collection", str(self.records / run / "collect.json"))
+        )
+
+    def assert_final_close_collects_both_waves(self, *, explicit: bool) -> None:
+        extra = self.prepare_final_close(shared=True, explicit=explicit)
+        result = self.close_round("shared-collection", "w3", 3, final=True, extra=extra)
+        argv = shlex.split(result["next_command"])
+        self.assertEqual(
+            [self.records / run / "collect.json" for run in ("w1a", "w2", "w3")],
+            [
+                Path(argv[index + 1])
+                for index, arg in enumerate(argv)
+                if arg == "--collection"
+                and Path(argv[index + 1]).name == "collect.json"
+            ],
+        )
+
+    def assert_final_close_refuses_uncovered_run(self, *, explicit: bool) -> None:
+        extra = self.prepare_final_close(shared=False, explicit=explicit)
+        self.step(
+            "shared-collection",
+            "close-round-final",
+            "wave_driver.py",
+            "close-round",
+            "3",
+            "w3",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records),
+            "--toolkit",
+            str(base.ROOT),
+            "--skip",
+            "retain=fixture writer did not launch a Workflow",
+            "--gate-command",
+            "python3 -c 'print(7)'",
+            "--final",
+            *extra,
+            refusal=(2, "wave 1 (w1b) has no collect.json"),
+        )
+        self.assertFalse((self.records / "w3" / "close-round").exists())
+
+    def test_final_close_discovers_the_shared_receipt(self) -> None:
+        self.assert_final_close_collects_both_waves(explicit=False)
+
+    def test_final_close_accepts_the_explicit_shared_receipt(self) -> None:
+        self.assert_final_close_collects_both_waves(explicit=True)
+
+    def test_final_close_refuses_a_missing_receipt_after_discovery(self) -> None:
+        self.assert_final_close_refuses_uncovered_run(explicit=False)
+
+    def test_final_close_refuses_a_missing_receipt_with_explicit_paths(self) -> None:
+        self.assert_final_close_refuses_uncovered_run(explicit=True)
+
+
 if __name__ == "__main__":
     import unittest
 

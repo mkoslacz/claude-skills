@@ -2624,38 +2624,30 @@ class ResumeOutputTests(unittest.TestCase):
             list(cycle.state().gaps),
         )
 
-    def test_a_decision_already_recorded_in_the_guide_is_not_a_held_card(self) -> None:
-        cycle = Package(
-            self,
-            edit=lambda _path, text: text.replace(
-                "### IMPL-2: Card 2\n",
-                "### IMPL-2: Card 2\n\n"
-                "**Decision needed:** already answered, nothing is asked and the "
-                "card does not wait: the accepted scope requires the shorter answer.\n",
-            ),
-        )
-        cycle.verify("verified", "partial")
-        cycle.row(OP_2)
-        machine, previous = cycle.resume()
-        answer = round_evidence.repair_preflight(
-            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
-        )
-        self.assertEqual(
-            (
-                True,
-                sorted(machine.required_implementation_cards()),
-                cycle.head,
-                previous["next_attempt"],
-                None,
-            ),
-            (
-                answer["launch_admitted"],
-                answer["attempted_cards"],
-                answer["inputs"]["verification"],
-                answer["delivery_round"],
-                answer["reason"],
-            ),
-        )
+    def test_only_a_plain_none_leaves_a_card_without_a_question(self) -> None:
+        for field, waits in (
+            ("none open. The scope is settled.", False),
+            ("None.", False),
+            ("None of the two layouts was chosen: which one should ship?", True),
+            ("already answered, nothing is asked and the card does not wait.", True),
+        ):
+            with self.subTest(field=field):
+                cycle = Package(
+                    self,
+                    edit=lambda _path, text, field=field: text.replace(
+                        "### IMPL-2: Card 2\n",
+                        f"### IMPL-2: Card 2\n\n**Decision needed:** {field}\n",
+                    ),
+                )
+                cycle.verify("verified", "partial")
+                cycle.row(OP_2)
+                answer = round_evidence.repair_preflight(
+                    cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
+                )
+                self.assertEqual(not waits, answer["launch_admitted"])
+                self.assertEqual(
+                    {B: field} if waits else {}, cycle.state().awaiting_decision
+                )
 
     def test_a_guide_recording_an_answer_allows_its_writer_to_return(self) -> None:
         register = "docs/cycle-state/decisions-gate.md"

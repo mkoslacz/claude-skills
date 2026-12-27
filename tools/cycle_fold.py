@@ -3123,11 +3123,7 @@ def decision_cards(facts: Facts, guide: Document) -> dict[str, str]:
         for question in critical_paths._field_values(
             body, critical_paths.DECISION_FIELD
         )
-        # Older guides retained the decision field to document an approved narrowing.
-        if question
-        and not question.lower().startswith(
-            ("none", "already answered, nothing is asked and the card does not wait:")
-        )
+        if question and not re.match(r"none\b(?!\s+of\b)", question, re.IGNORECASE)
     }
     return {
         card: questions[name]
