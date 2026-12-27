@@ -3658,6 +3658,7 @@ class _ClosingOutcomeReplay:
         self,
         root: Path,
         outcomes: Sequence[str],
+        resume_command: str,
     ):
         if len(set(map(canonical_ref, outcomes))) != len(outcomes):
             raise RoundCloseError(
@@ -3665,6 +3666,7 @@ class _ClosingOutcomeReplay:
                 f"; {next_step(NEXT_RESUME_OUTCOME)}"
             )
         self.root = root
+        self.resume_command = resume_command
         self.pending = list(outcomes)
         self.named = tuple(outcomes)
         self.state: Any = None  # the fold's reading, taken once for the cover rule
@@ -3777,7 +3779,7 @@ def _replay_outcome_group(
     if machine.phase is _phase_contract().Phase.BLOCKED:
         raise RoundCloseError(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
-            f"; {next_step(NEXT_RESUME)}"
+            f"; {next_step(history.resume_command)}"
         )
     if machine.phase is _phase_contract().Phase.VERIFY_CLEAN:
         machine.enter_outcome()
@@ -6309,7 +6311,7 @@ def resume_machine(
             raise refusal from None
         late_refusal = refusal
         _LATE_READING.get().append((refusal, stopped))
-    outcome_history = _ClosingOutcomeReplay(root, outcomes)
+    outcome_history = _ClosingOutcomeReplay(root, outcomes, caller_command)
     for segment in segments:
         for _, verify_text, _, _, _ in segment.links:
             payload, _ = report_preflight.admission_payload(verify_text)
@@ -6529,7 +6531,7 @@ def resume_machine(
             raise RoundCloseError(
                 f"resume: {what} follows the terminal {stopped[0].stop_reason} stop; "
                 "history after a stop is contradictory"
-                f"; {next_step(NEXT_RESUME)}"
+                f"; {next_step(caller_command)}"
             )
 
     def replay_observations(where: int, number: int, remeasurement: int = 0) -> None:
@@ -7472,11 +7474,6 @@ def resume(
     summary: dict[str, Any] = state.summary()
     summary["known_limitations"] = list(state.limitations)
     step, action = state.next_step()
-    if step is None and (
-        state.awaiting_decision
-        or (state.active_act and state.active_act.kept and not state.repair_selection)
-    ):
-        summary["next_attempt"] = None
     command = _own_command(
         *("resume", "--root", root, "--guide", state.guide.path),
         *("--verification", state.head.path if state.head else verification),

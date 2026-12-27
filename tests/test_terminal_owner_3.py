@@ -99,26 +99,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
             )
         )
         for number in numbers if snapshots else ():
-            refs = sorted(still_open)
-            retained = (
-                self.root
-                / round_close.EVIDENCE_ROOT
-                / "round-4"
-                / f"{ledger.stem}-open-refs-{number}.json"
-            )
-            retained.parent.mkdir(parents=True, exist_ok=True)
-            retained.write_text(
-                round_close.canonical_json(
-                    {
-                        "schema": "round-close-open-refs-v1",
-                        "iteration": number,
-                        "delivery_round": 4,
-                        "digest": round_close.open_set_digest(refs),
-                        "cardinality": len(refs),
-                        "refs": refs,
-                    }
-                )
-            )
+            self.retain_snapshot(number, 4, sorted(still_open))
         if bound is not None:
             goal = self.root / "docs/impl-guides/first-guide-goal.md"
             goal.write_text(
@@ -129,6 +110,27 @@ class TerminalOwnerStallTests(unittest.TestCase):
         # One history: a cycle may not rewrite what it committed (R11, R12).
         self.fixture.commit(first=True)
         self.refresh_head()
+
+    def retain_snapshot(self, iteration: int, delivery: int, refs: list[str]) -> None:
+        retained = (
+            self.root
+            / round_close.EVIDENCE_ROOT
+            / f"round-{delivery}"
+            / f"{self.fixture.ledger.stem}-open-refs-{iteration}.json"
+        )
+        retained.parent.mkdir(parents=True, exist_ok=True)
+        retained.write_text(
+            round_close.canonical_json(
+                {
+                    "schema": "round-close-open-refs-v1",
+                    "iteration": iteration,
+                    "delivery_round": delivery,
+                    "digest": round_close.open_set_digest(refs),
+                    "cardinality": len(refs),
+                    "refs": refs,
+                }
+            )
+        )
 
     def public_claude_terminal(self) -> tuple[int, list[str], str]:
         self.claude_fixture()
@@ -238,46 +240,42 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual("stop_reason: round bound", reason)
 
     def test_repair_preflight_names_the_stall_and_admits_no_attempt(self) -> None:
-        for bound, budget in ((5, "available"), (None, "exhausted")):
-            with self.subTest(budget=budget):
-                if bound is None:
-                    goal = self.root / "docs/impl-guides/first-guide-goal.md"
-                    goal.write_text(
-                        goal.read_text().replace(
-                            "**Round bound:** 5", "**Round bound:** 4"
-                        )
-                    )
-                    self.fixture.commit()
-                else:
-                    self.observe(2, 3, bound=bound)
-                output = io.StringIO()
-                with redirect_stdout(output):
-                    status = round_evidence.main(
-                        [
-                            "repair-preflight",
-                            "--root",
-                            str(self.root),
-                            "--guide",
-                            self.fixture.guide,
-                            "--verification",
-                            self.fixture.verification,
-                            "--ledger",
-                            str(self.fixture.ledger),
-                            "--cards",
-                            "IMPL-2",
-                        ]
-                    )
-                refused = json.loads(output.getvalue())
-                self.assertEqual(
-                    (1, False, "STALL", budget, None),
-                    (
-                        status,
-                        refused["launch_admitted"],
-                        refused["reason"],
-                        refused["state"]["budget_state"],
-                        refused["state"]["next_attempt"],
-                    ),
-                )
+        self.observe(2, 3, bound=5)
+        self.assert_repair_preflight_refuses_stall("available")
+
+    def test_repair_preflight_names_the_stall_at_the_bound(self) -> None:
+        self.observe(2, 3)
+        self.assert_repair_preflight_refuses_stall("exhausted")
+
+    def assert_repair_preflight_refuses_stall(self, budget: str) -> None:
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = round_evidence.main(
+                [
+                    "repair-preflight",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    self.fixture.guide,
+                    "--verification",
+                    self.fixture.verification,
+                    "--ledger",
+                    str(self.fixture.ledger),
+                    "--cards",
+                    "IMPL-2",
+                ]
+            )
+        refused = json.loads(output.getvalue())
+        self.assertEqual(
+            (1, False, "STALL", budget, None),
+            (
+                status,
+                refused["launch_admitted"],
+                refused["reason"],
+                refused["state"]["budget_state"],
+                refused["state"]["next_attempt"],
+            ),
+        )
 
     def test_a_stall_cannot_consume_closing_outcomes(self) -> None:
         self.observe(2, 3, bound=5)
@@ -297,6 +295,40 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
 
+    def test_a_closing_report_after_a_stall_names_an_executable_resume(self) -> None:
+        source = self.fixture.fixture.SOURCE
+        verification = self.fixture.verification
+        for iteration, refs in enumerate(
+            (
+                [f"{source}#OP-01", f"{source}#OP-02"],
+                [f"{source}#OP-02", f"{verification}#IV-01"],
+            )
+        ):
+            self.retain_snapshot(iteration, 3 + iteration, refs)
+        self.observe(2, 3, bound=5, snapshots=True)
+        outcome = "docs/audits/outcome-review-after-stall-20260101-1200.md"
+        (self.root / outcome).write_text(
+            f"# Outcome review\n\n**Mode:** closing\n**Source report:** `{source}`\n"
+            f"**Closing report:** `{verification}`\n"
+        )
+        self.fixture.commit()
+        with self.assertRaisesRegex(
+            ValueError, "a stall stop cannot consume closing outcomes"
+        ) as refused:
+            round_close.resume_machine(
+                root=self.root,
+                guide=self.fixture.guide,
+                verification=verification,
+                ledger=self.fixture.ledger.resolve(),
+                outcomes=(outcome,),
+            )
+        command = str(refused.exception).split("Next: ", 1)[1]
+        self.assertEqual(self.resume_command() + f" --outcome {outcome}", command)
+        code, out, err = round_tests.drive(*shlex.split(command)[2:])
+        state = json.loads(out)
+        self.assertEqual(int(bool(state["contradictions"])), code, err)
+        self.assertEqual(("stall", None), (state["stop_reason"], state["next_attempt"]))
+
     def test_history_after_the_stall_refuses_before_any_owner_launch(self) -> None:
         self.observe(2, 3, 4, bound=5)
         status, lines, errors = self.public_claude_terminal()
@@ -304,12 +336,36 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(4) follows the terminal stall stop; "
             "history after a stop is contradictory; "
-            + next_step(round_close.NEXT_RESUME)
+            + next_step(self.resume_command())
             + "\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
+        command = shlex.split(errors.split("Next: ", 1)[1].strip())
+        code, out, err = round_tests.drive(*command[2:])
+        self.assertEqual(0, code, err)
+        result = json.loads(out)
+        self.assertEqual(
+            ("stall", None), (result["stop_reason"], result["next_attempt"])
+        )
+
+    def resume_command(self) -> str:
+        return shlex.join(
+            [
+                "python3",
+                str(Path(round_close.__file__).resolve()),
+                "resume",
+                "--root",
+                str(self.root.resolve()),
+                "--guide",
+                self.fixture.guide,
+                "--verification",
+                self.fixture.verification,
+                "--ledger",
+                str(self.fixture.ledger.resolve()),
+            ]
+        )
 
     def commit_later_attempt(self, example: str = "", wrap: str = "{}") -> str:
         """Commit round 5 fed by the stopped head, `example` above its `wrap`ped Source."""
@@ -341,7 +397,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(
             f"round close blocked: resume: implementation report {later} follows the "
             "terminal stall stop; history after a stop is contradictory; "
-            + next_step(round_close.NEXT_RESUME)
+            + next_step(self.resume_command())
             + "\n",
             errors,
         )

@@ -3215,6 +3215,11 @@ class State:
         spendable = self.spent < self.bound and not (
             self.stop or self.gated or self.contradictions
         )
+        if spendable and (
+            self.awaiting_decision
+            or (self.active_act and self.active_act.kept and not self.repair_selection)
+        ):
+            spendable = self.next_step()[0] is not None
         return {
             "schema": "round-close-resume-v1",
             "guide": self.guide.path,

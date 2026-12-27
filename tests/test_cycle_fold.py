@@ -3311,9 +3311,10 @@ class ResumeOutputTests(unittest.TestCase):
             cycle.root, GUIDE, "none", cycle.ledger, None, [A]
         )
         self.assertEqual(
-            (False, None, "a card is waiting for an operator decision"),
+            (False, None, None, "a card is waiting for an operator decision"),
             (
                 answer["launch_admitted"],
+                answer["state"]["next_attempt"],
                 resumed["next_attempt"],
                 resumed["next_action"],
             ),
@@ -3543,6 +3544,17 @@ class ResumeOutputTests(unittest.TestCase):
             "a card is waiting for an operator decision", state["next_action"]
         )
         self.assertFalse(state["cycle_complete"])
+        refused = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [C]
+        )
+        self.assertEqual(
+            (False, None, None),
+            (
+                refused["launch_admitted"],
+                refused["state"]["next_attempt"],
+                state["next_attempt"],
+            ),
+        )
         cycle.put(
             "docs/audits/operator-decisions-20260101-1300.md",
             "# Decisions\n\n## Decisions\n\n"
