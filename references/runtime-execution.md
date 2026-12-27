@@ -76,9 +76,9 @@ even for a single-tier wave; only enumeration-proven no-effort models omit effor
 Mixed-tier collapse refuses unless a structured override or live calibration proves it.
 
 `round_evidence.py declare` checks requests and binds approved row digests in `tier-resolution-v1`;
-`tier_honouring.py` rechecks them. Retry evidence follows that schema: Claude and Codex retries
-alike record `routing_retry`. `wave_driver.py prepare --operator-pair` requires
-`--routing-override path#decision-id`.
+`tier_honouring.py` rechecks them. `--routing-retries` records `routing_retry` for native and
+delegated Codex calls. A Claude retry at the next rung uses
+`wave_driver.py prepare --operator-pair` with `--routing-override path#decision-id`.
 
 ## Independent judgment routing
 
