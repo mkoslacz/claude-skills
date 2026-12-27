@@ -17,6 +17,7 @@ from tools.launch_preconditions import (
     JUDGMENT_TIERS,
     assert_verifier_readiness,
     codex_preflight,
+    is_terminal_dispatch,
     judgment_pairs_at_or_above,
     judgment_strength,
     judgment_tiers,
@@ -79,7 +80,7 @@ def require_external_outputs(
 
 
 def _collections(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
-    if "terminal_owner" in metadata:
+    if is_terminal_dispatch(metadata):
         return [
             json.loads(Path(p).read_text())
             for p in metadata["terminal_owner"]["collected"]

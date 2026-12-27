@@ -747,6 +747,15 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(retained["payload_sha256"], hashlib.sha256(sent).hexdigest())
         self.assertEqual(retained["payload_bytes"], len(sent))
 
+    def test_verifier_with_an_old_role_key_still_uses_ordinary_collection(self):
+        status, transport, record = self.protected_main_case(
+            "old-role-key-with-readiness",
+            mutate_context=lambda metadata: metadata.update(
+                terminal_owner={"schema": "invented"}
+            ),
+        )
+        self.assertEqual((0, 1, 1), (status, transport.call_count, record.call_count))
+
     def test_missing_card_evidence_refuses_before_any_verifier_transport(self):
         def omit_card_receipt(metadata):
             path = Path(metadata["before_verifier"])
@@ -766,6 +775,14 @@ class CodexThreadTests(unittest.TestCase):
             (
                 "missing-readiness",
                 lambda metadata: metadata.pop("before_verifier"),
+                "needs before_verifier readiness path",
+            ),
+            (
+                "old-role-key-without-readiness",
+                lambda metadata: (
+                    metadata.pop("before_verifier"),
+                    metadata.update(terminal_owner={"schema": "invented"}),
+                ),
                 "needs before_verifier readiness path",
             ),
         ):

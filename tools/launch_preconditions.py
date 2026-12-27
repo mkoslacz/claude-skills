@@ -2070,6 +2070,14 @@ def require_protected_launch_context(
     return metadata
 
 
+def is_terminal_dispatch(metadata: Mapping[str, Any]) -> bool:
+    return (
+        "terminal_owner" in metadata
+        and metadata["protected_dispatch"].get("envelope", {}).get("capability")
+        == "review-cycle-terminal-attestation"
+    )
+
+
 def assert_verifier_readiness(
     metadata: Mapping[str, Any], *, reserve_hunt: bool = False
 ) -> None:
@@ -2085,7 +2093,7 @@ def assert_verifier_readiness(
 
         validate_historical_context(dict(metadata))
         return
-    if "terminal_owner" in metadata:
+    if is_terminal_dispatch(metadata):
         from tools.terminal_owner import validate_context
 
         validate_context(dict(metadata))
