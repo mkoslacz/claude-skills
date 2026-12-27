@@ -1180,6 +1180,9 @@ class CloseRoundTests(base.StubToolkitFixture):
             ),
         )
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        message = "project gate not run (runs at --final)"
+        self.assertEqual(message, result["project_gate"])
+        self.assertIn(message, Path(result["handover"]).read_text())
 
     def test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings(
         self,

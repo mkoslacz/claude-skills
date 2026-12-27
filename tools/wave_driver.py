@@ -9585,6 +9585,13 @@ def close_round(
         for number, step in enumerate(log.steps, 1)
     )
     handover = log.directory / "handover.md"
+    project_gate = (
+        "project gate not run (runs at --final)"
+        if not inputs.final
+        and not any(step.name in {"target-gate", "full-gate"} for step in log.steps)
+        else None
+    )
+    project_gate_line = f"- {project_gate}\n" if project_gate else ""
     target_gate_section = ""
     if inputs.target_gate:
         record_path = log.directory / "target-gate.record.json"
@@ -9638,6 +9645,7 @@ def close_round(
         f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"
         f"- Integrated head: {integrated or 'none'}\n- Status: {status}"
         f"{'' if failed_name is None else f' at {failed_name}'}\n"
+        f"{project_gate_line}"
         f"- Step records: {log.directory}\n\n"
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
         f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
@@ -9656,6 +9664,7 @@ def close_round(
         "integration_head": integrated or None,
         "steps": [step.as_dict() for step in log.steps],
         "status": status,
+        **({"project_gate": project_gate} if project_gate else {}),
         "failed_step": failed_name,
         "handover": str(handover),
         "next_command": next_command,
