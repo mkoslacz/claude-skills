@@ -3504,6 +3504,15 @@ def verification_admission(state: State, guide: str, report: str) -> Admission:
         )
     elif not state.running and not (state.cards.dirty | state.cards.unmeasured) & cards:
         reason = "verification is not due for this attempt"
+    elif latest.record.supplement:
+        cycle = state.cycle
+        feedback = cycle.chain.standing.get(latest.record.feedback or "", "none")
+        try:
+            round_close.attempt_measurement_corrections(
+                cycle.facts.clean, state.guide.ref, feedback, latest.text
+            )
+        except round_close.RoundCloseError as error:
+            reason = untail(error)[0]
     return Admission(cards, state.spent, reason)
 
 
@@ -4154,9 +4163,9 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
                 yield f"{event.path}: {admitted.reason}"
             elif not unpassed_checks(event):
                 attempted = admitted.cards
-                yield from report_preflight.remeasurement_declaration_errors(
-                    report_preflight._visible(event.text), event.artifact, attempted
-                )
+    yield from report_preflight.remeasurement_declaration_errors(
+        report_preflight._visible(event.text), event.artifact, attempted
+    )
     for ref in (*record.links, *sorted(event.guides)):
         if guide := cycle.chain.guides.get(ref):
             for card in sorted(guide.record.cards.keys() - outcomes.keys()):
@@ -4256,6 +4265,7 @@ def draft_refusals(root: Path, path: str, text: str) -> list[str]:
                 canonical_ref(cited).startswith(f"{source}#") for cited in card.sources
             )
         ]
+    errors: list[str] = []
     for ref in (
         *event.record.links,
         *sorted(event.guides),
@@ -4265,9 +4275,17 @@ def draft_refusals(root: Path, path: str, text: str) -> list[str]:
         guide = facts.documents.get(ref)
         if guide is None or not guide.artifact.cards:
             continue
-        if goal := guide.record.package.get("Goal doc"):
+        if (goal := guide.record.package.get("Goal doc")) and not _restatement(
+            facts, event
+        ):
             return refusals(fold(facts, goal), event)
         if event.record.role == VERIFICATION and not _restatement(facts, event):
-            return list(_head_refusals(guide_chain(facts, ref), event))
+            errors.extend(_head_refusals(guide_chain(facts, ref), event))
         break
-    return []
+    if event.record.role == VERIFICATION:
+        errors.extend(
+            report_preflight.remeasurement_declaration_errors(
+                report_preflight._visible(text), event.artifact
+            )
+        )
+    return errors

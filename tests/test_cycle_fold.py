@@ -3761,6 +3761,31 @@ class VerificationDraftTests(unittest.TestCase):
         self.assertEqual(state.spent, cycle.state().spent)
         self.assertEqual(frozenset(), cycle.state().cards.dirty)
 
+    def test_verifier_cannot_start_with_an_unreadable_measurement_supplement(
+        self,
+    ) -> None:
+        cycle = self.launch_fixture(
+            lambda path, text: (
+                text
+                + "\n**Measurement repair supplement:** `docs/impl-guides/missing.md`\n"
+                if path == closures.IMPL_1
+                else text
+            )
+        )
+        cycle.verify("verified", "verified")
+        implementation = cycle.text(closures.IMPL_1)
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+        cycle.put(closures.IMPL_1, implementation)
+        self.assertIn(
+            "measurement repair supplement needs a previous verification",
+            "\n".join(cycle.state().contradictions),
+        )
+        with self.assertRaisesRegex(
+            wave_driver.WaveDriverError,
+            "measurement repair supplement needs a previous verification",
+        ):
+            self.launch_until_model(cycle)
+
     def test_verification_draft_measures_the_latest_attempts_cards(self) -> None:
         cycle = self.launch_fixture(
             lambda _path, text: text.replace(
@@ -3788,6 +3813,21 @@ class VerificationDraftTests(unittest.TestCase):
         remeasured = draft.replace(f"| `{A}` | not checked |", f"| `{A}` | verified |")
         self.assertTrue(
             any("Re-measured set" in reason for reason in self.asked(cycle, remeasured))
+        )
+        declared_attempt = (
+            remeasured + f"\n## Verification chain\n- Attempted set: `{A}`\n"
+        )
+        published = subject.report_preflight.draft_errors(
+            declared_attempt,
+            artifact_path=self.SECOND,
+            role="verification",
+            root=cycle.root,
+        )
+        self.assertEqual(
+            [
+                f"a card measured outside the attempted set must be listed by exact ref in `Re-measured set`: {A}"
+            ],
+            [reason for reason in published if "Re-measured set" in reason],
         )
         self.assertEqual(
             [],

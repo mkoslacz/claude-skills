@@ -3351,12 +3351,13 @@ def draft_errors(
             errors.extend(
                 source_reports_errors(text, root=root, artifact_path=artifact_path)
             )
-    if (
+    reads_current_cycle = (
         role in {"verification", "outcome"}
         and root is not None
         and not pre_admission
         and _guard()._committed_history(root, artifact_path) is False
-    ):
+    )
+    if reads_current_cycle and root is not None:
         from tools import cycle_fold, round_close
 
         try:
@@ -3415,7 +3416,8 @@ def draft_errors(
         errors.extend(
             reader_adjudication_errors(text, artifact_path=artifact_path, root=root)
         )
-        errors.extend(remeasurement_declaration_errors(lines, artifact))
+        if not reads_current_cycle:
+            errors.extend(remeasurement_declaration_errors(lines, artifact))
         errors.extend(repair_invocation_errors(artifact, artifact_path, root))
     if (
         role in {"verification", "outcome"}
