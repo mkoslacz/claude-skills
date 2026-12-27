@@ -35,10 +35,12 @@ if __package__ in {None, ""}:
 
 from tools import (
     agy_models,
+    attempt_identity,
     context_packet,
     evidence_retention,
     inner_redispatch,
     lifecycle_gate_dispatch,
+    round_close,
     round_evidence,
     wave_driver,
     tier_honouring as tier,
@@ -1420,8 +1422,6 @@ def close_integration(
     needs_clone = _integration_checkout_needs_clone(root, gate_overlays)
     head = _git(root, "rev-parse", "HEAD")
     if integration_owner is None:
-        from tools import round_close
-
         integration_owner = round_close.integration_capture_owner_for_commit(
             head, wave=wave
         )
@@ -2001,15 +2001,13 @@ def _close_final(
     records: Path,
     target_gate: Sequence[str],
     gate_overlays: Sequence[str] = (),
-    attempt_context: Path | None = None,
     base: str | None = None,
 ) -> dict[str, Any]:
     """Run the final gate and selected readings in a clean integrated clone.
 
     The gate's class is the one declared at *base*, the first writer's base.
 
-    The readings cover the attempt: a repair's admitted cards (its attempt
-    context, which `close_integration` has already re-derived), else *cards*.
+    The readings use the same card union admitted for close.
     """
 
     root, guide, records = root.resolve(), guide.resolve(), records.resolve()
@@ -2055,18 +2053,8 @@ def _close_final(
         )
     # The Claude final close's one readings step: its card selection and rows.
     try:
-        attempt_cards = tuple(
-            str(card).rpartition("#")[2]
-            for card in (
-                json.loads(attempt_context.read_text(encoding="utf-8"))[
-                    "attempted_cards"
-                ]
-                if attempt_context is not None
-                else cards or ()
-            )
-        )
         rows, _transcript = wave_driver.final_readings(
-            clone, guide.relative_to(root).as_posix(), attempt_cards
+            clone, guide.relative_to(root).as_posix(), cards or ()
         )
     except wave_driver.WaveDriverError as error:
         raise CodexWaveError(f"CODEX_WAVE_READING: {error}") from error
@@ -2084,70 +2072,144 @@ def _close_final(
     }
 
 
+def _closed_cards(
+    root: Path,
+    text: str,
+    journal: Mapping[str, Any],
+    base: str,
+    launched: set[str] | None,
+) -> set[str]:
+    """Use each writer's retained capture and its pick on the current ancestry."""
+    start = journal["base"]
+    picks = {
+        row["producing_commit"]: row["resulting_commit"]
+        for row in journal["cherry_picks"]
+    }
+    cards: set[str] = set()
+    for agent in read_wave_agents(text, journal["wave"], journal.get("cards")):
+        if launched is not None and agent.plan.name not in launched:
+            continue
+        capture = _journal_capture(journal, agent.plan.name)
+        if capture is None:
+            continue
+        producing = journal["writers"][agent.plan.name]["producing_commit"]
+        if FULL_SHA.fullmatch(producing) is None:
+            continue
+        _validate_retained_capture(capture, agent, start, producing)
+        picked = picks.get(producing, "")
+        if producing == start or (
+            FULL_SHA.fullmatch(picked) and round_close._is_ancestor(root, picked, base)
+        ):
+            cards.update(agent.plan.cards)
+    return cards
+
+
 def _round_start(
     args: argparse.Namespace, guide: Path, cards: Sequence[str] | None
-) -> tuple[str, tuple[str, ...]]:
-    from tools import round_close
-
+) -> tuple[str, tuple[str, ...], bool]:
     root = args.root.resolve()
     wave, base = args.wave, args.base
     text = guide.read_text(encoding="utf-8")
-    selected = cards
+    managed = round_evidence._oracle_ledger(root, text) is not None
+    selected: Sequence[str] = ()
     if args.attempt_context:
         selected = json.loads(args.attempt_context.read_text())["attempted_cards"]
     scope = {tier.normalise_card(card.rpartition("#")[2]) for card in selected or ()}
+    feedback = None if args.verification == "none" else args.verification
+    plan = tier.read_plan(text)
+    # Standalone first passes have no saved selection, but still owe a base from
+    # each earlier wave. A repair's exact cards come from its context or the fold.
+    earlier_waves = (
+        {agent.wave for agent in plan if agent.wave < wave}
+        if not managed and not feedback and not scope
+        else set()
+    )
     earlier = {
-        agent.wave
-        for agent in tier.read_plan(text)
-        if agent.wave < wave and (not scope or scope.intersection(agent.cards))
+        (agent.wave, card)
+        for agent in plan
+        if agent.wave < wave
+        for card in agent.cards
+        if card in scope
     }
     covered = {
         card
         for agent in read_wave_agents(text, wave, cards)
         for card in agent.plan.cards
     }
-    if wave == 1:
-        return base, tuple(sorted(covered))
     records = args.records.resolve()
     parent = records.parent
     pool = parent.parent if parent.name.startswith("codex-wave-") else parent
-    feedback = args.verification
-    origin = (
-        round_close.artifact_file(root, feedback)
-        if feedback and feedback != "none"
-        else guide
-    )
+    origin = round_close.artifact_file(root, feedback) if feedback else guide
     first_possible = round_close._adding_commit(
         root, base, origin.relative_to(root).as_posix()
     )
-    bases = [base]
-    found = set()
-    journals = (
-        *records.glob("close-wave-*.json"),
-        *pool.glob("codex-wave-*/records/close-wave-*.json"),
-    )
-    for path in dict.fromkeys(journals):
-        with suppress(OSError, ValueError, KeyError, TypeError):
-            journal = json.loads(path.read_text(encoding="utf-8"))
-            start, number = journal["base"], journal["wave"]
-            if (
-                0 < number < wave
-                and journal["schema"] == CLOSE_JOURNAL_SCHEMA
-                and journal["guide"] == str(guide)
-                and journal["runtime"] == args.runtime
-                and FULL_SHA.fullmatch(start)
-                and round_close._is_ancestor(root, first_possible, start)
-                and round_close._is_ancestor(root, start, base)
-            ):
-                for agent in read_wave_agents(text, number, journal.get("cards")):
-                    covered.update(agent.plan.cards)
-                found.add(number)
-                bases.append(start)
-    if missing := earlier - found:
+    declared = {
+        "guide": str(guide),
+        "base": base,
+        "verification": feedback,
+        "measurement_repairs": args.measurement_repairs,
+        "attempt_context": str(args.attempt_context.resolve())
+        if args.attempt_context
+        else None,
+    }
+    bases = set()
+    for directory in dict.fromkeys((records, *pool.glob("codex-wave-*/records"))):
+        launches = list(directory.glob("agent-*-launch-context.json"))
+        matching: dict[tuple[int, str], set[str]] = {}
+        for path in launches:
+            with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+                launch = json.loads(path.read_text(encoding="utf-8"))
+                start = launch["writer_dispatch"]["base"]
+                number = attempt_identity.record_value(launch, "wave")
+                if (
+                    0 < number <= wave
+                    and attempt_identity.same_dispatch(launch, declared)
+                    and _base_in_round(root, first_possible, start, base)
+                ):
+                    matching.setdefault((number, start), set()).add(launch["agent"])
+                    bases.add(start)
+        for path in directory.glob("close-wave-*.json"):
+            with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+                journal = json.loads(path.read_text(encoding="utf-8"))
+                start = journal["base"]
+                number = attempt_identity.record_value(journal, "wave")
+                if (
+                    0 < number <= wave
+                    and (directory != records or number < wave)
+                    and journal["schema"] == CLOSE_JOURNAL_SCHEMA
+                    and journal["runtime"] == args.runtime
+                    and journal["guide"] == str(guide)
+                    and ((number, start) in matching or (not launches and not feedback))
+                    and _base_in_round(root, first_possible, start, base)
+                    and (
+                        prior := _closed_cards(
+                            root, text, journal, base, matching.get((number, start))
+                        )
+                    )
+                ):
+                    covered.update(prior)
+                    bases.add(start)
+                    earlier_waves.discard(number)
+    missing = earlier_waves | {
+        number for number, card in earlier if card not in covered
+    }
+    if missing:
         raise CodexWaveError(
             f"CODEX_WAVE_CLOSE_BASE: retain the close journals of waves {sorted(missing)}"
         )
-    return _git(root, "merge-base", "--octopus", *bases), tuple(sorted(covered))
+    return (
+        wave_driver.round_base(root, records, declared, sorted(bases)),
+        tuple(sorted(covered)),
+        managed,
+    )
+
+
+def _base_in_round(root: Path, first: str, start: str, base: str) -> bool:
+    return (
+        FULL_SHA.fullmatch(start) is not None
+        and round_close._is_ancestor(root, first, start)
+        and round_close._is_ancestor(root, start, base)
+    )
 
 
 def _close_main(argv: Sequence[str]) -> int:
@@ -2208,7 +2270,7 @@ def _close_main(argv: Sequence[str]) -> int:
         gate_base = args.base
         if args.final:
             root = args.root.resolve()
-            gate_base, covered = _round_start(args, guide, cards)
+            gate_base, covered, managed = _round_start(args, guide, cards)
             refused = round_evidence.oracle_attempt_errors(
                 root,
                 guide.relative_to(root).as_posix(),
@@ -2257,11 +2319,10 @@ def _close_main(argv: Sequence[str]) -> int:
                 root=args.root,
                 guide=guide,
                 wave=args.wave,
-                cards=covered if cards else None,
+                cards=covered if managed or cards or args.attempt_context else None,
                 records=args.records,
                 target_gate=target_gate,
                 gate_overlays=gate_overlays,
-                attempt_context=args.attempt_context,
                 base=gate_base,
             )
         if args.output is not None:

@@ -1508,10 +1508,11 @@ class CloseFixture:
         manual_reading: bool = False,
         gitlinks: Sequence[str] = (),
         gitlink_module: str = "",
+        wave_fixture: WaveFixture | None = None,
     ) -> None:
         self.case = case
         self.cards = cards
-        self.wave = WaveFixture(case)
+        self.wave = wave_fixture or WaveFixture(case)
         self.gitlink_pins = {
             path: wave_tests.stage_gate_gitlink(self.wave.root, path)
             for path in gitlinks
@@ -1654,7 +1655,11 @@ class CodexWaveCloseTests(unittest.TestCase):
             git(fixture.root, "commit", "-qm", f"declare {lock_class}")
             return git(fixture.root, "rev-parse", "HEAD")
 
-        first = declare("heavy")
+        fixture.base = declare("heavy")
+        fixture.refresh_prompts()
+        fixture.records = first_records
+        first_wave = CloseFixture(self, cards=("IMPL-1",), wave_fixture=fixture)
+        first = fixture.base
         second = declare("light")
         argv = [
             "close",
@@ -1677,30 +1682,75 @@ class CodexWaveCloseTests(unittest.TestCase):
             "--gate-command",
             *command,
         ]
+        for empty in (False, True):
+            path = first_records / "close-wave-1.json"
+            if empty:
+                path.write_text(
+                    json.dumps(
+                        {
+                            "schema": subject.CLOSE_JOURNAL_SCHEMA,
+                            "guide": str(fixture.guide),
+                            "wave": 1,
+                            "base": first,
+                            "cards": None,
+                            "runtime": "codex",
+                            "writers": {},
+                            "cherry_picks": [],
+                        }
+                    )
+                )
+            for selected in ([], ["--cards", "IMPL-3"]):
+                with (
+                    self.subTest(empty=empty, selected=selected),
+                    patch.object(
+                        subject,
+                        "close_integration",
+                        side_effect=subject.CodexWaveError("unexpected integration"),
+                    ) as close,
+                    redirect_stderr(errors := io.StringIO()),
+                ):
+                    self.assertEqual(1, subject.main(["close", *selected, *argv[1:]]))
+                    close.assert_not_called()
+                    self.assertIn("CODEX_WAVE_CLOSE_BASE", errors.getvalue())
+        path.unlink()
+        git(fixture.root, "reset", "--hard", first)
+        first_wave.producing_commits()
+        second = declare("light")
+        for flag in ("--base", "--integration-base"):
+            argv[argv.index(flag) + 1] = second
+        contexts = {
+            path: path.read_text()
+            for path in first_records.glob("agent-*-launch-context.json")
+        }
+        for path, launch in contexts.items():
+            path.write_text(
+                json.dumps({**json.loads(launch), "attempt_context": "other"})
+            )
         with (
-            patch.object(subject, "close_integration") as close,
+            patch.object(
+                subject,
+                "close_integration",
+                side_effect=subject.CodexWaveError("unexpected integration"),
+            ) as close,
             redirect_stderr(errors := io.StringIO()),
         ):
             self.assertEqual(1, subject.main(argv))
         close.assert_not_called()
         self.assertIn("CODEX_WAVE_CLOSE_BASE", errors.getvalue())
-
-        subject._write_close_journal(
-            subject._close_journal_path(first_records, 1),
-            {
-                "schema": subject.CLOSE_JOURNAL_SCHEMA,
-                **subject._close_journal_binding(
-                    fixture.guide, 1, first, None, "codex"
-                ),
-                "writers": {},
-                "cherry_picks": [],
-            },
-        )
-        for selected in ([], ["--cards", "IMPL-3"]):
-            if selected:
-                argv[argv.index("--records") + 1] = str(
-                    last_records.parent.with_name("codex-wave-2-repair") / "records"
-                )
+        for path, launch in contexts.items():
+            path.write_text(launch)
+        for wave, selected, expected in (
+            (2, [], {"IMPL-1", "IMPL-2", "IMPL-3"}),
+            (2, ["--cards", "IMPL-3"], {"IMPL-1", "IMPL-3"}),
+            (1, ["--cards", "IMPL-2"], {"IMPL-1", "IMPL-2"}),
+        ):
+            call = argv.copy()
+            call[call.index("--wave") + 1] = str(wave)
+            call[call.index("--records") + 1] = str(
+                fixture.directory
+                / f"codex-wave-{wave}-{len(expected)}-{bool(selected)}"
+                / "records"
+            )
             output, errors = io.StringIO(), io.StringIO()
             with (
                 self.subTest(selected=selected),
@@ -1718,14 +1768,14 @@ class CodexWaveCloseTests(unittest.TestCase):
                 redirect_stderr(errors),
             ):
                 os.environ.pop("PLUMBRULE_HOST_GATE_HOLDER", None)
-                status = subject.main(["close", *selected, *argv[1:]])
+                status = subject.main(["close", *selected, *call[1:]])
                 self.assertEqual(0, status, errors.getvalue())
                 final = json.loads(output.getvalue())["final"]
                 self.assertEqual(
                     "heavy6", Path(final["target_gate_log"]).read_text().strip()
                 )
                 self.assertEqual(
-                    {"IMPL-1", "IMPL-2", "IMPL-3"},
+                    expected,
                     {row["card"].rpartition("#")[2] for row in final["readings"]},
                 )
 
@@ -2028,37 +2078,67 @@ class CodexWaveCloseTests(unittest.TestCase):
             [row["card"] for row in result["readings"]],
         )
 
-    def test_a_repair_s_final_close_reads_every_card_its_attempt_admitted(
+    def test_a_repair_s_final_close_reads_a_card_added_after_its_saved_context(
         self,
     ) -> None:
         """v151 CR-01: the closing wave's `--cards` select its agents, not the readings."""
 
         fixture = self._wave_two_reading_fixture()
+        feedback = "docs/impl-guides/guide-verify-report-20261227-0000.md"
+        fixture.seed_verification(feedback)
         context = fixture.root.parent / "attempt-context.json"
         context.write_text(
             json.dumps(
                 {
                     "launch_admitted": True,
                     "attempted_cards": [
-                        "docs/impl-guides/guide.md#IMPL-1",
-                        "docs/impl-guides/guide.md#IMPL-3",
+                        "docs/impl-guides/guide.md#IMPL-2",
                     ],
                 }
             ),
             encoding="utf-8",
         )
-        with patch.object(subject, "_run_tool", side_effect=self.fake_gate()):
-            result = subject._close_final(
-                root=fixture.root,
-                guide=fixture.guide,
-                wave=2,
-                cards=("IMPL-3",),
-                records=fixture.records,
-                target_gate=("python3", "-c", "print(7)"),
-                attempt_context=context,
+        base = git(fixture.root, "rev-parse", "HEAD")
+        with (
+            patch.object(subject, "_run_tool", side_effect=self.fake_gate()),
+            patch.object(subject, "close_integration", return_value={}),
+            redirect_stdout(output := io.StringIO()),
+        ):
+            status = subject.main(
+                [
+                    "close",
+                    "--root",
+                    str(fixture.root),
+                    "--guide",
+                    str(fixture.guide),
+                    "--wave",
+                    "1",
+                    "--base",
+                    base,
+                    "--records",
+                    str(fixture.records),
+                    "--worktrees",
+                    str(fixture.worktrees),
+                    "--integration",
+                    "--integration-base",
+                    base,
+                    "--final",
+                    "--cards",
+                    "IMPL-1,IMPL-2",
+                    "--verification",
+                    feedback,
+                    "--attempt-context",
+                    str(context),
+                    "--gate-command",
+                    "python3",
+                    "-c",
+                    "print(7)",
+                ]
             )
+        self.assertEqual(0, status)
+        result = json.loads(output.getvalue())["final"]
         self.assertEqual(
-            ["docs/impl-guides/guide.md#IMPL-1", "docs/impl-guides/guide.md#IMPL-3"],
+            ["docs/impl-guides/guide.md#IMPL-1", "docs/impl-guides/guide.md#IMPL-2"],
             [row["card"] for row in result["readings"]],
         )
 

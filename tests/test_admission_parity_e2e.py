@@ -469,6 +469,40 @@ class SelectiveRepairCell(AdmissionParityFixture):
             (closed.returncode, self.reason(closed, "wave driver: ")),
         )
         self.assertFalse((self.records / "selective-1" / "close-round").exists())
+        wave_base = launch["base"]
+        codex_records = self.records / "selective-codex"
+        codex = self.tool(
+            "codex_wave.py",
+            "close",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.guide,
+            "--wave",
+            "1",
+            "--base",
+            wave_base,
+            "--verification",
+            head,
+            "--cards",
+            "IMPL-1",
+            "--records",
+            str(codex_records),
+            "--worktrees",
+            str(self.directory / "codex-worktrees"),
+            "--integration",
+            "--integration-base",
+            wave_base,
+            "--final",
+            "--gate-command",
+            "python3",
+            "-V",
+        )
+        self.assertEqual(
+            (1, f"CODEX_WAVE_ATTEMPT: {ORACLE_ATTEMPT_REFUSAL}{refused}"),
+            (codex.returncode, self.reason(codex, "codex wave close blocked: ")),
+        )
+        self.assertFalse(codex_records.exists())
 
 
 class LegacySelectiveRepairTests(SelectiveRepairCell):
