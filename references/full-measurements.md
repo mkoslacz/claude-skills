@@ -312,9 +312,9 @@ once committed:
   HEAD, and applies the class only when the typed argv equals `argv` element by element.
   A typed command that differs is undeclared: its own `whole_gate_class`. No option
   sets the class.
-- **A final close by Codex** (`codex_wave.py close --integration --final`) reads it at its own wave's
-  base. Known limit (`G-479`): when an earlier wave of the same round changed the declaration, that
-  gate holds the changed class; the gate's result stays true.
+- **A final close by Codex** (`codex_wave.py close --integration --final`) reads it at the first
+  writer's base. Keep the earlier waves' close journals in their original records directories
+  under the same wave evidence root.
 
 ## Full-gate runs
 

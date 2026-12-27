@@ -3578,18 +3578,29 @@ def oracle_attempt_errors(
     budget_amendments: Sequence[str] = (),
     *,
     global_gate_resumption: str | None = None,
+    context: Path | None = None,
 ) -> list[str]:
-    """The oracle's admission of a context-free attempt's whole card set.
+    """Read the whole attempt at final close, with the same binding as dispatch.
 
-    A final close knows every wave's cards, so it reads `repair-preflight`'s own
-    admission before any gate, report or verifier; an attempt context was read
-    at dispatch already, and a standalone guide has no ledger to replay.
+    A standalone guide has no ledger to replay.
     """
     guide_path = physical_path(root, guide)
     ledger = _oracle_ledger(root, read_artifact(root, guide_path, encoding="utf-8"))
     if ledger is None:
         return []
     try:
+        if context is not None:
+            repair_dispatch_context(
+                root,
+                guide,
+                verification,
+                supplement,
+                cards,
+                context,
+                recheck_readers=False,
+                closing=True,
+            )
+            return []
         admitted = repair_preflight(
             root,
             guide,

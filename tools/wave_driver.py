@@ -8329,7 +8329,6 @@ def close_round(
     if inputs.final:
         from tools import inner_redispatch, round_evidence
 
-        text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
         launches = [
             agent
             for launch in [
@@ -8375,28 +8374,16 @@ def close_round(
             if act
             else declared.get("verification") or "none"
         )
-        refused = []
-        if context and round_evidence._oracle_ledger(root, text) is not None:
-            round_evidence.repair_dispatch_context(
-                root.resolve(),
-                guide,
-                feedback,
-                declared.get("measurement_repairs"),
-                covered,
-                Path(context),
-                recheck_readers=False,
-                closing=True,
-            )
-        elif not context:
-            refused = round_evidence.oracle_attempt_errors(
-                root.resolve(),
-                guide,
-                feedback,
-                declared.get("measurement_repairs"),
-                covered,
-                declared.get("budget_amendments", ()),
-                global_gate_resumption=resumption,
-            )
+        refused = round_evidence.oracle_attempt_errors(
+            root.resolve(),
+            guide,
+            feedback,
+            declared.get("measurement_repairs"),
+            covered,
+            declared.get("budget_amendments", ()),
+            global_gate_resumption=resumption,
+            context=Path(context) if context else None,
+        )
         if refused:
             raise WaveDriverError(
                 "WAVE_DRIVER_ATTEMPT: " + "; ".join(refused) + "; " + next_step()

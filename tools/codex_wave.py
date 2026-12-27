@@ -2006,7 +2006,7 @@ def _close_final(
 ) -> dict[str, Any]:
     """Run the final gate and selected readings in a clean integrated clone.
 
-    The gate's class is the one declared at *base*, the wave's base.
+    The gate's class is the one declared at *base*, the first writer's base.
 
     The readings cover the attempt: a repair's admitted cards (its attempt
     context, which `close_integration` has already re-derived), else *cards*.
@@ -2084,6 +2084,72 @@ def _close_final(
     }
 
 
+def _round_start(
+    args: argparse.Namespace, guide: Path, cards: Sequence[str] | None
+) -> tuple[str, tuple[str, ...]]:
+    from tools import round_close
+
+    root = args.root.resolve()
+    wave, base = args.wave, args.base
+    text = guide.read_text(encoding="utf-8")
+    selected = cards
+    if args.attempt_context:
+        selected = json.loads(args.attempt_context.read_text())["attempted_cards"]
+    scope = {tier.normalise_card(card.rpartition("#")[2]) for card in selected or ()}
+    earlier = {
+        agent.wave
+        for agent in tier.read_plan(text)
+        if agent.wave < wave and (not scope or scope.intersection(agent.cards))
+    }
+    covered = {
+        card
+        for agent in read_wave_agents(text, wave, cards)
+        for card in agent.plan.cards
+    }
+    if not earlier:
+        return base, tuple(sorted(covered))
+    records = args.records.resolve()
+    parent = records.parent
+    pool = parent.parent if parent.name.startswith("codex-wave-") else parent
+    feedback = args.verification
+    origin = (
+        round_close.artifact_file(root, feedback)
+        if feedback and feedback != "none"
+        else guide
+    )
+    first_possible = round_close._adding_commit(
+        root, base, origin.relative_to(root).as_posix()
+    )
+    bases = [base]
+    found = set()
+    journals = (
+        *records.glob("close-wave-*.json"),
+        *pool.glob("codex-wave-*/records/close-wave-*.json"),
+    )
+    for path in dict.fromkeys(journals):
+        with suppress(OSError, ValueError, KeyError, TypeError):
+            journal = json.loads(path.read_text(encoding="utf-8"))
+            start, number = journal["base"], journal["wave"]
+            if (
+                number in earlier
+                and journal["schema"] == CLOSE_JOURNAL_SCHEMA
+                and journal["guide"] == str(guide)
+                and journal["runtime"] == args.runtime
+                and FULL_SHA.fullmatch(start)
+                and round_close._is_ancestor(root, first_possible, start)
+                and round_close._is_ancestor(root, start, base)
+            ):
+                for agent in read_wave_agents(text, number, journal.get("cards")):
+                    covered.update(agent.plan.cards)
+                found.add(number)
+                bases.append(start)
+    if missing := earlier - found:
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_BASE: retain the close journals of waves {sorted(missing)}"
+        )
+    return _git(root, "merge-base", "--octopus", *bases), tuple(sorted(covered))
+
+
 def _close_main(argv: Sequence[str]) -> int:
     parser = _close_parser()
     args = parser.parse_args(list(argv))
@@ -2139,6 +2205,20 @@ def _close_main(argv: Sequence[str]) -> int:
     guide = args.guide if args.guide.is_absolute() else args.root / args.guide
     try:
         cards = parse_cards(args.cards)
+        gate_base = args.base
+        if args.final:
+            root = args.root.resolve()
+            gate_base, covered = _round_start(args, guide.resolve(), cards)
+            refused = round_evidence.oracle_attempt_errors(
+                root,
+                guide.resolve().relative_to(root).as_posix(),
+                args.verification or "none",
+                args.measurement_repairs,
+                covered,
+                context=args.attempt_context,
+            )
+            if refused:
+                raise CodexWaveError("CODEX_WAVE_ATTEMPT: " + "; ".join(refused))
         result = (
             close_integration(
                 root=args.root,
@@ -2182,7 +2262,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 target_gate=target_gate,
                 gate_overlays=gate_overlays,
                 attempt_context=args.attempt_context,
-                base=args.base,
+                base=gate_base,
             )
         if args.output is not None:
             _write_json(args.output, result)

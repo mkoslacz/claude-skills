@@ -1622,6 +1622,99 @@ class CloseFixture:
 class CodexWaveCloseTests(unittest.TestCase):
     """IMPL-8: the closing half of a wave is this tool, not a rewritten script."""
 
+    def test_final_close_reads_the_first_writer_base_in_another_wave_directory(
+        self,
+    ) -> None:
+        fixture = self._wave_two_reading_fixture()
+        command = [
+            sys.executable,
+            "-c",
+            "import json, os; from pathlib import Path; "
+            "pool = Path(os.environ['PLUMBRULE_HOST_GATE_LOCK']); "
+            "row = next(json.loads(p.read_text()) for p in pool.parent.glob('*slot-*') if p.read_text()); "
+            "print(row['class'] + str(row['slots']))",
+        ]
+        declaration = fixture.root / round_evidence.INTEGRATION_GATE
+        declaration.parent.mkdir(exist_ok=True)
+        first_records = fixture.directory / "codex-wave-1-first" / "records"
+        last_records = fixture.directory / "codex-wave-2-last" / "records"
+
+        def declare(lock_class: str) -> str:
+            declaration.write_text(
+                json.dumps(
+                    {
+                        "schema": round_evidence.INTEGRATION_GATE_SCHEMA,
+                        "argv": command,
+                        "reason": "measure the class used by the close",
+                        "lock_class": lock_class,
+                    }
+                )
+            )
+            git(fixture.root, "add", round_evidence.INTEGRATION_GATE)
+            git(fixture.root, "commit", "-qm", f"declare {lock_class}")
+            return git(fixture.root, "rev-parse", "HEAD")
+
+        first = declare("heavy")
+        second = declare("light")
+        argv = [
+            "close",
+            "--guide",
+            str(fixture.guide),
+            "--root",
+            str(fixture.root),
+            "--wave",
+            "2",
+            "--base",
+            second,
+            "--records",
+            str(last_records),
+            "--worktrees",
+            str(fixture.worktrees),
+            "--integration",
+            "--integration-base",
+            second,
+            "--final",
+            "--gate-command",
+            *command,
+        ]
+        with (
+            patch.object(subject, "close_integration") as close,
+            redirect_stderr(errors := io.StringIO()),
+        ):
+            self.assertEqual(1, subject.main(argv))
+        close.assert_not_called()
+        self.assertIn("CODEX_WAVE_CLOSE_BASE", errors.getvalue())
+
+        subject._write_close_journal(
+            subject._close_journal_path(first_records, 1),
+            {
+                "schema": subject.CLOSE_JOURNAL_SCHEMA,
+                **subject._close_journal_binding(
+                    fixture.guide, 1, first, None, "codex"
+                ),
+                "writers": {},
+                "cherry_picks": [],
+            },
+        )
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(subject, "close_integration", return_value={}),
+            patch.dict(
+                os.environ,
+                {
+                    "PLUMBRULE_HOST_GATE_LOCK": str(fixture.directory / "gate.lock"),
+                    "PLUMBRULE_HOST_GATE_SLOTS": "6",
+                },
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            os.environ.pop("PLUMBRULE_HOST_GATE_HOLDER", None)
+            status = subject.main(argv)
+        self.assertEqual(0, status, stderr.getvalue())
+        final = json.loads(stdout.getvalue())["final"]
+        self.assertEqual("heavy6", Path(final["target_gate_log"]).read_text().strip())
+
     def final_fixture(self, *, second_reading: bool = True) -> WaveFixture:
         fixture = WaveFixture(self)
         text = fixture.guide.read_text(encoding="utf-8")
