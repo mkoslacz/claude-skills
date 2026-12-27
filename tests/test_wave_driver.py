@@ -6222,12 +6222,18 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
                     },
                 ),
                 patch.object(
-                    round_evidence, "oracle_attempt_errors", return_value=["stop"]
+                    round_evidence,
+                    "oracle_attempt_errors",
+                    return_value=["stop; Next: repair-preflight"],
                 ) as errors,
-                self.assertRaises(subject.WaveDriverError),
+                self.assertRaises(subject.WaveDriverError) as refused,
             ):
                 self.close_round_result(final=True)
             self.assertEqual(approvals or [], list(errors.call_args.args[5]))
+            self.assertEqual(
+                "WAVE_DRIVER_ATTEMPT: stop; Next: repair-preflight",
+                str(refused.exception),
+            )
 
     def test_nonfinal_close_round_supplies_only_a_commit_skip(self) -> None:
         result = self.close_round_result()

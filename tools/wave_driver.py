@@ -8393,9 +8393,8 @@ def close_round(
             context=Path(context) if context else None,
         )
         if refused:
-            raise WaveDriverError(
-                "WAVE_DRIVER_ATTEMPT: " + "; ".join(refused) + "; " + next_step()
-            )
+            detail, route = untail(refused)
+            raise WaveDriverError(f"WAVE_DRIVER_ATTEMPT: {detail}; {next_step(route)}")
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
