@@ -2090,17 +2090,17 @@ def assert_verifier_readiness(
 
         validate_context(dict(metadata))
         return
-    from tools import report_preflight
+    from tools import report_preflight, round_close
     from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path
 
     request = metadata["protected_dispatch"]
     root = Path(request["root"])
+    base = request["expected_base"]
     guard = report_preflight._guard()
     reports = []
     for path in request["source_paths"]:
         if not path.endswith(".md"):
             continue
-        base = request["expected_base"]
         physical = committed_physical_path(root, base, path)
         text = blob_at(root, base, physical).decode("utf-8")
         artifact, _ = guard._artifact_from_text(path, text)
@@ -2152,6 +2152,9 @@ def assert_verifier_readiness(
         )
     errors = report_preflight.verifier_readiness_errors(
         text, root=root, artifact_path=physical, readiness=ready
+    )
+    errors += round_close.verification_launch_errors(
+        root, guide, round_close._committed_text(root, guide)[1], physical, base
     )
     if errors:
         raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))

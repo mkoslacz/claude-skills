@@ -3480,6 +3480,33 @@ def attempt_admission(
     return Admission(selected, state.spent + 1, reason)
 
 
+def verification_admission(state: State, guide: str, report: str) -> Admission:
+    """Verify the newest attempt, including a remeasurement of dirty cards."""
+    rounds = state.chain.segments[-1].rounds
+    latest = max(
+        rounds[-1].reports if rounds else (),
+        key=lambda report: state.cycle.facts.order(report.ref),
+        default=None,
+    )
+    cards = frozenset(latest.record.results) if latest else frozenset()
+    reason = None
+    if canonical_ref(guide) != state.guide.ref:
+        reason = f"cycle now belongs to {state.guide.path}"
+    elif latest is None:
+        reason = "verification needs an implementation report"
+    elif latest.ref != canonical_ref(report):
+        reason = f"verify the latest implementation report: {latest.path}"
+    elif state.gated or state.stop == "global gate":
+        reason = "GLOBAL GATE: only an operator resumption act continues the cycle"
+    elif not state.running and not (state.cards.dirty | state.cards.unmeasured) & cards:
+        reason = (
+            "an open target IV requires its replanned guide before another verification"
+            if state.replan_due
+            else "verification is not due for this attempt"
+        )
+    return Admission(cards, state.spent, reason)
+
+
 def fold(
     facts: Facts,
     goal: str,
@@ -4114,7 +4141,19 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
     """R5, R6, R10: the cards, open IVs, downgrades and head of a verification."""
     cycle, record = state.cycle, event.record
     yield from _head_refusals(cycle.chain, event)
-    outcomes = {canonical_ref(card): word for card, word in record.outcomes.items()}
+    outcomes = {
+        str(canonical_ref(card)): word for card, word in record.outcomes.items()
+    }
+    attempted = None
+    if record.links and record.reports:
+        if other := round_close._other_package(state.package, record.package):
+            yield f"{event.path}: another Goal package: {', '.join(other)}"
+        for report in sorted(record.reports & cycle.facts.documents.keys()):
+            admitted = verification_admission(state, record.links[0], report)
+            if admitted.reason:
+                yield f"{event.path}: {admitted.reason}"
+            elif not unpassed_checks(event):
+                attempted = admitted.cards
     for ref in (*record.links, *sorted(event.guides)):
         if guide := cycle.chain.guides.get(ref):
             for card in sorted(guide.record.cards.keys() - outcomes.keys()):
@@ -4128,6 +4167,14 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
         )
     was = state.cards.verified - state.cards.failing
     for card, word in outcomes.items():
+        if attempted is not None:
+            if card in attempted and word == "not checked":
+                yield f"{card}: attempted by this report; give it a verdict"
+            if (
+                card not in attempted | (was & state.guide.record.cards.keys())
+                and word != "not checked"
+            ):
+                yield f"{card}: was neither attempted nor previously verified"
         if (
             card in was
             and word not in {"verified", "not checked"}

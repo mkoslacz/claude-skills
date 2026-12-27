@@ -3637,6 +3637,149 @@ class VerificationDraftTests(unittest.TestCase):
     def asked(self, cycle: Package, text: str) -> list[str]:
         return cycle_fold.draft_refusals(cycle.root, self.SECOND, text)
 
+    def launch_fixture(self, edit: Callable[[str, str], str] | None = None) -> Package:
+        from tests.test_round_evidence import guide
+
+        def with_plan(path: str, text: str) -> str:
+            if path == GUIDE:
+                plan = guide(
+                    ("Agent 1", "IMPL-1", "src/1.py"),
+                    ("Agent 2", "IMPL-2", "src/2.py"),
+                )
+                text += "\n" + plan[plan.index("## Execution plan") :]
+            return edit(path, text) if edit else text
+
+        return Package(self, edit=with_plan)
+
+    def launch_until_model(self, cycle: Package, report: str = closures.IMPL_1) -> None:
+        class ModelBoundary(Exception):
+            pass
+
+        with (
+            patch("tools.claude_models.capture", side_effect=ModelBoundary),
+            self.assertRaises(ModelBoundary),
+        ):
+            self.launch(cycle, report)
+
+    def launch(self, cycle: Package, report: str = closures.IMPL_1) -> None:
+        wave_driver.launch_verify(
+            root=cycle.root,
+            inputs=wave_driver.LaunchVerifyInputs(
+                guide=GUIDE,
+                report=report,
+                head=git(cycle.root, "rev-parse", "HEAD"),
+                wave=1,
+                integration_base=None,
+                captures=(),
+                collections=(),
+                required_readings=cycle.root / "readings.json",
+                model="opus",
+                effort="xhigh",
+                run_nonce="independent-reading",
+                out=cycle.root / "launch",
+                target=None,
+            ),
+        )
+
+    def test_same_attempt_verification_cannot_cross_failed_regression_without_act(
+        self,
+    ) -> None:
+        cycle = self.launch_fixture(NothingUnsaidTests.failing)
+        cycle.verify("failed", "failed")
+        cycle.row(OP_1, OP_2)
+        with self.assertRaisesRegex(
+            subject.RoundCloseError, "stop_reason: global gate"
+        ):
+            cycle.resume()
+        with self.assertRaisesRegex(wave_driver.WaveDriverError, "GLOBAL GATE"):
+            self.launch(cycle)
+        draft = cycle.text(closures.VERIFY_1).replace("`none`", f"`{cycle.head}`")
+        self.assertTrue(
+            any("GLOBAL GATE" in reason for reason in self.asked(cycle, draft))
+        )
+
+    def test_open_iv_with_clean_cards_routes_to_replan_before_remeasurement(
+        self,
+    ) -> None:
+        cycle = self.launch_fixture()
+        head = cycle.verify(
+            "verified",
+            "verified",
+            ivs=f"| IV-01 | Gap | medium | `{A}` | src/1.py | broken | repair |\n",
+        )
+        cycle.row(f"{head}#IV-01")
+        _, old = cycle.resume()
+        self.assertEqual([], old["dirty"])
+        self.assertEqual([f"{head}#IV-01"], old["open_target_ivs"])
+        self.assertIn("replan", cycle.state().next_step()[1])
+        with self.assertRaisesRegex(wave_driver.WaveDriverError, "replanned guide"):
+            self.launch(cycle)
+        self.assertTrue(
+            any(
+                "replanned guide" in reason
+                for reason in self.asked(cycle, second_report(cycle))
+            )
+        )
+
+    def test_same_attempt_remeasurement_does_not_spend_a_delivery_round(self) -> None:
+        cycle = self.launch_fixture()
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        _, old = cycle.resume()
+        state = cycle.state()
+        self.assertEqual(
+            (old["spent_rounds"], old["dirty"]),
+            (state.spent, sorted(state.cards.dirty)),
+        )
+        self.launch_until_model(cycle)
+        draft = cycle.text(closures.VERIFY_1).replace("`none`", f"`{cycle.head}`")
+        draft = draft.replace("verifier-1", "remeasurement").replace(
+            "| partial |", "| verified |"
+        )
+        self.assertEqual([], self.asked(cycle, draft))
+        cycle.put(self.SECOND, draft, "remeasure the same reports")
+        self.assertEqual(state.spent, cycle.state().spent)
+        self.assertEqual(frozenset(), cycle.state().cards.dirty)
+
+    def test_verification_draft_measures_the_latest_attempts_cards(self) -> None:
+        cycle = self.launch_fixture()
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        head = cycle.delivery(2, {A: "not checked", B: "verified"}, touch=("src/2.py",))
+        draft = cycle.text(head)
+        report = head.replace("-verify-report-", "-impl-report-").replace(
+            "-1230.md", "-1200.md"
+        )
+        implementation = cycle.text(report)
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+        cycle.put(report, implementation)
+        with self.assertRaisesRegex(
+            wave_driver.WaveDriverError, "latest implementation report"
+        ):
+            self.launch(cycle)
+        self.launch_until_model(cycle, report)
+        self.assertEqual([], self.asked(cycle, draft))
+        self.assertTrue(
+            any(
+                "attempted by this report" in reason
+                for reason in self.asked(
+                    cycle,
+                    draft.replace(f"| `{B}` | verified |", f"| `{B}` | not checked |"),
+                )
+            )
+        )
+        foreign = draft.replace(
+            f"| `{A}` | not checked | independently read |",
+            f"| `{A}` | not checked | independently read |\n"
+            "| `docs/impl-guides/foreign.md#IMPL-1` | verified | independently read |",
+        )
+        self.assertTrue(
+            any(
+                "neither attempted nor previously verified" in reason
+                for reason in self.asked(cycle, foreign)
+            )
+        )
+
     def test_each_defect_has_one_reason_and_a_committed_copy_leaves_it_open(
         self,
     ) -> None:

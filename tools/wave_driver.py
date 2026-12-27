@@ -10624,6 +10624,14 @@ def launch_verify(
     evidence = [sys.executable, str(tools / "round_evidence.py")]
     guide_text = _committed_artifact_text(root, inputs.head, physical_guide)
     report_text = _committed_artifact_text(root, inputs.head, physical_report)
+    from tools import round_close
+
+    errors = round_close.verification_launch_errors(
+        root, physical_guide, guide_text, physical_report, inputs.head
+    )
+    if errors:
+        detail, route = untail(errors)
+        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {detail}; {next_step(route)}")
 
     report_artifact, _ = guard._artifact_from_text(physical_report, report_text)
     attempted_refs = report_preflight._guard().effective_attempted_cards(
@@ -10686,8 +10694,6 @@ def launch_verify(
         if tier.normalise_card(card) not in receiptless
     )
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
-    from tools import round_close
-
     previous_verification = round_close._unquoted(
         round_close._field(report_text, "Previous verification-chain head")
     )
