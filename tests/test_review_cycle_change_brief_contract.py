@@ -923,6 +923,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertLess(plan_only_stop, run_activation)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_full_route_opens_with_a_review_and_uses_resume_at_closure(self) -> None:
         skill = read(SKILL_PATH)
         cycle = normalized(skill)
@@ -942,6 +943,32 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("`/extended-code-review` establishes the versioned audit", full)
         self.assertIn("Read `round_close.py resume` after closing outcomes", full)
         self.assertNotIn("`accept_full_reaudit`", cycle)
+        cost = section(skill, "## Cost — stated before implementation starts")
+        full_cost = next(
+            line for line in cost.splitlines() if line.startswith("sessions(full)")
+        )
+        self.assertEqual("sessions(full) = sessions + 1 # opening review", full_cost)
+        termination = section(
+            skill.split("## Cycle plan format", 1)[1], "## Termination"
+        )
+        success = next(
+            line for line in termination.splitlines() if line.startswith("| success |")
+        )
+        self.assertIn("`cycle_complete`", success)
+        self.assertNotIn("re-audit", success)
+        self.assertNotIn("ending in fresh re-review", cycle)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_staged_preflight_names_replan_and_goal_criterion_checks(self) -> None:
+        lifecycle = normalized(read(ROOT / "references/review-lifecycle.md"))
+        preflight = normalized(read(ROOT / "references/report-draft-preflight.md"))
+        self.assertNotIn("TargetIVReplanEvidence.carried_target_ivs", lifecycle)
+        self.assertIn("`prospective_replan_errors`", preflight)
+        self.assertIn(
+            "one judgment with evidence per Goal criterion in Goal order", preflight
+        )
+        self.assertIn("an EFF naming each unmet or unmeasured criterion", preflight)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_new_repository_artifacts_are_english(self) -> None:

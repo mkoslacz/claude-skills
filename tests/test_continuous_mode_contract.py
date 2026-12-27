@@ -168,6 +168,8 @@ DELIVERY_SECTION_DIGESTS = {
     "ceac0e4": "9b24238e700ae1b6b87b9d7e19c94f6edde18399f8a60a35d7f349ae08e27c42",
     # IMPL-17 adds one sentence: a `Reach: pipeline` IV opens no repair attempt.
     "8806d94": "48bdaae4af23fef19f05ead4d6f04b49b4aa355721f4b7548fa75bb059768cc8",
+    # The launch's admission checks the same entry before the existing delivery chain.
+    "8d962501": "bcc28075b34ca9ab3988b356fbade481484d6a1f76f92f3c8ebc2ff43a86baec",
 }
 
 
@@ -520,6 +522,14 @@ class DurableRunStateTests(unittest.TestCase):
 
     def test_the_durable_state_carries_the_three_required_records(self) -> None:
         self.assertEqual(durable_state_defects(self.text), [])
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_completion_requires_every_named_record(self) -> None:
+        body = section_body(self.text, DURABLE_STATE_HEADING)
+        self.assertIn(
+            "a continuous run refuses to report completion while any named record is absent.",
+            body,
+        )
 
     def test_removing_a_record_names_it(self) -> None:
         body = section_body(self.text, DURABLE_STATE_HEADING)
@@ -877,11 +887,11 @@ class SkillPointerTests(unittest.TestCase):
             "A changed HEAD or failed binding requires a fresh snapshot", collapsed
         )
 
-    def test_the_delivery_section_matches_the_dirty_first_revision(self) -> None:
+    def test_the_delivery_section_matches_the_resume_revision(self) -> None:
         digest = hashlib.sha256(delivery_section(self.text).encode("utf-8")).hexdigest()
         self.assertEqual(
             digest,
-            DELIVERY_SECTION_DIGESTS["8806d94"],
+            DELIVERY_SECTION_DIGESTS["8d962501"],
             "review-cycle/SKILL.md's `### delivery` section changed; "
             "mandated_delivery_chain() in tests/test_skill_behaviour.py derives a "
             "recorded figure from its arrow sentences",
@@ -904,7 +914,7 @@ class SkillPointerTests(unittest.TestCase):
         self.assertNotEqual(mutated, self.text)
         self.assertNotEqual(
             hashlib.sha256(delivery_section(mutated).encode("utf-8")).hexdigest(),
-            DELIVERY_SECTION_DIGESTS["8806d94"],
+            DELIVERY_SECTION_DIGESTS["8d962501"],
         )
 
 
@@ -931,9 +941,12 @@ MINIMUM_REFERENCE_REASON_WORDS = 12
 
 
 def shipped_tool_names() -> set[str]:
-    """Every tool module the toolkit ships, by the name the finding's reading globs."""
+    """Every shipped tool eligible to own a step in live delivery."""
     return {
-        path.name for path in TOOLS_DIRECTORY.glob("*.py") if path.name != "__init__.py"
+        path.name
+        for path in TOOLS_DIRECTORY.glob("*.py")
+        # Both modules still serve retained terminal launches.
+        if path.name not in {"__init__.py", "terminal_owner.py", "terminal_recovery.py"}
     }
 
 

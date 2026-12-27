@@ -5139,16 +5139,14 @@ class DowngradeVocabularyTests(unittest.TestCase):
 
 @assertion_subject(PROSE_CONTRACT_SUBJECT)
 class ReMeasurementBranchTests(unittest.TestCase):
-    """Retain re-measurement while aligning dirty-card repair with the oracle.
+    """Retain re-measurement while following the dirty-card order from resume.
 
     The asystent-2 correction removes the older failed-card replan instruction.
     Dirty cards repair on their current guide; unplanned findings still need a
     guide, and emitted IV lineage remains queued until repair finishes.
     """
 
-    BOUNDARY_SENTENCE = (
-        "Unplanned findings need a guide; dirty cards repair first under the oracle"
-    )
+    BOUNDARY_SENTENCE = "Unplanned findings need a guide; repair dirty cards first in the order `resume` gives"
 
     # `IV-07` — named so `test_skills_membership_is_derived_both_directions` below can
     # assert its membership instead of only iterating it: an emptied or trimmed tuple

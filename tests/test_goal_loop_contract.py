@@ -789,7 +789,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         )
         collapsed = " ".join(self.goal_loop_text.split())
         self.assertIn(
-            "Every `/impl-guide` IV, EFF, or full re-plan copies this Goal doc, First "
+            "Every IV or EFF replan through `/impl-guide` copies this Goal doc, First "
             "guide, Parent cycle, severity floor, and Start profile onto the new guide",
             collapsed,
         )
@@ -1123,6 +1123,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 self.assertIn(obligation, activation_payload)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_full_pipeline_uses_the_same_resume_verdict(self) -> None:
         self.assertIn(
             "**Review Cycle pipeline:** {none | full | delivery | capability | direct-change}",
@@ -1131,6 +1132,13 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self.assertIn(PRINTED_CYCLE_COMPLETE, self.template)
         self.assertIn(PRINTED_NO_NEXT_ATTEMPT, self.template)
         self.assertNotIn("accept_full_reaudit", self.template)
+        launch = self.goal_loop_text.split("Goal mode runs **only on iteration 0**", 1)[
+            0
+        ]
+        self.assertNotIn("re-audit", launch)
+        active = self.goal_loop_text.split("## Condition-string template", 1)[0]
+        self.assertNotIn("IV/EFF/re-review", active)
+        self.assertNotIn("Scope, recurrence,", active)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_goal_directive_carries_per_turn_multi_agent_opt_in(
@@ -1404,7 +1412,7 @@ def protected_admission_contract_defects(
     defects.extend(
         f"no-history launch omits {fragment}"
         for fragment in (
-            "`impl-verify`, each outcome root/effect, and re-audit",
+            "`impl-verify` and each outcome root or effect",
             "tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>",
             PROTOCOL_REFERENCE,
             "semantic input only",
@@ -1466,7 +1474,7 @@ def resume_projection_integration_defects(
             f"At BLOCKED, quote `{PRINTED_NO_NEXT_ATTEMPT}` and the reason and operator route from `next_action`",
             "Include the committed report or ledger reference",
             "target_refs_and_counts` reports cycle-wide total/open/closed counts",
-            "never shrinks to the active IV/EFF/re-review branch",
+            "never shrinks to the active IV/EFF branch",
         )
         if fragment not in collapsed_surface
     )
@@ -2176,7 +2184,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_each_verify_outcome_and_rereview_dispatch_is_no_history_and_strength_bounded(
+    def test_independent_dispatch_is_no_history_and_strength_bounded(
         self,
     ) -> None:
         self.assertEqual(

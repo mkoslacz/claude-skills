@@ -157,7 +157,7 @@ Five rules bind every record in that table, present and future:
 5. **A record whose `Read back by the loop` cell says no is data only** — no threshold, budget,
    comparison or gate is built over it, and no code path reads it back to decide anything.
 
-At completion, a continuous run checks `resume` and reports any missing named record.
+After `resume` reports `cycle_complete`, a continuous run refuses to report completion while any named record is absent.
 The refusal names each missing record rather than reporting a count. An empty register is not an
 absent one: a run with no failures writes an empty failure register, and that is a completion rather
 than a refusal. A run that was never continuous owes no such records.

@@ -5,7 +5,7 @@ description: >
   execution: create the source, guide, and Goal package, implement and verify through outcome
   review, and continue IV/EFF work to a terminator. Explicit `plan-only` will emit the package and
   stop before implementation. Entries: `delivery` from an artifact, reference-backed `capability`,
-  reference-free `direct-change`, or a longer code-review route ending in fresh re-review. Trigger for
+  reference-free `direct-change`, or `full` from an opening code review. Trigger for
   "review cycle", "run/orchestrate the cycle", "drive it until nothing is open", "zaplanuj
   dorobienie przez review cycle", "cykl przeglądu", "odpal cały cykl", and "poprowadź pętlę".
   Termination is the floor, a stall, a gate, or the bound — never "until zero".
@@ -54,8 +54,8 @@ Read `references/guardian-mode.md` before procedure step 1: **guardian mode** is
 
 In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six cycle-governance gates
 below ask for product/scope/lifecycle decisions; pre-package intake gates and runtime-resolution questions
-retain their cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
-explicit current-turn opt-in.
+retain their cited owners. An unavailable independent executor ends `BLOCKED`. The `full` pipeline
+needs explicit current-turn opt-in.
 
 **Future Review Cycle handover:** handover prompts use `handover`; do not
 create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
@@ -131,10 +131,10 @@ clean verify consumes no round.
 When a ledger diverges or a combined projection dispatches, read `references/divergent-ledger-dispatch.md`.
 
 **Every verification needs newer implementation evidence.** There is no verify-only shortcut for a
-`partial`, `failed`, or `blocked` card: repair the phase reference's exact selection, emit a new
+`partial`, `failed`, or `blocked` card: repair the exact selection from `resume`, emit a new
 implementation report, then use `/impl-verify {guide} {newer-impl-report}`.
 
-Unplanned findings need a guide; dirty cards repair first under the oracle. Retain each IV for
+Unplanned findings need a guide; repair dirty cards first in the order `resume` gives. Retain each IV for
 its subsequent guide; operator gates stop. Outside the attempted set, re-measure a previously
 `verified` card only when a file in its declared scope changed since the commit the latest committed
 verification report names; every other card abstains, and its row records `not checked` — the
@@ -348,7 +348,7 @@ The `run` request is the opt-in: print the estimate and continue; gates still st
 ```text
 attempt_cost(round) = 2 + implementation_agents(round) # /start-impl, fresh /impl-verify, agents
 sessions = guide_sessions + Σ(round=1..bound) attempt_cost(round) + outcome_sessions
-sessions(full) = sessions + 2 # opening review and fresh re-review
+sessions(full) = sessions + 1 # opening review
 bytes(guide) = wc -c on the current guide # printed; no ceiling, see below
 ```
 
@@ -421,7 +421,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
 | state, stages, observations | `<resolved-toolkit>/tools/round_close.py` resume/stage-row/observe; `tools/cycle_fold.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
-| stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; the act format is in `references/review-cycle-scheduling.md` |
+| stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; `tools/global_gate_resumption.py` reads the act in `references/review-cycle-scheduling.md` |
 | bind four round behavioural judgments and comment decisions to reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit writer/integrator/final-wave verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
 | retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain`/`replay` |
@@ -560,7 +560,7 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 | stall window K | {K} | goal-loop default |
 | round bound | {N} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {N + 1} | this plan (default 5) |
 | severity floor | {floor} | operator argument |
-| success | floor/BC pass; machine target/queue empty, global gates complete; `full` closing re-audit accepted | this plan |
+| success | `cycle_complete` after closing measurements and required global checks | `round_close.py resume` |
 
 ## Open set at emission
 | Ref | State | Severity | Target scope |

@@ -238,6 +238,17 @@ the card's unchanged requirements; only its verdict can close the card. If no ca
 only an independent remeasurement is needed, use the existing remeasurement route instead of
 claiming another implementation. Never infer repair scope from an open OP count or green probes.
 
+## Same-cycle guides and closing outcomes
+
+The staged guard calls `prospective_replan_errors` for a new guide. Keep the same Goal doc,
+First guide and Parent cycle. A target-IV guide cites the current verification head and covers
+its open target IVs after dirty cards are repaired. An EFF guide cites the due closing outcome
+and covers its batch after all original roots have closing measurements.
+
+Closing outcome preflight checks the source and closing report against their cycle. Record
+one judgment with evidence per Goal criterion in Goal order. Add an EFF naming each unmet or
+unmeasured criterion.
+
 ## Committed admissions read as history
 
 Preflight, publication, the producer, collection and verifier readiness validate an admission

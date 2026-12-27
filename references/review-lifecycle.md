@@ -178,8 +178,8 @@ IVs by original exact ref in `## Carried target IVs` (`Finding | Card`) and Hand
 and Expected effects list only new issues. Carry neither mints a finding nor closes one. A historical
 `Carried from` copy resolves only through its exact predecessor ref with matching card, type and
 location. Guard, planning, closure and resume retain identity/provenance; validate original ledger
-digests before canonical projection. `TargetIVReplanEvidence.carried_target_ivs` binds current-head
-refs, which its cards cite.
+digests before canonical projection. The staged guide check binds carried IVs to the current head.
+The new guide's cards cite those exact refs.
 
 `Source=holistic` IVs keep their report/cycle identity, empty card binding and open status through
 repair/replan. Carry `Card=holistic`; validate original and predecessor. They cannot cover

@@ -69,7 +69,7 @@ disagreeing on any identity field is `BLOCKED`; duplicate or empty identity rows
 before phase mutation. So does an ambiguous package or occupied unlinked goal path. None permits
 overwriting or forking immutable acceptance criteria.
 
-- For `impl-verify`, each outcome root/effect, and re-audit, launch a separate no-history agent.
+- For `impl-verify` and each outcome root or effect, launch a separate no-history agent.
   Its launch call passes explicit model and effort, never omitted to inherit the session, and a
   protected verifier launches only after `protected_runtime_record.py --preflight` reads `ready`
   (`references/runtime-execution.md` → `### Code-owned capability preflight`).
@@ -80,7 +80,7 @@ overwriting or forking immutable acceptance criteria.
   - then its mechanical launch envelope from `references/runtime-execution.md`; and
   - as semantic input only, its exact invocation and paths, `references/untrusted-content.md`, and
     a ban on passing implementation reasoning.
-  No-history verification/outcome/re-audit keeps `full-prefix` and the complete original source
+  No-history verification and outcome keep `full-prefix` and the complete original source
   tuple. The explicit `protected-dispatch-request-v2` entry permits the independent owner to read
   originals on demand through `read-source` as specified in `references/runtime-execution.md`;
   v1 still requires full reads. A packet or parent summary never replaces original evidence.
@@ -141,8 +141,8 @@ Adopt only when all of these hold, and stay `BLOCKED` otherwise:
 
 1. Exactly one unambiguous guide, named by the operator or already resolved. Two candidates for one
    chain is `BLOCKED`.
-2. Its chain replays from committed evidence alone — every implementation and verification report it
-   names is committed and reachable through the executable oracle.
+2. Its chain can be read from committed evidence alone: every implementation and verification report
+   it names is committed and reachable in the guide's report chain.
 3. Source refs, severity floor, target scope, and accepted BCs copy from that guide and its source
    reports **without reinterpretation**. A changed source, added scope, or revised BC is a new
    planning request.
@@ -195,7 +195,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
    Use its exact repair selection, current head, open targets, and next action. Use `none` for
    the first verification head. Commit each report or observation, then read the state again.
    With a contradiction, the command prints the JSON verdict and exits with status 1.
-   Every `/impl-guide` IV, EFF, or full re-plan copies this Goal doc, First guide, Parent cycle,
+   Every IV or EFF replan through `/impl-guide` copies this Goal doc, First guide, Parent cycle,
    severity floor, and Start profile onto the new guide. It includes `--runtime-profile promoted`
    only when this goal-doc records `promoted`; never infer it from a failure or the current model.
 3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
@@ -215,7 +215,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
    Account for ordered original roots against that same head, then drain effect branches in order. An
    emitted EFF replaces only its branch head; achieved emits nothing.
-6. In closing `/outcome-review`, measure every BC and persist the pass/fail table with evidence
+6. In closing `/outcome-review`, measure every BC and persist the criterion judgments with evidence
    in the outcome report. Read `resume` again after the report is committed.
 
 ## Durable turn evidence and compact transcript surface
@@ -228,7 +228,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
   It cannot mint or replace lifecycle evidence.
 - `target_refs_and_counts` reports cycle-wide total/open/closed counts from the immutable union of
   every admitted OP/IV/EFF/CR ref and the current open subset. It never shrinks to the active
-  IV/EFF/re-review branch or drops the original roots.
+  IV/EFF branch or drops the original roots.
 - At SUCCESS, quote the literal `"cycle_complete":true` field. At BLOCKED, quote
   `"next_attempt":null` and the reason and operator route from `next_action`. Include the
   committed report or ledger reference. Preserve any pre-verification stop using
@@ -244,7 +244,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 - Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
 - No-progress: `/start-impl` implemented 0 cards → stop.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.
-- Scope, recurrence, material-decision, and operator gates are `BLOCKED`, never success.
+- Scope, material-decision, and operator gates are `BLOCKED`, never success.
 
 ## Iteration ledger
 `Iter` is an `O(n)` observation, not a `delivery_round`.
@@ -282,7 +282,7 @@ Każdy original root/effect source rozlicz w świeżej sesji:
 /outcome-review <current-source> <verification_chain_head> przeciw temu samemu head;
 opróżniaj effect_queue kolejno: EFF zastępuje tylko własny branch head, achieved nic nie emituje.
 Po rozliczeniu wszystkich roots wróć do resume.
-Zapisz pass/fail {BC-1..BC-n} z dowodem w closing outcome; nie osłabiaj testów.
+Zapisz werdykt {BC-1..BC-n} z dowodem w closing outcome; nie osłabiaj testów.
 Fresh /impl-verify i każdy /outcome-review: osobny no-history agent z jawnym model+effort i validated
 exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
 <resolved-toolkit>` bez zmian, zgodnie z references/worker-execution-protocol.md → Stable launch prefix.
@@ -310,8 +310,8 @@ The success branch and every stop branch are all "condition met" — that is wha
   fresh-verification attempt; repair attempts count separately, while a clean outcome does not. Only
   `/start-impl` attempt `N + 1` needs an explicit operator budget amendment
   (`references/package-intake.md`) or a new operator-bounded run; nothing raises `N` automatically.
-- **Global-empty-left stall = 2 observations:** `round_close.py observe` measures identity
-  movement, not a derived count.
+- **Global-empty-left stall:** `round_close.py observe` measures identity movement.
+  `resume` applies the effective stall window.
 - **Success requires `cycle_complete` from `resume`:** global legacy remains reported but does not block;
   any target OP/IV/EFF, pending root/effect outcome, or incomplete global gate does.
 - **No test-count drop / no test weakening:** the loop's main failure mode is reward-hacking the verifier (deleting or softening tests to raise completion). Business-verify against real app behavior plus this integrity rule are the defenses.
@@ -321,5 +321,6 @@ The success branch and every stop branch are all "condition met" — that is wha
 The closing outcome owner runs it as part of the existing measurement:
 - **Runnable app** → run it and exercise each BC end-to-end (this is the reward-hacking-resistant path; unit tests can't fake it).
 - **Library / CLI / no UI** → behavioral check via integration tests or code inspection against each BC.
-- Persist a complete **BC pass/fail table** in the closing outcome report. The transcript
-  carries the committed artifact/digest projection and the verdict from `resume`.
+- Persist the complete **Business criteria** table in the closing outcome report with one
+  `met`, `not met` or `not measured` judgment per criterion. The transcript carries the
+  committed artifact/digest projection and the verdict from `resume`.
