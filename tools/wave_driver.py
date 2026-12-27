@@ -10629,12 +10629,10 @@ def launch_verify(
     report_text = _committed_artifact_text(root, inputs.head, physical_report)
     from tools import round_close
 
-    errors = round_close.verification_launch_errors(
+    if reason := round_close.verification_launch_refusal(
         root, physical_guide, guide_text, physical_report, inputs.head
-    )
-    if errors:
-        detail, route = untail(errors)
-        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {detail}; {next_step(route)}")
+    ):
+        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {reason}; {next_step()}")
 
     report_artifact, _ = guard._artifact_from_text(physical_report, report_text)
     attempted_refs = report_preflight._guard().effective_attempted_cards(

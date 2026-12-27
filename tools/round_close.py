@@ -7389,22 +7389,19 @@ def cycle_state(
     return cycle_fold.fold(facts, goal, amendments=amendments, act=act)
 
 
-def verification_launch_errors(
+def verification_launch_refusal(
     root: Path, guide: str, guide_text: str, report: str, head: str
-) -> list[str]:
-    """Use the committed package at the verifier's admitted Git head."""
+) -> str | None:
     from tools import cycle_fold
 
     goal = _unquoted(_package_field(guide_text, "Goal doc"))
-    if goal is None:
-        return []
-    facts = cycle_fold.read(root, revision=head)
-    if facts.text(goal) is None:
-        return []
-    reason = cycle_fold.verification_admission(
-        cycle_fold.fold(facts, goal), guide, report
-    ).reason
-    return [reason] if reason else []
+    if goal:
+        facts = cycle_fold.read(root, revision=head)
+        if facts.text(goal):
+            return cycle_fold.verification_admission(
+                cycle_fold.fold(facts, goal), guide, report
+            ).reason
+    return None
 
 
 @read_scope()

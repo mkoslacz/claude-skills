@@ -3785,6 +3785,17 @@ class VerificationDraftTests(unittest.TestCase):
             self.launch(cycle)
         self.launch_until_model(cycle, report)
         self.assertEqual([], self.asked(cycle, draft))
+        remeasured = draft.replace(f"| `{A}` | not checked |", f"| `{A}` | verified |")
+        self.assertTrue(
+            any("Re-measured set" in reason for reason in self.asked(cycle, remeasured))
+        )
+        self.assertEqual(
+            [],
+            self.asked(
+                cycle,
+                remeasured + f"\n## Verification chain\n- Re-measured set: `{A}`\n",
+            ),
+        )
         foreign_package = draft.replace(
             f"`{GOAL}`", "`docs/impl-guides/foreign-goal.md`"
         )

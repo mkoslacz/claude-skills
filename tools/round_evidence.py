@@ -3587,10 +3587,7 @@ def oracle_attempt_errors(
     global_gate_resumption: str | None = None,
     context: Path | None = None,
 ) -> list[str]:
-    """Read the whole attempt at final close, with the same binding as dispatch.
-
-    A standalone guide has no ledger to replay.
-    """
+    """Read the dispatch binding for the whole attempt at final close."""
     guide_path = physical_path(root, guide)
     ledger = _oracle_ledger(root, read_artifact(root, guide_path, encoding="utf-8"))
     if ledger is None:

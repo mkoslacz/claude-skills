@@ -4154,6 +4154,9 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
                 yield f"{event.path}: {admitted.reason}"
             elif not unpassed_checks(event):
                 attempted = admitted.cards
+                yield from report_preflight.remeasurement_declaration_errors(
+                    report_preflight._visible(event.text), event.artifact, attempted
+                )
     for ref in (*record.links, *sorted(event.guides)):
         if guide := cycle.chain.guides.get(ref):
             for card in sorted(guide.record.cards.keys() - outcomes.keys()):

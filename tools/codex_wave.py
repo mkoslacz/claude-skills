@@ -2202,16 +2202,16 @@ def _close_main(argv: Sequence[str]) -> int:
     except (OSError, ValueError, wave_driver.WaveDriverError) as error:
         print(f"codex wave close blocked: {error}", file=sys.stderr)
         return 1
-    guide = args.guide if args.guide.is_absolute() else args.root / args.guide
+    guide = (args.root / args.guide).resolve()
     try:
         cards = parse_cards(args.cards)
         gate_base = args.base
         if args.final:
             root = args.root.resolve()
-            gate_base, covered = _round_start(args, guide.resolve(), cards)
+            gate_base, covered = _round_start(args, guide, cards)
             refused = round_evidence.oracle_attempt_errors(
                 root,
-                guide.resolve().relative_to(root).as_posix(),
+                guide.relative_to(root).as_posix(),
                 args.verification or "none",
                 args.measurement_repairs,
                 covered,

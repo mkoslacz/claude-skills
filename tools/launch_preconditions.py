@@ -2153,9 +2153,10 @@ def assert_verifier_readiness(
     errors = report_preflight.verifier_readiness_errors(
         text, root=root, artifact_path=physical, readiness=ready
     )
-    errors += round_close.verification_launch_errors(
+    if refusal := round_close.verification_launch_refusal(
         root, guide, round_close._committed_text(root, guide)[1], physical, base
-    )
+    ):
+        errors.append(refusal)
     if errors:
         raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))
     from tools.inner_redispatch import protected_hunt
