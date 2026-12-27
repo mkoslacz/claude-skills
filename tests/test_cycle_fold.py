@@ -2795,6 +2795,20 @@ class ResumeOutputTests(unittest.TestCase):
                             recheck_readers=False,
                         ),
                     )
+                    with patch.object(
+                        round_evidence, "_oracle_ledger", return_value=cycle.ledger
+                    ):
+                        self.assertEqual(
+                            [],
+                            round_evidence.oracle_attempt_errors(
+                                cycle.root, GUIDE, head, None, cards, context=saved
+                            ),
+                        )
+                        self.assertTrue(
+                            round_evidence.oracle_attempt_errors(
+                                cycle.root, GUIDE, head, None, [A], context=saved
+                            ),
+                        )
         saved.write_text(json.dumps({**current, "base": "0" * 40}))
         self.assertEqual(
             (),
@@ -3765,6 +3779,15 @@ class VerificationDraftTests(unittest.TestCase):
             self.launch(cycle)
         self.launch_until_model(cycle, report)
         self.assertEqual([], self.asked(cycle, draft))
+        foreign_package = draft.replace(
+            f"`{GOAL}`", "`docs/impl-guides/foreign-goal.md`"
+        )
+        self.assertTrue(
+            any(
+                "another Goal package" in reason
+                for reason in self.asked(cycle, foreign_package)
+            )
+        )
         self.assertTrue(
             any(
                 "attempted by this report" in reason
