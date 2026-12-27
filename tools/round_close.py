@@ -7295,6 +7295,7 @@ def _launch_refusal(
                 verification=due_head.path,
                 source=due_source,
                 budget_amendments=amendments,
+                state=state,
             )
             return None
         found, _ = chain_closing_evidence(

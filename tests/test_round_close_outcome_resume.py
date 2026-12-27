@@ -981,6 +981,16 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual(2, state["ledger_iteration"])
         self.assertIn("plan the remaining emitted effects", state["next_action"])
 
+    def test_resume_reuses_its_cycle_read_when_the_next_root_is_due(self):
+        fixture = self.fixture
+        with patch.object(subject, "cycle_state", wraps=subject.cycle_state) as read:
+            status, out, error = fixture.cli()
+        self.assertEqual((0, ""), (status, error))
+        self.assertIn(
+            f"/outcome-review {fixture.sources[1]} ", json.loads(out)["next_action"]
+        )
+        read.assert_called_once()
+
     def test_an_already_recorded_effect_target_still_blocks_the_second_root(self):
         fixture = self.fixture
         fixture.observation(2, 1, {fixture.effect}, set())

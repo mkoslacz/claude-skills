@@ -9794,6 +9794,7 @@ def _validate_outcome_observation(
     source: str | None = None,
     observation: str | None = None,
     budget_amendments: Sequence[str] = (),
+    state: Any = None,
 ) -> dict[str, Any]:
     from tools import cycle_fold, report_preflight, round_close
 
@@ -9862,14 +9863,12 @@ def _validate_outcome_observation(
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
         ) from error
-    _, guide_text = round_close._committed_text(root, guide)
-    state = (
-        round_close.cycle_state(
-            root, guide, ledger=ledger, amendments=budget_amendments
-        )
-        if round_close._package_field(guide_text, "Goal doc")
-        else None
-    )
+    if state is None:
+        _, guide_text = round_close._committed_text(root, guide)
+        if round_close._package_field(guide_text, "Goal doc"):
+            state = round_close.cycle_state(
+                root, guide, ledger=ledger, amendments=budget_amendments
+            )
     unread = (
         {
             state.cycle.finding(ref)
