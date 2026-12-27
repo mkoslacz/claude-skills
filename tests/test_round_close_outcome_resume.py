@@ -1345,15 +1345,30 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
 
     def test_committed_criteria_heading_without_a_table_stays_complete(self):
         fixture = self.fixture
+        report = fixture.closing_outcome_text(second=True).replace(
+            "\n**Source report:", "\n\n## Review moment\n\n- **Source report:", 1
+        )
         fixture.write(
             fixture.second_outcome,
-            fixture.closing_outcome_text(second=True)
-            + "\n## Business criteria\n\nSee Goal.\n",
+            report + "\n## Business criteria\n\nSee Goal.\n",
         )
         fixture.commit("record a legacy outcome with a prose note on criteria")
         machine, _ = fixture.resume(second=True)
         self.assertTrue(machine.outcomes.empty)
         self.assertEqual((0, True, [], 0), fixture.said(second=True, accounting=False))
+
+    def test_conflicting_source_in_the_review_moment_still_refuses_replay(self):
+        fixture = self.fixture
+        report = fixture.draft_text(owner="fresh-second-root").replace(
+            f"- **Source report:** `{fixture.sources[1]}`",
+            f"- **Source report:** `{fixture.sources[0]}`",
+        )
+        fixture.write(fixture.second_outcome, report)
+        fixture.commit("retain a report with conflicting source fields")
+        self.assertIn(
+            "duplicate Source report metadata",
+            fixture.launch_refusal(second=True, accounting=False),
+        )
 
     def test_committed_placeholder_evidence_leaves_a_criterion_owed(self):
         fixture = self.fixture

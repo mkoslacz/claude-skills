@@ -3738,10 +3738,21 @@ def effect_criteria(closed_finding: str) -> list[str]:
 
 
 def _closing_source(text: str) -> str:
-    # The Review moment repeats the report's source to bind its admission.
-    return canonical_ref(
-        _unquoted(_package_field(_metadata_region(text), "Source report")) or ""
-    )
+    sources = _visible_fields(text, "Source report")
+    if len(sources) > 1:
+        # A Review moment can repeat the source already stated in the header.
+        moment = report_preflight._section(
+            report_preflight._visible(text), "## Review moment"
+        )
+        if (
+            len(sources) != 2
+            or sources[0] != sources[1]
+            or _visible_fields("\n".join(moment), "Source report") != sources[:1]
+        ):
+            raise RoundCloseError(
+                f"package: duplicate Source report metadata; {next_step()}"
+            )
+    return canonical_ref(_unquoted(sources[0] if sources else None) or "")
 
 
 def _replay_outcome_group(
