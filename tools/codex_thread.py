@@ -16,12 +16,15 @@ import hashlib
 import json
 import math
 import os
+import shlex
 import socket
 import struct
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -40,7 +43,7 @@ from tools.launch_preconditions import (
     record_launch,
     require_delegated_children_binding,
 )
-from tools.protected_runtime_record import ADAPTERS, codex_spawned_thread_ids
+from tools.protected_runtime_record import ADAPTERS, _instant, codex_spawned_thread_ids
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -758,6 +761,201 @@ def _require_collected_workspace(native_path: Path, root: Path) -> None:
             )
 
 
+def _decode(text: str) -> Any:
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("terminal recovery: duplicate evidence key")
+            result[key] = value
+        return result
+
+    def invalid(value: str) -> None:
+        raise ValueError(f"terminal recovery: non-JSON constant {value}")
+
+    return json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
+
+
+def _pending_process(
+    metadata: dict[str, Any], started_at: object
+) -> dict[str, Any] | None:
+    """Non-authorizing liveness observation; ambiguity stays unknown, never retryable."""
+    try:
+        started = _instant(started_at)
+        calls = _decode(Path(metadata["calls"]).read_text())
+        if started is None or not isinstance(calls, list) or len(calls) != 1:
+            return None
+        runtime = calls[0]["launcher"]["execution_runtime"]
+        pid, binary = runtime["pid"], runtime["binary"]
+        if type(pid) is not int or pid <= 0 or not isinstance(binary, str):
+            return None
+        reading = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "lstart=", "-o", "command="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2,
+        )
+        parts = reading.stdout.strip().split(None, 5)
+        if reading.returncode or len(parts) != 6:
+            return None
+        born = datetime.strptime(
+            " ".join(parts[:5]), "%a %b %d %H:%M:%S %Y"
+        ).astimezone()
+        argv = shlex.split(parts[5])
+        if (
+            not 0 <= (started - born).total_seconds() <= 120
+            or binary not in argv
+            or "app-server" not in argv
+        ):
+            return None
+        return {
+            "pid": pid,
+            "born_at": born.isoformat(),
+            "evidence": "matching transport process observed; no terminal verdict; recovery forbidden",
+        }
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        subprocess.TimeoutExpired,
+    ):
+        return None
+
+
+def _hash(path: Path) -> str:
+    source = codex_native.rollout_source(path)
+    if source.is_symlink() or not source.is_file():
+        raise ValueError(f"terminal recovery: missing or redirected evidence: {path}")
+    return hashlib.sha256(
+        codex_native.read_rollout_bytes(path, source=source)
+    ).hexdigest()
+
+
+def _json(path: Path) -> dict[str, Any]:
+    _hash(path)
+    value = _decode(path.read_text())
+    if not isinstance(value, dict):
+        raise ValueError("terminal recovery: expected an evidence object")
+    return value
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    _hash(path)
+    text = codex_native.read_rollout_bytes(path).decode()
+    rows = [_decode(line) for line in text.splitlines() if line.strip()]
+    if not rows or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("terminal recovery: malformed native evidence")
+    return rows
+
+
+def native_status(
+    context: Path, metadata: dict[str, Any] | None = None, log_path: Path | None = None
+) -> dict[str, Any]:
+    """Read transport facts without HEAD checks or writing a result wrapper."""
+    try:
+        metadata = metadata if metadata is not None else _json(context)
+        if metadata["execution_runtime"] != "codex":
+            raise ValueError("status requires a retained Codex thread")
+        threads: dict[str, str] = {}
+        log = _rows(
+            log_path if log_path is not None else context.with_suffix(".log.jsonl")
+        )
+        for row in log:
+            thread = row.get("result", {}).get("thread")
+            if row.get("method") == "thread/started":
+                thread = row.get("params", {}).get("thread")
+            if isinstance(thread, dict) and thread.get("id") and thread.get("path"):
+                if thread["id"] in threads and threads[thread["id"]] != thread["path"]:
+                    raise ValueError("native thread path changed")
+                threads[thread["id"]] = thread["path"]
+        if len(threads) != 1:
+            raise ValueError("retained transport has no unique native thread")
+        owner, path = next(iter(threads.items()))
+        rows = _rows(Path(path))
+        sessions = [r for r in rows if r.get("type") == "session_meta"]
+        if len(sessions) != 1 or sessions[0].get("payload", {}).get("id") != owner:
+            raise ValueError("native owner differs from retained transport")
+        events = [r for r in rows if r.get("type") == "event_msg"]
+        starts = [
+            r for r in events if r.get("payload", {}).get("type") == "task_started"
+        ]
+        ends = [
+            r
+            for r in events
+            if r.get("payload", {}).get("type") in {"task_complete", "turn_aborted"}
+        ]
+        if len(starts) > 1 or len(ends) > 1:
+            raise ValueError("continued or contradictory native terminal history")
+        result: dict[str, Any] = {"owner": owner, "path": path}
+        if not ends:
+            observed = (
+                _pending_process(metadata, starts[0].get("timestamp"))
+                if len(starts) == 1
+                else None
+            )
+            if observed is not None:
+                return {**result, "status": "pending", "liveness": observed}
+            # A lost pipe and a task_started do not establish process liveness.
+            return {
+                **result,
+                "status": "unknown",
+                "reason": "no native terminal event; running or lost transport is unproven",
+            }
+        end = ends[0]
+        if starts and rows.index(starts[0]) > rows.index(end):
+            raise ValueError("native start follows its terminal event")
+        if end["payload"]["type"] == "task_complete":
+            return {**result, "status": "completed"}
+        if (
+            len(starts) != 1
+            or not starts[0]["payload"].get("turn_id")
+            or end["payload"].get("turn_id") != starts[0]["payload"]["turn_id"]
+        ):
+            raise ValueError("abort does not identify its sole started turn")
+        started, ended = (
+            _instant(starts[0].get("timestamp")),
+            _instant(end.get("timestamp")),
+        )
+        if (
+            started is None
+            or ended is None
+            or ended < started
+            or not end["payload"].get("reason")
+        ):
+            raise ValueError("abort has invalid timing or reason")
+        usage = [r for r in events if r.get("payload", {}).get("type") == "token_count"]
+        tokens = (
+            usage[-1].get("payload", {}).get("info", {}).get("total_token_usage")
+            if usage
+            else None
+        )
+        if tokens is not None and (
+            not isinstance(tokens, dict)
+            or any(type(v) is not int or v < 0 for v in tokens.values())
+        ):
+            raise ValueError("malformed native token snapshot")
+        return {
+            **result,
+            "status": "aborted",
+            "turn_id": starts[0]["payload"]["turn_id"],
+            "reason": end["payload"]["reason"],
+            "started_at": starts[0]["timestamp"],
+            "aborted_at": end["timestamp"],
+            "costs": {
+                "tokens_last_snapshot": tokens,
+                "tokens_complete": False,
+                "money": "unavailable",
+                "wall_clock_seconds": round((ended - started).total_seconds(), 3),
+                "coordination_launches": 1,
+            },
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return {"status": "unknown", "reason": str(error)}
+
+
 def collect_verifier_native(
     context: Path, log: Path, timeout: float = 30
 ) -> dict[str, Any]:
@@ -771,9 +969,7 @@ def collect_verifier_native(
         raise ValueError("protected native collection requires a verification context")
     require_external_outputs(metadata, context, log)
     expected_pair = _retained_verification_call(metadata, context, log)
-    from tools import terminal_recovery
-
-    terminal = terminal_recovery.native_status(context, metadata, log)
+    terminal = native_status(context, metadata, log)
     state = terminal.get("status")
     if state == "aborted":
         raise ValueError(

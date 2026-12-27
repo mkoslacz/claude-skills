@@ -638,7 +638,7 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
         supplied_log.write_bytes(log.read_bytes())
         self.assertEqual(
             original,
-            terminal_recovery.native_status(self.context, metadata, supplied_log),
+            codex_thread.native_status(self.context, metadata, supplied_log),
         )
         self.assertEqual("aborted", original["status"])
 
@@ -767,9 +767,7 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
                         return subprocess.CompletedProcess(argv, 0, output, "")
                     return original_run(argv, **kwargs)
 
-                with patch.object(
-                    terminal_recovery.subprocess, "run", side_effect=observe
-                ):
+                with patch.object(codex_thread.subprocess, "run", side_effect=observe):
                     code, output, errors = self.public(
                         "--status", "--context", str(self.context)
                     )
