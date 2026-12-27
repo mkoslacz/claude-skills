@@ -3936,7 +3936,7 @@ def _replay_outcome_group(
                 root,
                 frozenset(emitted),
                 current_cycle_cost,
-                closing_emitted=frozenset(emitted),
+                closing_emitted=frozenset(history.consumed.union(emitted)),
             ),
         )
         consumed.update(emitted)
@@ -4545,6 +4545,7 @@ def _entering_accounting(
     report emitted it. Any other one is refused naming ``effect_route``.
     """
     guard = report_preflight._guard()
+    closing_reports = {ref.rpartition("#")[0] for ref in closing_emitted}
     result = []
     for ref in sorted(refs):
         path, _, identifier = ref.rpartition("#")
@@ -4562,13 +4563,20 @@ def _entering_accounting(
                 f"resume: entering subject needs explicit IV finding evidence: {ref}"
                 f"; {next_step(effect_route if identifier.startswith('EFF-') else None)}"
             )
-        # A fresh finding identity has no earlier cycle occurrence. Subject text is the
-        # whole row, so unrelated findings never collapse to one invented label.
+        # A re-emitted effect inherits the earlier measurements of its own branch.
+        prior_cycles = 0
+        if identifier.startswith("EFF-"):
+            source = _closing_source(text)
+            while source in closing_reports:
+                prior_cycles += 1
+                _, earlier = _committed_text(root, source)
+                source = _closing_source(earlier)
+        # The whole row keeps distinct subjects from collapsing to the same label.
         result.append(
             contract.EnteringRefAccounting(
                 ref=ref,
                 subject=" | ".join(matches[0][1:]),
-                prior_cycle_count=0,
+                prior_cycle_count=prior_cycles,
                 current_cycle_cost=number,
             )
         )

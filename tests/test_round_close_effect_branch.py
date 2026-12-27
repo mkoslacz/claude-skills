@@ -764,6 +764,26 @@ class EffectBranchResumeTests(unittest.TestCase):
             fixture.historical_rows,
         )
 
+    def test_reemitted_effect_counts_the_completed_branch_round_without_accounting(
+        self,
+    ):
+        fixture = self.fixture
+        fixture.add_effect_guide()
+        fixture.add_effect_attempt()
+        fixture.add_effect_verification()
+        fixture.add_effect_outcome(classification="not read")
+        machine, summary = subject.resume_machine(
+            root=fixture.root,
+            guide=fixture.effect_guide,
+            verification=fixture.effect_verification,
+            ledger=fixture.ledger,
+            outcomes=fixture.all_outcomes,
+        )
+        (entry,) = machine.pointers.entering_ref_accounting
+        self.assertEqual(f"{fixture.effect_outcome}#EFF-01", entry.ref)
+        self.assertEqual((1, 2), (entry.prior_cycle_count, entry.current_cycle_cost))
+        self.assertEqual([], summary["outcome_accounting"]["rows"])
+
     def test_preflight_prices_attempt_two_without_mutating_durable_history(
         self,
     ) -> None:

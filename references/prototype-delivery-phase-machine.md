@@ -457,9 +457,9 @@ the current catalogue for Codex. Keep launch inputs outside the frozen target ch
 }
 ```
 
-`outcomes` names the ordered committed closing reports. With emitted EFF, include
-`outcome_accounting` using the same object as public resume. Reconstruction preserves original
-roots before effect work and never turns a `not read` measurement into an achievement.
+`outcomes` names the ordered committed closing reports. Reconstruction preserves original
+roots before effect work, reads prior effect attempts and round cost from the reports,
+and never turns a `not read` measurement into an achievement.
 
 For a consumed one-measurement permission, `operator_gate` may name existing evidence:
 
