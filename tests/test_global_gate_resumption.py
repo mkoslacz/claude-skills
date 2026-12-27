@@ -11,6 +11,8 @@ import io
 import json
 import re
 import shlex
+import subprocess
+import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -1397,12 +1399,49 @@ class PreVerifyResumptionTests(TestCase):
                 "docs/impl-guides/example-impl-report-20260101-1100.md", IMPL1
             ).replace("full regression, quality gates", PRE_VERIFY_CHECKS),
             TERMINAL.replace("-ledger-", "-terminal-ledger-"),
+            staged=True,
         )
 
-    def first_attempt_resumption(self, ledger: str, path: str = TERMINAL) -> None:
+    def first_attempt_resumption(
+        self, ledger: str, path: str = TERMINAL, *, staged: bool = False
+    ) -> None:
         chain = Chain(self, cards=3)
-        chain.write({IMPL1: chain.impl_text(1), path: ledger})
+        chain.write({IMPL1: chain.impl_text(1)})
         chain.commit()
+        chain.write({path: ledger})
+        if staged:
+            git(chain.root, "add", "--", path)
+            message = chain.root / ".git" / "message.txt"
+            message.write_text("Record the pre-verification stop\n")
+            published = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools/lifecycle_gate_dispatch.py"),
+                    "--root",
+                    str(chain.root),
+                    "--path",
+                    path,
+                    "--execute",
+                    "--then-commit",
+                    "--message-file",
+                    str(message),
+                    "--capture-base",
+                    git(chain.root, "rev-parse", "HEAD"),
+                    "--capture-output",
+                    str(chain.root / ".git" / "stop-capture.json"),
+                    "--capture-owner",
+                    "fixture:stop",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                0, published.returncode, published.stderr or published.stdout
+            )
+            self.assertEqual(ledger.rstrip(), git(chain.root, "show", f"HEAD:{path}"))
+        else:
+            chain.commit()
         ref = chain.act("1340", 1, impl=IMPL1, failed=PRE_VERIFY_CHECKS, ledger=path)
         record = global_gate_resumption.read(chain.root, ref)
         self.assertEqual(
@@ -1443,7 +1482,23 @@ class PreVerifyResumptionTests(TestCase):
         for tool in (round_evidence, round_close):
             code, out, err = cli(tool, *pre, *act)
             self.assertEqual(0, code, err)
-            self.assertEqual("none", json.loads(out)["inputs"]["verification"])
+            attempt = json.loads(out)
+            self.assertEqual(
+                (
+                    True,
+                    sorted(machine.required_implementation_cards()),
+                    "none",
+                    2,
+                    None,
+                ),
+                (
+                    attempt["launch_admitted"],
+                    attempt["attempted_cards"],
+                    attempt["inputs"]["verification"],
+                    attempt["delivery_round"],
+                    attempt["reason"],
+                ),
+            )
         draft = chain.impl_text(2, None, ref)
         self.assertEqual([], global_gate_resumption.report_errors(draft, chain.root))
         everything = dict.fromkeys(chain.cards, "verified")
