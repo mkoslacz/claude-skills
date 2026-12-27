@@ -55,8 +55,8 @@ The inherited table above imports an **already verified** reader correction. It 
 rule for creating a correction in the first place. When the current admitted independent verification
 emits a `Probe defect` IV for a dirty card, repair that reader on the same card and in the next
 ordinary delivery round. Do not wait for an IV replan or for a correction card that does not yet exist.
-The performer cannot declare its own probe defective. Use `repair-preflight` with the exact current guide, verification head and cards. The
-ordinary dirty-card selection and round bound apply.
+The performer cannot declare its own probe defective. Use `repair-preflight` with the exact
+current guide, verification head and cards. The ordinary dirty-card selection and round bound apply.
 
 Write a new, minute-stamped Markdown supplement beside the guide; commit it before launch. Never
 append to the committed guide or rewrite the IV report, source, earlier outcomes or ledger rows.
@@ -74,7 +74,7 @@ easier replacement or omit its product-work caveat. Source/card/IV paths are can
 comparison. The IV must name a `Probe defect`; an unrelated IV or a worker's diagnosis grants no
 permission. These facts authorize only the adjudicated reader change, not a new acceptance target.
 
-Pass the committed supplement to `repair-preflight` with the guide, verification head and
+Pass `--supplement <supplement>` to `repair-preflight` with the guide, verification head and
 repair selection from `resume`. This spends only the normal next attempt. Every previously
 verified card, source, target IV, verification head and historical round cost remains intact.
 Admission refuses a stale head, missing admitted IV, unrelated card/source or weakened acceptance.
