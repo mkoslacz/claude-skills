@@ -3762,7 +3762,11 @@ class VerificationDraftTests(unittest.TestCase):
         self.assertEqual(frozenset(), cycle.state().cards.dirty)
 
     def test_verification_draft_measures_the_latest_attempts_cards(self) -> None:
-        cycle = self.launch_fixture()
+        cycle = self.launch_fixture(
+            lambda _path, text: text.replace(
+                "**Round bound:** 3", "**Round bound:** 2"
+            ).replace(" of 3\n", " of 2\n")
+        )
         cycle.verify("verified", "partial")
         cycle.row(OP_2)
         head = cycle.delivery(2, {A: "not checked", B: "verified"}, touch=("src/2.py",))
@@ -3773,6 +3777,8 @@ class VerificationDraftTests(unittest.TestCase):
         implementation = cycle.text(report)
         git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
         cycle.put(report, implementation)
+        state = cycle.state()
+        self.assertEqual((True, 2, 2), (state.running, state.spent, state.bound))
         with self.assertRaisesRegex(
             wave_driver.WaveDriverError, "latest implementation report"
         ):
