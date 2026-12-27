@@ -7971,14 +7971,35 @@ class FindingClassReaderTests(unittest.TestCase):
             ),
             [],
         )
-        self.assertTrue(
+        self.assertEqual(
             report_preflight.class_sweep_errors(
                 exception_zero_now,
                 role="verification",
                 guide_text=exception_guide,
                 sources=exception_sources,
-            )
+            ),
+            [],
         )
+        self.assertEqual(
+            [],
+            report_preflight.class_sweep_errors(
+                class_implementation_report(
+                    "0 instances", "none", finding_ref="docs/audits/x.md#CR-01"
+                ),
+                guide_text=exception_guide,
+                sources=exception_sources,
+            ),
+        )
+        for value in ("1 instance", "1 instance: `src/other.py:2`"):
+            with self.subTest(value=value):
+                self.assertTrue(
+                    report_preflight.class_sweep_errors(
+                        exception_verified.replace("1 instance: `src/c.py:2`", value),
+                        role="verification",
+                        guide_text=exception_guide,
+                        sources=exception_sources,
+                    )
+                )
 
 
 @gate_scope(WHOLE_TREE_SCOPE)

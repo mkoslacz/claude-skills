@@ -1438,7 +1438,7 @@ def class_sweep_errors(
             if (
                 value is not None
                 and declaration.target is not None
-                and value[0] != declaration.target
+                and value[0] > declaration.target
                 and not outcome.startswith("reported:")
             ):
                 errors.append(
@@ -1484,11 +1484,15 @@ def class_sweep_errors(
                 f"{card.identifier}: class-control values must lead with instance counts for {ref}"
             )
             continue
-        if declaration.target is not None and now[0] != declaration.target:
+        if declaration.target is not None and now[0] > declaration.target:
             errors.append(
                 f"{card.identifier}: Value now does not meet the source target for {ref}"
             )
-        if declaration.exceptions and now[1] != declaration.exceptions:
+        if declaration.exceptions and (
+            len(now[1]) != now[0]
+            or len(set(now[1])) != now[0]
+            or set(now[1]) - set(declaration.exceptions)
+        ):
             errors.append(
                 f"{card.identifier}: Value now does not name the source exceptions for {ref}"
             )
