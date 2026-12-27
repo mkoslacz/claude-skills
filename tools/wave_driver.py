@@ -9869,6 +9869,15 @@ def _validate_outcome_observation(
             state = round_close.cycle_state(
                 root, guide, ledger=ledger, amendments=budget_amendments
             )
+    if (
+        stop := state.stop
+        if state is not None
+        else cycle_fold.stop_in_force(read, len(read.rows))
+    ):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: the stop `{stop}` is in force at O({iteration}); "
+            + next_step()
+        )
     unread = (
         {
             state.cycle.finding(ref)
@@ -9892,15 +9901,6 @@ def _validate_outcome_observation(
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset; "
             + next_step(f"{ROUND_CLOSE_CLI} resume --ledger {ledger_path}")
-        )
-    if (
-        stop := state.stop
-        if state is not None
-        else cycle_fold.stop_in_force(read, len(read.rows))
-    ):
-        raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: the stop `{stop}` is in force at O({iteration}); "
-            + next_step()
         )
     if state is not None and source is not None:
         if not state.described and not decision_closed:

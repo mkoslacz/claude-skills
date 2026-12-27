@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -493,7 +494,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                     self.assertEqual(2, asked()["iteration"])
 
     def test_the_goals_window_decides_the_stall_of_an_outcome_launch(self):
-        from tests.test_cycle_fold import GOAL, OP_1, OP_2, Package
+        from tests.test_cycle_fold import GOAL, OP_1, OP_2, SOURCE, Package
         from tests.test_round_close import drive
 
         for window in (2, 3):
@@ -516,6 +517,15 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 state = json.loads(output)
                 self.assertEqual(window, state["stall_window"])
                 self.assertEqual("stall" if window == 2 else None, state["stop_reason"])
+                reason = (
+                    "the stop `stall` is in force at O(3)"
+                    if window == 2
+                    else "latest O(3) has a non-empty exact target subset"
+                )
+                with self.assertRaisesRegex(
+                    wave_driver.WaveDriverError, re.escape(reason)
+                ):
+                    self.observed(cycle, source=SOURCE)
 
     def observed(self, cycle, **options):
         """What the outcome launch reads of one cycle's newest row, or its refusal."""
@@ -691,10 +701,28 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 ledger=fixture.ledger,
             )
             old.enter_outcome()
+            with self.assertRaisesRegex(
+                round_close._phase_contract().EvidenceViolation,
+                "bind the exact current verification-chain head",
+            ):
+                old.begin_next_outcome(fixture.verification)
+            with self.assertRaisesRegex(
+                wave_driver.WaveDriverError,
+                re.escape(f"{fixture.outcome} at {fixture.effect_verification} is due"),
+            ):
+                wave_driver._validate_outcome_observation(
+                    fixture.root,
+                    head,
+                    fixture.ledger,
+                    guide=fixture.effect_guide,
+                    verification=fixture.verification,
+                    source=fixture.outcome,
+                )
             source = old.begin_next_outcome(fixture.effect_verification)
+            due_source, due_head = state.due_outcome
             self.assertEqual(
-                (fixture.outcome, fixture.effect_verification),
-                (source, state.due_outcome[1].path),
+                (source, fixture.effect_verification),
+                (due_source, due_head.path),
             )
             self.assertEqual(
                 (set(replay["verified"]), replay["spent_rounds"]),
