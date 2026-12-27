@@ -2071,10 +2071,13 @@ def require_protected_launch_context(
 
 
 def is_terminal_dispatch(metadata: Mapping[str, Any]) -> bool:
-    return (
-        "terminal_owner" in metadata
-        and metadata["protected_dispatch"].get("envelope", {}).get("capability")
-        == "review-cycle-terminal-attestation"
+    if "terminal_owner" not in metadata:
+        return False
+    from tools.round_close import _phase_contract
+
+    return bool(
+        metadata["protected_dispatch"].get("envelope", {}).get("capability")
+        == _phase_contract().TERMINAL_ATTESTATION_CAPABILITY
     )
 
 
