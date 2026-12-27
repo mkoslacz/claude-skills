@@ -3720,6 +3720,12 @@ class VerificationDraftTests(unittest.TestCase):
                 for reason in self.asked(cycle, second_report(cycle))
             )
         )
+        report = cycle.text(closures.IMPL_1).replace("`none`", f"`{head}`", 1)
+        cycle.put(
+            closures.IMPL_2, report, "write an implementation report without replanning"
+        )
+        with self.assertRaisesRegex(wave_driver.WaveDriverError, "replanned guide"):
+            self.launch(cycle, closures.IMPL_2)
 
     def test_same_attempt_remeasurement_does_not_spend_a_delivery_round(self) -> None:
         cycle = self.launch_fixture()

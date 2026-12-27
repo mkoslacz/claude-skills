@@ -3498,12 +3498,12 @@ def verification_admission(state: State, guide: str, report: str) -> Admission:
         reason = f"verify the latest implementation report: {latest.path}"
     elif state.gated or state.stop == "global gate":
         reason = "GLOBAL GATE: only an operator resumption act continues the cycle"
-    elif not state.running and not (state.cards.dirty | state.cards.unmeasured) & cards:
+    elif state.replan_due:
         reason = (
             "an open target IV requires its replanned guide before another verification"
-            if state.replan_due
-            else "verification is not due for this attempt"
         )
+    elif not state.running and not (state.cards.dirty | state.cards.unmeasured) & cards:
+        reason = "verification is not due for this attempt"
     return Admission(cards, state.spent, reason)
 
 
