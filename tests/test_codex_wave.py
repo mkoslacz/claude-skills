@@ -1696,24 +1696,38 @@ class CodexWaveCloseTests(unittest.TestCase):
                 "cherry_picks": [],
             },
         )
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with (
-            patch.object(subject, "close_integration", return_value={}),
-            patch.dict(
-                os.environ,
-                {
-                    "PLUMBRULE_HOST_GATE_LOCK": str(fixture.directory / "gate.lock"),
-                    "PLUMBRULE_HOST_GATE_SLOTS": "6",
-                },
-            ),
-            redirect_stdout(stdout),
-            redirect_stderr(stderr),
-        ):
-            os.environ.pop("PLUMBRULE_HOST_GATE_HOLDER", None)
-            status = subject.main(argv)
-        self.assertEqual(0, status, stderr.getvalue())
-        final = json.loads(stdout.getvalue())["final"]
-        self.assertEqual("heavy6", Path(final["target_gate_log"]).read_text().strip())
+        for selected in ([], ["--cards", "IMPL-3"]):
+            if selected:
+                argv[argv.index("--records") + 1] = str(
+                    last_records.parent.with_name("codex-wave-2-repair") / "records"
+                )
+            output, errors = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(selected=selected),
+                patch.object(subject, "close_integration", return_value={}),
+                patch.dict(
+                    os.environ,
+                    {
+                        "PLUMBRULE_HOST_GATE_LOCK": str(
+                            fixture.directory / "gate.lock"
+                        ),
+                        "PLUMBRULE_HOST_GATE_SLOTS": "6",
+                    },
+                ),
+                redirect_stdout(output),
+                redirect_stderr(errors),
+            ):
+                os.environ.pop("PLUMBRULE_HOST_GATE_HOLDER", None)
+                status = subject.main(["close", *selected, *argv[1:]])
+                self.assertEqual(0, status, errors.getvalue())
+                final = json.loads(output.getvalue())["final"]
+                self.assertEqual(
+                    "heavy6", Path(final["target_gate_log"]).read_text().strip()
+                )
+                self.assertEqual(
+                    {"IMPL-1", "IMPL-2", "IMPL-3"},
+                    {row["card"].rpartition("#")[2] for row in final["readings"]},
+                )
 
     def final_fixture(self, *, second_reading: bool = True) -> WaveFixture:
         fixture = WaveFixture(self)

@@ -2106,7 +2106,7 @@ def _round_start(
         for agent in read_wave_agents(text, wave, cards)
         for card in agent.plan.cards
     }
-    if not earlier:
+    if wave == 1:
         return base, tuple(sorted(covered))
     records = args.records.resolve()
     parent = records.parent
@@ -2131,7 +2131,7 @@ def _round_start(
             journal = json.loads(path.read_text(encoding="utf-8"))
             start, number = journal["base"], journal["wave"]
             if (
-                number in earlier
+                0 < number < wave
                 and journal["schema"] == CLOSE_JOURNAL_SCHEMA
                 and journal["guide"] == str(guide)
                 and journal["runtime"] == args.runtime
@@ -2257,7 +2257,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 root=args.root,
                 guide=guide,
                 wave=args.wave,
-                cards=cards,
+                cards=covered if cards else None,
                 records=args.records,
                 target_gate=target_gate,
                 gate_overlays=gate_overlays,
