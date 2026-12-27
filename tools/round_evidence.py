@@ -551,11 +551,14 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
     except (ValueError, RecursionError) as error:
         raise ValueError(f"the declaration is not JSON: {error}") from error
     required = {"schema", "argv", "reason"}
-    if not isinstance(data, dict) or not (
-        required <= set(data) <= required | {"lock_class"}
-    ):
+    unknown = (
+        data.keys() - required - {"lock_class"} if isinstance(data, dict) else set()
+    )
+    if not isinstance(data, dict) or not required <= data.keys() or unknown:
         raise ValueError(
-            "the declaration must be an object of exactly schema, argv and reason"
+            "unknown declaration keys: " + ", ".join(sorted(unknown))
+            if unknown
+            else "the declaration must be an object of exactly schema, argv and reason"
         )
     if data["schema"] != INTEGRATION_GATE_SCHEMA:
         raise ValueError(f"schema must be {INTEGRATION_GATE_SCHEMA}")

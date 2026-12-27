@@ -2202,7 +2202,7 @@ raise SystemExit(subprocess.run(scripts[name], shell=True).returncode)
             ),
             (
                 json.dumps({**good, "shell": True}),
-                "the declaration must be an object of exactly schema, argv and reason",
+                "unknown declaration keys: shell",
             ),
             (
                 json.dumps({**good, "schema": "plumbrule-integration-gate-v2"}),
