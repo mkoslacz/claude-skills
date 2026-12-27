@@ -195,6 +195,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 2. Run `round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger>`.
    Use its exact repair selection, current head, open targets, and next action. Use `none` for
    the first verification head. Commit each report or observation, then read the state again.
+   With a contradiction, the command prints the JSON verdict and exits with status 1.
    Every `/impl-guide` IV, EFF, or full re-plan copies this Goal doc, First guide, Parent cycle,
    severity floor, and Start profile onto the new guide. It includes `--runtime-profile promoted`
    only when this goal-doc records `promoted`; never infer it from a failure or the current model.
@@ -239,7 +240,8 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
   implementation → fresh-verification attempts. The `N`th may reach its cumulative-clean outcome;
   admission for attempt `N + 1` is `BLOCKED` before agents or an implementation
   report.
-- Stall: two consecutive open-set ledger observations with globally empty `left(n)` is `BLOCKED`.
+- Stall: `resume` reads consecutive observations with empty `left(n)` against the effective
+  stall window, which defaults to two.
 - Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
 - No-progress: `/start-impl` implemented 0 cards → stop.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.
@@ -292,7 +294,7 @@ v2: owner wybiera read-source; v1 czyta pełne oryginały.
 brak fresh execution kończy BLOCKED; brak protected capability kończy BLOCKED.
 delivery_round = /start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) nie liczą się.
 Po {N}-tej próbie dokończ dopuszczony verify i outcome. Przed próbą {N + 1} potrzebna jest decyzja
-o budżecie. Dwa puste left(n) przy otwartych celach oznaczają zastój.
+o budżecie. Zastój odczytaj z resume, które stosuje bieżący stall_window.
 SUKCES tylko po dokładnym `"cycle_complete":true` z round_close.py resume.
 BLOCKED kończy Goal, gdy resume podaje `"next_attempt":null` i powód w next_action: limit,
 zastój, bramka lub sprzeczność. Podaj powód, otwarte cele i krok dla operatora z resume.
