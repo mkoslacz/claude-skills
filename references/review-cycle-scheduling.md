@@ -68,7 +68,7 @@ flight, one clean:
 |---|---|---|
 | 1 | `/impl-verify docs/impl-guides/a-guide.md docs/impl-guides/a-guide-impl-report-20260902-1200.md` | `deliberately serialised` — legal and disjoint; its gate block starts when the running one finishes |
 | 2 | `/start-impl docs/impl-guides/b-guide.md IMPL-4` | `legal but conflicting` — its declared scope shares `references/runtime-execution.md` with rank 1 |
-| — | `/start-impl docs/impl-guides/c-guide.md IMPL-9` | `not legal yet` — `repair-preflight` reports that the exact card is outside the repair selection |
+| — | `/start-impl docs/impl-guides/c-guide.md IMPL-9` | `not legal yet` — `round_evidence.py repair-preflight` reports that the exact card is outside the repair selection |
 
 ## Edge cases
 

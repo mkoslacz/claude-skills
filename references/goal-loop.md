@@ -89,9 +89,8 @@ overwriting or forking immutable acceptance criteria.
 Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide
 runs without `--goal` on verify-reports — it must not re-extract criteria; they already live,
 immutable, in the goal-doc. Preserve `--runtime-profile promoted` only when that goal-doc says so.
-If `Resume artifact` is a verification report, replay its committed implementation and verification
-ancestry through the executable oracle before choosing a phase: clean goes to outcome; dirty or
-target-IV evidence goes to its legal repair/re-plan phase.
+If `Resume artifact` is a verification report, read its committed implementation and verification
+ancestry with `round_close.py resume`. Follow the outcome, repair or replan that reading names.
 
 ## Package intake and metadata correction
 

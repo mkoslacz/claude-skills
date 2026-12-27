@@ -71,7 +71,7 @@ Read `references/judgment-routing.md` for handoffs.
 |---|---|---|---|
 | execution mode | `run` or `plan-only` | actionable change or delivery artifact → `run` | explicit non-implementation wording selects `plan-only` |
 | pipeline | `full`, `delivery`, `capability`, or `direct-change` | infer from named inputs | `full` needs explicit opt-in; a named artifact is `delivery`; change entries emit source findings |
-| opening review | `extended-code-review` | none | `full` only; the audit fresh `redo-code-review` requires |
+| opening review | `extended-code-review` | none | original audit for `full` |
 | entry artifact | an exact path | none | `delivery` only: the guide or report the loop starts from |
 | target artifact | exact local path or URL | none | change entries: artifact or codebase to change |
 | requested outcomes | one or more independently checkable changes | none | both change entries |
@@ -91,9 +91,9 @@ Git root; ask only for missing intake evidence or genuine ambiguity.
 
 The lists below are both persisted plan and executable procedure.
 
-### `full` — opt-in, from a review to a re-audit
+### `full` — opt-in, from an opening review to closing measurements
 
-1. `/extended-code-review` — establishes the versioned code audit the closing re-review requires.
+1. `/extended-code-review` establishes the versioned audit that supplies the initial guide.
 2. `/impl-guide` → `/start-impl` → fresh `/impl-verify` against a newer exact implementation report.
 3. If target cards are cumulatively dirty, repair the exact selection on the same guide, even
    with open target IVs. Record those IVs in `O(n)` and carry each through the repair verification.
@@ -208,8 +208,8 @@ and never hosts a verifier or report staging. Record the choice before dispatch.
 Run `round_close.py resume` with the current guide, verification head and live ledger. Use its
 next action and check the exact inputs at the named launch. Print every candidate; each unscheduled one
 carries exactly one of three reasons, never one "skipped": `not legal yet`, `legal but conflicting`,
-`deliberately serialised`. It orders only: it never widens scope, and a candidate the contract
-refuses stays refused — a schedule that runs one is invalid. When this step runs, read
+`deliberately serialised`. It orders only: it never widens scope, and a candidate launch admission
+refuses stays refused. When this step runs, read
 `references/review-cycle-scheduling.md` for the procedure.
 
 ## Termination
@@ -367,7 +367,7 @@ No byte ceiling: the floor and round bound constrain scope.
    without reference evidence.
 2. Read the delivery entry; `full` runs fresh `/extended-code-review` in **both** modes and captures
    its report; change entry writes OP. For guide/verification resume, resolve the guide/sources and
-   replay committed evidence through the oracle to derive clean, dirty, or IV phase.
+   read the committed guide, verification head and live ledger with `round_close.py resume`.
 3. Run `finding_guard.py open --root .`, record `O(0)` and source-row severities. Beside it run the
    read-only parked read, checking nothing out: `git branch --no-merged HEAD
    --format='%(refname:short)'`, then `git rev-list --count HEAD..<branch>`. Record each parked

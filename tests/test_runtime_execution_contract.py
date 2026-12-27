@@ -4519,7 +4519,7 @@ def top_level_runtime_pointer_defects(claude: str, agents: str) -> list[str]:
             for pointer in (
                 "references/runtime-execution.md",
                 "references/review-lifecycle.md",
-                "references/prototype-delivery-phase-machine.md",
+                "round_close.py resume",
             )
             if pointer not in text
         )
