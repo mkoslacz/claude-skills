@@ -106,8 +106,8 @@ guard, and raw ledger digests are validated before the canonical identity projec
 with the exact verification head and ledger; it prints the state `tools/cycle_fold.py` reads from
 the documents at HEAD (verified and dirty cards, open IVs, spent rounds, what is owed, what
 contradicts), and names a launch only when the check guarding it admits it. `progress` and
-`observe` read the same state. The launch checks and the terminal owner still replay the phase
-machine, over the chain the same reader gives them, until W2. A committed direct-only target-IV
+`observe` and the launch checks read the same state. Closing outcome measures the Goal's
+business criteria; resume names what is owed or blocks the next launch. A committed direct-only target-IV
 replan (guide Source = one verification report of the earlier guide) is followed back through its
 predecessor chain, so the cost never restarts. Alias folding belongs to identity comparisons and
 open-set digests; Git reads use the uniquely resolved physical artifact path through `tools/lifecycle_paths.py`; `tests/test_lifecycle_path_census.py` requires every sink to be typed or classified. A report explicitly
@@ -133,8 +133,8 @@ Closing reuses a verification report's `## Effect readings` row iff none
 of its cards' declared scope files changed since its named measured commit, under the existing card
 re-measurement rule
 (cited `reused: <report> at <commit>`; the report reader refuses one after a covering scope change). Any
-emitted `EFF-nn` replaces only its own branch; `references/prototype-delivery-phase-machine.md` owns
-that queue and its blocked gates, so no skill or package adds a second executor or state store.
+emitted `EFF-nn` replaces only its own branch; `round_close.py resume` reads that queue and its
+blocked gates from the committed cycle.
 
 ## Skill map
 
@@ -344,10 +344,9 @@ scratch inventory and execution, and require complete TAP summaries with every u
   Verification dispatch follows `references/runtime-execution.md` Step 3: real runtime isolation or
   serialization, never a probe checkout.
 - Durable full evidence and compact chat projection are owned by
-  `references/review-lifecycle.md#durable-evidence-and-compact-projection`; protected terminal
-  ordering and frozen v1 attestation are owned by
-  `references/prototype-delivery-phase-machine.md#frozen-v1-terminal-attestation` and its executable
-  oracle. A projection never becomes lifecycle authority.
+  `references/review-lifecycle.md#durable-evidence-and-compact-projection`. Use
+  `durable_projection.py` for committed frozen attestations and `round_close.py resume` for the live
+  verdict. A projection never becomes lifecycle authority.
 - **All Node gates rerun fully.** The `### Node gate carry-forward` split and its
   `tools/node_gate_evidence.py` harness were retired together by the cutover's decision D6; the
   heading no longer exists and nothing carries a prior Node result forward. Node falls under
@@ -664,8 +663,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   attribution repair.
 - A stop is a state: `resume` prints `stop_reason` and no launch, and what follows the stop is read.
   `observe` writes no row under a stall in force (`stop_in_force`) while work is owed, the launch
-  checks read that stall, and `round_close.py terminal` attests it — never BOUND or SUCCESS,
-  also with the budget spent. The chain reader joins reports by their card rows and explicit
+  checks read the same stall, even with the budget spent. Goal uses the stopped reason in
+  `resume.next_action` and its empty next attempt. The chain reader joins reports by their card rows and explicit
   Source/`Source guide`/`Impl guide` link, knows a guide by its `### IMPL-nn:` card heading, follows
   exact target-IV replans both ways, and names a fork, cycle, foreign Goal package or unreadable
   report as a contradiction, which `progress` prints in its State line — never the newest file. A review report

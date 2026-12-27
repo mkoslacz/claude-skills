@@ -36,9 +36,9 @@ A protected role launches through one route, in this order:
 
 1. **The toolkit renders the plan.** `python3 <toolkit>/tools/agy_models.py plan` writes one
    `agy-swarm-launch-plan-v1` per role: each member's exact `swarm add` call, its model resolved
-   through the mapping below (the verifier, the outcome owner and the terminal owner take the
+   through the mapping below (the verifier and the outcome owner take the
    judgment model), `share` for a writer and `inherit` for every other role, and the code-owned
-   brief by path and SHA-256 with the terminal protocol and the operator-model exception. A
+   brief by path and SHA-256 with the protected worker protocol and the operator-model exception. A
    member name must pass agy's own rule (lowercase letters, digits, `-` or `_`, starting with a
    letter or digit); any other name is refused before a plan is written.
 2. **The coordinator executes its calls in order**, exactly as rendered.
@@ -83,7 +83,7 @@ models: code, pragmatic, product, UX and tests reviews, `guide-me`, `impl-guide`
 Every protected step takes the launch route above: the toolkit writes the plan, the coordinator
 executes its `swarm add` calls, `collect-heads` runs before `kill` for a `share` writer, `retain`
 runs after it, and the `antigravity` adapter admits each member's `agy-swarm-collection-v1`. The
-verifier, the outcome owner and the terminal owner are one `inherit` member each, at the judgment
+verifier and the outcome owner are one `inherit` member each, at the judgment
 floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path and SHA-256:
 
 | Step | Plan written by | Admitted by |
@@ -92,7 +92,6 @@ floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path an
 | report signing | `round_close.py report-route`/`report-kit --runtime antigravity --agy-models <listing>` | `report-author` |
 | `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | the same `launch-verify` with `--collect`, after `retain --records-dir <launch out>/agy`; it runs `protected_runtime_record.py --runtime antigravity` on the collection; `--preflight` reads the `swarm add` call at the floor |
 | the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | the same `launch-outcome` with `--collect` |
-| the terminal owner | `round_close.py terminal --context <context>` whose runtime is `antigravity`, whose `catalogue` is the listing and whose `record` is `<records-dir>/terminal-owner/collection.json` | `round_close.py terminal --context <context> --collect`, after `retain --records-dir <records-dir>` |
 
 A writer member is named by its brief's agent slug in agy's lowercase grammar
 (`agent1-workstream-a`). Its brief is the Claude route's, at the same path, less the provisioned
@@ -112,8 +111,7 @@ checks that the post names the draft's SHA-256, derives the admitted state from 
 collections, and produces the record floored against the launch context. It writes the record
 into the fence and the field of `report-admitted.md` beside the draft. That bound report is what
 publication stages and gates.
-A blocked post, an altered draft, or a record that does not admit refuses publication by name. The
-terminal owner already works this way: `terminal --collect` admits after `retain`.
+A blocked post, an altered draft, or a record that does not admit refuses publication by name.
 
 ## Install
 

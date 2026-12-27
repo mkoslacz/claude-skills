@@ -38,8 +38,7 @@ input, not a state store.
 The record is the live ledger that `round_close.py ledger-init` created and the package commit
 carries (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
 `BLOCKED` naming `round_close.py ledger-init`; never render briefs, author launch prompts or
-launch writers by hand around the refusal. The live ledger stays the input the terminal owner
-reads; the terminal ledger it writes under `docs/impl-guides/` is a separate immutable output.
+launch writers by hand around the refusal. The live ledger is the input to `round_close.py resume`.
 The existing committed cycle ledger owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
 file, appends each reservation and commits only that record through `lifecycle_gate_dispatch.py
 --commit-index` before the wave base is read, so the base contains it; its event ID joins
@@ -112,7 +111,7 @@ protected hunt bound to a real `Parent cycle` requires this request; omitting th
 still means 1. Absent parent or `none` / `none — standalone goal` means standalone execution,
 which retains its existing launch path without a mandatory budget record. A final immutable
 implementation report is never a mutable cost ledger. Formal `/impl-verify`, `/outcome-review`
-and validated terminal/historical-reader roles retain their existing admission.
+and the validated historical-reader role retain their admission.
 Native protected launch inventories carry the same metadata as `execution_context`;
 `protected_runtime_record.preflight_and_launch` checks and reserves before invoking the transport.
 For a native protected batch launched outside that callback, call `tools/inner_redispatch.py --root . --guide <guide> --wave <N>

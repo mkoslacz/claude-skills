@@ -103,6 +103,6 @@ read or write the retired graph archive.
 Execution is runtime-neutral. `references/runtime-execution.md` solely owns task-class routing,
 capability/profile resolution, workspace/recovery, protected admission, and fallback; this entrypoint
 keeps no vendor or retry matrix. `references/review-lifecycle.md` owns durable evidence and compact
-projection, while `references/prototype-delivery-phase-machine.md` and its executable oracle own the
-frozen terminal attestation. Every in-loop guide/report copies the same Goal doc, First guide, and
+projection. `round_close.py resume` reads the current cycle and the closing outcome carries its
+Goal criteria with evidence. Every in-loop guide/report copies the same Goal doc, First guide, and
 Parent cycle identity; IV/EFF/full replans never mint another package.

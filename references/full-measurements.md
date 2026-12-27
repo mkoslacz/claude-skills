@@ -281,10 +281,8 @@ gate it started within 10 s, and the stop then ends the holder, so it records an
 nothing. Processes a stopped gate started
 itself can outlive the lock, as can a gate whose holder got `kill -9`.
 
-**Claude CLI terminal owner** — `round_close.py terminal` on the `claude-print` route
-runs no measurement: its tools are `Read`, `Glob`, `Grep`, its read-only bootstrap
-commands, and launch-bound `context_packet.py read-source` reads, so it reads committed
-measurement evidence and never produces any.
+`round_close.py resume` reads committed gate results. Its read spends no measurement and
+returns the next action when a gate stops the cycle.
 
 ## The gate declaration
 

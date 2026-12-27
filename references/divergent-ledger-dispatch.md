@@ -9,7 +9,7 @@ exist. No head, outcome, IV or check is copied onto a bootstrap; scope and Goal 
 ## Combined projection
 
 For dispatch, a combined projection closes through original refs: pass the guide's ordered original
-`root_sources` to the phase machine. It is initial work only, never a root, and it is never an effect
+`root_sources` to package preflight. It is initial work only, never a root, and it is never an effect
 source. After one clean common head, the
 harness accounts for each root in a fresh closing session, with fresh readings or valid reused achievements. An `EFF-nn` replaces only its branch; `achieved`
 emits none. Carry the phase reference's printout and blocked ledger.

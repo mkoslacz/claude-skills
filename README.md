@@ -84,6 +84,9 @@ The complete shared rule is [references/review-lifecycle.md](references/review-l
 Its cost is one short `## Handoff` block per artifact plus a local check. Git history and exact
 Markdown links are the audit trail.
 
+For a running cycle, `tools/round_close.py resume` reads the committed guide, verification head
+and live ledger. Its next action points to the launch admission or explains the stop.
+
 - Reports are versioned and never overwritten.
 - New lifecycle artifacts are committed after the check; unrelated work is never staged with them.
 - Every emitted finding has a stable ID and remains open until exact independent verification.

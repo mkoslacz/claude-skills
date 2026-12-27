@@ -155,8 +155,8 @@ no second side: a single observation, and it satisfies no reading that names a d
 
 ## Protected independent admission
 
-`round_close.py terminal` admits a fresh single-turn protected read-only native owner for exact reports and task.
-Its native result is required; `--collect` resumes it and cannot admit an implementation verifier.
+Use `round_close.py resume` to read the current cycle's admitted next step. Closing outcome
+measures the Goal criteria through its own protected admission.
 
 Before `impl-verify`, `outcome-review`, or closing `redo-code-review` reads implementation meaning,
 the protected verdict owner recomputes and reports this complete ephemeral envelope:
@@ -296,10 +296,11 @@ from a JSON facts file into the template `start-impl/SKILL.md` publishes, stage 
 run the staged-role dispatcher with `--execute --then-commit`), `stage-row` (append the stage
 table's row), `observe` (write the ledger's `O(n)` row — the digest of the sorted open refs, its
 cardinality, and the left and entered lists against the previous observation), `retain` (copy the
-round's generated inputs into the repository) and `replay` (rehydrate the phase machine over those
-registers and print the admission). Each step is its own subprocess whose exit status is read; the
-first failing step stops the run and is named, nothing is committed once a gate refused, and a step
-already in the tree is reported done rather than repeated.
+round's generated inputs into the repository). Read the resulting state with `resume`.
+`replay` bootstraps committed round cost before the first current delivery report. Each step is its
+own subprocess whose exit status is read; the first failing step stops the run and is named,
+nothing is committed once a gate refused, and a step already in the tree is reported done rather
+than repeated.
 
 `retain --round N --from <records dir>` copies small generated JSON/text captures, collections,
 declarations, receipts and gate lines to `docs/cycle-state/evidence/round-N/`. It refuses files above
@@ -393,7 +394,7 @@ Generated envelopes add the host bridge. `--resolve --task-class verification` o
 The shell is `read-only`; `plumbrule_admission` derives native facts before judgment. See
 `references/managed-probe-worktrees.md` for `plumbrule_workspace` and `references/full-measurements.md`
 for measurements. Test sandbox/host capabilities before launch and refuse source/Git/toolkit
-outputs. The host owns publication; terminal owners require admission first.
+outputs. The host owns publication after protected admission.
 
 For `no-manual-verifier-uplift`, `tools/codex_thread.py --task-class verification` uses `protected_pair`:
 Astra `high` for `standard/default`, `standard/promoted` and `high/default`; Astra `xhigh` for
@@ -626,8 +627,7 @@ is recorded with `provenance` naming the probe, no wave being declared because a
 A protected verifier uses a guide-less `verification` context: argv and context name
 `orchestrator_runtime`; context also names `execution_runtime`. Before log/socket access, the
 registry admits only same-family pairs. Calls use `provenance: verification`, with no agent, wave
-or declaration. The terminal driver supports Claude CLI and Codex; its phase-machine contract
-owns collection, timeout recovery and host-only gates.
+or declaration. The verifier's retained collection binds its native result before publication.
 
 **A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
 linked worktree's `.git` is a pointer file whose index lock resolves to
@@ -1108,7 +1108,7 @@ tree, not a second machine. **Remedy: serialization** — a `heavy` gate runs al
 |---|---|---|
 | implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe beside a `heavy` gate — serialize |
 | two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe beside a `heavy` gate — serialize |
-| two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe beside a `heavy` gate — serialize |
+| two independent guides' attempts | safe in separate checkouts; each launch checks its own admission | unsafe beside a `heavy` gate — serialize |
 | outcome review beside anything | safe in separate pinned checkouts | safe: it runs no gate block |
 
 Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap

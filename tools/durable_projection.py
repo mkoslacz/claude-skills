@@ -8,8 +8,7 @@ derives the cost vector from that receipt's event identities.  It does not
 write a cache, ledger, receipt, or projection artifact.
 
 Two artifact kinds project.  A lifecycle report projects its ``## Handoff``.
-A terminal ledger, recognised only by the header ``tools/terminal_owner.py``
-renders, has no Handoff: it projects its code-owned target proof, snapshot
+A committed legacy terminal ledger has no Handoff: it projects its target proof, snapshot
 and owner receipt, after each is checked against the protected admission and
 native result it embeds.  A terminal ledger without the owner's receipt
 predates that receipt and is refused; the full ledger stays authoritative.
@@ -74,9 +73,7 @@ SEVERITY_CELL_RE = re.compile(
     r"[^A-Za-z]*(?P<word>critical|crit\.|high|medium|med\.|low)", re.IGNORECASE
 )
 SEVERITY_ABBREVIATIONS = {"crit.": "critical", "med.": "medium"}
-# The exact header `tools/terminal_owner.py` renders; a hand-authored document
-# titled "Terminal ledger" is not a terminal ledger. That module is not imported
-# here: it imports this one through report_preflight.
+# Match the exact committed attestation header. The title alone also occurs in handovers.
 TERMINAL_HEADER_RE = re.compile(
     r"# Terminal ledger\n\n\*\*State:\*\* (?P<state>success|blocked)\n"
     r"\*\*Admission HEAD:\*\* `(?P<head>[0-9a-f]{40})`\n\n"

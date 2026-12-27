@@ -155,7 +155,7 @@ even for selective re-measurement. fail closed unless:
 - guide, goal doc/parent plan, and implementation report agree byte-for-byte on the five-value Goal
   tuple; only a successor migration may replace an unattempted legacy package;
 - its attempted-card set is explicit, duplicate-free, inside the guide, and equals the initial target
-  set or the phase machine's exact repair selection;
+  set or the exact repair selection in the attempt admission;
 - it names `Previous verification-chain head: none` for the first pass, or the exact previous
   committed verification report for a later pass, and that report verifies the same guide; and
 - Git ancestry proves the implementation-report commit is newer than the guide commit on the first
@@ -241,7 +241,7 @@ Use `references/protected-delivery-evidence.md` → `## Whole-block evidence reu
 defects rerun.
 
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
-that guide. Compute the exact repair set from the phase contract and repair only that set; do not
+that guide. Read the exact repair selection from `round_close.py resume` and repair only that set; do not
 create a new guide merely because a card is dirty. Run
 `/start-impl {same-guide} {comma-separated-repair-card-IDs} {exact-verify-report}`. The resulting
 newer implementation report binds to this verification-chain head, and the next selective verify

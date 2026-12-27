@@ -96,7 +96,7 @@ The merged file is a convenience for planning. The original reports remain the e
 source finding must occur exactly once in the projection. When several findings share one
 presentation row, put every exact ref in its first cell, retain each native type and severity, and
 preserve every source ref. `/impl-guide` binds cards to those original refs, never to a merge row
-number. A combined delivery gives `DeliveryPhaseMachine` the ordered original reports as
+number. A combined delivery gives package preflight the ordered original reports as
 `root_sources` while retaining this path as its initial `entry_projection`/`work_source`; it never
 substitutes the projection into its outcome queue. An outcome is measured only for an original source
 report after clean cumulative verification, or for the latest report on that source's own `EFF-nn`

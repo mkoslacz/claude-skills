@@ -175,5 +175,4 @@ conditionally dispatches one fresh outcome measurement per original report. Each
 accounts for its root through fresh readings and permitted reused achievements.
 Only an `EFF-nn` emitted by one of those measurements may become
 that branch's next `work_source` and `effect_source`; it replaces only its own queued branch, and
-an achieved reading emits nothing. Use `references/prototype-delivery-phase-machine.md` for this
-conditional dispatch and its global gates rather than duplicating queue or executor state here.
+an achieved reading emits nothing. Read the due branch and global gates with `round_close.py resume`.

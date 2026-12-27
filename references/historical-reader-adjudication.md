@@ -77,10 +77,10 @@ existing owner, an admitted ordinary attempt within the bound, and fresh correct
    latter still refuses a spent round bound. After an actually authorized correction, the next
    protected verifier must measure this IV under `Repair measurement verification` with unchanged
    requirement and `at_target`; no historical outcome is rewritten, and this check closes nothing.
-6. The checked IV stays a target IV. Once no card is dirty, the next direct-only target-IV replan
-   cards it in its own card whose Source is only that IV, with
-   `TargetIVReplanEvidence.historical_target_ivs` binding IV, original source, original card and
-   closure. The card is record-only when an independent verification already checked the correction
+6. The checked IV stays a target IV. When `round_close.py resume` names a direct-only IV replan,
+   draft it at the exact verification head. Give the IV its own card whose Source is only
+   that IV, retaining its original source, original card and closure in the adjudication evidence.
+   The card is record-only when an independent verification already checked the correction
    and the reader bytes are unchanged; declare no owned paths with the exact execution-plan files
    cell `none` and Scope `Files: none`. Its verifier then needs a fresh positive reading at target
    plus a negative control off target. Otherwise it is executable, scoped to the IV Location, with

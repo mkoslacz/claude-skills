@@ -201,7 +201,7 @@ instead of refusing the scan.
 
 Two committed corrections stay readable, and no command writes a new one. A head correction is
 its report byte for byte with only the previous head changed and a `## Superseded report` section
-naming it: resume, repair-preflight, progress and the terminal read the attempt through it, with
+naming it: resume, repair-preflight and progress read the attempt through it, with
 the same cards, result commit, round, cost and outcomes. A `Source reports` restatement changes
 only that line of a verification (v159 CR-02): the original stays the attempt's verification, and
 its findings keep their identity. A second successor, or one changing any other byte, refuses.
@@ -242,7 +242,7 @@ claiming another implementation. Never infer repair scope from an open OP count 
 
 Preflight, publication, the producer, collection and verifier readiness validate an admission
 strictly: every writer `final_head` tree is re-read. A reader of committed history (resume,
-repair-preflight and terminal chain links, reader-evidence reuse, measurement corrections, a
+repair-preflight chain links, reader-evidence reuse, measurement corrections, a
 committed historical attestation or closing outcome, a terminal ledger projection) passes
 `CommittedReport` from `tools/worker_terminal_record.py`, and Git must prove it: the parsed bytes
 are the one regular blob at that path in the resolved commit, the path was added once with those

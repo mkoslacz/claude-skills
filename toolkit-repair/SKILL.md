@@ -120,7 +120,7 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    `**Chain shape:** option A` or `option B`, which the release check reads in place of a
    `NO_CHAIN_SHAPE` reason. A fix that preserves a hard refusal or changes the delivery phase
    chain carries a `CHAIN_MATRIX` cell in `tests/test_consumer_chain_e2e.py` that drives the
-   consumer's shape to `cycle_complete` and `terminal` in both layouts: the cell runs the lawful
+   consumer's shape through `resume` and `cycle_complete` in both layouts: the cell runs the lawful
    route the refusal now names, and the refused variant stays the cell's negative control, still
    refused (`G-444-D6`), with no `NO_CHAIN_SHAPE` exemption (`G-435-Q1`). Stops when: a temporary
    patch has no open root finding; the change leaves the inline bound, which moves it to the full

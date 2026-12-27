@@ -221,8 +221,7 @@ next_action
 
 This projection only locates full evidence. It cannot mint a lifecycle/terminal outcome, truncate
 the durable artifact, or change phase. Missing path/commit/digest or pre-save emission falls back to
-the full output. Terminal output additionally requires the frozen v1 attestation from the phase
-oracle and `references/prototype-delivery-phase-machine.md`.
+the full output. The live Goal verdict comes from `round_close.py resume`.
 
 The `cost_vector` is code-owned: after those same four steps, invoke
 `python3 <resolved-toolkit>/tools/durable_projection.py --root . --artifact

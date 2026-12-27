@@ -48,10 +48,9 @@ protected admission its writer evidence.
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
 
 **Delivery-round boundary.** Each implementation wave is inside one `/start-impl` attempt. Before
-launching agents, call `begin_implementation_attempt` with the exact guide and selected cards; it
-checks phase and bound, records the pending attempt. The admitted attempt starts a Review Cycle
-`delivery_round` and its fresh independent `/impl-verify` ends it. Only then may agents run.
-`accept_implementation` attaches the later report to that admission and never increments again. The guide's first
+launching agents, use launch admission for the exact guide, head and selected cards. The admitted
+attempt starts a Review Cycle `delivery_round` and its fresh independent `/impl-verify` ends it.
+The later report uses that admission and spends no additional round. The guide's first
 invocation is one round; every dirty exact-repair invocation is the next. The plan-selected bound
 `N` (default 5) blocks preflight attempt `N + 1` before agents or an implementation report exist.
 Waves, commits, retries, and clean outcome do not create another round.
@@ -81,21 +80,18 @@ feedback argument is rejected. It must be one exact committed repository-relativ
 
 ### Repair admission — atomic and fail closed
 
-Only for a repair invocation, before editing, launching, or writing a report, read
-`references/prototype-delivery-phase-machine.md` in full. For every initial or repair invocation,
-run the current in-memory `begin_implementation_attempt` admission with the exact guide and
-selected cards before any work begins. It checks phase, selection, and the plan-selected round bound;
-on
-`BLOCKED`, stop without attempting cards or emitting a lifecycle report; do not launch agents.
-`accept_implementation` is only the post-work attachment of the resulting report to that pending
-admission. Once admission clears, the repair's declaration is generated with `--cards` before the
-agent launches. A repair card closed entirely by a sibling's bytes, with no writer of its own, is
+For a committed cycle, read `round_close.py resume` at the exact guide, verification head and
+live ledger. Use its repair selection and pass those inputs to `repair-preflight`. Initial and
+replanned attempts use their own launch admission before any reservation or agent launch. If
+admission refuses, report the reason and stop before writing a lifecycle report. Once admission
+clears, the repair's declaration is generated with `--cards` before the agent launches.
+A repair card closed entirely by a sibling's bytes, with no writer of its own, is
 declared with `--closed-by <card>=<sibling>` and needs no launch record; note which sibling's
 closure covers it in the report.
 
 Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, repair the exact
-same-guide selection first; the IV stays open. Only after those cards are clean may the oracle
-admit the exact IV guide.
+same-guide selection first; the IV stays open. When those cards are clean, `resume` gives the
+exact head from which to draft the IV guide.
 
 When a repair attempt is admitted, its reader-defect, `repair-preflight` and `--attempt-context`
 rules are in `references/start-impl-templates.md` → `## Repair preflight`.
@@ -168,9 +164,8 @@ Apply their mode and bounds to selected cards, sequential work and integration.
    value still wins and the divergence goes to `## Deviations from plan` as a defect of the guide.
 5. Find shared root causes across cards before launch. One missing mechanism means one fix and a
    merged-card note, not parallel symptom patches.
-6. Run and print `begin_implementation_attempt` after the exact card selection is known and before
-   any agent launch. A returned `BOUND` ends the run with its blocked handover; do not create an
-   implementation report for attempt `N + 1` to test the limit.
+6. Check launch admission after exact card selection and before any agent launch. A returned
+   `BOUND` ends the run with the reason and operator route from `resume`.
 
 ### Think Before Coding and Goal-Driven Execution — the orchestrator's half
 

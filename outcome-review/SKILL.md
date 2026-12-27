@@ -117,7 +117,8 @@ measurement obligations stay the same; v1 continues to require complete original
 
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. This review consumes the collection only after that final capture; a stale collection refuses at the checkout's current `HEAD` and must be re-captured before this delegation.
 
-The closing entry requires cumulative clean and accounts for every original root.
+For closing, use the root or effect and verification head that `round_close.py resume`
+names. `launch-outcome` checks the cumulative clean head; account for every original root.
 
 For a Goal package, read the Goal document bound to the protected launch. Each closing outcome,
 including an effect branch's fresh outcome, judges every Business acceptance criterion with

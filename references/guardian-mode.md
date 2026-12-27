@@ -188,7 +188,7 @@ It covers both hosts, every client/host pair and report-only, with no live sessi
 
 ### 8. Reports and the fix route
 
-1. **The cycle reports.** It sends a toolkit defect with exact evidence: a refusal that blocks a legal step, a crash, or a contract contradiction. It then routes around the defect wherever its own rules allow (`references/continuous-mode.md` `## A toolkit refusal in a foreign repository`), and otherwise stops as it does today. `toolkit-repair`'s `## Consumer side` is the procedure.
+1. **The cycle reports.** It sends a toolkit defect with exact evidence: a refusal that blocks a legal step, a crash, or a contract contradiction. It then routes around the defect wherever its own rules allow (`references/continuous-mode.md` `## A toolkit refusal in a foreign repository`). At a stop, it reports the reason and operator route from `round_close.py resume`. `toolkit-repair`'s `## Consumer side` is the procedure.
 2. **The guardian takes in, commissions and answers** (G-162, G-175). It edits nothing, runs no gate and integrates nothing; `toolkit-repair`'s `## Toolkit side` is the procedure:
    - it answers or acknowledges first;
    - non-blocking `low` friction is recorded as `backlog-intake`, answered with the intake reply and given no autonomous `toolkit-repair` delivery cycle unless the operator directs one; `toolkit-repair` step 1 is the rule's home, and the steps below run for a blocking defect, a hard-invariant violation or explicit operator direction;

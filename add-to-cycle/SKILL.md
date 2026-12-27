@@ -54,8 +54,8 @@ part of the rule, so two readers reach the same outcome from the same tree.
 | Outcome | Condition that selects it | What happens |
 |---|---|---|
 | **refuse** | `git diff --cached --name-only` is non-empty: a staged-role gate is in flight over exactly those paths. | Nothing is written. The refusal names the stage in flight and the exact condition that would admit the request later. |
-| **queue** | The index is empty and the cycle is mid-round — its phase is one of `implement`, `verify`, `verify dirty`, `verify clean`, `outcome`, `effect plan` in `references/review-cycle-phase-contract.py`. | The request is recorded in the running cycle's own decision register and admitted at the next round boundary. |
-| **admit** | The index is empty and the run is at a round boundary — its phase is `success` or `blocked` — or no cycle is running at all. | The request is written into the cycle's ordinary source-report route now. |
+| **queue** | The index is empty and the cycle is mid-round — `resume` still names delivery work in `next_action`. | The request is recorded in the running cycle's own decision register and admitted at the next round boundary. |
+| **admit** | The index is empty and the run is at a round boundary — `resume` reports `cycle_complete` or a blocked reason with no admitted next attempt — or no cycle is running at all. | The request is written into the cycle's ordinary source-report route now. |
 
 ### refuse — a staged-role gate is mid-flight
 
@@ -80,8 +80,7 @@ The refusal is written out, never implied, and it carries three things:
 
 ### queue — the cycle is mid-round
 
-**Condition:** the index is empty and the phase is one of `implement`, `verify`, `verify dirty`,
-`verify clean`, `outcome`, `effect plan`.
+**Condition:** the index is empty and `resume` still names delivery work in `next_action`.
 
 A mid-round tree is not stable enough to accept a new source report — a verification measures a tree
 it did not itself change, and an implementation wave's cards were packed against a fixed card set.
@@ -99,7 +98,8 @@ than inventing one: an unattended run's state store is not created by a question
 
 ### admit — the tree is clean and the run is between rounds
 
-**Condition:** the index is empty and the phase is `success` or `blocked`, or no cycle is running.
+**Condition:** the index is empty. Either no cycle is running, or `resume` reports
+`cycle_complete` or a blocked reason with no admitted next attempt.
 
 The request enters through the ordinary source report `operator-brief` owns, at its exact path under
 the already resolved audit directory, with its own findings and their expected effects. Admission is a routing decision,
@@ -117,9 +117,9 @@ so the outcome can be reproduced from the same tree.
 1. **The index.** `git diff --cached --name-only` — read-only, and the only thing that decides
    between `refuse` and the other two.
 2. **The phase.** The run's stage table (`references/continuous-mode.md` `## Durable run state`)
-   names the lifecycle in flight and what it still owes; the phase vocabulary is
-   `references/review-cycle-phase-contract.py`'s `Phase`. With no stage table on disk, there is no
-   continuous run: report that as absence, never as a phase.
+   names the lifecycle in flight. Read its committed guide, verification head and live ledger
+   with `round_close.py resume` for `phase`, `cycle_complete` and `next_action`. An absent
+   stage table means there is no continuous run.
 
 A condition that cannot be read is not resolved by guessing at it. An unreadable index or an
 unreadable stage table selects `refuse`, and the refusal names which read failed.

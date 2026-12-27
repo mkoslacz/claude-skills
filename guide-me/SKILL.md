@@ -35,8 +35,9 @@ Take the items this session already produced; do not go hunting for new work. Th
 name:
 
 - a fired or waived gate from `review-cycle/SKILL.md`'s operator-gate table;
-- a frozen `BLOCKED` handover — its `stop_reason`, `failed_global_checks`, `unresolved_target_refs`
-  and `next_action` are the raw material, not the answer;
+- a stopped delivery — read the reason, next action, dirty cards and open target refs from
+  `round_close.py resume`. Read the failed checks and exact operator question from its named
+  report or handover; a frozen `BLOCKED` handover still supplies those fields when retained;
 - an open material intake gate (`G-TARGET`, `G-ACCEPTANCE`, `G-REFERENCE`, `G-INJECTION`,
   `G-CONFLICT`, `G-EVIDENCE`, `G-WEB`, `G-DECISION`). When the pending item is one of these, its
   required action is already written in `references/operator-intake-research.md`'s gate table;

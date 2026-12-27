@@ -7,8 +7,7 @@ replay's typed contract. Goal and parent record the selected positive `**Round b
 explicit unlimited request is unsupported and must be resolved before authoring, never replaced
 by 5 or a huge number. A refusal leaves a draft, not permission to bypass replay.
 
-**Live ledger.** A new cycle has no ledger, and every writer admission, replay, resume and the
-terminal owner read one. Once, before emission, run
+**Live ledger.** A new cycle has no ledger, and writer admission, cost-only replay and resume read it. Once, before emission, run
 `round_close.py ledger-init --root <repo> --facts <facts.json>` over the draft package. It writes
 `docs/cycle-state/{plan stem}-ledger-YYYYMMDD-HHMM.md` with its `-stages-` table, records `O(0)`
 through `observe`, runs the complete check above over them, stages exactly its outputs and
@@ -17,8 +16,8 @@ commits nothing; commit them with the package. A metadata successor adds
 carries its spent rounds into `O(0)`. It refuses a standalone Goal, a replan guide (the cycle's
 ledger continues), a second record for the same `**Cycle plan:**` whether committed, staged or
 untracked, and any record once delivery reports exist; a refusal removes only its own files.
-Never re-initialize to regain budget: resume uses `round_close.py resume`. The live ledger stays
-the terminal owner's input; its `docs/impl-guides/` terminal ledger is a separate immutable output.
+Never re-initialize to regain budget. Read the current guide and head with `round_close.py resume`
+and the existing live ledger.
 
 `facts.json.target_findings` must equal the union of the final guide cards' `Source` refs, and
 `facts.json.pointers.target_open_refs` must be a subset of `target_findings`. An uncarded open
@@ -48,8 +47,8 @@ Commit one visible approval per file under `docs/audits/operator-decisions-*.md`
 Use positive decimal integers. Each new bound must strictly increase the preceding effective
 bound. The optional stall window must be at least 2 and cannot decrease. Omit it to keep the
 preceding value. Pass each committed path with `--budget-amendment` in order to both
-`round_close.py resume` and `round_close.py observe` on every replay; the same ordered paths go to
-the terminal owner context as `budget_amendments`, to `wave_driver.py launch-outcome`,
+`round_close.py resume` and `round_close.py observe` when supplying explicit approvals. Pass the same ordered paths to
+`wave_driver.py launch-outcome`,
 `round_evidence.py declare` and `plan-admission` as `--budget-amendment`, and to each wave CLI's
 `--execution-budget` request as `budget_amendments`. The original Goal and plan
 must still agree. Reissue the submitted Goal condition using the effective `N` and `N + 1`. `observe`

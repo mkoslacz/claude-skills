@@ -117,10 +117,10 @@ To continue a queued EFF, the new guide's single `**Source:**` names its exact e
 report and its cards cover that batch's EFF refs. Report content and committed provenance determine
 the predecessor role; `-verify-report-` inside an outcome filename does not make it a verification.
 Keep every original-root closing outcome in the ordered `--outcome` list, followed by each fresh
-effect outcome in execution order. Reconstruction replays the completed original chain and its
-outcomes before `accept_effect_guide`, then the new guide's ordinary implementation, independent
-verification and fresh outcome. Missing roots, conflicting successors or out-of-order artifacts
-refuse instead of being sorted into a plausible history.
+effect outcome in execution order. Use `resume` for the due branch after the original roots close,
+then draft its guide and run its ordinary implementation, independent verification and fresh outcome.
+Missing roots, conflicting successors or out-of-order artifacts refuse instead of being sorted into
+a plausible history.
 
 Before the EFF guide's first implementation, pass its predecessor's closing verification as
 `--verification`; after its own verification exists, pass that exact current head. Pass the
@@ -128,8 +128,8 @@ ordered outcome reports to `round_evidence.py repair-preflight` and `round_close
 when naming the reports explicitly. The attempt context retains the ordered outcome reports
 and dispatch reads them again. Guide admission itself spends no round; its actual implementation
 admission spends the next round once. Repeated read-only replay spends nothing.
-The protected terminal owner uses this same reconstruction and still requires its independent
-Goal assessment and complete measurement evidence. A pending or unavailable effect is not success.
+Closing outcome records the Goal assessment and complete measurement evidence. `resume`
+keeps any pending or unavailable effect owed.
 
 A repair implementation report names its immutable `**Measurement repair supplement:**` path;
 the subsequent verification records `## Repair measurement verification` with `Adjudication`,
@@ -157,7 +157,7 @@ Five rules bind every record in that table, present and future:
 5. **A record whose `Read back by the loop` cell says no is data only** — no threshold, budget,
    comparison or gate is built over it, and no code path reads it back to decide anything.
 
-At the terminal step, a continuous run refuses to report completion while any named record is absent.
+At completion, a continuous run checks `resume` and reports any missing named record.
 The refusal names each missing record rather than reporting a count. An empty register is not an
 absent one: a run with no failures writes an empty failure register, and that is a completion rather
 than a refusal. A run that was never continuous owes no such records.
