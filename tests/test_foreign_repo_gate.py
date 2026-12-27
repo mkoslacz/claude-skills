@@ -24,6 +24,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1674,6 +1675,50 @@ class ConsumerIntegrationGateTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), before)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "src/app.py")
         self.assertFalse(capture.exists())
+
+    def test_round_progress_prints_an_executable_artifact_commit(self) -> None:
+        path = "docs/cycle-state/pending.md"
+        self.stage(path, "# Pending lifecycle note\n")
+        before = self.git("rev-parse", "HEAD")
+        message = self.scratch / "commit message.txt"
+        message.write_text("Record the pending note\n")
+        capture = self.scratch / "artifact capture.json"
+        progress = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/round_close.py"),
+                "progress",
+                "--root",
+                str(self.repo),
+                "--guide",
+                path,
+                "--json",
+            ],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(0, progress.returncode)
+        route = progress.stderr.strip().split("Next: ")[-1]
+        for token, value in {
+            "<resolved-toolkit>": str(ROOT),
+            "<target>": shlex.quote(str(self.repo)),
+            "<message>": shlex.quote(str(message)),
+            "<full base SHA>": before,
+            "<capture.json>": shlex.quote(str(capture)),
+        }.items():
+            route = route.replace(token, value)
+        committed = subprocess.run(
+            shlex.split(route),
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, committed.returncode, committed.stderr)
+        self.assertEqual(path, self.git("diff", "--name-only", f"{before}..HEAD"))
+        self.assertTrue(capture.is_file())
 
     def test_the_a714ccd_shape_validates_its_program_and_keeps_the_readers(
         self,

@@ -67,6 +67,7 @@ from tools.protected_runtime_record import (
 )
 from tools.reader_dependencies import checked_dependencies
 from tools.refusal_route import handover_step, next_step, untail
+from tools.round_evidence import ARTIFACT_COMMIT_ARGUMENTS
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -167,7 +168,7 @@ _TOOL = "python3 <resolved-toolkit>/tools/round_close.py"
 _DISPATCH = "python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py"
 NEXT_FULL_SHA = "git -C <target> rev-parse --verify <revision>^{commit}"
 NEXT_UNSHALLOW = "git -C <target> fetch --unshallow"
-NEXT_COMMIT = f"{_DISPATCH} --root <target> --path <path> --execute --then-commit"
+NEXT_COMMIT = f"{_DISPATCH} {ARTIFACT_COMMIT_ARGUMENTS}"
 NEXT_INTEGRATE = (
     f"{_TOOL} integrate --root <target> --base <wave base> --writer <writer sha> "
     "--message-file <message> --capture-output <capture.json>"

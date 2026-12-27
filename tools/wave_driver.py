@@ -77,6 +77,7 @@ from tools.lifecycle_paths import (
     read_artifact,
 )
 from tools.refusal_route import advisory_warning, next_step, untail
+from tools.round_evidence import ARTIFACT_COMMIT_ARGUMENTS
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,10 +107,7 @@ LAUNCH_OUTCOME_ROUTE = (
     "<verification report> --guide <guide> --head <full head SHA> --model "
     "<family alias> --effort <effort> --run-nonce <nonce> --out <directory>"
 )
-COMMIT_ROUTE = (
-    f"{_tool('lifecycle_gate_dispatch.py')} --root <repository> "
-    "--path <lifecycle artifact> --execute --then-commit"
-)
+COMMIT_ROUTE = f"{_tool('lifecycle_gate_dispatch.py')} {ARTIFACT_COMMIT_ARGUMENTS}"
 
 
 def _driver(*words: object) -> str:

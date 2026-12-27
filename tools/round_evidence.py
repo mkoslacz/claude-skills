@@ -88,6 +88,10 @@ from tools.worker_terminal_record import (
 #: `<resolved-toolkit>`, as `tools/round_close.py`'s `NEXT_*` routes name it, because a
 #: consumer runs it from its own repository.
 _EVIDENCE = "python3 <resolved-toolkit>/tools/round_evidence.py"
+ARTIFACT_COMMIT_ARGUMENTS = (
+    "--root <target> --path <path> --execute --then-commit "
+    "--message-file <message> --capture-base <full base SHA> --capture-output <capture.json>"
+)
 ROUTE_GATE_RUN = (
     f"{_EVIDENCE} gate-run --root <root> --gate <gate> --log <log> -- <argv>"
 )
@@ -6526,7 +6530,7 @@ ROUND_GAP_OUTCOME_ROUTE = (
 )
 ROUND_GAP_COMMIT_ROUTE = (
     f"python3 {shlex.quote(str(Path(__file__).resolve().parents[1] / 'tools' / 'lifecycle_gate_dispatch.py'))} "
-    "--root <repository> --path <lifecycle artifact> --execute --then-commit"
+    f"{ARTIFACT_COMMIT_ARGUMENTS}"
 )
 ROUND_GAP_COMMIT_WORD = re.compile(r"\b[0-9a-f]{7,40}\b")
 
