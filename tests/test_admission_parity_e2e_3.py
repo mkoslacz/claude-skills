@@ -63,6 +63,46 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
                 self.root, self.guide, head, None, ["IMPL-1"]
             ),
         )
+        # Stop at the writer-capture boundary after the real close admits the
+        # saved scope, using the same inputs already compared with resume_machine.
+        revision = base.git(self.root, "rev-parse", "HEAD")
+        close = self.tool(
+            "codex_wave.py",
+            "close",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.guide,
+            "--wave",
+            "1",
+            "--base",
+            revision,
+            "--verification",
+            head,
+            "--cards",
+            "IMPL-1",
+            "--attempt-context",
+            str(context),
+            "--records",
+            str(self.records / "codex-close"),
+            "--worktrees",
+            str(self.directory / "absent-writers"),
+            "--integration",
+            "--integration-base",
+            revision,
+            "--final",
+            "--gate-command",
+            "python3",
+            "-V",
+        )
+        self.assertEqual(1, close.returncode)
+        self.assertTrue(
+            self.reason(close, "codex wave close blocked: ").startswith(
+                "CODEX_WAVE_CLOSE_CAPTURE:"
+            ),
+            close.stderr,
+        )
+        self.assertFalse((self.records / "codex-close" / "close-final-wave-1").exists())
         guide = self.root / self.guide
         denied = ["IMPL-2"]
         rejected = f"{base.alias(self.artifact_root, self.guide)}#IMPL-2"
