@@ -1258,6 +1258,31 @@ class SameStateTests(unittest.TestCase):
             self.assertEqual(old[key], new[key], key)
         self.assertEqual([identity(iv)], new["open_below_floor_ivs"])
 
+    def test_an_iv_a_later_verification_never_names_stays_open(self) -> None:
+        for card, severity, shown in (
+            ("holistic", "medium", "open_target_ivs"),
+            (f"`{A}`", "medium", "open_target_ivs"),
+            ("holistic", "low", "open_below_floor_ivs"),
+        ):
+            with self.subTest(card=card, severity=severity):
+                cycle = Package(self)
+                plain = cycle.edit
+                row = f"| IV-01 | Gap | {severity} | {card} | src/1.py | x | repair |\n"
+                cycle.verify("verified", "partial", ivs=row)
+                iv = f"{cycle.head}#IV-01"
+                due = (iv,) if severity == "medium" else ()
+                cycle.row(OP_2, iv, targets=(OP_2, *due))
+                cycle.edit = plain
+                cycle.verify("verified", "verified")
+                self.assertNotIn("IV-01", cycle.text(cycle.head))
+                cycle.row(iv, targets=due)
+                state = cycle.state()
+                self.assertEqual([identity(iv)], cycle.resume_()[1][shown])
+                self.assertEqual(shown == "open_target_ivs", bool(state.open_targets))
+                self.assertEqual(
+                    "replan" if state.open_targets else "outcome", state.next_step()[0]
+                )
+
     def test_visible_parent_plan_owns_only_its_iv_and_effect_findings(self) -> None:
         parent = "docs/cycle-state/plan.md"
         other = "docs/cycle-state/another-plan.md"
@@ -2713,12 +2738,16 @@ class ResumeOutputTests(unittest.TestCase):
             list(cycle.state().gaps),
         )
 
-    def test_only_a_plain_none_leaves_a_card_without_a_question(self) -> None:
+    def test_a_card_waits_only_for_a_question_its_plan_leaves_open(self) -> None:
         for field, waits in (
             ("none open. The scope is settled.", False),
             ("None.", False),
             ("None of the two layouts was chosen: which one should ship?", True),
-            ("already answered, nothing is asked and the card does not wait.", True),
+            ("already answered, nothing is asked and the card does not wait.", False),
+            ("answered — D-07 in `decisions.md`: the smaller scope.", False),
+            ("Resolved by D3-A in `decisions.md`. Keep the runner.", False),
+            ("already answered in part: which of the two layouts ships?", True),
+            ("Two conditions must both hold before the install.", True),
         ):
             with self.subTest(field=field):
                 cycle = Package(
@@ -2737,41 +2766,6 @@ class ResumeOutputTests(unittest.TestCase):
                 self.assertEqual(
                     {B: field} if waits else {}, cycle.state().awaiting_decision
                 )
-
-    def test_a_guide_recording_an_answer_allows_its_writer_to_return(self) -> None:
-        register = "docs/cycle-state/decisions-gate.md"
-        question = (
-            f"answered — D-07 in `{register}`: the operator chose the smaller scope."
-        )
-        cycle = Package(
-            self,
-            edit=lambda _path, text: text.replace(
-                "### IMPL-2: Card 2\n",
-                f"### IMPL-2: Card 2\n\n**Decision needed:** {question}\n",
-            ),
-        )
-        cycle.verify("verified", "partial")
-        cycle.row(OP_2)
-        self.assertEqual({B: question}, cycle.resume_()[1]["awaiting_decision"])
-        cycle.put(
-            register,
-            "# Decision register\n\n## Operator answers\n\n"
-            "| # | Answer | Operator | Date | Effect |\n"
-            "|---|---|---|---|---|\n"
-            "| D-07 | Use the smaller scope | Operator | 2026-12-22 | IMPL-2 |\n",
-        )
-        resumed = cycle.resume_()[1]
-        answer = round_evidence.repair_preflight(
-            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
-        )
-        self.assertEqual(
-            ({}, [B], True),
-            (
-                resumed["awaiting_decision"],
-                resumed["repair_selection"],
-                answer["launch_admitted"],
-            ),
-        )
 
     def test_resume_only_names_repair_cards_that_have_writers(self) -> None:
         from tests.test_round_evidence import guide

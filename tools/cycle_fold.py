@@ -3359,6 +3359,12 @@ class Admission(NamedTuple):
     reason: str | None
 
 
+# A plan says so where the card grammar wants the field beside a narrowing.
+NOTHING_ASKED = re.compile(
+    r"none\b(?!\s+of\b)|(?:already\s+)?(?:answered|resolved)\b[^?]*$", re.IGNORECASE
+)
+
+
 def decision_cards(facts: Facts, guide: Document) -> dict[str, str]:
     from tools import critical_paths, tier_honouring
 
@@ -3376,7 +3382,7 @@ def decision_cards(facts: Facts, guide: Document) -> dict[str, str]:
         for question in critical_paths._field_values(
             body, critical_paths.DECISION_FIELD
         )
-        if question and not re.match(r"none\b(?!\s+of\b)", question, re.IGNORECASE)
+        if question and not NOTHING_ASKED.match(question)
     }
     return {
         card: questions[name]
@@ -3417,28 +3423,10 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
         for ref in _refs(row[1]) | _refs(row[3])
     }
 
-    def recorded(card: str, question: str) -> bool:
-        # A first-edition guide may cite an answer in its intake register.
-        link = re.match(r"answered — (D-\d+) in `([^`]+\.md)`", question, re.I)
-        if link is None:
-            return False
-        decision, path = link.groups()
-        return any(
-            len(row) == 5
-            and row[0] == decision
-            and all(row[1:4])
-            and key(card)[1]
-            in map(tier_honouring.normalise_card, re.findall(r"\bIMPL-\d+\b", row[4]))
-            for row in _table(
-                report_preflight._visible(facts.text(path) or ""),
-                "| # | Answer | Operator | Date | Effect |",
-            )
-        )
-
     return {
         card: question
         for card, question in questions.items()
-        if key(card) not in answered and not recorded(card, question)
+        if key(card) not in answered
     }
 
 
