@@ -619,6 +619,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                 self.assertNotIn(retired, skill)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_cycle_plan_preserves_the_explicit_runtime_profile_on_every_plan(
         self,
     ) -> None:

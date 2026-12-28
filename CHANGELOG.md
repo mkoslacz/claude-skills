@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+A cycle needs fewer commands from the session that runs it, and the tool writes down what it already knows. Who judges, how many agents judge and what makes a card verified did not change.
+
+### Added
+- **`wave_driver.py publish <launch directory>`** is the one command after the author of a report has finished. It records the launch, commits the report, writes the observation and starts the next agent. Every step refuses exactly as it did when run by hand. A stopped call is repeated with the same command and goes on from the step that failed.
+- **`round_close.py open-cycle`** makes the Goal document, the cycle plan and the ledger from a guide and a short Goal draft, commits them and prints the first `prepare` command. It never touches a file it did not create.
+
+### Changed
+- **`report-kit` fills in the implementation report** from the collected wave: commits, files, tests, gate runs, cost, stage table. The author writes `judgment.json` and runs `report_kit.py sign`. What the records do not say stays open and stops the publication; it is never guessed.
+- `launch-verify` and `launch-outcome` put a checkout into a `--target` that is missing or empty. An empty folder used to be reported as ready without any code in it.
+- A card can be named by its `docs/plumbrule/…` path, and a relative `resume --ledger` is also looked for under `--root`.
+- Evidence that contradicts a card's Scope, or quotes a reading of another commit, is refused in every new report draft.
+
+### Removed
+- **The Claude Workflow stage that waited for Codex (the "launcher").** Waves have started Codex directly since 16.12.81. **A wave prepared the old way can no longer be collected, resumed or closed**: it stops with `DELEGATED_LAUNCHER_REMOVED` and has to be prepared again.
+- The older facts format of `round_close.py report` with `--skill`, and the hand-run `stage-row` and `report-route`. `report-kit` and `publish` do this work.
+- The identity-only form of `package-preflight`: `--root`, `--ledger` and `--stages` are now required.
+- `--collect` of `launch-verify` and `launch-outcome` for Antigravity; `publish` admits the collection.
+
+### Updating during a cycle
+A cycle started on 16.13.19 can be finished with this version. A verification or outcome review launched by 16.13.19 is published by hand once; the refusal of `publish` prints the commands.
+
 ## [16.13.19] - 2026-12-28
 
 One reader now says where a cycle stands. `resume`, `observe`, the launches and the closing checks used to ask two mechanisms that sometimes contradicted each other and stopped work for no reason. The older one is gone.
