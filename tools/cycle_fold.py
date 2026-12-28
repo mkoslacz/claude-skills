@@ -32,7 +32,10 @@ from markdown_it import MarkdownIt
 from tools import attempt_identity, lifecycle_paths, report_preflight, round_close
 from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
 from tools.lifecycle_paths import PhysicalPath, canonical_ref
-from tools.pre_admission_report import selects_pre_admission_blocked_form
+from tools.pre_admission_report import (
+    pre_admission_blocked_report_errors,
+    selects_pre_admission_blocked_form,
+)
 from tools.reader_dependencies import checked_dependencies
 from tools.refusal_route import next_step, untail
 from tools.worker_terminal_record import CommittedReport, absent_writer_heads
@@ -197,8 +200,14 @@ def _record(path: str, text: str) -> Record:
     for ref, classification, _ in _measurements(visible):
         measured[ref] = measured.get(ref, frozenset()) | {classification}
     checks: tuple[bool, ...] | str | None = None
-    # A report blocked before admission imports no checks: its attempt waits for a verifier.
-    if role == VERIFICATION and not selects_pre_admission_blocked_form(text):
+    # A report blocked before admission imports no checks: its attempt waits for a
+    # verifier. The marker alone proves nothing; the whole refusal must read.
+    if role == VERIFICATION and (
+        not selects_pre_admission_blocked_form(text)
+        or pre_admission_blocked_report_errors(
+            text, require_missing_coordinate=False, require_receipt_call=False
+        )
+    ):
         try:
             checks = report_preflight.verification_global_checks(text)
         except report_preflight.DraftError as error:
@@ -2183,19 +2192,19 @@ def unretained(facts: Facts, ledger: Ledger | None) -> tuple[str, ...]:
         if (match := retained.fullmatch(ref)) and int(match[1]) == number
     ]
     if held:
-        kept = json.loads(_blobs(facts.root, held[-1:])[held[-1]])
+        blob = facts.blobs.get(held[-1]) or _blobs(facts.root, held[-1:])[held[-1]]
+        try:
+            kept = json.loads(blob)
+            digest, count = str(kept["digest"]), kept["cardinality"]
+        except (ValueError, KeyError, TypeError):
+            return (f"{name}: the retained snapshot of O({number}) cannot be read",)
         said = ledger.rows[-1].get("O(n) digest + cardinality", "")
-        row = f"`{kept.get('digest')}` · {kept.get('cardinality')}"
         # An older row may print the digest short.
-        if (
-            not said
-            or str(kept.get("digest"))[:16] in said
-            and said.endswith(f"· {kept.get('cardinality')}")
-        ):
+        if not said or digest[:16] in said and said.endswith(f"· {count}"):
             return ()
         return (
-            f"{ledger.path}: O({number}) says {said} and its retained snapshot {row}; "
-            "the next observe refuses until they agree",
+            f"{ledger.path}: O({number}) says {said} and its retained snapshot "
+            f"`{digest}` · {count}; the next observe refuses until they agree",
         )
     folder = round_close.EVIDENCE_ROOT / f"round-{ledger.spent(-1)}"
     return (
@@ -3405,18 +3414,23 @@ class Admission(NamedTuple):
     reason: str | None
 
 
+# An approved row may record that the operator puts the question off, after the letter of
+# the choice; "Deferred rendering" is an answer, "Deferred until Friday" is none.
+PUT_OFF = re.compile(
+    r"(?:D\d+-[A-Z]\W+)?(?:no\b\W*)?(?:"
+    r"(?:defer|postpone)(?:red|d)?\b(?=\W*$|\s*[.,;:(—–-]|\s+(?:until|till|to|for|it|this|the)\b)"
+    r"|undecided\b|pending\b|(?:later|wait)\b(?=\W*$|\s*[.,;:(—–-]|\s+(?:until|till|for)\b)"
+    r"|not (?:yet|now)\b)",
+    re.IGNORECASE,
+)
 # A plan says so where the card grammar wants the field beside a narrowing. A question
 # mark asks, unless the field goes on with the recorded "Answer:".
 NOTHING_ASKED = re.compile(
     r"(?:none\b(?!\s+of\b)|(?:already\s+)?(?:answered|resolved)\b)"
-    r"(?:.*\bAnswer:)?[^?]*$",
-    re.IGNORECASE | re.DOTALL,
-)
-# An approved row may record that the operator puts the question off.
-PUT_OFF = re.compile(
-    r"(?:no\b\W*)?(?:defer|postpone|undecided|later\b|wait\b|not (?:yet|now)\b)",
+    rf"(?:.*\bAnswer:(?!\s*{PUT_OFF.pattern}))?[^?]*$",
     re.IGNORECASE,
 )
+BARE_CARD = re.compile(r"(?<![#\w-])IMPL-\d+\b")
 WAITING = (
     "a card is waiting for an operator decision; an `approved` row of `| Decision | "
     "Question | Answer | Approved scope | Operator | Status |` in "
@@ -3478,26 +3492,48 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
     for path in facts.tree:
         if "/operator-decisions-" not in path or not path.endswith(".md"):
             continue
+        register = facts.text(path) or ""
+        # A bare `IMPL-2` is a card of the one guide the register names.
+        guides = {
+            ref
+            for ref in map(canonical_ref, OPENED.findall(register))
+            if ref in facts.documents and facts.documents[ref].artifact.cards
+        }
         for row in _table(
-            report_preflight._visible(facts.text(path) or ""),
-            "| Decision | Question | Answer |",
+            report_preflight._visible(register), "| Decision | Question | Answer |"
         ):
             if len(row) != 6 or not row[2] or row[5] != "approved":
                 continue
             if PUT_OFF.match(row[2].strip("\"“”'` ")):
                 continue
             asked, scope = (
-                {name for name in map(key, _refs(row[cell])) if name[0] in plans}
+                {key(ref) for ref in _refs(row[cell]) if "#IMPL-" in ref}
+                or {
+                    (guide, tier_honouring.normalise_card(name))
+                    for guide in guides
+                    if len(guides) == 1
+                    for name in BARE_CARD.findall(row[cell])
+                }
                 for cell in (1, 3)
             )
-            rows.append((" ".join(row[1].split()), asked, scope))
+            rows.append(
+                (" ".join(row[1].split()) if guides & plans else "", asked, scope)
+            )
 
     def answers(row: tuple[str, set[Any], set[Any]], card: str, question: str) -> bool:
-        """The row asks about this card, and its scope, where it names cards, holds it."""
+        """The row asks about this card, and its scope, where it names cards of this
+        guide, holds it. Words alone tie only a row that names no card, in a register
+        that names the guide."""
         text, asked, scope = row
         name = key(card)
-        about = name in asked or " ".join(question.split()) in text or scope == {name}
-        return about and (not scope or name in scope)
+        here = {item for item in scope if item[0] in plans}
+        about = (
+            name in asked
+            or scope == {name}
+            or not (asked or scope)
+            and " ".join(question.split()) in text
+        )
+        return about and (not here or name in here)
 
     return {
         card: question
@@ -3512,14 +3548,17 @@ def attempt_scope(
     *,
     wave: bool,
     parked: frozenset[str] = frozenset(),
+    admitted: bool = False,
 ) -> tuple[frozenset[str], str | None]:
     available = state.attempt_selection - parked
-    # A card with a question may join late; one an attempt already took may not leave.
+    # A card with a question may join late; one an attempt already took may not leave,
+    # unless its answer came after this attempt was ``admitted``.
     taken = {
         card
         for item in state.chain.segments[-1].rounds
         for report in item.reports
         for card in report.record.results
+        if not admitted
     }
     required = (available & state.writer_cards) - (state.decision_cards.keys() - taken)
     if state.begun:
@@ -3573,9 +3612,12 @@ def attempt_admission(
     wave: bool = False,
     parked: frozenset[str] = frozenset(),
     continuing: frozenset[str] | None = None,
+    admitted: bool = False,
 ) -> Admission:
     """Admit an exact attempt or one wave of it, from the same state as resume."""
-    selected, reason = attempt_scope(state, cards, wave=wave, parked=parked)
+    selected, reason = attempt_scope(
+        state, cards, wave=wave, parked=parked, admitted=admitted
+    )
     latest = state.ledger.rows[-1] if state.ledger and state.ledger.rows else {}
     known_guides = {state.guide.ref}
     if state.head is None and len(state.chain.segments) > 1:
@@ -4290,7 +4332,8 @@ def replan_refusal(state: State, guide: Document) -> str | None:
     later = {
         ref
         for ref in state.historical
-        if order(ref.partition("#")[0]) > order(guide.ref)
+        if guide.ref in state.cycle.facts.history
+        and order(ref.partition("#")[0]) > order(guide.ref)
     }
     retained = (state.target_ivs | state.historical) - later
     effects = {ref for _, refs in state.effects for ref in refs}

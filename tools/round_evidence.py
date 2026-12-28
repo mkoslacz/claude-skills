@@ -3342,6 +3342,7 @@ def repair_preflight(
         wave=wave,
         parked=parked_cards,
         continuing=continuing,
+        admitted=pending_attempt is not None,
     )
     first_replan = not state.begun and state.guide.ref != package["First guide"]
     if unparked and first_replan and admitted.reason is None:

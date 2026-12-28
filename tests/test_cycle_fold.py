@@ -25,7 +25,7 @@ from tests import test_resume_closures as closures
 from tests import test_round_close as base
 from tests import test_round_close_effect_branch as effects
 from tests.artifact_layout import identity
-from tools import cycle_fold, round_evidence, wave_driver
+from tools import cycle_fold, pre_admission_report, round_evidence, wave_driver
 from tools import round_close as subject
 
 A, B, C = closures.CARD_A, closures.CARD_B, f"{closures.GUIDE}#IMPL-3"
@@ -2738,6 +2738,7 @@ class ResumeOutputTests(unittest.TestCase):
             ("None selected yet. Which output format should we use?", True),
             ("none open. Question: may the code go? Answer: yes. It goes.", False),
             ("none open. Question: may it go? Answer: yes. And its tests?", True),
+            ("Answered in part. Ship now? Answer: pending.", True),
         ):
             with self.subTest(field=field):
                 cycle = Package(
@@ -2768,6 +2769,14 @@ class ResumeOutputTests(unittest.TestCase):
             ("May the writers use a cheaper model?", "yes", f"`{B}`, `{C}`", False),
             (f"`{C}`: which one?", "Defer until a format is chosen", f"`{C}`", False),
             (f"`{C}`: which one?", '"no — not now"; keep it parked', "none", False),
+            (f"`{C}`: which one?", '"D1-A": no — defer', "none", False),
+            (f"`{C}`: which one?", "Deferred rendering", "that card", True),
+            # A bare ID is a card of the one guide the register names; words alone tie
+            # a row of a register that names this guide.
+            (f"IMPL-3: which of the two? (`{GUIDE}`)", "B", "the capture", True),
+            (f"IMPL-2: which one? (`{GUIDE}`)", "B", "the capture", False),
+            ("IMPL-3: which of the two?", "B", "the capture", False),
+            ("which one?", "all", "`docs/audits/other.md#OP-03`", False),
         ):
             with self.subTest(question=question, answer=answer, scope=scope):
                 cycle = waiting(self, row=True)
@@ -2802,6 +2811,12 @@ class ResumeOutputTests(unittest.TestCase):
             f"| G-1 | `{B}`: which one? | the first | that card | operator | approved |\n",
         )
         inputs = (cycle.root, GUIDE, str(cycle.head), cycle.ledger, None)
+        # An attempt admitted before the answer keeps the cards it was admitted with.
+        self.assertIsNone(
+            cycle_fold.attempt_admission(
+                cycle.state(), GUIDE, str(cycle.head), frozenset({A}), admitted=True
+            ).reason
+        )
         whole = round_evidence.repair_preflight(*inputs, [A, B])
         self.assertTrue(whole["launch_admitted"], whole["reason"])
         with self.assertRaises(subject._phase_contract().ScopeViolation) as refused:
@@ -3368,6 +3383,31 @@ class ResumeOutputTests(unittest.TestCase):
                 str(refused.exception).partition(";")[0],
             )
 
+    def test_a_snapshot_nobody_can_read_is_named_and_hides_nothing(self) -> None:
+        for text in ("[]", "{}", "not json"):
+            with self.subTest(text=text):
+                cycle = finished(self)
+                kept = LostReferenceTests.snapshot(cycle).relative_to(cycle.root)
+                cycle.squash(str(kept), text)
+                status, resumed, _ = cycle.resume_()
+                self.assertEqual(
+                    (0, [f"{kept.name}: the retained snapshot of O(1) cannot be read"]),
+                    (status, resumed["gaps"]),
+                )
+
+    def test_the_blocked_marker_alone_hides_no_failed_check(self) -> None:
+        def marked(path: str, text: str) -> str:
+            text = text.replace(
+                "## Verification moment\n",
+                f"## Verification moment\n{pre_admission_report.MARKER_LINE}\n",
+            )
+            return re.sub(r"\| quality gates \| PASS .*\n", gates.FAILED, text)
+
+        cycle = finished(self, marked)
+        self.assertEqual(
+            (False, "gate"), (cycle.state().complete, cycle.state().next_step()[0])
+        )
+
     def test_a_newest_row_that_differs_from_its_snapshot_is_named(self) -> None:
         cycle = Package(self)
         cycle.verify("verified", "partial")
@@ -3795,10 +3835,19 @@ class ReplanAdmissionTests(unittest.TestCase):
         cycle, ref = self.open_iv()
         cycle.put(self.LATER, adjudication(GUIDE, self.LATER))
         cycle.row(ref, f"{self.LATER}#IV-01")
-        cycle.replan(str(cycle.head), ref, guide=self.REPLAN)
+        text = cycle.text(cycle.replan(str(cycle.head), ref, guide=self.REPLAN))
         answer = self.admitted(cycle, self.REPLAN)
         self.assertFalse(answer["launch_admitted"])
         self.assertIn(f"no card names {self.LATER}#IV-01;", answer["reason"])
+        # The draft says so too, however many commits came before it.
+        git(cycle.root, "reset", "-q", "--hard", "HEAD~1")
+        for number in range(12):
+            cycle.put("ledger.md", cycle.text("ledger.md") + f"\nLog {number}\n")
+        cycle.write(self.REPLAN, text)
+        refused = subject.prospective_replan_errors(
+            cycle.root, self.REPLAN, ledger=cycle.ledger, text=text
+        )
+        self.assertIn(f"no card names {self.LATER}#IV-01;", refused[0])
 
     def test_the_correction_of_a_plan_with_two_sources_is_admitted(self) -> None:
         cycle, ref = self.open_iv()
@@ -3818,9 +3867,8 @@ class ReplanAdmissionTests(unittest.TestCase):
     def test_an_iv_the_head_dropped_is_named_instead_of_a_plan_for_it(self) -> None:
         cycle = Package(self)
         cycle.verify("verified", "partial", ivs=self.IV)
-        ref, plain = f"{cycle.head}#IV-01", cycle.edit
+        ref = f"{cycle.head}#IV-01"
         cycle.row(OP_2, ref)
-        cycle.edit = plain
         cycle.verify("not checked", "verified")
         cycle.row(ref)
         # The Goal ends BLOCKED on this null: only the operator has a next act.
