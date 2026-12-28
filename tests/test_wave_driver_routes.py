@@ -556,6 +556,15 @@ class WaveDriverRouteTests(unittest.TestCase):
                 self.assertNotEqual(0, code)
                 route = stderr.partition("Next: ")[2]
                 self.assertEqual(1, route.count(flag), stderr)
+        # A stale --head is named once too, already at the current commit.
+        git(fixture.root, "commit", "--quiet", "--allow-empty", "--message", "next")
+        code, stdout, _stderr = self.launch_verify(
+            fixture, fixture.directory / "route-stale-head"
+        )
+        self.assertNotEqual(0, code)
+        route = stdout.partition("Next: ")[2].partition('"')[0]
+        self.assertEqual(1, route.count("--head"), stdout)
+        self.assertIn(git(fixture.root, "rev-parse", "HEAD"), route)
 
     def test_launch_verify_checks_the_judgment_floor_before_creating_step_artifacts(
         self,

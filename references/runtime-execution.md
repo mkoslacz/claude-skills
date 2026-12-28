@@ -862,14 +862,14 @@ Rules:
   it.** Every rule above resolves the tier of a card; a review, research or evidence fan-out
   carries no card at all, and the orchestrator still owes each agent in it a resolution it
   performs **before launch** via `tools/launch_preconditions.py rung`, except the two protected
-  classes (their row's pair; the launch itself admits it). Read the agent's class off
+  classes (their row's pair, admitted at launch). Read the agent's class off
   `## Task-class routing policy` and resolve that row: a read-only enumeration or
   evidence-gathering agent is `mechanical evidence gathering`, so it resolves to `economy`,
   `evidence-only`; a read-only research, mapping or drafting helper is `research and drafting`,
   so it resolves to `standard/default`, `advisory` with every claim re-verified. The rule keys on
   the task class and never on whether the agent mutates anything: a cardless agent whose class
-  is `independent verification` or `outcome measurement` resolves above `economy`, and one of any
-  other class from its own row. Missing selectors follow
+  is `independent verification` or `outcome measurement` resolves above `economy`, any other
+  class from its own row. Missing selectors follow
   [Delegated routing authority](#delegated-routing-authority).
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the guide execution wave. This
@@ -983,7 +983,7 @@ approval, attribution, and role-floor proof.
 
 | Runtime provides | Mode | Who commits |
 |---|---|---|
-| parallel agents **and** workspace isolation | isolated workspace | each agent, then the orchestrator merges |
+| parallel agents **and** workspace isolation | isolated workspace | the agent or the orchestrator, as its brief says |
 | parallel agents, no isolation | shared working directory | the orchestrator only |
 | no parallel agents | single-agent sequential | the single agent |
 

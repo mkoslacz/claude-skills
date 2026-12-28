@@ -22,10 +22,13 @@ plan, goal doc, ledger, self-reference, Handoff, and command. Preserve existing 
 predecessor paths exactly; `{audit-directory}` and `{implementation-guide-directory}` below mean
 those resolved paths.
 
-When the target has no lifecycle Markdown in either root and `docs/plumbrule/repo-conventions.md` does not exist, first run the one-time repository inventory in `references/repo-inventory.md`, before allocating anything. Without a committed `.plumbrule/full-gate-boundary.json`, `gate-reuse` refuses and the verifier reruns the gate.
+When the target has no lifecycle Markdown in either root and `docs/plumbrule/repo-conventions.md` does not exist, first run the one-time repository inventory in `references/repo-inventory.md`, before allocating anything.
 
 Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
 occurrences with those resolved directories before saving.
+
+Without a committed `.plumbrule/full-gate-boundary.json`, a report commit ends gate reuse: the
+verifier reruns the gate.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.

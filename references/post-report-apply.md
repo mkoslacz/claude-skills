@@ -34,10 +34,9 @@ The "Suggested CLAUDE.md Updates" section stays in the report as a **record of w
 ## Scope guard — a review of somebody else's product
 
 **Apply this phase only when the implementation repo was confirmed in
-PREPARATION and is the repo of the audited product.** Otherwise skip it
-entirely, say so in chat, and leave the Suggested CLAUDE.md Updates section in
-the report as a handoff — never edit the CLAUDE.md of an unrelated working
-directory.
+PREPARATION, is the repo of the audited product and has a CLAUDE.md.** Otherwise
+skip it, say so in chat, and leave the Suggested CLAUDE.md Updates section in the
+report as a handoff — never edit the CLAUDE.md of an unrelated directory.
 
 ## A re-review never closes anything
 

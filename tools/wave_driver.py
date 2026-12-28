@@ -9467,7 +9467,8 @@ def close_round(
                 ),
             ),
             (
-                "Observe the round and replay the chain; continue only when the target subset is empty.",
+                "Observe the round, commit the ledger and the snapshot it wrote, then replay the "
+                "chain; continue only when the target subset is empty.",
                 (
                     f"{round_close_tool} observe --root {shlex.quote(str(root))} "
                     "--ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> "
@@ -9480,9 +9481,10 @@ def close_round(
                 ),
             ),
             (
-                "Launch the closing outcome review, commit its report as in step 6, then repeat "
-                "step 7 with `--terminator success --outcome <outcome report path>`: that "
-                "`observe` also writes the closing stage row. Commit what it wrote.",
+                "Launch the closing outcome review of each source and commit its report as in step "
+                "6. After the last one, `observe` the next `O(n)` as in step 7 with `--terminator "
+                "success`, an `--outcome` per outcome report and the snapshot of step 7 as "
+                "`--previous`; it also writes the closing stage row. Commit what it wrote.",
                 (
                     f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-outcome "
                     f"--root {shlex.quote(str(root))} "
@@ -10920,7 +10922,7 @@ def launch_verify(
             if current != inputs.head:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: {root} is at {current}, not --head {inputs.head}; "
-                    + next_step(f"{LAUNCH_VERIFY_ROUTE} --head {current}")
+                    + next_step(LAUNCH_VERIFY_ROUTE.replace("<full head SHA>", current))
                 )
             log.command(
                 name,
