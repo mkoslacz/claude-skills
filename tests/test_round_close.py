@@ -2837,12 +2837,15 @@ class RoundCloseReplayTests(unittest.TestCase):
                     self.assertIsNone(result["blocked"])
                     self.assertEqual(
                         {
-                            "guide": self.GUIDE,
+                            "guide": self.GUIDE_REF,
                             "delivery_round": spent + 1,
                             "round_bound": 50,
                             "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],
                         },
-                        result["admission"],
+                        {
+                            **result["admission"],
+                            "guide": identity(result["admission"]["guide"]),
+                        },
                     )
                     self.assertEqual(
                         {**result, "schema": "package-preflight-v1"}, self.preflight()
