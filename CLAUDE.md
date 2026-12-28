@@ -538,7 +538,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   close-round `collect.json` of the guide's waves plus `launch-verify/collect-final.json`, a
   `--head` equal to the repository's HEAD (the committed post-verification observation) and a
   required `--target`: a clean checkout of that head outside the repository (for a Claude
-  orchestrator only the owner's `canonical_cwd`; a plain clone under the run directory works), and
+  orchestrator only the owner's `canonical_cwd`; a plain clone outside the repository works), and
   `package-preflight` runs its full check (`--ledger`/`--stages`) only after `ledger-init`.
   `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
   uncommitted declared path without `--message-file`) before any step (16.12.80).
