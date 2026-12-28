@@ -256,26 +256,6 @@ def same_report_revision(
     )
 
 
-def delivery_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
-    """Each chain link's delivery round, by attempt order alone.
-
-    A link whose implementation report differs from its predecessor's opens the
-    next round; one reusing it is a re-measurement and keeps the round. A
-    report's own `**Delivery round:**` ordinal is an author's label and is never
-    read here (pragmatic v155 CR-01).
-    """
-    rounds: list[int] = []
-    previous: str | None = None
-    for implementation in implementations:
-        identity = canonical_ref(implementation)
-        if not rounds:
-            rounds.append(first)
-        else:
-            rounds.append(rounds[-1] + (identity != previous))
-        previous = identity
-    return rounds
-
-
 def prepare_command(request: str = "<request>") -> str:
     """`wave_driver.py prepare`, the route that reserves a writer batch, for *request*."""
     return (

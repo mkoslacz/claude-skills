@@ -60,7 +60,6 @@ from tests.gate_scope import (
 )
 from tests.support import GUARD_SOURCE, load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
-from tests.test_review_cycle_phase_contract import CONTRACT as PHASE_CONTRACT
 from tests.test_skill_behaviour import (
     FULL_PREFIX_COMMAND,
     agent_launch_briefs,
@@ -3732,18 +3731,12 @@ class RepeatableArtifactTests(unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_stem_minted_name_still_carries_its_role_marker(self) -> None:
         """A dropped marker would make every marker gate go quiet, not red."""
+        from tools import round_close
+
         for marker, path in STEM_MINTED_REPORTS.items():
             with self.subTest(marker=marker):
-                self.assertEqual(
-                    PHASE_CONTRACT._exact_markdown_path(
-                        path, kind="stem-minted report", marker=marker
-                    ),
-                    path,
-                )
-                with self.assertRaises(PHASE_CONTRACT.EvidenceViolation):
-                    PHASE_CONTRACT._exact_markdown_path(
-                        UNMARKED_NAME, kind="stem-minted report", marker=marker
-                    )
+                self.assertEqual(marker.strip("-"), round_close._role(path))
+        self.assertEqual("", round_close._role(UNMARKED_NAME) or "")
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_stem_minted_name_still_carries_its_minute_stamp(self) -> None:

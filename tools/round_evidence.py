@@ -3158,53 +3158,6 @@ def parked_decision_entries(
 DECISION_ROW = re.compile(r"^[ \t]*\|[ \t]*(D-\d+)[ \t]*\|.*$", re.MULTILINE)
 
 
-def committed_parked_cards(
-    root: Path, guide: str, cards: Iterable[str], revision: str
-) -> list[dict[str, str]]:
-    """Bind each parked card to its committed decision at the requested revision."""
-    from tools.delegated_routing import _DECISION_LOCATION
-
-    found = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "grep",
-            "-l",
-            "-z",
-            "-E",
-            r"^[[:space:]]*\|[[:space:]]*D-[0-9]+[[:space:]]*\|",
-            revision,
-            "--",
-            "docs",
-        ],
-        capture_output=True,
-        check=False,
-    )
-    if found.returncode not in {0, 1}:
-        raise RoundEvidenceError(
-            f"Git grep refused: {found.stderr.decode().strip()}; {next_step()}"
-        )
-    references: list[str] = []
-    for name in sorted(found.stdout.decode().split("\0")):
-        path = name.removeprefix(f"{revision}:")
-        if path.endswith(".md") and _DECISION_LOCATION.fullmatch(path):
-            physical = committed_physical_path(root, revision, path)
-            text = blob_at(root, revision, physical).decode()
-            references.extend(
-                f"{path}#{row.group(1)}"
-                for row in DECISION_ROW.finditer(text)
-                if Path(guide).name in row.group(0)
-            )
-    wanted = {tier.normalise_card(card.rpartition("#")[2]): card for card in cards}
-    parked: dict[str, dict[str, str]] = {}
-    for row in parked_decision_entries(root, guide, references, revision=revision)[0]:
-        card = wanted.get(tier.normalise_card(row["card"]))
-        if card is not None:
-            parked.setdefault(card, {**row, "card": card})
-    return list(parked.values())
-
-
 def _comparable(context: Mapping[str, Any]) -> str:
     return canonical_json(attempt_identity.context_binding(context))
 

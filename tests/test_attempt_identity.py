@@ -260,32 +260,6 @@ class BudgetCycleTests(unittest.TestCase):
                 )
 
 
-class DeliveryRoundTests(unittest.TestCase):
-    CASES = (
-        ((), 1, []),
-        (("docs/impl-guides/a.md",), 2, [2]),
-        (("docs/impl-guides/a.md", "docs/impl-guides/a.md"), 1, [1, 1]),
-        (
-            ("docs/impl-guides/a.md", "docs/impl-guides/b.md", "docs/impl-guides/b.md"),
-            3,
-            [3, 4, 4],
-        ),
-        (
-            ("docs/impl-guides/a.md", "docs/impl-guides/b.md", "docs/impl-guides/a.md"),
-            1,
-            [1, 2, 3],
-        ),
-    )
-
-    def test_delivery_round_cases(self) -> None:
-        for implementations, first, rounds in self.CASES:
-            with self.subTest(implementations=implementations):
-                self.assertEqual(
-                    attempt_identity.delivery_rounds(implementations, first=first),
-                    rounds,
-                )
-
-
 class DispatchTests(unittest.TestCase):
     BASE = {
         "guide": "docs/impl-guides/g.md",

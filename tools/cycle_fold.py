@@ -4299,20 +4299,6 @@ def _owed_by(state: State, source: str) -> list[str]:
     return [ref for ref in state.unread_effects if ref.rpartition("#")[0] == source]
 
 
-def owed_at_launch(state: State, source: str, named: Iterable[str]) -> list[str]:
-    """What the launch check, replaying the ``named`` outcomes, may not pass over:
-    the source's unmeasured findings (R3) and the open effects of its other
-    outcomes (R15)."""
-    named = set(map(canonical_ref, named))
-    return [_unmeasured(ref, source) for ref in _owed_by(state, source)] + [
-        f"{ref}: an open effect of {source} from an outcome nobody named; name "
-        "it with --outcome"
-        for outcome, refs in state.effects
-        if outcome.record.source_report == source and outcome.ref not in named
-        for ref in refs
-    ]
-
-
 def _unmeasured(ref: str, source: str) -> str:
     return (
         f"{ref}: no closing outcome of {source} measures it; give it an `achieved` "
