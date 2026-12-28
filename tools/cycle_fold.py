@@ -4182,7 +4182,8 @@ def replan_refusal(state: State, guide: Document) -> str | None:
         return (
             f"resume: replan guide {guide.path} lists {len(guide.record.sources)} Sources; "
             "a replan guide in a Goal package names exactly one Source, its predecessor "
-            f"verification or closing outcome report; {next_step()}"
+            "verification or closing outcome report; "
+            + next_step(f"/impl-guide {state.feedback} {package['Severity floor']}")
         )
     (source,) = guide.record.sources
     sources = {
