@@ -3359,6 +3359,7 @@ class ResumeOutputTests(unittest.TestCase):
         # As an inline repair after the closing outcome owes one.
         ask = partial(wave_driver._require_due_outcome, state)
         ask(SOURCE, str(cycle.head))
+        ask(OUTCOME, str(cycle.head))
         for source, head in ((SOURCE, closures.IMPL_1), (ROOT_2, str(cycle.head))):
             with self.assertRaises(wave_driver.WaveDriverError) as refused:
                 ask(source, head)

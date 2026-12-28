@@ -9960,11 +9960,11 @@ def _validate_outcome_observation(
 
 
 def _require_due_outcome(state: Any, source: str, verification: str) -> None:
-    if state.settled and state.cycle.measuring(
-        canonical_ref(source),
-        state.cycle.facts.documents.get(canonical_ref(verification)),
-    ):
-        # Nothing is owed, and this source was read at this head: a reading again, as an
+    from tools.cycle_fold import _measured_head
+
+    head = _measured_head(state.cycle, canonical_ref(source))
+    if state.settled and head and head.ref == canonical_ref(verification):
+        # Nothing is owed: a reading again of a root or of an outcome's effect, as an
         # inline repair after the closing outcome owes one (`references/inline-repair.md`).
         return
     if state.due_outcome is None:
