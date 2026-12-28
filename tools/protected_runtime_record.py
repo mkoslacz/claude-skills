@@ -709,7 +709,10 @@ def validate_runtime_cost_receipt(
 
     local = receipt.get("local")
     if not isinstance(local, Mapping) or set(local) != RUNTIME_COST_LOCAL_FIELDS:
-        errors.append("runtime cost receipt local fields are not exact")
+        errors.append(
+            "runtime cost receipt `local` takes exactly "
+            + ", ".join(sorted(RUNTIME_COST_LOCAL_FIELDS))
+        )
     else:
         errors.extend(
             defect

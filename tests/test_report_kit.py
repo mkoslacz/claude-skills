@@ -238,6 +238,8 @@ class ReportKitTests(unittest.TestCase):
         self.assertIn(
             "tools/report_kit.py signer-decisions --draft <report draft>", brief
         )
+        # The signer never has to find the toolkit that wrote its brief.
+        self.assertNotIn("<resolved-toolkit>", brief)
         self.assertNotIn("## Required readings", brief)
         self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
         self.assertIn(str(self.run_dir.relative_to(self.root)), brief)

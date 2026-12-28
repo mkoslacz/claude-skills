@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -382,7 +383,7 @@ def _brief(
         "",
         f"## Output: {output}",
         "",
-        "Once the implementation report draft has its final contents, run `python3 <resolved-toolkit>/tools/report_kit.py signer-decisions --draft <report draft> --signer-run-id <signer launch no_history_run_id> --output <decisions.json>` and pass that file to `round_close.py report-author --role signer --decisions`.",
+        f"Once the implementation report draft has its final contents, run `python3 {shlex.quote(str(Path(__file__).resolve()))} signer-decisions --draft <report draft> --signer-run-id <signer launch no_history_run_id> --output <decisions.json>` and pass that file to `round_close.py report-author --role signer --decisions`.",
         "",
         "Write only in the report-kit output directory, as `mechanical-report-v1` facts "
         '(`"schema": "mechanical-report-v1"`, `"role": "implementation"`) '

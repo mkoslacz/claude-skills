@@ -1648,7 +1648,10 @@ def full_gate_currency_error(
     if claim is None:
         if not others:
             return None
-        reasons = ["an older run needs `reused from <R>` and gate-reuse"]
+        reasons = [
+            "an older run needs `reused from <R>` and gate-reuse; after a fresh run "
+            "name only its own commit in this row"
+        ]
     else:
         measured = resolved[claim[1]]
         if others - {measured}:

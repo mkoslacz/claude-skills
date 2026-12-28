@@ -92,7 +92,11 @@ class DurableProjectionTests(unittest.TestCase):
         )
         missing = self.receipt()
         del missing["local"]["context_bytes"]
-        self.assertTrue(validate_runtime_cost_receipt(missing))
+        self.assertIn(
+            "runtime cost receipt `local` takes exactly context_bytes, prompt_bytes, "
+            "wall_clock_seconds",
+            validate_runtime_cost_receipt(missing),
+        )
 
     def test_producer_counts_thirteen_extra_calls_from_event_identities(self) -> None:
         events = [{"id": f"launch-{index}", "kind": "launch"} for index in range(13)]

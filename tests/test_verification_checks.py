@@ -384,7 +384,8 @@ class FullGateCurrencyTests(unittest.TestCase):
         with self.assertRaisesRegex(
             report_preflight.DraftError,
             f"full regression: full-gate PASS at {self.measured} is not current "
-            f"for {head}: an older run needs `reused from <R>`",
+            f"for {head}: an older run needs `reused from <R>` and gate-reuse; after a "
+            "fresh run name only its own commit in this row",
         ):
             self.read(f"`{self.measured}`", head)
         self.assertEqual(
