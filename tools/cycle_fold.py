@@ -3418,7 +3418,7 @@ class Admission(NamedTuple):
 # the choice. In doubt the card waits: `WAITING` says what answers it.
 PUT_OFF = re.compile(
     r"(?:D\d+-[A-Z]\W+)?(?:no\b\W*)?"
-    r"(?:defer|postpone|(?:undecided|pending|tbd|later|wait|not (?:yet|now))\b)",
+    r"(?:defer(?:red)?|postponed?|undecided|pending|tbd|later|wait|not (?:yet|now))\b",
     re.IGNORECASE,
 )
 # A plan says so where the card grammar wants the field beside a narrowing. A question
@@ -3432,8 +3432,8 @@ BARE_CARD = re.compile(r"(?<![#\w-])IMPL-\d+\b")
 WAITING = (
     "a card is waiting for an operator decision; an `approved` row of `| Decision | "
     "Question | Answer | Approved scope | Operator | Status |` in "
-    "docs/audits/operator-decisions-<YYYYMMDD-HHMM>.md whose Question names the card "
-    "answers it"
+    "docs/audits/operator-decisions-<YYYYMMDD-HHMM>.md answers it when its Question names "
+    "this card alone, or names it and repeats the plan's question"
 )
 
 
@@ -3522,16 +3522,13 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
         """The row asks this plan's question, or about this card alone, and its scope,
         where it names cards, holds the card."""
         text, asked, scope, register = row
+        words = " ".join(words.partition("?")[0].split())
         name = key(card)
         if scope and name not in scope:
             return False
         ours = name in asked | scope or not asked | scope and register
         return (
-            ours
-            and " ".join(words.split()) in text
-            or asked == {name}
-            or not asked
-            and scope == {name}
+            ours and words in text or asked == {name} or not asked and scope == {name}
         )
 
     return {

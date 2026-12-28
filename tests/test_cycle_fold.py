@@ -2773,6 +2773,7 @@ class ResumeOutputTests(unittest.TestCase):
             (f"`{C}`: which one?", '"no — not now"; keep it parked', "none", False),
             (f"`{C}`: which one?", '"D1-A": no — defer', "none", False),
             (f"`{C}`: which one?", "Deferred pending an approval", "that card", False),
+            (f"`{C}`: which one?", "`DeferredResult`", "that card", True),
             # The plan's own words answer every card they cover; other words only the
             # one card they are about.
             ("which one?", "PDF", f"`{B}`, `{C}`", True),
