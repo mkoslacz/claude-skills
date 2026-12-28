@@ -1,30 +1,54 @@
 # Package intake and metadata correction
 
-Before authoring, run `round_close.py package-preflight --facts <ephemeral-facts.json>` from the
-resolved toolkit for identity-only validation. Before emission/activation, repeat with `--root
-<repo> --ledger <ledger> --stages <stage-table>` for the complete editable package. Both reuse
-replay's typed contract. Goal and parent record the selected positive `**Round bound:**`; an
-explicit unlimited request is unsupported and must be resolved before authoring, never replaced
-by 5 or a huge number. A refusal leaves a draft, not permission to bypass replay.
+`round_close.py open-cycle` opens a new cycle (`references/execution-cost-controls.md` →
+`## Pre-close sequence`). The planner writes the first guide and a Goal draft: `# Goal — <name>` with
+`## Goal`, `## Business acceptance criteria` and `## Scope`. The command reads every other value from
+the guide and the repository; a value without a source refuses the package. Goal and plan record the
+selected positive `**Round bound:**`; an explicit unlimited request is unsupported and must be resolved
+before authoring, never replaced by 5 or a huge number.
 
-**Live ledger.** Writer admission, cost-only replay and resume read the live ledger. Once, before
-emission, run
-`round_close.py ledger-init --root <repo> --facts <facts.json>` over the draft package. It writes
-`docs/cycle-state/{plan stem}-ledger-YYYYMMDD-HHMM.md` with its `-stages-` table, records `O(0)`
-through `observe`, runs the complete check above over them, stages exactly its outputs and
-commits nothing; commit them with the package. A metadata successor adds
-`--cost-predecessor <old ledger>@<full sha>`, which writes the Cost predecessor pair below and
-carries its spent rounds into `O(0)`. It refuses a standalone Goal, a replan guide (the cycle's
-ledger continues), a second record for the same `**Cycle plan:**` whether committed, staged or
-untracked, and any record once delivery reports exist; a refusal removes only its own files.
-Never re-initialize to regain budget. Read the current guide and head with `round_close.py resume`
-and the existing live ledger.
+**Live ledger.** Writer admission, cost-only replay and resume read
+`docs/cycle-state/{plan stem}-ledger-YYYYMMDD-HHMM.md`. `open-cycle` creates it once with its
+`-stages-` table and refuses a replan guide (the cycle's ledger continues) and any record once delivery
+reports exist. Never re-initialize to regain budget. Read the current guide and head with
+`round_close.py resume` and the existing live ledger.
+
+**Facts by hand.** Only a metadata successor or a legacy package writes `<facts.json>`, for
+`round_close.py ledger-init --root <repo> --facts <facts.json> --cost-predecessor <old ledger>@<full sha>`,
+which stages the successor's ledger with its spent rounds and commits nothing, and for `package-preflight`
+and `replay`. Every key is read:
+
+```json
+{
+  "pointers": {
+    "root_sources": ["docs/audits/<source>.md"],
+    "work_source": "docs/audits/<source>.md",
+    "closure_guide": "docs/impl-guides/<first-guide>.md",
+    "current_guide": "docs/impl-guides/<first-guide>.md",
+    "severity_floor": "medium",
+    "round_bound": 50,
+    "target_open_refs": ["docs/audits/<source>.md#OP-01"],
+    "global_open_set": ["docs/audits/<source>.md#OP-01"]
+  },
+  "terminal_context": {
+    "goal_doc": "docs/impl-guides/<first-guide>-goal.md",
+    "goal_sha256": "<64 lowercase hex characters: the SHA-256 of the goal doc's bytes>",
+    "first_guide": "docs/impl-guides/<first-guide>.md",
+    "parent_cycle": "docs/impl-guides/<cycle-plan>.md",
+    "entry_guide": "docs/impl-guides/<first-guide>.md",
+    "severity_floor": "medium",
+    "start_profile": "default",
+    "business_criterion_ids": ["BC-1"]
+  },
+  "target_cards": ["docs/impl-guides/<first-guide>.md#IMPL-1"],
+  "target_findings": ["docs/audits/<source>.md#OP-01"],
+  "attempted_cards": ["docs/impl-guides/<first-guide>.md#IMPL-1"]
+}
+```
 
 `facts.json.target_findings` must equal the union of the final guide cards' `Source` refs, and
 `facts.json.pointers.target_open_refs` must be a subset of `target_findings`. An uncarded open
-finding stays only in `global_open_set` until its decision-register row assigns it; it is not added
-to either target field before then. `global_open_set` is a `pointers` key too, beside
-`target_open_refs`; `target_findings` is top-level.
+finding stays only in `global_open_set` until its decision-register row assigns it.
 
 **Budget amendment.** The bound `N` is fixed for a run, and only the operator's explicit approval
 changes it; no driver, agent, stall or default raises it. The package identity, spent rounds, verified

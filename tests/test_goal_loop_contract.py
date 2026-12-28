@@ -151,11 +151,11 @@ FIRST_GENERATION_SURFACES = ("goal doc", "first guide", "parent cycle")
 # emitted package.
 GOAL_PACKAGE_TEMPLATE_VALUES = {
     "goal doc": {
-        "goal_doc": "{this exact goal-doc path}",
-        "first_guide": "{path to the iteration-0 impl-guide}",
-        "parent_cycle": "{exact Review Cycle plan path | none — standalone goal}",
-        "severity_floor": "{critical | medium | low}",
-        "start_profile": "{default | promoted, copied from the first guide}",
+        "goal_doc": "`{goal doc}`",
+        "first_guide": "`{first guide}`",
+        "parent_cycle": "`{parent cycle}`",
+        "severity_floor": "{floor}",
+        "start_profile": "{start profile}",
     },
     "guide": {
         "goal_doc": "{exact stable goal-doc path; in-loop guides only}",
@@ -182,11 +182,11 @@ GOAL_PACKAGE_TEMPLATE_VALUES = {
         "start_profile": "{exact package profile}",
     },
     "parent cycle": {
-        "goal_doc": "{exact stable goal-doc path}",
-        "first_guide": "{exact iteration-0 guide path}",
-        "parent_cycle": "{this exact cycle-plan path}",
-        "severity_floor": "{critical | medium | low}",
-        "start_profile": "{default | promoted}",
+        "goal_doc": "`{goal doc}`",
+        "first_guide": "`{first guide}`",
+        "parent_cycle": "`{parent cycle}`",
+        "severity_floor": "{floor}",
+        "start_profile": "{start profile}",
     },
 }
 
@@ -512,12 +512,12 @@ def goal_doc_substitutions(goal_docs: Mapping[str, str]) -> dict[str, str]:
             f"{sorted(goal_docs)}"
         )
     return {
-        "{GOAL-DOC PATH}": max(goal_docs, key=len),
-        "{BC-1..BC-n}": f"BC-1..BC-{max_bc}",
+        "{goal doc}": max(goal_docs, key=len),
+        "{criteria}": f"BC-1..BC-{max_bc}",
         # Price a non-default two-digit plan and the literal next attempt rather
         # than silently reintroducing the old fixed five-round wording.
-        "{N}": "12",
-        "{N + 1}": "13",
+        "{round bound}": "12",
+        "{next attempt}": "13",
     }
 
 
@@ -606,7 +606,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         substitutions = goal_doc_substitutions(
             {"docs/impl-guides/" + "x" * 200 + "-goal.md": "BC-1 .. BC-99"}
         )
-        self.assertEqual(substitutions["{BC-1..BC-n}"], "BC-1..BC-99")
+        self.assertEqual(substitutions["{criteria}"], "BC-1..BC-99")
         self.assertEqual(
             len(
                 filled_condition_defects(
@@ -785,7 +785,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_goal_profile_is_recorded_and_preserved_without_inference(self) -> None:
         self.assertIn(
-            "**Start profile:** {default | promoted, copied from the first guide}",
+            "**Start profile:** {start profile}",
             self.goal_loop_text,
         )
         collapsed = " ".join(self.goal_loop_text.split())
@@ -937,8 +937,8 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 )
 
         wrong_goal_doc_placeholder = templates["goal doc"].replace(
-            "**Goal doc:** {this exact goal-doc path}",
-            "**Goal doc:** {path to the iteration-0 impl-guide}",
+            "**Goal doc:** `{goal doc}`",
+            "**Goal doc:** `{first guide}`",
             1,
         )
         with self.assertRaisesRegex(
@@ -1128,7 +1128,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_full_pipeline_uses_the_same_resume_verdict(self) -> None:
         self.assertIn(
-            "**Review Cycle pipeline:** {none | full | delivery | capability | direct-change}",
+            "**Review Cycle pipeline:** {pipeline}",
             self.goal_loop_text,
         )
         self.assertIn(PRINTED_CYCLE_COMPLETE, self.template)

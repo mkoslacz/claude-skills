@@ -1281,6 +1281,7 @@ class AgyLaunchVerifyTests(unittest.TestCase):
                     ),
                     "records_dir": str(out / "agy"),
                     "collect": result["launch"]["collect"],
+                    "publish": result["launch"]["publish"],
                 },
                 (
                     ["python3", str(Path(wave_driver.__file__).resolve())],
@@ -1812,7 +1813,7 @@ class AgyOutcomeTargetTests(unittest.TestCase):
         empty = self.tmp / "empty"
         empty.mkdir()
         for target in (empty, self.tmp / "absent"):
-            wave_driver._ensure_outcome_target(self.root, target, self.head)
+            wave_driver._ensure_target(self.root, target, self.head)
             self.assertEqual(base.git(target, "rev-parse", "HEAD").strip(), self.head)
 
     def test_a_foreign_directory_refuses(self) -> None:
@@ -1822,4 +1823,4 @@ class AgyOutcomeTargetTests(unittest.TestCase):
         foreign.mkdir()
         (foreign / "file").write_text("x", encoding="utf-8")
         with self.assertRaises(wave_driver.WaveDriverError):
-            wave_driver._ensure_outcome_target(self.root, foreign, self.head)
+            wave_driver._ensure_target(self.root, foreign, self.head)

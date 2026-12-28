@@ -146,7 +146,7 @@ class ContractShapeTests(unittest.TestCase):
             "selected numeric `N` and its numeric `N + 1`",
             goal_loop,
         )
-        self.assertIn("dla próby {N + 1} po {N}-tym verify", goal_loop)
+        self.assertIn("dla próby {next attempt} po {round bound}-tym verify", goal_loop)
         recovery = (
             "PROCEED at expected HEAD: native shared writers need start-native PASS, others CLEAN; "
             "otherwise STOP. Never run Git recovery or discard work."

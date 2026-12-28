@@ -3607,6 +3607,11 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
 
     # --- the wave's stage rows and each Claude writer's own report file ----------------
 
+    def verifier_flags(self, run_id: str) -> list[str]:
+        """What the final close of *run_id* hands to the verifier's launch."""
+        inputs = self.records / run_id / "close-round" / "verify-inputs.json"
+        return list(json.loads(inputs.read_text())["launch_verify"])
+
     def stage_table(self) -> Path:
         head, _, tail = (self.root / self.ledger).name.rpartition("-ledger-")
         return (self.root / self.ledger).with_name(f"{head}-stages-{tail}")
@@ -3734,8 +3739,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             (final["integration_head"], True),
             (
                 git(self.root, "rev-parse", "HEAD"),
-                f"--integration-base {final['integration_head']} "
-                in final["next_command"],
+                final["integration_head"] in self.verifier_flags("rw-run-2"),
             ),
         )
         self.assertEqual(

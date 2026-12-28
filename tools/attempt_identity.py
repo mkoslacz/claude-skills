@@ -29,6 +29,11 @@ from tools.lifecycle_paths import canonical_ref
 from tools.refusal_route import next_step
 from tools.worker_terminal_record import canonical_json
 
+#: What a launch leaves beside itself for the `publish` that follows its agent, and
+#: what a final close knows of the verifier's launch.
+LAUNCH_INPUTS_NAME = "launch-inputs.json"
+VERIFY_INPUTS_NAME = "verify-inputs.json"
+
 
 @dataclass(frozen=True)
 class AttemptIdentity:

@@ -13,15 +13,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from tests.artifact_layout import identity
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tests.report_authorship_fixture import author as fixture_author
 from tools import (
     claude_models,
-    implementation_authorship,
+    report_facts,
     report_kit,
     round_close,
     round_evidence,
@@ -218,6 +218,11 @@ class ReportKitTests(unittest.TestCase):
                 "signer-brief.sha256",
                 "signer-run/signer.workflow.js",
                 "signer-run/signer-route.json",
+                "facts-draft.json",
+                "required-readings.json",
+                "diff.json",
+                "artifact-path.txt",
+                "launch-inputs.json",
             },
             {
                 path.relative_to(self.output).as_posix()
@@ -235,24 +240,23 @@ class ReportKitTests(unittest.TestCase):
         self.assertEqual(digest + "\n", digest_path.read_text(encoding="utf-8"))
         self.assertIn(digest, script)
         self.assertIn(report_kit.NO_REMEASUREMENT_RULE, brief)
-        self.assertIn(
-            "tools/report_kit.py signer-decisions --draft <report draft>", brief
-        )
+        self.assertIn(f"tools/report_kit.py sign {self.output.resolve()}", brief)
         # The signer never has to find the toolkit that wrote its brief.
         self.assertNotIn("<resolved-toolkit>", brief)
-        self.assertNotIn("## Required readings", brief)
         self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
         self.assertIn(str(self.run_dir.relative_to(self.root)), brief)
         self.assertIn(str(self.collection.relative_to(self.root)), brief)
         for number in range(1, 4):
             self.assertIn(f"{self.guide.relative_to(self.root)}#IMPL-{number}", brief)
+        facts = json.loads((self.output / "facts-draft.json").read_text())
+        sections = facts["sections"]
         for heading in ("## Card walk", "## Probe results"):
             table = round_close._table_header_rows(
                 round_close._section_body_lines(template_lines, heading)
             )[0]
-            self.assertIn(heading, brief)
-            self.assertIn(table[0], brief)
-            self.assertIn(table[1], brief)
+            self.assertEqual(
+                "\n".join(table[:2]), sections[heading.removeprefix("## ")]
+            )
         basis = json.loads(
             Path(result["roles"][role]["route"]).read_text(encoding="utf-8")
         )["basis"]["outcomes"]
@@ -297,24 +301,26 @@ class ReportKitTests(unittest.TestCase):
             catalogue=self.catalogue,
         )
 
-        brief_path = self.output / "signer-brief.md"
-        brief = brief_path.read_text(encoding="utf-8")
-        section = brief.split("## Required readings\n\n", 1)[1]
-        self.assertEqual(
-            [reading["card"] for reading in readings],
-            re.findall(r"^### `(.*)`$", section, re.MULTILINE),
-        )
+        facts = json.loads((self.output / "facts-draft.json").read_text())
+        results = facts["sections"]["Card results"]
         self.assertEqual(
             [
-                value
+                (
+                    reading["card"].rpartition("#")[2],
+                    reading["command"],
+                    reading["result"],
+                )
                 for reading in readings
-                for value in (reading["command"], reading["result"])
             ],
-            re.findall(r"```text\n(.*?)\n```", section, re.DOTALL),
+            re.findall(
+                r"### (IMPL-\d)\n.*?Command:\n\n```text\n(.*?)\n```\n\n"
+                r"Result:\n\n```text\n(.*?)\n```",
+                results,
+                re.DOTALL,
+            ),
         )
         self.assertEqual(
-            hashlib.sha256(brief_path.read_bytes()).hexdigest() + "\n",
-            (self.output / "signer-brief.sha256").read_text(encoding="utf-8"),
+            readings, json.loads((self.output / "required-readings.json").read_text())
         )
 
     def test_the_signer_brief_keeps_the_drafter_record(self) -> None:
@@ -353,7 +359,9 @@ class ReportKitTests(unittest.TestCase):
         no_draft_brief = Path(without_draft["roles"]["signer"]["brief"]).read_text(
             encoding="utf-8"
         )
-        no_draft_lines = no_draft_brief.splitlines()
+        no_draft_lines = no_draft_brief.replace(
+            "/without-draft", "/with-draft"
+        ).splitlines()
         no_draft_guide = next(
             index
             for index, line in enumerate(no_draft_lines)
@@ -380,13 +388,10 @@ class ReportKitTests(unittest.TestCase):
             catalogue=self.catalogue,
         )
 
-        brief = (self.output / "signer-brief.md").read_text(encoding="utf-8")
+        filled = json.loads((self.output / "facts-draft.json").read_text())
         self.assertEqual(
-            {
-                "schema": round_close.report_preflight.SCHEMA,
-                "role": "implementation",
-            },
-            dict(re.findall(r'`"([^"]+)": "([^"]+)"`', brief)),
+            (round_close.report_preflight.SCHEMA, "implementation"),
+            (filled["schema"], filled["role"]),
         )
 
         sentence = (
@@ -879,20 +884,6 @@ class ReportKitTests(unittest.TestCase):
             "resolved"
         ]
 
-    def test_the_signer_brief_dry_runs_its_publication_gate_before_returning(
-        self,
-    ) -> None:
-        # G-399 (v147 CR-01): the signer is a report producer, so its generated
-        # brief carries the staged-gate dry run between Output and Summary labels.
-        result, _ = self.claude_kit()
-        brief = Path(result["roles"]["signer"]["brief"]).read_text(encoding="utf-8")
-        lines = brief.splitlines()
-        labels = lines.index("## Summary labels")
-        self.assertEqual(
-            (lines[labels - 2], lines[labels - 1]),
-            (report_kit.STAGED_GATE_DRY_RUN, ""),
-        )
-
     def test_a_single_author_kit_uses_its_admitted_outcome_map(self) -> None:
         result, cache = self.claude_kit()
         signer = result["roles"]["signer"]
@@ -998,11 +989,7 @@ class ReportKitTests(unittest.TestCase):
             runtime="codex",
             catalogue=self.catalogue.relative_to(self.root),
         )
-        brief = (self.output / "signer-brief.md").read_text(encoding="utf-8")
-        match = re.search(r"```json\n(\{.*?\})\n```", brief, re.DOTALL)
-        self.assertIsNotNone(match)
-        assert match is not None
-        facts = json.loads(match.group(1))
+        facts = json.loads((self.output / "facts-draft.json").read_text())
         facts.pop("cost")
         path = "docs/impl-guides/fixture-impl-report-20261207-1400.md"
         with self.assertRaises(report_preflight.DraftError):
@@ -1028,35 +1015,19 @@ class ReportKitTests(unittest.TestCase):
             ],
         )
 
-    def test_signer_brief_wave_gate_examples_pass_the_published_reader(self) -> None:
+    def test_the_filled_wave_gate_status_passes_the_published_reader(self) -> None:
         from tools import report_preflight
 
-        brief = report_kit._brief(
-            "signer",
-            guide="g",
-            card_ids=["IMPL-1"],
-            run_dirs=[],
-            collections=[],
-            summary_labels=[],
-            sections=[],
-            card_walk_table=("", ""),
-            probe_table=("", ""),
-            probe_owed=False,
-        )
-        examples = re.findall(r"`(wave \d+: [^`]*)`", brief)
-        self.assertTrue(examples)
-        waves = max(int(re.match(r"wave (\d+)", item).group(1)) for item in examples)
+        close = self.run_dir / "close-round" / "06-close.out"
+        close.parent.mkdir()
+        close.write_text(json.dumps({"steps": [{"step": "gate", "exit": 0}]}))
+        filled = report_facts._gate_status(self.run_dir, 1)
         skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         field = report_preflight.published_wave_gate_field(skill)
-        line = f"- **{field}:** " + "; ".join(examples)
-        self.assertEqual(
-            report_preflight.wave_gate_record_defects(line, waves, field), []
-        )
-        bare = report_preflight.wave_gate_record_defects(
-            f"- **{field}:** wave 1: 0", 1, field
-        )
-        self.assertEqual(len(bare), 1)
-        self.assertEqual(bare[0][:8], "wave 1: ")
+        line = f"- **{field}:** {filled}"
+        self.assertEqual([], report_preflight.wave_gate_record_defects(line, 1, field))
+        close.write_text(json.dumps({"steps": []}))
+        self.assertEqual(report_facts.OPEN, report_facts._gate_status(self.run_dir, 1))
 
     def test_signer_owned_values_are_not_prefilled_in_the_skeleton(self) -> None:
         self.assertEqual(class_history_sites(ROOT), [])
@@ -1468,100 +1439,48 @@ class CollectionCoverageTests(unittest.TestCase):
                 self.assertTrue((self.root / output_name / "signer-brief.md").is_file())
 
 
-class SignerDecisionsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.draft = self.root / "draft.md"
-        self.draft.write_text(
-            DRAFT.replace("{outcome}", "implemented"), encoding="utf-8"
-        )
-        self.output = self.root / "decisions.json"
+class AuthorJudgmentTests(unittest.TestCase):
+    """`report_facts.judged`: the author's answers join the filled facts, or refuse."""
 
-    def run_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(ROOT / "tools" / "report_kit.py"), *arguments],
-            cwd=self.root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-    def test_signer_decisions_cli_emits_the_actual_signer_input(self) -> None:
-        signer = fixture_author(self.root, "signer")
-        signer_run_id = signer["launch_receipt"]["no_history_run_id"]
-        help_result = self.run_cli("signer-decisions", "--help")
-        self.assertEqual(0, help_result.returncode, help_result.stderr)
-        completed = self.run_cli(
-            "signer-decisions",
-            "--draft",
-            str(self.draft),
-            "--signer-run-id",
-            signer_run_id,
-            "--output",
-            str(self.output),
-        )
-        self.assertEqual(0, completed.returncode, completed.stderr)
-
-        text = self.draft.read_text(encoding="utf-8")
-        decisions = json.loads(self.output.read_text(encoding="utf-8"))
-        self.assertEqual(
-            {"signer_run_id", "report_sha256", "card_outcomes"}, set(decisions)
-        )
-        self.assertEqual(signer_run_id, decisions["signer_run_id"])
-        self.assertEqual(
-            implementation_authorship.content_digest(text), decisions["report_sha256"]
-        )
-        self.assertEqual(
-            implementation_authorship.card_outcomes(text), decisions["card_outcomes"]
-        )
-
-        signed = implementation_authorship.sign(
-            text,
-            author=signer,
-            decisions=decisions,
-            admission={
-                "head": "a" * 40,
-                "preflight": 0,
-                "finding_guard": 0,
-                "report_sha256": decisions["report_sha256"],
+    def facts(self) -> dict[str, Any]:
+        return {
+            "sections": {
+                "Summary": {"fields": {"Result commit": "`abc`", "Warnings": "x"}},
+                "Card results": "| `g.md#IMPL-1` | <outcome> | <evidence> |",
+                "Deviations from plan": "<section body>",
             },
-        )
-        self.assertEqual([], implementation_authorship.errors(signed))
+            "handoff": {"State": "<state>"},
+        }
 
-    def test_malformed_draft_and_invalid_id_do_not_write_partial_output(self) -> None:
-        self.draft.write_text("not a report\n", encoding="utf-8")
-        malformed = self.run_cli(
-            "signer-decisions",
-            "--draft",
-            str(self.draft),
-            "--signer-run-id",
-            "report-signer-123",
-            "--output",
-            str(self.output),
-        )
-        self.assertEqual(2, malformed.returncode)
-        self.assertFalse(self.output.exists())
+    ANSWERS: ClassVar[dict[str, Any]] = {
+        "IMPL-1": {"outcome": "failed", "evidence": r"\1 refused `x | y`"},
+        "State": "partial",
+        "Deviations from plan": "none",
+    }
 
-        self.draft.write_text(
-            DRAFT.replace("{outcome}", "implemented"), encoding="utf-8"
+    def test_the_answers_fill_exactly_the_open_values(self) -> None:
+        joined = report_facts.judged(self.facts(), self.ANSWERS)
+        self.assertEqual(
+            r"| `g.md#IMPL-1` | failed | \1 refused `x | y` |",
+            joined["sections"]["Card results"],
         )
-        invalid_id = self.run_cli(
-            "signer-decisions",
-            "--draft",
-            str(self.draft),
-            "--signer-run-id",
-            "   ",
-            "--output",
-            str(self.output),
-        )
-        self.assertEqual(2, invalid_id.returncode)
-        self.assertFalse(self.output.exists())
+        self.assertEqual("partial", joined["handoff"]["State"])
+        self.assertEqual([], report_facts.open_values(joined))
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_an_unanswered_or_unknown_name_refuses_naming_it(self) -> None:
+        for name in self.ANSWERS:
+            answers = {key: self.ANSWERS[key] for key in self.ANSWERS if key != name}
+            place = "Card results" if name == "IMPL-1" else name
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(ValueError, f"nobody answered .*{place}"),
+            ):
+                report_facts.judged(self.facts(), answers)
+        for extra in ({"Surprise": "x"}, {"IMPL-9": {"outcome": "implemented"}}):
+            with self.assertRaisesRegex(
+                ValueError, f"no place for {next(iter(extra))}"
+            ):
+                report_facts.judged(self.facts(), {**self.ANSWERS, **extra})
 
 
 class ReportKitRefusalRouteTests(unittest.TestCase):

@@ -46,7 +46,7 @@ If the goal is loose (work is fine to describe loosely — the **success criteri
    is re-planned from its exact report into a new guide. The first guide and every IV/EFF/full
    replacement guide carry the same Goal doc, First guide, Parent cycle, severity floor, and Start
    profile identity.
-2. **The stable goal-doc** — `docs/impl-guides/{first-guide-stem}-goal.md`. Persists across all iterations; the condition points at it. Create it once; a validated resume reuses it and never overwrites it.
+2. **The stable goal-doc** — `docs/impl-guides/{first-guide-stem}-goal.md`. Persists across all iterations; the condition points at it. Create it once; a validated resume reuses it and never overwrites it. With a parent Review Cycle, write only a **Goal draft** outside the repository — `# Goal — <name>`, `## Goal` (one sentence: the business outcome), `## Business acceptance criteria` (a table of `BC-n`, observable criterion, how to verify: goal-level and immutable, never per-card DoD) and `## Scope` — and `round_close.py open-cycle` fills the rest of the template and the condition. A standalone goal fills them by hand, with Parent cycle `none — standalone goal`.
 3. **The activation-ready condition string** — display it for standalone impl-guide; return it to a
    parent Review Cycle, which submits it directly in `run`. Creating the string never activates it
    or authorizes agents. Template below.
@@ -95,8 +95,7 @@ ancestry with `round_close.py resume`. Follow the outcome, repair or replan that
 ## Package intake and metadata correction
 
 Before package authoring, emission, activation or attempted metadata correction, use
-`references/package-intake.md`: identity-only preflight, full editable-package validation, and
-committed replay. Unsupported unlimited budgets stop intake; successors preserve history and cost.
+`references/package-intake.md`: `open-cycle` for a new package, committed replay for a correction. Unsupported unlimited budgets stop intake; successors preserve history and cost.
 
 ## Divergent blocked-ledger continuation
 
@@ -232,7 +231,7 @@ replacement guides and reports copy the adopted tuple like any other package.
   `references/review-cycle-scheduling.md` → Hand-written pre-verify stop.
 
 ## Guardrails
-- Max delivery rounds: `N`, the `Round bound` above, of executable
+- Max delivery rounds: the plan-selected positive bound `N`, the `Round bound` above, of executable
   implementation → fresh-verification attempts. The `N`th may reach its cumulative-clean outcome;
   admission for attempt `N + 1` is `BLOCKED` before agents or an implementation
   report.

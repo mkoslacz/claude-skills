@@ -90,6 +90,7 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
         "begin_implementation_attempt, replay",
     ),
     ("tools/round_close.py", "ledger-init"): ("oracle", "observe, replay"),
+    ("tools/round_close.py", "open-cycle"): ("inherits", "runs ledger-init"),
     ("tools/round_close.py", "stage-row"): ("none", "a stage-table row"),
     ("tools/round_close.py", "observe"): ("oracle", "cycle_state"),
     ("tools/round_close.py", "progress"): ("none", "read-only display"),
@@ -138,6 +139,10 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
     ("tools/wave_driver.py", "launch-outcome"): (
         "exception",
         "a launch cannot know whether its outcome is closing or scoped",
+    ),
+    ("tools/wave_driver.py", "publish"): (
+        "inherits",
+        "runs launch-verify and launch-outcome, each with its own check",
     ),
     ("tools/wave_driver.py", "retain"): ("none", "evidence retention"),
 }

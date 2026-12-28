@@ -6173,6 +6173,9 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    ledger = getattr(args, "ledger", None)
+    if ledger is not None and getattr(args, "root", None) and not ledger.exists():
+        args.ledger = args.root / ledger
     try:
         if args.command == "integrate":
             result: dict[str, Any] = integrate(

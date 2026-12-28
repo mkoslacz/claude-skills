@@ -684,7 +684,7 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "_collection_reached_head": 5,
         "_committed_artifact_text": 1,
         "_delegated_worktree": 2,
-        "_ensure_verify_target": 6,
+        "_ensure_target": 6,
         "_gap_commits_admitted": 2,
         "_git": 1,
         "_ignored_bytes": 2,

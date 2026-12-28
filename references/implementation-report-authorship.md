@@ -29,13 +29,16 @@ section. Before signing or committing the editable draft, run
 by the signer below. The author's last preflight before returning adds `--staged-gate`, per
 `references/report-draft-preflight.md`; the signer brief carries that step.
 
-Run `round_close.py report-kit` to generate the single author's brief and route-bound launch script
-from the guide, run directories, and collection files. Resolve the author before launch with
+Run `round_close.py report-kit` after the final close. From the guide, run directories and collections
+it fills every value the records hold into `facts-draft.json` and writes the single author's brief and
+route-bound launch script. The author answers only the open values, in `judgment.json`, and runs
+`report_kit.py sign`, which refuses an unanswered value, renders the report and runs its publication
+gate. `wave_driver.py publish <report-kit directory>` then records the native launch, commits the report
+and launches the verifier. The steps below are what those commands run.
+
+Resolve the author before launch with
 `round_close.py report-route --role signer --runtime claude-code|codex`. It resolves the canonical
-pair through the existing route authority and returns the resolution to bind to that launch. The
-author assembles the report in `facts-signed.json`, then the native launch is recorded with
-`round_close.py report-author --role signer --resolution <resolution.json> --native
-<launch-record>`.
+pair through the existing route authority and returns the resolution to bind to that launch.
 
 The author's report draft has no drafter record. Render it with
 `round_close.py draft --facts <facts.json> --artifact-path <report path>`, and pass that draft as

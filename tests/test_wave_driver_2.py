@@ -24,7 +24,7 @@ import tempfile
 import time
 import unittest
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
@@ -660,7 +660,11 @@ class CloseRoundTests(base.StubToolkitFixture):
         return [step["step"] for step in result["steps"]]
 
     def handover(self) -> tuple[dict[str, str], str, list[str]]:
-        """The handover's `- Key: value` fields, its next-command note and its fenced command words."""
+        """The handover's `- Key: value` fields, its next-command note and its fenced command words.
+
+        A final close hands the verifier's launch to `publish` as `verify-inputs.json`:
+        its words are that launch, as `publish` starts it, before the report's own values.
+        """
 
         text = (self.run_dir / "close-round" / "handover.md").read_text()
         fields = dict(
@@ -669,8 +673,23 @@ class CloseRoundTests(base.StubToolkitFixture):
             if line.startswith("- ") and ": " in line
         )
         note = text.split("## Next command\n\n", 1)[1].split("\n\n```", 1)[0]
-        command = text.split("```\n", 1)[1].split("\n```", 1)[0]
-        return fields, note, shlex.split(command)
+        words = shlex.split(text.split("```\n", 1)[1].split("\n```", 1)[0])
+        inputs = self.run_dir / "close-round" / "verify-inputs.json"
+        if words[2:3] == ["report-kit"] and inputs.is_file():
+            tool = str(Path(words[1]).with_name("wave_driver.py"))
+            flags = json.loads(inputs.read_text())["launch_verify"]
+            words = [words[0], tool, "launch-verify", *flags]
+            words += ["--report", "<implementation report path>"]
+            words += ["--head", "<report commit>", "--model", "<family alias>"]
+            words += ["--effort", "<effort>", "--run-nonce", "<nonce>"]
+            words += ["--out", str(self.run_dir / "launch-verify")]
+        return fields, note, words
+
+    def handed(self, result: Mapping[str, Any]) -> list[str]:
+        """The next command's words, or a final close's verifier launch."""
+
+        words = shlex.split(result["next_command"])
+        return self.handover()[2] if words[2:3] == ["report-kit"] else words
 
     def called(self, tool: str) -> int:
         return self.tools_called().count(tool)
@@ -830,7 +849,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             ["close-round", "1", "run-1"], words[words.index("close-round") :][:3]
         )
-        self.assertEqual(result["next_command"], shlex.join(words))
+        self.assertEqual(self.handed(result), words)
 
         # Repaired, the same invocation resumes and closes the wave.
         del os.environ[self.COMMIT_EXIT]
@@ -1423,7 +1442,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             0, json.loads((directory / "target-gate.record.json").read_text())["exit"]
         )
         self.assertTrue((directory / "target-gate.log.environment.json").is_file())
-        words = shlex.split(result["next_command"])
+        words = self.handed(result)
         self.assertEqual(
             ["--gate-environment", str(directory / "target-gate.log.environment.json")],
             words[words.index("--gate-environment") :][:2],
@@ -1796,7 +1815,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
 
         launch_input = json.loads((self.run_dir / "launch-input.json").read_text())
-        words = shlex.split(result["next_command"])
+        words = self.handed(result)
         parsed, _unknown = subject._parser().parse_known_args(words[2:])
         self.assertEqual(result["integration_head"], parsed.integration_base)
         self.assertNotEqual(launch_input["base"], parsed.integration_base)
@@ -1847,9 +1866,7 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         self.assertFalse((self.run_dir / "operator-acts.json").exists())
-        parsed, _unknown = subject._parser().parse_known_args(
-            shlex.split(result["next_command"])[2:]
-        )
+        parsed, _unknown = subject._parser().parse_known_args(self.handed(result)[2:])
         self.assertEqual([earlier, self.run_dir / "collect.json"], parsed.collection)
 
     def test_real_single_wave_collection_is_admitted_from_the_handover_base(
@@ -1857,7 +1874,7 @@ class CloseRoundTests(base.StubToolkitFixture):
     ) -> None:
         code, result, err = self.close_round("--final")
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        words = shlex.split(result["next_command"])
+        words = self.handed(result)
         parsed, _unknown = subject._parser().parse_known_args(words[2:])
         printed_base = parsed.integration_base
 
@@ -2642,9 +2659,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             len(round_evidence.collection_reaches(self.root, collected, self.base)),
         )
 
-        parsed, _unknown = subject._parser().parse_known_args(
-            shlex.split(result["next_command"])[2:]
-        )
+        parsed, _unknown = subject._parser().parse_known_args(self.handed(result)[2:])
         self.assertEqual(
             [earlier, operator_collection, self.run_dir / "collect.json"],
             parsed.collection,
@@ -2652,7 +2667,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(result["integration_head"], parsed.integration_base)
         self.assertEqual(
             str(self.run_dir / "launch-verify"),
-            shlex.split(result["next_command"])[-1],
+            self.handed(result)[-1],
         )
 
     def test_operator_act_commits_refuse_a_non_ancestor_and_merge(self) -> None:
@@ -3005,7 +3020,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertIn("No logic retry was spent", self.handover()[1])
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
-        code, out, err = drive(*shlex.split(result["next_command"])[2:])
+        code, out, err = drive(*self.handed(result)[2:])
         self.assertEqual(0, code, err)
         self.assertEqual(["IMPL-1"], json.loads(Path(out.strip()).read_text())["cards"])
 
@@ -3023,7 +3038,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, err = self.close_round()
         self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code, err)
         self.assertEqual(["IMPL-2"], result["failed_cards_redispatch"])
-        words = shlex.split(result["next_command"])[2:]
+        words = self.handed(result)[2:]
         self.assertIn("--execution-budget", words)
         self.assertIn("--claude-catalogue", words)
         self.assertEqual("IMPL-1", words[words.index("--cards") + 1])
@@ -3139,7 +3154,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             [independent] if recovery else both, result["failed_cards_redispatch"]
         )
-        words = shlex.split(result["next_command"])[2:]
+        words = self.handed(result)[2:]
         self.assertEqual("prepare", words[0])
         selected = [affected] if recovery else both
         self.assertEqual(",".join(selected), words[words.index("--cards") + 1])
@@ -3269,7 +3284,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, err = self.close_round()
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         self.assertEqual(["IMPL-1"], result["failed_cards_redispatch"])
-        words = shlex.split(result["next_command"])
+        words = self.handed(result)
         self.assertEqual("prepare", words[2])
         self.assertEqual("1", words[4])
         cards_flag_index = words.index("--cards")
@@ -3445,7 +3460,7 @@ class CloseRoundTests(base.StubToolkitFixture):
                     os.environ["WAVE_DRIVER_STUB_GATE_ENVIRONMENT"] = "1"
                 code, result, err = self.close_round("--final")
                 self.assertEqual(0, code, (result, err))
-                words = shlex.split(result["next_command"])
+                words = self.handed(result)
                 at = (
                     words.index("--gate-environment")
                     if "--gate-environment" in words
@@ -3483,7 +3498,7 @@ class CloseRoundTests(base.StubToolkitFixture):
                     (
                         self.integration_arguments(self.collect_argv()),
                         self.integration_arguments(words),
-                        shlex.split(result["next_command"]),
+                        self.handed(result),
                     ),
                 )
 
@@ -3507,7 +3522,8 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, err = self.close_round("--final", *declared)
         self.assertEqual(0, code, (result, err))
         collected = self.integration_arguments(self.collect_argv())
-        launched = self.launch_verify_from_handover(result["next_command"])
+        command = shlex.join(self.handed(result))
+        launched = self.launch_verify_from_handover(command)
         self.assertEqual(
             (declared, declared),
             (collected, self.integration_arguments(launched)),
@@ -3539,8 +3555,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertEqual(0, code, (result, err))
         closed = self.collect_argv()
-        handover = (self.run_dir / "close-round" / "handover.md").read_text()
-        command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
+        command = shlex.join(self.handed(result))
         launched = self.launch_verify_from_handover(command)
 
         # Close carries the wave inputs in its collection; launch-verify adds only
@@ -3601,7 +3616,7 @@ class CloseRoundTests(base.StubToolkitFixture):
                     git(self.root, "rev-parse", "HEAD"),
                     str(out / "capture-integration-final.json"),
                 ),
-                result["next_command"],
+                shlex.join(self.handover()[2]),
             ),
             (self.own(closed), self.own(launched), command),
         )
@@ -3634,8 +3649,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
-        handover = (self.run_dir / "close-round" / "handover.md").read_text()
-        command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
+        command = shlex.join(self.handed(result))
         launched = self.launch_verify_from_handover(command)
         received = [
             "collect",
@@ -3704,7 +3718,7 @@ class CloseRoundTests(base.StubToolkitFixture):
 
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
-        words = shlex.split(result["next_command"])
+        words = self.handed(result)
         parsed, _unknown = subject._parser().parse_known_args(words[2:])
         self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
         self.assertEqual(
@@ -3728,7 +3742,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         def handed() -> tuple[bool, str]:
             code, result, err = self.close_round("--final", wave="2")
             self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-            words = shlex.split(result["next_command"])
+            words = self.handed(result)
             parsed, _unknown = subject._parser().parse_known_args(words[2:])
             self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
             return "--cards" in words, self.handover()[1]
@@ -3810,9 +3824,9 @@ class CloseRoundTests(base.StubToolkitFixture):
             self.log.unlink(missing_ok=True)
             code, result, err = self.close_round("--final", wave="2")
             self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-            words = shlex.split(result["next_command"])
+            words = self.handed(result)
             parsed, _unknown = subject._parser().parse_known_args(words[2:])
-            note = self.handover()[1].split("verifier. ", 1)[1].split(" Start it", 1)[0]
+            note = self.handover()[1].split("below. ", 1)[1].split(" Start it", 1)[0]
             return parsed.collection, "--cards" in words, note
 
         own = self.run_dir / "collect.json"
@@ -4020,7 +4034,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         readings = json.loads(
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
-        words = shlex.split(result["next_command"])
+        words = self.handed(result)
         handed = [
             words[index + 1]
             for index, word in enumerate(words)
@@ -4108,7 +4122,7 @@ class CloseRoundTests(base.StubToolkitFixture):
                 else []
             )
             readings.unlink(missing_ok=True)
-            return code, result["status"], read, shlex.split(result["next_command"])
+            return code, result["status"], read, self.handed(result)
 
         every = ["IMPL-1", "IMPL-2", "IMPL-3"]
         collection = wave_one(["src/c.py"])
@@ -6830,6 +6844,35 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         )
         return code, json.loads(out) if out else {}, err
 
+    def test_a_named_target_is_a_clean_checkout_of_head_or_refuses(self) -> None:
+        """An absent or empty folder gets the code; the owner never starts without it."""
+        folders = self.root.parent / "targets"
+        for name in ("empty", "foreign", "behind", "dirty"):
+            (folders / name).mkdir(parents=True)
+        (folders / "foreign" / "note.txt").write_text("x\n", encoding="utf-8")
+        for name in ("behind", "dirty"):
+            git(folders, "clone", "--quiet", str(self.root), name)
+        git(folders / "behind", "checkout", "--quiet", "--detach", "HEAD~1")
+        (folders / "dirty" / "note.txt").write_text("x\n", encoding="utf-8")
+        kept = self.out
+        for name, refusal in (
+            ("absent", None),
+            ("empty", None),
+            ("foreign", "is not a Git checkout"),
+            ("behind", "--target is at"),
+            ("dirty", "--target is not clean"),
+        ):
+            with self.subTest(target=name):
+                self.target, self.out = folders / name, kept / name
+                code, result, err = self.launch_outcome()
+                if refusal is None:
+                    self.assertEqual((0, "ok"), (code, result["status"]), err)
+                    self.assertEqual(self.head, git(self.target, "rev-parse", "HEAD"))
+                else:
+                    self.assertNotEqual(0, code)
+                    self.assertEqual(1, err.count(refusal), err)
+                    self.assertFalse((self.out / "outcome.workflow.js").exists())
+
     def test_launch_outcome_reads_canonical_and_physical_paths_under_docs_plumbrule(
         self,
     ) -> None:
@@ -8151,7 +8194,6 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         runtime_record = self.toolkit / "tools" / "protected_runtime_record.py"
         runtime_record.unlink()
         runtime_record.symlink_to(ROOT / "tools" / "protected_runtime_record.py")
-        self.target = self.root
         catalogue = self.directory / "codex-catalogue-real-preflight.json"
         catalogue.write_text(
             json.dumps(
@@ -9365,10 +9407,10 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
         )
         self.assertIn(str(capture), collect)
         # The handover carries the wave's collection, which already holds the capture.
-        parsed, _unknown = subject._parser().parse_known_args(
-            shlex.split(result["next_command"])[2:]
+        words = shlex.split(result["next_command"])
+        self.assertEqual(
+            str(self.run_dir / "collect.json"), words[words.index("--collection") + 1]
         )
-        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
 
         dirty = self.run_dir / "worktrees" / "C"
         git(self.root, "worktree", "add", "--quiet", "--detach", str(dirty), self.base)
@@ -10098,12 +10140,12 @@ class PostCloseSequenceTests(unittest.TestCase):
         )
         section = text.split("## Post-close sequence\n", 1)[1].split("\n## ", 1)[0]
         self.assertEqual(
-            ["1", "2", "3", "4", "5", "6"],
+            ["1", "2", "3"],
             re.findall(r"(?m)^(\d+)\. ", section),
         )
         steps = re.split(r"(?m)^\d+\. ", section)[1:]
         self.assertEqual(
-            [1, 0, 1, 1, 1, 1],
+            [1, 1, 0],
             [len(re.findall(r"(?m)^   ```$", step)) // 2 for step in steps],
         )
         # Step 2 names the generated launch script and its launch instant.
@@ -10123,79 +10165,35 @@ class PostCloseSequenceTests(unittest.TestCase):
         self.assertEqual([], [flag for flag in flags if flag not in words], words)
 
     def assert_sequence(self, case: CloseRoundTests, head: str) -> None:
-        _text, commands = self.sections(case)
-        kit, author, report, verify, publish = commands
-        _fields, _note, next_words = case.handover()
+        _text, (kit, publish) = self.sections(case)
+        fenced = _text.split("```\n", 1)[1].split("\n```", 1)[0]
+        next_words = shlex.split(fenced)
         tools = str(case.toolkit / "tools")
+        # The first command is `## Next command`'s own, word for word.
+        self.assertEqual(next_words, kit)
         self.assertEqual([f"{tools}/round_close.py", "report-kit"], kit[1:3], kit)
-        self.assert_flags(
-            kit,
-            "--root",
-            "--guide",
-            "--run-dir",
-            "--collection",
-            "--runtime",
-            "--output-dir",
-        )
-        self.assertEqual([f"{tools}/round_close.py", "report-author"], author[1:3])
-        self.assert_flags(
-            author,
-            "--role",
-            "--resolution",
-            "--native",
-            "--root",
-            "--draft",
-            "--artifact-path",
-            "--decisions",
-            "--required-readings",
-        )
-        self.assertEqual(["signer"], self.values(author, "--role"))
-        self.assertEqual([f"{tools}/round_close.py", "report"], report[1:3])
-        self.assert_flags(
-            report,
-            "--root",
-            "--guide",
-            "--facts",
-            "--output",
-            "--message-file",
-            "--capture-base",
-            "--capture-output",
-            "--capture-owner",
-        )
-        # The fifth command is `## Next command`'s launch-verify, word for word.
-        self.assertEqual(next_words, verify)
-        self.assert_flags(
-            verify, "--integration-base", "--collection", "--required-readings"
-        )
-        root = self.values(verify, "--root")
-        guide = self.values(verify, "--guide")
-        collections = self.values(verify, "--collection")
-        readings = self.values(verify, "--required-readings")
-        self.assertEqual(
-            [str(case.run_dir / "close-round" / "required-readings.json")], readings
-        )
-        for words in (kit, author, report):
-            self.assertEqual(root, self.values(words, "--root"))
-        for words in (kit, report):
-            self.assertEqual(guide, self.values(words, "--guide"))
-        self.assertEqual(collections, self.values(kit, "--collection"))
+        self.assert_flags(kit, "--root", "--guide", "--runtime")
         self.assertEqual([str(case.run_dir)], self.values(kit, "--run-dir"))
-        self.assertEqual(readings, self.values(author, "--required-readings"))
+        out = self.values(kit, "--output-dir")
+        self.assertEqual([str(case.run_dir / "report-kit")], out)
+        self.assertEqual(
+            [str(Path(subject.__file__).resolve()), "publish", *out], publish[1:4]
+        )
+        self.assert_flags(publish, "--workflow-dir", "--model", "--effort", "--trailer")
+        # What `publish` passes to the verifier's launch comes from this close.
+        close = case.run_dir / "close-round"
+        verify = json.loads((close / "verify-inputs.json").read_text())["launch_verify"]
+        for flag in ("--root", "--guide", "--collection"):
+            self.assertEqual(self.values(kit, flag), self.values(verify, flag))
         self.assertEqual([head], self.values(verify, "--integration-base"))
-        self.assertEqual([head], self.values(report, "--capture-base"))
         self.assertEqual(
-            [round_close.REPORT_CAPTURE_OWNER], self.values(report, "--capture-owner")
+            [str(close / "required-readings.json")],
+            self.values(verify, "--required-readings"),
         )
-        # The launch provisions its own checkout, and `publish` reads its directory.
+        # The launch provisions its own checkout.
         self.assertNotIn("--target", verify)
-        verify_out = self.values(verify, "--out")
-        self.assertEqual([str(case.run_dir / "launch-verify")], verify_out)
-        self.assertEqual(
-            [str(Path(subject.__file__).resolve()), "publish", *verify_out],
-            publish[1:4],
-        )
 
-    def test_a_final_close_hands_over_the_five_commands_in_order(self) -> None:
+    def test_a_final_close_hands_over_the_report_and_its_publication(self) -> None:
         case = self.fixture()
         code, result, err = case.close_round("--final")
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
@@ -10217,17 +10215,12 @@ class PostCloseSequenceTests(unittest.TestCase):
         self.assertEqual(
             [
                 ("round_close.py", "report-kit"),
-                ("round_close.py", "report-author"),
-                ("round_close.py", "report"),
-                ("wave_driver.py", "launch-verify"),
                 ("wave_driver.py", "publish"),
             ],
             [(os.path.basename(words[1]), words[2]) for words in commands],
         )
-        self.assertEqual(
-            ["<integrated", "head>"],
-            commands[3][commands[3].index("--integration-base") + 1 :][:2],
-        )
+        # Without an integrated head there is nothing a verifier could be given.
+        self.assertFalse((case.run_dir / "close-round" / "verify-inputs.json").exists())
 
     def test_a_non_final_close_hands_over_no_post_close_sequence(self) -> None:
         case = self.fixture()

@@ -1,0 +1,361 @@
+"""What the run records already say of one implementation report, and its author's part.
+
+`prefilled` writes every value a receipt, a gate record, the guide or the cycle state
+holds; what only the author can judge stays `OPEN`. `judged` adds the author's answers
+and refuses while one value is still open, so nothing unread ever gets a default.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from tools import attempt_identity, delegation_usage, round_close
+from tools.lifecycle_paths import canonical_ref
+from tools.refusal_route import next_step
+
+OPEN = "<value>"
+INITIAL = "`none — initial/full attempt`"
+TEST_COUNTS = (
+    r"(?m)^Ran (\d+) tests?\b",
+    r"\b(\d+) passed\b",
+    r"(?m)^\S* ?tests (\d+)$",
+)
+
+
+def _json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _named(value: object) -> str:
+    return f"`{value}`"
+
+
+def _paths(values: Sequence[object]) -> str:
+    return ", ".join(map(_named, values)) or "no path"
+
+
+def _gate_status(run: Path, wave: object) -> str:
+    """The wave gate's own exit in this run's close, or `OPEN`."""
+    for record in sorted((run / "close-round").glob("*-close.out")):
+        steps = _json(record).get("steps") or ()
+        exits = [step.get("exit") for step in steps if step.get("step") == "gate"]
+        if len(exits) == 1 and type(exits[0]) is int:
+            size = record.stat().st_size
+            return f"wave {wave}: {exits[0]} (marker present, log {size}B)"
+    return OPEN
+
+
+def _final_tests(run: Path) -> tuple[str, list[dict[str, Any]]]:
+    """The whole-tree gate's reading and every gate record of the final close."""
+    records, final = [], OPEN
+    for path in sorted((run / "close-round").glob("*-gate.record.json")):
+        record = _json(path)
+        records.append(record)
+        log = path.with_name(path.name.replace(".record.json", ".log"))
+        text = log.read_text(encoding="utf-8", errors="replace")
+        counts = [found for rule in TEST_COUNTS for found in re.findall(rule, text)]
+        if "full regression" in record["gates"] and counts:
+            final = (
+                f"{counts[-1]}, `{' '.join(record['argv'])}` exit {record['exit']}, "
+                f"measured at `{record['measured']}`"
+            )
+    return final, records
+
+
+def _usage(runs: Sequence[Path]) -> str:
+    """Each writer's token use, from its retained transcript or Codex receipt."""
+    found = []
+    for run in runs:
+        for transcript in sorted((run / "records").glob("*.jsonl")):
+            usage = delegation_usage.read_agent(transcript)["usage"]
+            if any(usage.values()):
+                found.append(f"{transcript.stem} {json.dumps(usage, sort_keys=True)}")
+        for name, codex in delegation_usage.codex_usage(run).items():
+            found.append(f"{name} {json.dumps(codex, sort_keys=True)}")
+    return "; ".join(found) or "`unavailable`"
+
+
+def _repository(root: Path) -> tuple[str, str]:
+    """The source-integrity counts and the managed-worktree audit, read now."""
+
+    def lines(*command: str) -> int:
+        found = round_close.git(root, "report-kit/integrity", *command)
+        return len(found.splitlines())
+
+    integrity = (
+        f"read by `report-kit`: `git worktree list` {lines('worktree', 'list') - 1} beyond "
+        f"the primary checkout; `git tag -l 'impl-save/*'` {lines('tag', '-l', 'impl-save/*')}; "
+        f"`git branch --list 'worktree-wf_*'` {lines('branch', '--list', 'worktree-wf_*')}; "
+        f"`git status --porcelain` {lines('status', '--porcelain')} paths. No snapshot from "
+        "before the wave exists, so no before/after comparison is claimed"
+    )
+    script = round_close.TOOLKIT_ROOT / "references" / "scratch_workspace.py"
+    command = ["audit", "--repo", str(root), "--assert-clean", "--json"]
+    audit = subprocess.run(
+        [sys.executable, str(script), *command],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        found = json.loads(audit.stdout)
+        zeros = {key: found[key] for key in ("managed_path_count", "violations")}
+    except (ValueError, KeyError):
+        return integrity, OPEN
+    return integrity, (
+        f"`python3 {script} {' '.join(command)}` exit {audit.returncode}: "
+        f"`{json.dumps(zeros, sort_keys=True)}`"
+    )
+
+
+def readings(card: str, rows: Sequence[Mapping[str, str]]) -> str:
+    """One card's section: each required command and result, byte for byte."""
+    own = [row for row in rows if canonical_ref(row["card"]) == canonical_ref(card)]
+    parts = [f"### {card.rpartition('#')[2]}"]
+    if own:
+        parts.append("Readings of `close-round --final` at the result commit.")
+    for row in own:
+        for label in ("command", "result"):
+            ticks = "`" * max(
+                3, 1 + max(map(len, re.findall("`+", row[label])), default=0)
+            )
+            parts.append(f"{label.capitalize()}:\n\n{ticks}text\n{row[label]}\n{ticks}")
+    return "\n\n".join(parts)
+
+
+def prefilled(
+    template: dict[str, Any],
+    *,
+    root: Path,
+    guide: str,
+    guide_text: str,
+    runs: Sequence[Path],
+    collections: Sequence[Path],
+    probe_owed: bool,
+    report_path: str,
+) -> dict[str, Any]:
+    """*template* with every value the records of *runs* hold."""
+    launches = [_json(run / "launch-input.json") for run in runs]
+    collected = [_json(path) for path in collections]
+    receipts = [row for value in collected for row in value.get("receipts") or ()]
+    writers = [row for row in receipts if attempt_identity.record_value(row, "cards")]
+    owners = [row["owner"] for row in receipts if row not in writers]
+    tiers = [
+        agent
+        for run in runs
+        if (run / "tier-resolution.json").is_file()
+        for agent in _json(run / "tier-resolution.json")["agents"]
+    ]
+    final, gates = _final_tests(runs[-1])
+    head = round_close.git(root, "report-kit/head", "rev-parse", "HEAD").strip()
+    integrity, audit = _repository(root)
+    briefs = [
+        path for run in runs for path in (run / "briefs").glob("*") if path.is_file()
+    ]
+    baselines = re.findall(r"(?m)^\*\*Test baseline:\*\* (.+)$", guide_text)
+    fields = template["sections"]["Summary"]["fields"]
+    known = {
+        "Source report": ", ".join(
+            dict.fromkeys(
+                _named(ref.partition("#")[0])
+                for ref in round_close.source_field(guide_text)
+            )
+        ),
+        "Worker terminal receipts": "; ".join(
+            _named(json.dumps(row, sort_keys=True, separators=(",", ":")))
+            for row in writers
+        ),
+        "Integration writer": (
+            f"{_paths(owners)}, captured by `close-round`; this report's own commit is "
+            f"captured after it, as `round_evidence.py capture --integration-owner "
+            f"{round_close.REPORT_CAPTURE_OWNER}` from base `{head}`"
+        ),
+        "Ownership result": "validated by `round_evidence.py collect`: "
+        + "; ".join(
+            f"`{row['owner']}` changed {_paths(row['actual_changed_paths'])}, "
+            f"workspace {row['workspace_closeout']}"
+            for row in writers
+        ),
+        "Wave gate exit status": "; ".join(
+            _gate_status(run, attempt_identity.record_value(launch, "wave"))
+            for run, launch in zip(runs, launches, strict=True)
+        ),
+        "Installation": "not applicable"
+        if all(launch.get("install_command") == "none" for launch in launches)
+        else OPEN,
+        "Result commit": _named(head),
+        "Toolkit version": (round_close.TOOLKIT_ROOT / "version.txt")
+        .read_text(encoding="utf-8")
+        .strip(),
+        "Runtime and workspace mode": "; ".join(
+            f"wave {attempt_identity.record_value(launch, 'wave')}: `wave_driver.py prepare`, "
+            f"launch script `{Path(launch['launch_script']).name}`, one isolated worktree per "
+            "writer, integrated by `close-round`"
+            for launch in launches
+        )
+        if all(launch.get("launch_script") for launch in launches)
+        else OPEN,
+        "Reasoning tier applied": "; ".join(
+            f"{agent['agent']}: {agent['assigned_tier']}/{agent['start_profile']}, "
+            f"requested `{agent['requested_model']}` at {agent['requested_effort']}, "
+            f"launched `{agent['declared_model']}` at {agent['declared_effort']}"
+            for agent in tiers
+        )
+        or OPEN,
+        "Agent bases": "; ".join(
+            f"`{row['owner']}` started at `{row['expected_base']}`, the base its wave gave"
+            for row in writers
+        ),
+        "Routing receipt": "; ".join(
+            f"{agent['agent']}: implementation, {agent['assigned_tier']}/"
+            f"{agent['start_profile']}, `{agent['declared_model']}` at "
+            f"{agent['declared_effort']} on {agent.get('runtime') or 'claude-code'}, decision "
+            f"{(agent.get('executor_choice') or {}).get('reference') or 'none'}"
+            for agent in tiers
+        )
+        + f"; execution owners {_paths([row['owner'] for row in writers])}; verdict owner: "
+        "the independent verifier; records `launch-input.json` and `tier-resolution.json`"
+        if tiers
+        else OPEN,
+        "Cost vector": f"tokens: {_usage(runs)}; money: `unavailable`; coordination: "
+        f"{len(writers)} writer launches and handoffs, 1 report author",
+        "Baseline tests": "; ".join(dict.fromkeys(baselines)) or OPEN,
+        "Final tests": final,
+        "Managed-probe capacity evidence": OPEN if probe_owed else "not applicable",
+        "Managed-probe owner closeout": OPEN if probe_owed else "not applicable",
+        "Source-integrity evidence": integrity,
+        "Final post-join global audit": audit,
+    }
+    verification = next(
+        (v for launch in launches if (v := launch.get("verification"))), None
+    )
+    second = OPEN
+    if round_close._package_field(guide_text, "Goal doc"):
+        package = round_close._package_tuple(guide, guide_text)
+        state = round_close.cycle_state(root, guide)
+        template["delivery_round"] = f"{state.spent + 1} of {state.bound}"
+        second = str(state.head.path) if state.head else "none"
+        known |= {
+            name: value if name.startswith("S") else _named(value)
+            for name, value in package.items()
+        }
+        known["Previous verification-chain head"] = _named(second)
+        rounds = state.chain.segments[-1].rounds
+        if rounds:
+            known["Newest prior implementation evidence"] = _named(
+                rounds[-1].reports[-1].path
+            )
+    if verification is None:
+        known["Invocation mode"] = "initial/full"
+        known["Verification feedback"] = INITIAL
+        known["Newest prior implementation evidence"] = INITIAL
+    else:
+        known["Invocation mode"] = "repair"
+        known["Verification feedback"] = _named(verification)
+    for label, value in known.items():
+        if label in fields:
+            fields[label] = value
+    sections = template["sections"]
+    if gates:
+        sections["Full-gate runs"] = "\n\n".join(
+            f"```json\n{json.dumps(gate, indent=2, sort_keys=True)}\n```"
+            for gate in gates
+        )
+    verify = f"`/impl-verify {guide} {report_path}`"
+    sections["Follow-up"] = f"- **Verify next:** in a fresh session run {verify}."
+    template["handoff"] |= {
+        "Evidence": f"`{head}` and the `Final tests` above",
+        "Next": verify,
+    }
+    template["sources"] = [guide, second]
+    started = _json(runs[0] / "tier-resolution.json")["declared_at"] if tiers else None
+    seconds = (
+        round(
+            (
+                datetime.fromisoformat(gates[-1]["ended_at"])
+                - datetime.fromisoformat(started)
+            ).total_seconds()
+        )
+        if gates and started
+        else OPEN
+    )
+    template["cost"] = {
+        "artifact_commit": head,
+        "events": [
+            *({"id": f"launch:{row['owner']}", "kind": "launch"} for row in writers),
+            {"id": f"launch:report-author:{report_path}", "kind": "launch"},
+            *({"id": f"handoff:{row['owner']}", "kind": "handoff"} for row in writers),
+            *({"id": f"close:{run.name}", "kind": "close"} for run in runs),
+        ],
+        "local": {
+            "context_bytes": {
+                "value": len(guide_text.encode("utf-8")),
+                "provenance": "bytes of the guide; other context was not measured",
+            },
+            "prompt_bytes": {
+                "value": sum(path.stat().st_size for path in briefs),
+                "provenance": "bytes of the writer briefs in the run directories",
+            },
+            "wall_clock_seconds": {
+                "value": seconds,
+                "provenance": "first wave's launch declaration to the last gate's end",
+            },
+        },
+    }
+    return template
+
+
+def judged(facts: dict[str, Any], answers: Mapping[str, Any]) -> dict[str, Any]:
+    """*facts* with the author's *answers*; an open value or an unknown name refuses."""
+    sections = facts["sections"]
+    fields = sections["Summary"]["fields"]
+    unknown = []
+    for name, answer in answers.items():
+        if re.fullmatch(r"IMPL-\d+", name) and isinstance(answer, Mapping):
+            row = re.compile(rf"(?m)^(\| `[^`]+#{name}` \|).*$")
+            cells = f" {answer.get('outcome', OPEN)} | {answer.get('evidence', OPEN)} |"
+            found = row.search(sections["Card results"])
+            if found is None:
+                unknown.append(name)
+            else:
+                text = sections["Card results"]
+                text = text[: found.end(1)] + cells + text[found.end() :]
+                sections["Card results"] = text
+        elif name == "State":
+            facts["handoff"]["State"] = answer
+        elif name in fields:
+            fields[name] = answer
+        elif name in sections and name != "Summary":
+            sections[name] = answer
+        elif name not in {"judgments", "comment_decisions"}:
+            unknown.append(name)
+    still = open_values(facts)
+    if unknown or still:
+        said = (
+            f"the report has no place for {', '.join(unknown)}"
+            if unknown
+            else f"nobody answered {', '.join(still)}"
+        )
+        raise round_close.RoundCloseError(f"report-kit sign: {said}; {next_step()}")
+    return facts
+
+
+def open_values(value: Any, where: str = "") -> list[str]:
+    """The place of every value still open in *value*."""
+    if isinstance(value, Mapping):
+        return [
+            place
+            for key, item in value.items()
+            for place in open_values(item, f"{where} → {key}".strip("→ "))
+        ]
+    if isinstance(value, list):
+        return [place for item in value for place in open_values(item, where)]
+    marks = (OPEN, "<outcome>", "<evidence>", "<section body>", "<state>")
+    return [where] if any(mark in str(value) for mark in marks) else []

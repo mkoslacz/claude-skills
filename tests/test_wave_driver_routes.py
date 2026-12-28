@@ -528,7 +528,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual(out.resolve(), target.resolve().parent)
         self.assertEqual(fixture.head, git(target, "rev-parse", "HEAD"))
         with self.assertRaisesRegex(subject.WaveDriverError, "--target is at"):
-            subject._ensure_verify_target(fixture.root, target, fixture.base)
+            subject._ensure_target(fixture.root, target, fixture.base)
 
     def test_launch_verify_refuses_an_inner_target_before_any_step(self) -> None:
         fixture = self.fixture(

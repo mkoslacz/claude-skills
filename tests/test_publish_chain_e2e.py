@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
-from tools import cycle_fold, wave_driver
+from tools import cycle_fold, report_facts, review_evidence, wave_driver
 
 
 class PublishChainTests(base.DeliveryFlowFixture):
@@ -22,16 +23,99 @@ class PublishChainTests(base.DeliveryFlowFixture):
     def setUp(self) -> None:
         super().setUp()
         self.launch: Path | None = None
+        self.kill_report_steps = False
+
+    def stub_implementation_report(
+        self, path: str, run_ids: tuple[str, ...], **options: Any
+    ) -> str:
+        """The report as a run writes it: kit, the author's judgment, `publish`."""
+        run = self.records / run_ids[-1]
+        kit = run / "report-kit"
+        self.step(
+            path,
+            "report-kit",
+            "round_close.py",
+            *("report-kit", "--root", str(self.root), "--guide", self.guide),
+            *("--run-dir", str(run), "--collection", str(run / "collect.json")),
+            *("--output-dir", str(kit), "--runtime", "claude-code"),
+            *("--catalogue", str(self.claude_catalogue)),
+        )
+        self.answers = self.judgment(kit, options["cards"])
+        self.sign(kit)
+        route = json.loads((kit / "signer-run" / "signer-route.json").read_text())
+        workflow = self.directory / "wf_signer"
+        workflow.mkdir()
+        (workflow / "agent-fixture1.jsonl").write_text(
+            json.dumps(
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "agentId": "fixture1",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    **route["route"]["arguments"],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.launch = kit
+        self.author = ("--workflow-dir", str(workflow), "--model", "opus")
+        self.author += ("--effort", "xhigh")
+        if self.kill_report_steps:
+            for step in ("authorship", "commit-report", "launch-verify"):
+                self.publish(*self.author, stop_after=step)
+        code, result, err = self.publish(*self.author)
+        self.assertEqual((0, "ok"), (code, result["status"]), err)
+        self.launch = Path(result["launch"]["workflow"]).parent
+        self.published = result
+        return str(result["report"])
 
     def launch_verify(self, path: str, report: str, **options: Any) -> dict[str, Any]:
-        """The verifier's launch directory lies in its run, as the handover prints it."""
-        waves, self.records = self.records, self.records / f"{path}-run-1"
-        try:
-            result = super().launch_verify(path, report, **options)
-        finally:
-            self.records = waves
-        self.launch = waves / f"{path}-run-1" / f"verify-{path}"
-        return result
+        """`publish` has launched the verifier already."""
+        return {"status": "ok", "command": "launch-verify"}
+
+    def judgment(self, kit: Path, cards: tuple[str, ...]) -> dict[str, Any]:
+        """What only the author knows: every place the filled facts leave open."""
+        facts = json.loads((kit / "facts-draft.json").read_text(encoding="utf-8"))
+        diff = json.loads((kit / "diff.json").read_text(encoding="utf-8"))
+        changed = diff["changed_paths"][0]["path"]
+        self.open = [
+            name
+            for place in report_facts.open_values(facts)
+            if (name := place.rpartition(" → ")[2]) != "Card results"
+        ]
+        head = facts["cost"]["artifact_commit"]
+        special = {"Final tests": f"1, `true` exit 0, measured at `{head}`"}
+        return {
+            **{name: special.get(name, "none") for name in self.open},
+            "State": "implemented",
+            **{
+                card: {"outcome": "implemented", "evidence": f"`{head}`; {changed}"}
+                for card in cards
+            },
+            "judgments": [
+                {
+                    "rule": rule,
+                    "subject": changed,
+                    "decision": "pass",
+                    "evidence": f"{changed} changes only its one fixture value",
+                }
+                for rule in review_evidence.RULES
+            ],
+            "comment_decisions": [],
+        }
+
+    def sign(self, kit: Path) -> subprocess.CompletedProcess[str]:
+        (kit / "judgment.json").write_text(json.dumps(self.answers), encoding="utf-8")
+        signed = subprocess.run(
+            ["python3", str(base.ROOT / "tools" / "report_kit.py"), "sign", str(kit)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, signed.returncode, signed.stderr)
+        return signed
 
     def _report_publish(
         self, path: str, report: str, facts: dict[str, Any], **options: Any
@@ -64,18 +148,21 @@ class PublishChainTests(base.DeliveryFlowFixture):
         """A clean first round whose verifier has just returned its draft."""
         return self.first_chain_round(path, observe=False)[1]
 
-    def publish(self, stop_after: str | None = None) -> tuple[int, dict[str, Any], str]:
+    def publish(
+        self, *extra: str, stop_after: str | None = None
+    ) -> tuple[int, dict[str, Any], str]:
         """`publish`, killed right after the step *stop_after* when one is named."""
         keep = wave_driver.StepLog.keep
 
-        def killed(log: Any, step: Any, *rest: Any) -> Any:
-            kept = keep(log, step, *rest)
+        def killed(log: Any, step: Any, *rest: Any, **named: Any) -> Any:
+            kept = keep(log, step, *rest, **named)
             if step.name == stop_after:
                 raise KeyboardInterrupt
             return kept
 
         out, err = StringIO(), StringIO()
         arguments = ["publish", str(self.launch), "--trailer", "Trailer: fixture"]
+        arguments += extra
         with redirect_stdout(out), redirect_stderr(err):
             if stop_after is None:
                 code = wave_driver.main(arguments)
@@ -104,7 +191,7 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.assertEqual(
             ["commit-report", "observe", "commit-observation", "resume"]
             + ["launch-outcome"],
-            sorted(first["steps"], key=wave_driver.PUBLISH_STEPS.index),
+            sorted(first["steps"], key=wave_driver.PUBLISH_STEPS["verification"].index),
         )
         self.outcome_returns("publish_two", verification, first["launch"]["workflow"])
         code, second, err = self.publish()
@@ -151,10 +238,13 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
 
     def test_a_call_killed_after_any_step_goes_on_where_it_stopped(self) -> None:
+        self.kill_report_steps = True
         verification = self.verified("publish_killed")
-        before = base.git(self.root, "rev-parse", "HEAD")
+        before, verifier = base.git(self.root, "rev-parse", "HEAD"), self.launch
         for step in ("commit-report", "observe", "commit-observation", "resume"):
             self.publish(stop_after=step)
+        # Inside the launch, between two of its own steps, and right after it.
+        self.publish(stop_after="merge")
         self.publish(stop_after="launch-outcome")
         code, first, err = self.publish()
         self.assertEqual((0, "ok"), (code, first["status"]), err)
@@ -162,9 +252,13 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.outcome_returns(
             "publish_killed", verification, first["launch"]["workflow"]
         )
-        for step in ("commit-report", "observe", "commit-observation", "resume"):
+        self.publish(stop_after="commit-report")
+        # The verifier's call, repeated here, owes the last row like the owner's own.
+        outcome, self.launch = self.launch, verifier
+        self.publish(stop_after="observe")
+        self.launch = outcome
+        for step in ("observe", "commit-observation", "resume", "close-evidence"):
             self.publish(stop_after=step)
-        self.publish(stop_after="close-evidence")
         code, second, err = self.publish()
         self.assertEqual((0, "ok"), (code, second["status"]), err)
         self.assertEqual(
@@ -184,15 +278,26 @@ class PublishChainTests(base.DeliveryFlowFixture):
         assert self.launch is not None
         before = base.git(self.root, "rev-parse", "HEAD")
         draft = self.launch / "verifier" / "report.md"
-        good = draft.read_text(encoding="utf-8")
-        draft.write_text(good.replace("| PASS |", "| MAYBE |", 1), encoding="utf-8")
+        good = draft.read_bytes()
+        draft.write_bytes(good.replace(b"| PASS |", b"| MAYBE |", 1))
         code, result, err = self.publish()
         self.assertEqual((1, "failed"), (code, result["status"]))
         self.assertEqual(["commit-report"], list(result["steps"]))
         self.assertIn("MAYBE", result["refusal"])
-        self.assertTrue(err.strip().endswith("'Trailer: fixture'"), err)
+        self.assertIn("--trailer 'Trailer: fixture'", err)
         self.assertEqual(before, base.git(self.root, "rev-parse", "HEAD"))
-        draft.write_text(good, encoding="utf-8")
+        draft.write_bytes(good)
+
+        # A file somebody else left at the report's path stays, and the next command
+        # keeps every option of the refused one.
+        recorded = (self.launch / "verifier" / "artifact-path.txt").read_bytes()
+        note = self.root / recorded.decode().strip()
+        note.write_text("a note\n", encoding="utf-8")
+        stop = ("--gate", "a question", "--terminator", "operator gate")
+        code, result, err = self.publish(*stop)
+        self.assertEqual((1, "a note\n"), (code, note.read_bytes().decode()))
+        self.assertIn("--gate 'a question' --terminator 'operator gate'", err)
+        note.unlink()
 
         # The observation reads committed lifecycle documents only.
         self.publish(stop_after="commit-report")
@@ -208,7 +313,7 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.assertEqual((0, "ok"), (code, result["status"]), err)
         self.assertEqual(2, len(self.subjects(before)))
 
-        draft.write_text(good + "\n", encoding="utf-8")
+        draft.write_bytes(good + b"\n")
         code, result, err = self.publish()
         self.assertEqual((1, ["commit-report"]), (code, list(result["steps"])))
         self.assertIn("a committed report is never rewritten", result["refusal"])

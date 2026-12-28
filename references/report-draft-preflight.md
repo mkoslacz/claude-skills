@@ -63,7 +63,7 @@ failing gate test. The dispatcher stops at its first failing gate, so a correcte
 the next one. A protected verifier, signer or outcome owner runs it before its run ends: its report
 names the clean HEAD, so a refusal found only at commit costs the whole run. A protected owner sets
 `TMPDIR` to the scratch directory its envelope names (`verifier_scratch`, `outcome_scratch`). The
-signer's brief (`round_close.py report-kit`) carries the step; an unsigned implementation draft is
+report author's `report_kit.py sign` runs it; an unsigned implementation draft is
 refused `REPORT_UNSIGNED_DRAFT` until `report-author --role signer` signs it, and the gate stops at
 that reader.
 

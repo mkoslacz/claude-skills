@@ -76,7 +76,7 @@ class OpenCycleTests(base.DeliveryFlowFixture):
             ).strip(),
         )
         for path in (self.goal, self.plan):
-            text = (self.root / path).read_text(encoding="utf-8")
+            text = (self.root / path).read_bytes().decode()
             self.assertEqual(
                 [], re.findall(r"\{[^{}\n']+\}", text), f"an open value in {path}"
             )
@@ -89,6 +89,13 @@ class OpenCycleTests(base.DeliveryFlowFixture):
             self.root, self.guide, ledger=self.root / opened["ledger"]
         )
         self.assertEqual((2, 0, ()), (state.bound, state.spent, state.contradictions))
+
+        # A relative ledger is read from `--root`, wherever the command is started.
+        with redirect_stdout(StringIO()) as resumed, redirect_stderr(StringIO()):
+            arguments = ["resume", "--root", str(self.root), "--guide", self.guide]
+            arguments += ["--verification", "none", "--ledger", opened["ledger"]]
+            self.assertEqual(0, round_close.main(arguments))
+        self.assertEqual(0, json.loads(resumed.getvalue())["ledger_iteration"])
 
         # A repeated call finds the committed ledger and changes nothing.
         code, again, err = self.open_cycle()
@@ -149,5 +156,5 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         ledgers = list((self.root / "docs/cycle-state").glob("*-ledger-*.md"))
         self.assertEqual([self.root / json.loads(out)["ledger"]], ledgers)
         self.assertEqual("", base.git(self.root, "status", "--porcelain"))
-        rows = cycle_fold.read_ledger(ledgers[0].read_text(encoding="utf-8"), "x").rows
+        rows = cycle_fold.read_ledger(ledgers[0].read_bytes().decode(), "x").rows
         self.assertEqual(["0"], [row["Iter"] for row in rows])

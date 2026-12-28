@@ -286,6 +286,8 @@ class PaddedHistoricalRepairTests(unittest.TestCase):
             ["IMPL-01"],
             [f"{fixture.current}#IMPL-1"],
             [f"{fixture.current}#IMPL-01"],
+            # Either layout's spelling names the same guide.
+            [fixture.current.replace("docs/", "docs/plumbrule/", 1) + "#IMPL-1"],
         ):
             with self.subTest(cards=cards):
                 rows = evidence.repair_feasibility(

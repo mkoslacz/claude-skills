@@ -236,7 +236,8 @@ Value at emission: stale
                 self.records / "consumer-w3" / "close-round" / "required-readings.json"
             ).read_text(encoding="utf-8")
         )
-        words = final["next_command"].split()
+        close = self.records / "consumer-w3" / "close-round"
+        words = json.loads((close / "verify-inputs.json").read_text())["launch_verify"]
         self.assertEqual(
             (
                 "ok",

@@ -758,7 +758,7 @@ class DefaultVerifyTargetTests(unittest.TestCase):
             subject.WaveDriverError,
             "--target must be outside the source repository",
         ):
-            subject._ensure_verify_target(root, root / "target", "0" * 40)
+            subject._ensure_target(root, root / "target", "0" * 40)
 
     def test_an_output_inside_the_root_puts_the_target_in_the_data_directory(
         self,

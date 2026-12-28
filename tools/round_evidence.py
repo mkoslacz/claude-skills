@@ -3005,7 +3005,7 @@ def repair_feasibility(
                 f"repair cards contain duplicates or unknown guide cards; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
             )
         if any(
-            "#" in value and value.rpartition("#")[0] != known[card].rpartition("#")[0]
+            "#" in value and canonical_ref(value.rpartition("#")[0]) != guide.ref_path
             for value, card in zip(values, normalized, strict=True)
         ):
             raise RoundEvidenceError(

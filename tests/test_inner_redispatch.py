@@ -3282,7 +3282,7 @@ class PreCloseSequenceContractTests(unittest.TestCase):
             for tok in tokens
             if tok.type == "list_item_open" and tok.markup == "."
         ]
-        self.assertEqual(list(range(1, 7)), steps)
+        self.assertEqual(list(range(1, 5)), steps)
 
 
 class InRoundImplementObservationTests(RedispatchFixture):

@@ -8815,7 +8815,7 @@ class LedgerInitInstructionTests(unittest.TestCase):
     """The instructions name the ledger's creator; none keeps rows in memory."""
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_the_package_and_cost_instructions_name_ledger_init(self) -> None:
+    def test_the_package_and_cost_instructions_name_open_cycle(self) -> None:
         def collapsed(relative: str) -> str:
             return " ".join((ROOT / relative).read_text(encoding="utf-8").split())
 
@@ -8825,12 +8825,12 @@ class LedgerInitInstructionTests(unittest.TestCase):
             "Rows go into the committed live ledger (`package-intake.md`)", cycle
         )
         self.assertIn(
-            "`round_close.py ledger-init --root <repo> --facts <facts.json>`",
+            "`round_close.py open-cycle` opens a new cycle",
             collapsed("references/package-intake.md"),
         )
         self.assertIn(
             "With a real `Parent cycle` and no committed ledger, stop `BLOCKED` "
-            "naming `round_close.py ledger-init`; never render briefs, author launch "
+            "naming `round_close.py open-cycle`; never render briefs, author launch "
             "prompts or launch writers by hand around the refusal.",
             collapsed("references/execution-cost-controls.md"),
         )

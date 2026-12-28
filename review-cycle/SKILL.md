@@ -380,11 +380,12 @@ No byte ceiling: the floor and round bound constrain scope.
    costs, and the launch admission before each `/start-impl`.
 4. Validate the baseline with `git cat-file -t {SHA}` = `commit`.
 5. Invoke `/impl-guide ... --goal` in both modes and on every host with Parent cycle; this and every
-   later plan comes after `references/judgment-routing.md` → `## Triage before a plan`. Before
-   emission or activation, pass package preflight under `references/goal-loop.md`; refusal leaves
-   a draft until package preflight admits it.
-6. Save `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`, embedding that same condition,
-   never a second one. `plan-only` prints the package and stops before `/start-impl`.
+   later plan comes after `references/judgment-routing.md` → `## Triage before a plan`. The planner returns
+   the guide and a Goal draft.
+6. Run `round_close.py open-cycle` (`references/execution-cost-controls.md` → `## Pre-close sequence`): it
+   writes this plan, reserved as `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`,
+   embedding that same condition, never a second one, with the Goal doc and ledger, and commits them. `plan-only` prints the
+   package and stops before `/start-impl`.
 7. `run` activates Goal or follows `resume` directly through outcome and IV/EFF work. Commit
    the authoritative report or ledger row before returning its eight-field compact projection.
    End at `cycle_complete`, or report `BLOCKED` with the reason and route from `next_action`.
@@ -422,8 +423,9 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
-| integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
-| publish a returned verification or outcome, observe, commit, launch what is due | `<resolved-toolkit>/tools/wave_driver.py publish` |
+| open the package | `<resolved-toolkit>/tools/round_close.py open-cycle`, through `tools/cycle_opening.py` |
+| integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py`, `tools/report_facts.py` |
+| publish a returned report, observe, commit, launch what is due | `<resolved-toolkit>/tools/wave_driver.py publish` |
 | state, observations | `<resolved-toolkit>/tools/round_close.py` resume/observe; `tools/cycle_fold.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; `tools/global_gate_resumption.py` reads the act in `references/review-cycle-scheduling.md` |
@@ -506,7 +508,8 @@ Parked branches, each with its commits ahead of `HEAD`: {parked}
 | 4b | closing measure | `/outcome-review <source report> <closing report>` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
 | 5 | re-plan if target work remains | `/impl-guide <newest exact *-verify-report-*.md> {floor}{profile suffix}` | no | after `references/goal-loop.md` IV/EFF check, its output replaces the current guide |
 
-The planner is vendor-neutral. Row 5's floor maps a non-native vocabulary via
+The profile suffix is empty for `default`, exact ` --runtime-profile promoted` for `promoted`;
+planner is vendor-neutral. Row 5's floor maps a non-native vocabulary via
 `references/severity-mapping.md` when present.
 
 A `Fresh session: yes` row runs in a launched **no-history** agent. Its launch call passes explicit

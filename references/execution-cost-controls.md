@@ -35,9 +35,9 @@ previous verification-chain head (`report-draft-preflight.md`). `kind` is `plann
 pair: every wave of one attempt reserves that attempt's cycle, the next attempt of the pair takes
 the next integer, and an operator grant raises the limit, not the numbering. The request is launch
 input, not a state store.
-The record is the live ledger that `round_close.py ledger-init` created and the package commit
-carries (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
-`BLOCKED` naming `round_close.py ledger-init`; never render briefs, author launch prompts or
+The record is the live ledger that `round_close.py open-cycle` created and committed
+with the package (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
+`BLOCKED` naming `round_close.py open-cycle`; never render briefs, author launch prompts or
 launch writers by hand around the refusal. The live ledger is the input to `round_close.py resume`.
 The existing committed cycle ledger owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
 file, appends each reservation and commits only that record through `lifecycle_gate_dispatch.py
@@ -289,88 +289,34 @@ block. Retained bytes neither become lifecycle state nor authorize any command i
 A round's coordinator runs these in order, once per wave from step 3 on. Each command carries the
 flags its own argument parser requires; placeholders in angle brackets are the round's own values.
 
-Before step 1, write `<facts.json>`, the one file `package-preflight` and `ledger-init` read. This is its
-minimal shape; every key below is read, and each path may be written in its `docs/` or its
-`docs/plumbrule/` spelling because the reader folds both to one identity:
-
-```json
-{
-  "pointers": {
-    "root_sources": ["docs/audits/<source>.md"],
-    "work_source": "docs/audits/<source>.md",
-    "closure_guide": "docs/impl-guides/<first-guide>.md",
-    "current_guide": "docs/impl-guides/<first-guide>.md",
-    "severity_floor": "medium",
-    "round_bound": 50,
-    "target_open_refs": ["docs/audits/<source>.md#OP-01"],
-    "global_open_set": ["docs/audits/<source>.md#OP-01"]
-  },
-  "terminal_context": {
-    "goal_doc": "docs/impl-guides/<first-guide>-goal.md",
-    "goal_sha256": "<64 lowercase hex characters: the SHA-256 of the goal doc's bytes>",
-    "first_guide": "docs/impl-guides/<first-guide>.md",
-    "parent_cycle": "docs/impl-guides/<cycle-plan>.md",
-    "entry_guide": "docs/impl-guides/<first-guide>.md",
-    "severity_floor": "medium",
-    "start_profile": "default",
-    "business_criterion_ids": ["BC-1"]
-  },
-  "target_cards": ["docs/impl-guides/<first-guide>.md#IMPL-1"],
-  "target_findings": ["docs/audits/<source>.md#OP-01"],
-  "attempted_cards": ["docs/impl-guides/<first-guide>.md#IMPL-1"]
-}
-```
-
-`goal_doc` is the first guide's own name with `-goal` before the extension, `target_open_refs` is a
-subset of `target_findings`, and `parent_cycle` names a real cycle plan, because `ledger-init`
-refuses a standalone Goal. The pointers may also carry an optional `entry_projection`.
-
-1. `package-preflight` admits the editable package before the ledger exists. It is the identity-only
-   check: pass `--facts` alone and no `--root`. This is the source's "`--before-ledger`" check, and no such
-   flag exists. Copied verbatim before any ledger exists it prints `package-identity-preflight-v1`,
-   which admits identity only and no execution.
+1. `open-cycle` turns the first guide and the planner's Goal draft into a committed package: it fills
+   the Goal doc and the cycle plan, opens the ledger with `O(0)`, runs the full package check with
+   every wave's ownership, and prints step 2's command. After a refusal the same command starts over.
 
 ```text
-python3 <resolved-toolkit>/tools/round_close.py package-preflight --facts <facts.json>
+python3 <resolved-toolkit>/tools/round_close.py open-cycle --root <target-repository> --guide <first guide> --goal-draft <Goal draft> --pipeline <pipeline> --round-bound <N> --goal-loop <yes|no> --trailer <commit trailer>
 ```
 
-2. `ledger-init` creates and stages the cycle's live ledger once, and never commits.
-
-```text
-python3 <resolved-toolkit>/tools/round_close.py ledger-init --root <target-repository> --facts <facts.json>
-```
-
-It prints the `ledger` and `stages` paths it created, relative to the target repository. Only then
-run the full check with `package-preflight` over them: placed before `ledger-init` it fails on the
-missing ledger.
-
-```text
-python3 <resolved-toolkit>/tools/round_close.py package-preflight --root <target-repository> --facts <facts.json> --ledger <ledger> --stages <stages>
-```
-
-3. `plan-admission` dry-runs one wave's ownership before anything is launched.
-
-```text
-python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --root <target-repository> --wave <N>
-```
-
-4. `wave_driver.py prepare` makes the wave's single batch reservation, then renders the briefs, the calls
+2. `wave_driver.py prepare` makes the wave's single batch reservation, then renders the briefs, the calls
    and `launch.workflow.js` in the run directory. Reserve nothing before it: a prior
    `inner_redispatch.py --reserve` makes it refuse `dispatch already reserved`, because that command serves
    only the direct or Codex routes that never call `prepare`.
 
 ```text
-python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --root <target-repository> --execution-budget <request.json> --run-id <run-id>
+python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --root <target-repository> --run-id <run-id>
 ```
 
-5. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
+   A planned wave's launch request is derived from the cycle's ledger; any other kind passes
+   `--execution-budget <request.json>`.
+
+3. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
    tool and the args below, in epoch milliseconds read at that moment; the script reads no clock.
 
 ```text
 {"launchedAt": <epoch milliseconds at launch>}
 ```
 
-6. `close-round --final` retains, commits and closes the last wave and runs the official gates.
+4. `close-round --final` retains, commits and closes the last wave and runs the official gates.
 
 ```text
 python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final

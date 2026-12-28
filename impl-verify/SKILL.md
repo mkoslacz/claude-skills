@@ -706,7 +706,7 @@ a colon here makes the checker demand a source finding for a heading that is onl
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-Follow `references/post-report-apply.md`: remove ✅ issues; add ❌/regressions and patterns to Key
+Outside a protected launch follow `references/post-report-apply.md`: remove ✅ issues; add ❌/regressions and patterns to Key
 Conventions.
 
 ---

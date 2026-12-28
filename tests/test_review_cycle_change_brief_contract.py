@@ -59,7 +59,7 @@ FIXTURE_REPORT_RELATIVE = "docs/audits/operator-findings-direct-change-contract.
 GUARD = load_guard("finding_guard_review_cycle_change_brief_contract")
 
 FULL_PROFILE_RULE_TOKENS = (
-    "{profile}",
+    "{profile suffix}",
     "empty",
     "default",
     " --runtime-profile promoted",
@@ -602,9 +602,9 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
     ) -> None:
         skill = normalized(read(SKILL_PATH))
         for required in (
-            "initial: /start-impl {current guide path}",
-            "/start-impl {current guide path} {repair IDs} {exact verify report}",
-            "/impl-verify {current guide path} {newer impl report}",
+            "initial: `/start-impl {first guide}`",
+            "/start-impl <current guide> <repair IDs> <exact verify report>",
+            "/impl-verify <current guide> <newer impl report>",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, skill)
@@ -625,10 +625,8 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         skill = normalized(read(SKILL_PATH))
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
         self.assertIn("| runtime profile | `default` or `promoted` |", skill)
-        self.assertIn("**Start profile:** {default | promoted}", skill)
-        self.assertIn(
-            "/impl-guide {exact source report path} {floor}{PROFILE} --goal", skill
-        )
+        self.assertIn("**Start profile:** {start profile}", skill)
+        self.assertIn("/impl-guide {sources} {floor}{profile suffix} --goal", skill)
         self.assertIn(
             "/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-"
             "{short-scope}.md {floor}{PROFILE}",
@@ -636,11 +634,15 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
         self.assertIn("author the source report with `operator-brief`", skill)
         self.assertIn(
-            "/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}", skill
+            "/impl-guide <newest exact *-verify-report-*.md> {floor}{profile suffix}",
+            skill,
         )
         for token in FULL_PROFILE_RULE_TOKENS:
             self.assertIn(token, skill.lower())
-        self.assertIn("runtime-profile preservation", skill)
+        self.assertIn(
+            "--runtime-profile promoted tylko gdy start_profile=promoted",
+            normalized(read(ROOT / "references" / "goal-loop.md")),
+        )
         self.assertIn(
             "/impl-guide {exact report path} {severity floor}{PROFILE} --goal",
             entry_reference,
@@ -713,10 +715,13 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
 
         procedure = section(skill, "## Procedure")
-        step_6 = procedure.index("6. Save")
+        step_6 = procedure.index("6. Run `round_close.py open-cycle`")
         step_7 = procedure.index("7. `run`")
         self.assertLess(step_6, step_7)
-        self.assertIn("`plan-only` prints the package and stops", procedure)
+        self.assertIn(
+            "`plan-only` prints the package and stops",
+            normalized(procedure),
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_tagged_mode_brief_matches_the_mode_resolution_rule(self) -> None:
@@ -845,9 +850,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             goal_loop,
         )
         self.assertIn("For guide/verification resume, resolve the guide/sources", cycle)
-        self.assertIn(
-            "/impl-guide {exact current guide or verification report} --goal", cycle
-        )
+        self.assertIn("/impl-guide {sources} {floor}{profile suffix} --goal", cycle)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
