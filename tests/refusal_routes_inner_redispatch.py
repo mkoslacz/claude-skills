@@ -53,11 +53,6 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "it carries round_close.cost_predecessor's refusal of the ledger's committed "
         "Cost predecessor verbatim; that message and its tail are IMPL-14's",
     ),
-    ("admit", "INNER_REDISPATCH: the phase oracle refuses this target-IV replan:"): (
-        "live",
-        "it refuses a replan dispatch not yet reserved, carrying resume's own "
-        "refusal verbatim; that message and its tail are IMPL-14's",
-    ),
     ("admit", "{identity_error}"): (
         "live",
         "it refuses a reservation not yet committed; cycle_identity_error names the "

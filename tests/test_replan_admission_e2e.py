@@ -26,7 +26,7 @@ from typing import Any
 from tests import test_delivery_flow_e2e as base
 from tests.test_round_close import budget_decision
 from tests.test_runtime_execution_contract import committed_budget_approvals
-from tools import round_close
+from tools import inner_redispatch, round_close
 from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
 from tools.refusal_route import next_step, untail
 
@@ -301,6 +301,19 @@ Value at emission: stale
         self.assertEqual(
             f"INNER_REDISPATCH: {untail(refusal.removeprefix(ORACLE_DISPATCH_REFUSAL))[0]}",
             untail(self.last_line(direct))[0],
+        )
+        with self.assertRaises(inner_redispatch.InnerRedispatchError) as refused:
+            inner_redispatch.admit(
+                root=self.root,
+                guide=self.root / guide,
+                wave=1,
+                agents=["Agent 1"],
+                request={**request, "kind": "hunt", "cycle": 1},
+                reserve=False,
+            )
+        self.assertIn(
+            untail(refusal.removeprefix(ORACLE_DISPATCH_REFUSAL))[0],
+            str(refused.exception),
         )
         self.assertEqual(before, base.git(self.root, "rev-parse", "HEAD"))
 

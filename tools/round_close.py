@@ -5301,12 +5301,13 @@ def prospective_replan_errors(
             ]
         if ledger is None:
             parent = package["Parent cycle"]
-            if parent.casefold() in inner_redispatch.STANDALONE_PARENTS:
+            if parent.casefold() not in inner_redispatch.STANDALONE_PARENTS:
+                ledgers = inner_redispatch.cycle_ledgers(root, parent)
+                if len(ledgers) == 1:
+                    ledger = root / ledgers[0]
+            if ledger is None:
+                _replan_source(root, canonical_ref(physical), text, package)
                 return []
-            ledgers = inner_redispatch.cycle_ledgers(root, parent)
-            if len(ledgers) != 1:
-                return []
-            ledger = root / ledgers[0]
         facts = cycle_fold.read(root, ledger=ledger, draft={physical: text})
         draft = facts.drafts[canonical_ref(physical)]
         state = cycle_fold.replan_predecessor(facts, draft, budget_amendments)

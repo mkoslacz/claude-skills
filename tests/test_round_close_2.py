@@ -1732,6 +1732,22 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                     [], subject.prospective_replan_errors(self.root, staged_guide)
                 )
 
+    def test_a_staged_replan_without_a_ledger_still_requires_one_source(self) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        guide = paths["g1"]
+        text = (
+            (self.root / guide)
+            .read_text()
+            .replace(
+                f"**Source:** `{identity(paths['v5'])}`",
+                f"**Source:** `{identity(paths['v5'])}`, `{identity(paths['v4'])}`",
+            )
+        )
+        self.assertRegex(
+            subject.prospective_replan_errors(self.root, guide, text=text)[0],
+            "lists 2 Sources",
+        )
+
     def test_a_staged_replan_finds_its_one_ledger_through_its_parent_cycle(
         self,
     ) -> None:

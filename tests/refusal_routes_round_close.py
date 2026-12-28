@@ -22,8 +22,8 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
     ),
     ("resume_machine", "resume: target-IV replan {segment.physical}"): (
         "mirrored",
-        "the staged guide gate runs prospective_replan_errors, which replays "
-        "resume_machine over the staged replan guide before its commit "
+        "the staged guide gate asks the cycle reader to check the replan's "
+        "source and card scope before its commit "
         "(pragmatic v102 CR-01)",
     ),
     ("_resume_observations", "resume: O({number}) target or deltas contradict"): (

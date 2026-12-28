@@ -923,27 +923,33 @@ def resumed_act(root: Path, guide: str, feedback: object) -> dict[str, Any] | No
 
 def _attempt_feedback(
     root: Path, guide_path: str, guide_text: str, feedback: object
-) -> tuple[str, bool, bool]:
+) -> tuple[str, bool, str | None]:
     """One reading of an attempt's execution feedback, for its dispatch and its grant.
 
     Returns the feedback, whether it is this guide's own verification head, and
-    whether it is a replan guide's first pass (fed by its replan
-    source). An EFF replan guide's first pass is fed by its closing outcome
-    source, with no verification to check. A round a pre-verify act resumes is
+    and the predecessor verification for a replan's first pass. An EFF replan
+    uses its closing outcome as feedback and that outcome's Closing report
+    as the verification. A round a pre-verify act resumes is
     fed by that act, read as this guide's own head.
     """
     if feedback == "initial":
-        return "initial", False, False
+        return "initial", False, None
     if resumed_act(root, guide_path, feedback) is not None:
-        return str(feedback), True, False
+        return str(feedback), True, None
     feedback = _relative(root, feedback)
     if not _committed_lifecycle_text(root, "HEAD", feedback, optional=True):
         raise InnerRedispatchError(
             f"INNER_REDISPATCH: feedback is not committed; {next_step(RESERVE_COMMAND)}"
         )
-    if eff_replan_feedback(root, guide_path, guide_text, feedback):
-        return feedback, False, True
     from tools import round_close
+
+    if eff_replan_feedback(root, guide_path, guide_text, feedback):
+        report = _committed_lifecycle_text(root, "HEAD", feedback)
+        return (
+            feedback,
+            False,
+            round_close._unquoted(_field(report, "Closing report")) or "none",
+        )
     from tools.report_preflight import _guard
 
     feedback_text = _committed_lifecycle_text(root, "HEAD", feedback)
@@ -973,7 +979,7 @@ def _attempt_feedback(
         round_close._refuse_verification_successor(root, feedback)
     except ValueError as error:
         raise InnerRedispatchError(str(error)) from error
-    return feedback, own_head, not own_head
+    return feedback, own_head, None if own_head else feedback
 
 
 def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
@@ -1518,7 +1524,7 @@ def admit(
         return {"required": False}
     request = _exact_request(request)
     record = _relative(root, request["record"])
-    feedback, own_head, replan_first_pass = _attempt_feedback(
+    feedback, own_head, replan_head = _attempt_feedback(
         root, guide_path, guide_text, attempt_identity.record_value(request, "feedback")
     )
     from tools import round_close
@@ -1683,21 +1689,21 @@ def admit(
         _validate_abandonments(rows, abandonments)
         if (
             parent is not None
-            and (own_head or replan_first_pass)
-            and kind in {"planned", "repair"}
+            and (
+                replan_head == feedback
+                or (own_head or replan_head is not None)
+                and kind in {"planned", "repair"}
+            )
             and _field(guide_text, "Goal doc")
         ):
             from tools import round_evidence
 
             act = resumed_act(root, guide_path, feedback)
             verification = (
-                attempt_identity.record_value(act, "feedback") if act else feedback
+                attempt_identity.record_value(act, "feedback")
+                if act
+                else replan_head or feedback
             )
-            if replan_first_pass:
-                report = _committed_lifecycle_text(root, "HEAD", str(feedback))
-                verification = (
-                    round_close._unquoted(_field(report, "Closing report")) or feedback
-                )
             admission = round_evidence.repair_preflight(
                 root,
                 guide_path,
