@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from tools import attempt_identity, delegation_usage, round_close
+from tools import tier_honouring as tier
 from tools.lifecycle_paths import canonical_ref
 from tools.refusal_route import next_step
 
@@ -41,19 +43,28 @@ def _paths(values: Sequence[object]) -> str:
     return ", ".join(map(_named, values)) or "no path"
 
 
-def _gate_status(run: Path, wave: object) -> str:
-    """The wave gate's own exit in this run's close, or `OPEN`."""
-    for record in sorted((run / "close-round").glob("*-close.out")):
-        steps = _json(record).get("steps") or ()
-        exits = [step.get("exit") for step in steps if step.get("step") == "gate"]
-        if len(exits) == 1 and type(exits[0]) is int:
-            size = record.stat().st_size
-            return f"wave {wave}: {exits[0]} (marker present, log {size}B)"
-    return OPEN
+def _gate_status(runs: Mapping[int, Path], waves: int, *, repair: bool) -> str:
+    """Each wave gate's own exit in its run's close; `OPEN` where no record holds one."""
+    found = []
+    for wave in range(1, waves + 1):
+        status = f"wave {wave}: not attempted" if repair else OPEN
+        if wave in runs:
+            status = OPEN
+            for record in sorted((runs[wave] / "close-round").glob("*-close.out")):
+                steps = _json(record).get("steps") or ()
+                exits = [row.get("exit") for row in steps if row.get("step") == "gate"]
+                if len(exits) == 1 and type(exits[0]) is int:
+                    size = record.stat().st_size
+                    status = f"wave {wave}: {exits[0]} (marker present, log {size}B)"
+        found.append(status)
+    return "; ".join(found) or OPEN
 
 
 def _final_tests(run: Path) -> tuple[str, list[dict[str, Any]]]:
-    """The whole-tree gate's reading and every gate record of the final close."""
+    """The whole-tree gate's reading and every gate record of the final close.
+
+    A count is taken only from a log that states exactly one.
+    """
     records, final = [], OPEN
     for path in sorted((run / "close-round").glob("*-gate.record.json")):
         record = _json(path)
@@ -61,9 +72,9 @@ def _final_tests(run: Path) -> tuple[str, list[dict[str, Any]]]:
         log = path.with_name(path.name.replace(".record.json", ".log"))
         text = log.read_text(encoding="utf-8", errors="replace")
         counts = [found for rule in TEST_COUNTS for found in re.findall(rule, text)]
-        if "full regression" in record["gates"] and counts:
+        if "full regression" in record["gates"] and len(counts) == 1:
             final = (
-                f"{counts[-1]}, `{' '.join(record['argv'])}` exit {record['exit']}, "
+                f"{counts[0]}, `{shlex.join(record['argv'])}` exit {record['exit']}, "
                 f"measured at `{record['measured']}`"
             )
     return final, records
@@ -143,6 +154,10 @@ def prefilled(
 ) -> dict[str, Any]:
     """*template* with every value the records of *runs* hold."""
     launches = [_json(run / "launch-input.json") for run in runs]
+    numbers = [attempt_identity.record_value(launch, "wave") for launch in launches]
+    verification = next(
+        (value for launch in launches if (value := launch.get("verification"))), None
+    )
     collected = [_json(path) for path in collections]
     receipts = [row for value in collected for row in value.get("receipts") or ()]
     writers = [row for row in receipts if attempt_identity.record_value(row, "cards")]
@@ -183,9 +198,10 @@ def prefilled(
             f"workspace {row['workspace_closeout']}"
             for row in writers
         ),
-        "Wave gate exit status": "; ".join(
-            _gate_status(run, attempt_identity.record_value(launch, "wave"))
-            for run, launch in zip(runs, launches, strict=True)
+        "Wave gate exit status": _gate_status(
+            dict(zip(numbers, runs, strict=True)),
+            max(agent.wave for agent in tier.read_plan(guide_text)),
+            repair=verification is not None,
         ),
         "Installation": "not applicable"
         if all(launch.get("install_command") == "none" for launch in launches)
@@ -195,10 +211,10 @@ def prefilled(
         .read_text(encoding="utf-8")
         .strip(),
         "Runtime and workspace mode": "; ".join(
-            f"wave {attempt_identity.record_value(launch, 'wave')}: `wave_driver.py prepare`, "
-            f"launch script `{Path(launch['launch_script']).name}`, one isolated worktree per "
-            "writer, integrated by `close-round`"
-            for launch in launches
+            f"wave {wave}: `wave_driver.py prepare`, launch script "
+            f"`{Path(launch['launch_script']).name}`, one isolated worktree per writer, "
+            "integrated by `close-round`"
+            for wave, launch in zip(numbers, launches, strict=True)
         )
         if all(launch.get("launch_script") for launch in launches)
         else OPEN,
@@ -233,9 +249,6 @@ def prefilled(
         "Source-integrity evidence": integrity,
         "Final post-join global audit": audit,
     }
-    verification = next(
-        (v for launch in launches if (v := launch.get("verification"))), None
-    )
     second = OPEN
     if round_close._package_field(guide_text, "Goal doc"):
         package = round_close._package_tuple(guide, guide_text)
@@ -314,28 +327,30 @@ def prefilled(
 
 def judged(facts: dict[str, Any], answers: Mapping[str, Any]) -> dict[str, Any]:
     """*facts* with the author's *answers*; an open value or an unknown name refuses."""
-    sections = facts["sections"]
+    sections, handoff = facts["sections"], facts["handoff"]
     fields = sections["Summary"]["fields"]
     unknown = []
     for name, answer in answers.items():
         if re.fullmatch(r"IMPL-\d+", name) and isinstance(answer, Mapping):
-            row = re.compile(rf"(?m)^(\| `[^`]+#{name}` \|).*$")
-            cells = f" {answer.get('outcome', OPEN)} | {answer.get('evidence', OPEN)} |"
-            found = row.search(sections["Card results"])
-            if found is None:
+            cells = [str(answer.get(key) or OPEN) for key in ("outcome", "evidence")]
+            row = rf"(?m)^(\| `[^`]+#{name}` \|).*$"
+            results = sections["Card results"]
+            found = re.search(row, results)
+            if found:
+                results = results.replace(
+                    found[0], f"{found[1]} {' | '.join(cells)} |", 1
+                )
+            sections["Card results"] = results
+            if not found:
                 unknown.append(name)
-            else:
-                text = sections["Card results"]
-                text = text[: found.end(1)] + cells + text[found.end() :]
-                sections["Card results"] = text
-        elif name == "State":
-            facts["handoff"]["State"] = answer
-        elif name in fields:
-            fields[name] = answer
-        elif name in sections and name != "Summary":
-            sections[name] = answer
-        elif name not in {"judgments", "comment_decisions"}:
+            continue
+        owner = next(
+            (part for part in (fields, sections, handoff) if name in part), None
+        )
+        if owner is None or name == "Summary":
             unknown.append(name)
+        else:
+            owner[name] = answer
     still = open_values(facts)
     if unknown or still:
         said = (
@@ -348,7 +363,7 @@ def judged(facts: dict[str, Any], answers: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def open_values(value: Any, where: str = "") -> list[str]:
-    """The place of every value still open in *value*."""
+    """The place of every value in *value* that is open or empty."""
     if isinstance(value, Mapping):
         return [
             place
@@ -358,4 +373,6 @@ def open_values(value: Any, where: str = "") -> list[str]:
     if isinstance(value, list):
         return [place for item in value for place in open_values(item, where)]
     marks = (OPEN, "<outcome>", "<evidence>", "<section body>", "<state>")
-    return [where] if any(mark in str(value) for mark in marks) else []
+    # A card's readings quote what a command printed, whatever it is.
+    text = "" if value is None else str(value).strip().split("\n\n### ", 1)[0]
+    return [where] if not text or any(mark in text for mark in marks) else []

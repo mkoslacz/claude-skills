@@ -1889,27 +1889,6 @@ def render_judgment_script(
     )
 
 
-def _planned_request(root: Path, guide: Path, wave: int) -> dict[str, Any] | None:
-    """The launch request of a cycle guide's planned wave: its own ledger and attempt."""
-
-    from tools import round_close, round_evidence
-
-    path = guide if guide.is_absolute() else root / guide
-    if not path.is_file():
-        return None
-    ledger = round_evidence._oracle_ledger(root, path.read_text(encoding="utf-8"))
-    if ledger is None:
-        return None
-    state = round_close.cycle_state(root, str(path.relative_to(root)), ledger=ledger)
-    return {
-        "record": str(ledger.relative_to(root)),
-        "feedback": "initial",
-        "kind": "planned",
-        "cycle": 0,
-        "dispatch": f"attempt{state.spent + 1}-wave{wave}",
-    }
-
-
 def _initial_target_iv_feedback(
     root: Path, guide_path: Path, guide_text: str, execution_budget: Mapping[str, Any]
 ) -> str | None:
@@ -2152,6 +2131,24 @@ def prepare(
         ) from error
     from tools import inner_redispatch, round_evidence
 
+    if (
+        execution_budget is None
+        and cards is None
+        and verification is None
+        and (ledger := round_evidence._oracle_ledger(root.resolve(), text))
+    ):
+        # A planned wave asks for nothing the cycle's own ledger does not say.
+        from tools import round_close
+
+        planned = guide_path.resolve().relative_to(root.resolve()).as_posix()
+        state = round_close.cycle_state(root.resolve(), planned, ledger=ledger)
+        execution_budget = {
+            "record": str(ledger.relative_to(root.resolve())),
+            "feedback": "initial",
+            "kind": "planned",
+            "cycle": 0,
+            "dispatch": f"attempt{state.spent + 1}-wave{wave}",
+        }
     if verification == "none":
         # A guide's first attempt has no verification head, as `resume` reads it.
         verification = None
@@ -9418,11 +9415,19 @@ def close_round(
                 encoding="utf-8",
             )
         kit = run_dir / "report-kit"
+        agy = declared.get("agy") or {}
+        started = (
+            f"Swarm-launch `{kit}/signer-run/signer.agy-plan.json` and retain its record. "
+            if agy
+            else f"Launch `{kit}/signer-run/signer.workflow.js` with the Workflow tool and "
+            'args `{"launchedAt": <epoch milliseconds at launch>}`. '
+        )
         report_command = (
             f"python3 {shlex.quote(str(tools / 'round_close.py'))} report-kit --root {shlex.quote(str(root))} "
             f"--guide {shlex.quote(guide)} --run-dir {shlex.quote(str(run_dir))} "
             f"{shlex.join(collection_parts)} --runtime {shlex.quote(str(declared_runtime))} "
             f"--output-dir {shlex.quote(str(kit))}"
+            + (f" --agy-models {shlex.quote(agy['models_file'])}" if agy else "")
         )
         sequence = (
             (
@@ -9430,10 +9435,9 @@ def close_round(
                 report_command,
             ),
             (
-                f"Launch `{kit}/signer-run/signer.workflow.js` with the Workflow tool and args "
-                '`{"launchedAt": <epoch milliseconds at launch>}`. When the author returns, publish: '
+                f"{started}When the author returns, publish: "
                 "the command records the authorship, commits the report and launches the verifier.",
-                f"{_publish_command(kit)} --workflow-dir <author transcript directory> "
+                f"{_publish_command(kit)} --native <directory of the author launch transcript> "
                 "--model <family alias> --effort <effort> --trailer <each commit trailer>",
             ),
             (
@@ -10537,7 +10541,7 @@ PUBLISH_STEPS = {
 PUBLISH_STEPS["outcome"] = PUBLISH_STEPS["verification"]
 #: The hand route of a launch made before `publish` existed.
 PUBLISH_BY_HAND = (
-    f"{_tool('lifecycle_gate_dispatch.py')} --root <repo> --path <report> --execute "
+    f"git -C <repo> add -- <report>, {_tool('lifecycle_gate_dispatch.py')} --root <repo> --path <report> --execute "
     "--then-commit --message-file <message> --capture-base <HEAD> --capture-output "
     "<capture.json>, then round_close.py observe and resume"
 )
@@ -10630,31 +10634,54 @@ def publish(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(draft.read_bytes())
         _git(root, "add", "--", named)
-        log.command(
-            "commit-report",
-            tool(
-                "lifecycle_gate_dispatch.py",
-                *("--root", str(root), "--path", named, "--execute", "--then-commit"),
-                *("--message-file", commit_message(f"docs: add {Path(named).stem}")),
-                *("--capture-base", _git(root, "rev-parse", "HEAD")),
-                *("--capture-output", str(log.directory / "report-capture.json")),
-            ),
-            cwd=root,
-        )
+        with tempfile.TemporaryDirectory() as unread:
+            log.command(
+                "commit-report",
+                tool(
+                    "lifecycle_gate_dispatch.py",
+                    *("--root", str(root), "--path", named, "--execute"),
+                    *("--then-commit", "--message-file"),
+                    commit_message(f"docs: add {Path(named).stem}"),
+                    *("--capture-base", _git(root, "rev-parse", "HEAD")),
+                    # Each launch captures the range since its last collection itself.
+                    *("--capture-output", str(Path(unread) / "capture.json")),
+                ),
+                cwd=root,
+            )
         return named
 
     def sign_and_verify() -> str:
         """The author's record, the report's own commit, then the verifier's launch."""
+        from tools import implementation_authorship as authorship, report_kit
+
         named = (launch / "artifact-path.txt").read_text(encoding="utf-8").strip()
-        if committed(named) is not None:
+        # The report is rendered again from the author's judgment: what they signed.
+        facts, text = report_kit.signed(launch)
+        decisions = json.loads((launch / "decisions.json").read_text("utf-8"))
+        target, held = root / named, committed(named)
+        found = held if held is not None else None
+        if held is None and target.exists():
+            found = target.read_bytes()
+        digests = {authorship.content_digest(text), decisions["report_sha256"]}
+        if found is not None:
+            digests.add(authorship.content_digest(found.decode("utf-8")))
+        if len(digests) > 1:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_PUBLICATION: the author signed {decisions['report_sha256']}; "
+                f"their judgment.json{f' or {named}' if found is not None else ''} now says "
+                "something else; "
+                + next_step(f"{_tool('report_kit.py')} sign {shlex.quote(str(launch))}")
+            )
+        if held is not None:
             done("commit-report", f"HEAD holds {named}")
         else:
-            sign(named)
+            commit_signed(named, facts, decisions)
         if log.stopped():
             return named
         if "launch_verify" not in given:
             result["next_action"] = (
-                "launch the verifier: the final close left no inputs"
+                "launch the verifier with `launch-verify` and the flags the final close's "
+                "handover.md prints: that close was made before `publish` existed"
             )
             return named
         head = _git(root, "rev-parse", "HEAD")
@@ -10667,13 +10694,12 @@ def publish(
                 "WAVE_DRIVER_PUBLICATION: the verifier's launch needs --model and "
                 "--effort (`references/runtime-execution.md`); " + next_step()
             )
+        agy = given.get("agy_listing")
         optional = {
             "--claude-catalogue": given.get("claude_catalogue"),
             "--claude-probes": given.get("claude_probes"),
-            "--agy-models": given.get("agy_listing"),
-            "--orchestrator-runtime": agy_models.ANTIGRAVITY_RUNTIME
-            if given.get("agy_listing")
-            else None,
+            "--agy-models": agy,
+            "--orchestrator-runtime": agy_models.ANTIGRAVITY_RUNTIME if agy else None,
         }
         stamp = _stamp()
         _, launched = log.command(
@@ -10692,40 +10718,43 @@ def publish(
         result["launch"] = launched.get("launch")
         return named
 
-    def sign(named: str) -> None:
-        from tools import implementation_authorship
+    def commit_signed(
+        named: str, facts: Mapping[str, Any], decisions: Mapping[str, Any]
+    ) -> None:
+        """Record the author's launch in the report, then `round_close.py report` it."""
+        from tools.protected_runtime_record import read_launch_coordinates
 
-        target, draft = root / named, launch / "report-draft.md"
-        if target.exists():
-            # Bytes a stopped call wrote before its commit; another file is not ours.
-            digest = implementation_authorship.content_digest
-            if digest(target.read_text("utf-8")) != digest(draft.read_text("utf-8")):
+        native = Path(options.get("native") or launch)
+        if native.is_dir():
+            records = sorted(native.glob("agent-*.jsonl"))
+            if len(records) != 1:
                 raise WaveDriverError(
-                    f"WAVE_DRIVER_PUBLICATION: {named} holds a file that is not this "
-                    "report; " + next_step()
+                    "WAVE_DRIVER_PUBLICATION: --native must name the author's record or a "
+                    f"directory holding its one agent-*.jsonl, not {len(records)}; "
+                    + next_step()
                 )
-            _git(root, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", named)
-            target.unlink()
-        authors = sorted(
-            Path(options.get("workflow_dir") or launch).glob("agent-*.jsonl")
-        )
-        if len(authors) != 1:
-            raise WaveDriverError(
-                "WAVE_DRIVER_PUBLICATION: --workflow-dir must hold the author's one "
-                f"transcript, not {len(authors)}; " + next_step()
-            )
-        decisions = json.loads((launch / "decisions.json").read_text("utf-8"))
-        decisions["signer_run_id"] = authors[0].stem.removeprefix("agent-")
+            native = records[0]
+        route = launch / "signer-run" / "signer-route.json"
+        runtime = json.loads(route.read_text("utf-8"))["route"]["runtime"]
+        author = read_launch_coordinates(runtime, native)
         bound, signed = log.directory / "decisions.json", log.directory / "facts.json"
-        bound.write_text(json.dumps(decisions) + "\n", encoding="utf-8")
+        bound.write_text(
+            json.dumps({**decisions, "signer_run_id": author["no_history_run_id"]}),
+            encoding="utf-8",
+        )
+        # Bytes a stopped call of this report wrote before its commit.
+        _git(root, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", named)
+        (root / named).unlink(missing_ok=True)
+        draft = log.directory / "draft.md"
+        draft.write_bytes((launch / "report-draft.md").read_bytes())
         _, authorship = log.command(
             "authorship",
             tool(
                 "round_close.py",
                 *("report-author", "--role", "signer", "--root", str(root)),
-                *("--resolution", str(launch / "signer-run" / "signer-route.json")),
-                *("--native", str(authors[0]), "--artifact-path", named),
-                *("--draft", str(draft), "--decisions", str(bound)),
+                *("--resolution", str(route), "--native", str(native)),
+                *("--artifact-path", named, "--draft", str(draft)),
+                *("--decisions", str(bound)),
                 *("--required-readings", str(launch / "required-readings.json")),
             ),
             cwd=root,
@@ -10733,20 +10762,22 @@ def publish(
         )
         if log.stopped():
             return
-        facts = json.loads((launch / "facts-signed.json").read_text("utf-8"))
         signed.write_text(json.dumps({**facts, "authorship": authorship}), "utf-8")
-        log.command(
-            "commit-report",
-            tool(
-                "round_close.py",
-                *("report", "--root", str(root), "--guide", guide),
-                *("--facts", str(signed), "--output", str(target)),
-                *("--message-file", commit_message(f"docs: add {Path(named).stem}")),
-                *("--capture-base", _git(root, "rev-parse", "HEAD")),
-                *("--capture-output", str(log.directory / "report-capture.json")),
-            ),
-            cwd=root,
-        )
+        with tempfile.TemporaryDirectory() as unread:
+            log.command(
+                "commit-report",
+                tool(
+                    "round_close.py",
+                    *("report", "--root", str(root), "--guide", guide),
+                    *("--facts", str(signed), "--output", str(root / named)),
+                    "--message-file",
+                    commit_message(f"docs: add {Path(named).stem}"),
+                    *("--capture-base", _git(root, "rev-parse", "HEAD")),
+                    # Each launch captures the range since its last collection itself.
+                    *("--capture-output", str(Path(unread) / "capture.json")),
+                ),
+                cwd=root,
+            )
 
     def round_cost(state: Any, ledger: str, held: int, named: str) -> str:
         """`review-cycle/SKILL.md` `## Cost`: the sessions since the last observation."""
@@ -10877,8 +10908,8 @@ def publish(
                 verification=str(measured.path),
                 guide=own,
                 ledger=root / ledger,
-                model=str(given["model"]),
-                effort=str(given["effort"]),
+                model=str(options.get("model") or given["model"]),
+                effort=str(options.get("effort") or given["effort"]),
                 run_nonce=f"outcome-{stamp}",
                 target=None,
                 out=launch.parent / f"launch-outcome-{stamp}",
@@ -10907,12 +10938,10 @@ def publish(
             return root / str(named)
         text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
         live = round_evidence._oracle_ledger(root, text)
-        parent = inner_redispatch._parent_cycle(text)
-        if live is None and parent is not None:
+        if live is None and (parent := inner_redispatch._parent_cycle(text)):
             raise WaveDriverError(
-                f"WAVE_DRIVER_PUBLICATION: not one but "
-                f"{len(inner_redispatch.cycle_ledgers(root, parent))} committed ledgers "
-                f"name the cycle {parent}; pass --ledger; " + next_step()
+                f"WAVE_DRIVER_PUBLICATION: {parent} has no one committed ledger; pass "
+                "--ledger; " + next_step()
             )
         return live
 
@@ -13179,10 +13208,14 @@ def _parser() -> argparse.ArgumentParser:
     publishing.add_argument("--gate", help="with --terminator: a stop to record")
     publishing.add_argument("--terminator", help="default: from the cycle's state")
     publishing.add_argument(
-        "--workflow-dir", help="after report-kit: the author launch's transcripts"
+        "--native", help="after report-kit: the author's record, or its directory"
     )
-    publishing.add_argument("--model", help="after report-kit: the verifier's alias")
-    publishing.add_argument("--effort", help="after report-kit: the verifier's effort")
+    publishing.add_argument(
+        "--model", help="of the next launch; required after report-kit"
+    )
+    publishing.add_argument(
+        "--effort", help="of the next launch; required after report-kit"
+    )
     publishing.add_argument("--codex-catalogue", help="for a Codex outcome launch")
     publishing.add_argument("--timeout", type=float, help="for a Codex outcome launch")
     retention = commands.add_parser("retain")
@@ -13426,8 +13459,6 @@ def main(
                 routing_override=args.routing_override,
                 execution_budget=json.loads(args.execution_budget.read_text())
                 if args.execution_budget
-                else _planned_request(args.root.resolve(), args.guide, args.wave)
-                if args.cards is None and args.verification is None
                 else None,
                 decisions=args.decisions,
                 claude_catalogue=args.claude_catalogue,

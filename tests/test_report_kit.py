@@ -1021,13 +1021,60 @@ class ReportKitTests(unittest.TestCase):
         close = self.run_dir / "close-round" / "06-close.out"
         close.parent.mkdir()
         close.write_text(json.dumps({"steps": [{"step": "gate", "exit": 0}]}))
-        filled = report_facts._gate_status(self.run_dir, 1)
+        runs = {2: self.run_dir}
+        first = report_facts._gate_status(runs, 2, repair=False)
+        self.assertEqual(report_facts.OPEN, first.split("; ")[0])
+        repaired = report_facts._gate_status(runs, 2, repair=True).split("; ")
+        self.assertEqual("wave 1: not attempted", repaired[0])
         skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         field = report_preflight.published_wave_gate_field(skill)
-        line = f"- **{field}:** {filled}"
-        self.assertEqual([], report_preflight.wave_gate_record_defects(line, 1, field))
+        filled = report_facts._gate_status({1: self.run_dir}, 1, repair=False)
+        self.assertEqual(
+            [],
+            report_preflight.wave_gate_record_defects(
+                f"- **{field}:** {filled}", 1, field
+            ),
+        )
         close.write_text(json.dumps({"steps": []}))
-        self.assertEqual(report_facts.OPEN, report_facts._gate_status(self.run_dir, 1))
+        self.assertEqual(
+            report_facts.OPEN,
+            report_facts._gate_status({1: self.run_dir}, 1, repair=False),
+        )
+
+    def test_final_tests_are_filled_only_from_one_stated_count(self) -> None:
+        close = self.run_dir / "close-round"
+        close.mkdir()
+        record = {"gates": ["full regression"], "exit": 0, "measured": "a" * 40}
+        record["argv"] = ["python3", "-c", "print('two words')"]
+        (close / "target-gate.record.json").write_text(json.dumps(record))
+        for log, count in (
+            ("Ran 3 tests in 1s\n\nOK\n", "3, `python3 -c 'print("),
+            ("Ran 1 test in 1s\nRan 2 tests in 1s\n", report_facts.OPEN),
+            ("all fine\n", report_facts.OPEN),
+        ):
+            with self.subTest(log=log):
+                (close / "target-gate.log").write_text(log)
+                final, _records = report_facts._final_tests(self.run_dir)
+                self.assertEqual(count, final[: len(count)])
+
+    def test_a_kit_never_overwrites_a_file_of_an_earlier_one(self) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
+        for name in report_kit.KIT_FILES:
+            with self.subTest(file=name):
+                output = self.root / f"kit-{name}"
+                output.mkdir()
+                (output / name).write_text("kept\n")
+                with self.assertRaisesRegex(ValueError, "already contains"):
+                    report_kit.generate(
+                        root=self.root,
+                        guide=self.guide.relative_to(self.root),
+                        run_dirs=[self.run_dir.relative_to(self.root)],
+                        collections=[self.collection.relative_to(self.root)],
+                        output_dir=output,
+                        runtime="codex",
+                        catalogue=self.catalogue,
+                    )
+                self.assertEqual("kept\n", (output / name).read_text())
 
     def test_signer_owned_values_are_not_prefilled_in_the_skeleton(self) -> None:
         self.assertEqual(class_history_sites(ROOT), [])
@@ -1476,6 +1523,10 @@ class AuthorJudgmentTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, f"nobody answered .*{place}"),
             ):
                 report_facts.judged(self.facts(), answers)
+        for empty in (None, "", {"outcome": "implemented", "evidence": None}):
+            name = "IMPL-1" if isinstance(empty, dict) else "State"
+            with self.assertRaisesRegex(ValueError, "nobody answered"):
+                report_facts.judged(self.facts(), {**self.ANSWERS, name: empty})
         for extra in ({"Surprise": "x"}, {"IMPL-9": {"outcome": "implemented"}}):
             with self.assertRaisesRegex(
                 ValueError, f"no place for {next(iter(extra))}"

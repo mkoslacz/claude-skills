@@ -7,6 +7,7 @@ import re
 import shlex
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from tests import test_delivery_flow_e2e as base
@@ -99,8 +100,7 @@ class OpenCycleTests(base.DeliveryFlowFixture):
 
         # A repeated call finds the committed ledger and changes nothing.
         code, again, err = self.open_cycle()
-        self.assertEqual((0, "done"), (code, json.loads(again)["state"]), err)
-        self.assertEqual(opened["prepare"], json.loads(again)["prepare"])
+        self.assertEqual((0, opened), (code, json.loads(again)), err)
 
         # The printed command launches the wave without a hand-written request.
         prepare = shlex.split(opened["prepare"])[2:]
@@ -117,6 +117,27 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         self.assertIn(
             "| attempt1-wave1 |", text.partition("## Internal dispatch cost")[2]
         )
+
+    def test_files_somebody_else_left_stay_as_they_are(self) -> None:
+        ledger = f"docs/cycle-state/{Path(self.plan).stem}-ledger-20261130-0101.md"
+        table = round_close.LEDGER_TABLE
+        theirs = {
+            self.goal: "their goal\n",
+            self.plan: "their plan\n",
+            ledger: f"# Ledger\n\n**Cycle plan:** `{self.plan}`\n\n{table}\n",
+        }
+        for path, text in theirs.items():
+            with self.subTest(path=path):
+                (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / path).write_text(text, encoding="utf-8")
+                base.git(self.root, "add", "--", path)
+                code, _out, err = self.open_cycle()
+                self.assertEqual(1, code, err)
+                self.assertEqual(
+                    f"A  {path}", base.git(self.root, "status", "--porcelain")
+                )
+                self.assertEqual(text, (self.root / path).read_bytes().decode())
+                base.git(self.root, "rm", "-q", "-f", "--", path)
 
     def test_a_section_nobody_wrote_stops_the_package(self) -> None:
         for name in cycle_opening.JUDGED_SECTIONS:
@@ -143,14 +164,13 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         self.assertEqual(self.head, base.git(self.root, "rev-parse", "HEAD"))
         base.git(self.root, "rm", "-q", "--cached", "-f", "stray.txt")
         (self.root / "stray.txt").unlink()
+        self.assertEqual("", base.git(self.root, "status", "--porcelain"))
         with (
-            patch.object(
-                cycle_opening.subprocess, "run", side_effect=KeyboardInterrupt
-            ),
-            patch.object(round_close, "_minute_stamp", return_value="20261130-0101"),
+            patch.object(round_close, "run_step", side_effect=KeyboardInterrupt),
             self.assertRaises(KeyboardInterrupt),
         ):
             self.open_cycle()
+        self.assertEqual("", base.git(self.root, "status", "--porcelain"))
         code, out, err = self.open_cycle()
         self.assertEqual(0, code, err)
         ledgers = list((self.root / "docs/cycle-state").glob("*-ledger-*.md"))

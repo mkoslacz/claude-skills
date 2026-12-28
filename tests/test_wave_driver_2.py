@@ -10179,7 +10179,7 @@ class PostCloseSequenceTests(unittest.TestCase):
         self.assertEqual(
             [str(Path(subject.__file__).resolve()), "publish", *out], publish[1:4]
         )
-        self.assert_flags(publish, "--workflow-dir", "--model", "--effort", "--trailer")
+        self.assert_flags(publish, "--native", "--model", "--effort", "--trailer")
         # What `publish` passes to the verifier's launch comes from this close.
         close = case.run_dir / "close-round"
         verify = json.loads((close / "verify-inputs.json").read_text())["launch_verify"]

@@ -35,6 +35,14 @@ from tools.refusal_route import next_step, untail
 #: The launch artifact each runtime's author starts from, beside its route.
 AGY_PLAN_SUFFIX = ".agy-plan.json"
 WORKFLOW_SUFFIX = ".workflow.js"
+#: What the author's `sign` and `publish` read back, beside the brief and its launch.
+KIT_FILES = (
+    "facts-draft.json",
+    "required-readings.json",
+    "diff.json",
+    "artifact-path.txt",
+    attempt_identity.LAUNCH_INPUTS_NAME,
+)
 #: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
 KIT_COMMAND = (
     "python3 <resolved-toolkit>/tools/round_close.py report-kit "
@@ -788,6 +796,10 @@ def generate(
                 f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
                 f"; {next_step()}"
             ) from error
+    # A final close reads every wave of its attempt again; its reading is the newest.
+    required_readings = list(
+        {(row["card"], row["command"]): row for row in required_readings}.values()
+    )
     verify_collections_cover_runs(
         root,
         guide_path,
@@ -845,9 +857,13 @@ def generate(
             f"; {next_step(KIT_COMMAND)}"
         )
     launch_suffix = AGY_PLAN_SUFFIX if agy else WORKFLOW_SUFFIX
-    artifacts = [output / f"signer-brief{suffix}" for suffix in (".md", ".sha256")] + [
-        output / "signer-run" / name
-        for name in (f"signer{launch_suffix}", "signer-route.json")
+    artifacts = [
+        output / name
+        for name in (
+            *("signer-brief.md", "signer-brief.sha256", *KIT_FILES),
+            f"signer-run/signer{launch_suffix}",
+            "signer-run/signer-route.json",
+        )
     ]
     existing = [path for path in artifacts if path.exists()]
     if existing:
@@ -1006,39 +1022,44 @@ def generate(
     return {"schema": "report-kit-v1", "output": str(output), "roles": written}
 
 
-def sign(kit: Path) -> dict[str, Any]:
-    """Join the author's `judgment.json` to the filled facts, render and gate the draft."""
-    answers = json.loads((kit / "judgment.json").read_text(encoding="utf-8"))
-    root = Path(
-        json.loads((kit / attempt_identity.LAUNCH_INPUTS_NAME).read_text("utf-8"))[
-            "root"
-        ]
-    )
-    report_path = (kit / "artifact-path.txt").read_text(encoding="utf-8").strip()
-    diff = json.loads((kit / "diff.json").read_text(encoding="utf-8"))
+def signed(kit: Path) -> tuple[dict[str, Any], str]:
+    """The facts with the author's `judgment.json`, and the draft they render."""
+
+    def read(name: str) -> Any:
+        return json.loads((kit / name).read_text(encoding="utf-8"))
+
+    answers, diff = read("judgment.json"), read("diff.json")
+    root = Path(read(attempt_identity.LAUNCH_INPUTS_NAME)["root"])
     if diff is not None:
         record = review_evidence.validate_record(
             {
                 "schema": review_evidence.RECORD_SCHEMA,
                 "measurement": diff,
-                "judgments": answers.get("judgments"),
-                "comment_decisions": answers.get("comment_decisions"),
+                "judgments": answers.pop("judgments", None),
+                "comment_decisions": answers.pop("comment_decisions", None),
             },
             root,
         )
         answers["Diff review evidence"] = (
             f"```json\n{review_evidence.canonical_json(record)}\n```"
         )
-    facts = report_facts.judged(
-        json.loads((kit / "facts-draft.json").read_text(encoding="utf-8")), answers
-    )
-    text = report_preflight.render_draft(facts, artifact_path=report_path, root=root)
-    refusals = report_preflight.draft_errors(
-        text, artifact_path=report_path, role="implementation", root=root
+    facts = report_facts.judged(read("facts-draft.json"), answers)
+    path = (kit / "artifact-path.txt").read_text(encoding="utf-8").strip()
+    return facts, report_preflight.render_draft(facts, artifact_path=path, root=root)
+
+
+def sign(kit: Path) -> dict[str, Any]:
+    """The author's own step: join the judgment, gate the draft, bind its digest."""
+    _facts, text = signed(kit)
+    path = (kit / "artifact-path.txt").read_text(encoding="utf-8").strip()
+    root = json.loads((kit / attempt_identity.LAUNCH_INPUTS_NAME).read_text("utf-8"))
+    readings = json.loads((kit / "required-readings.json").read_text("utf-8"))
+    refusals = report_preflight.required_readings_errors(
+        text, artifact_path=path, required=readings
     ) + [
         error
         for error in report_preflight.staged_gate_errors(
-            text, root=root, artifact_path=report_path
+            text, root=Path(root["root"]), artifact_path=path
         )
         # Every unsigned draft carries it until `publish` records the author.
         if "REPORT_UNSIGNED_DRAFT" not in error
@@ -1048,10 +1069,8 @@ def sign(kit: Path) -> dict[str, Any]:
         raise round_close.RoundCloseError(
             f"report-kit sign: {detail}; {next_step(route)}"
         )
-    (kit / "facts-signed.json").write_text(
-        json.dumps(facts, indent=1) + "\n", encoding="utf-8"
-    )
-    (kit / "report-draft.md").write_text(text, encoding="utf-8")
+    draft = kit / "report-draft.md"
+    draft.write_text(text, encoding="utf-8")
     decisions = {
         "report_sha256": implementation_authorship.content_digest(text),
         "card_outcomes": implementation_authorship.card_outcomes(text),
@@ -1059,7 +1078,7 @@ def sign(kit: Path) -> dict[str, Any]:
     (kit / "decisions.json").write_text(
         json.dumps(decisions, sort_keys=True) + "\n", encoding="utf-8"
     )
-    return {"status": "ready", "draft": str(kit / "report-draft.md"), **decisions}
+    return {"status": "ready", "draft": str(draft), **decisions}
 
 
 if __name__ == "__main__":

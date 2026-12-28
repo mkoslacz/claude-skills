@@ -59,8 +59,9 @@ class PublishChainTests(base.DeliveryFlowFixture):
             encoding="utf-8",
         )
         self.launch = kit
-        self.author = ("--workflow-dir", str(workflow), "--model", "opus")
+        self.author = ("--native", str(workflow), "--model", "opus")
         self.author += ("--effort", "xhigh")
+        self.on_signed(kit)
         if self.kill_report_steps:
             for step in ("authorship", "commit-report", "launch-verify"):
                 self.publish(*self.author, stop_after=step)
@@ -69,6 +70,9 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.launch = Path(result["launch"]["workflow"]).parent
         self.published = result
         return str(result["report"])
+
+    def on_signed(self, kit: Path) -> None:
+        """A test's look at the kit between the author's signature and `publish`."""
 
     def launch_verify(self, path: str, report: str, **options: Any) -> dict[str, Any]:
         """`publish` has launched the verifier already."""
@@ -272,6 +276,30 @@ class PublishChainTests(base.DeliveryFlowFixture):
         )
         self.assertEqual("", base.git(self.root, "status", "--porcelain"))
         self.assertIn("cycle complete", second["next_action"])
+
+    def test_publish_commits_only_what_the_author_signed(self) -> None:
+        def changed(kit: Path) -> None:
+            judgment, draft = kit / "judgment.json", kit / "report-draft.md"
+            signed, text = judgment.read_bytes(), draft.read_bytes()
+            head = base.git(self.root, "rev-parse", "HEAD")
+            answers = {**self.answers, "Warnings": "written after the signature"}
+            for path, content in (
+                (judgment, json.dumps(answers).encode()),
+                (judgment, json.dumps({**self.answers, "Warnings": " "}).encode()),
+                (draft, b"not a report\n"),
+            ):
+                with self.subTest(changed=path.name, content=content[-40:]):
+                    path.write_bytes(content)
+                    code, result, _err = self.publish(*self.author)
+                    self.assertEqual((1, "failed"), (code, result["status"]))
+                    self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+                    self.assertEqual("", base.git(self.root, "status", "--porcelain"))
+                judgment.write_bytes(signed)
+                draft.write_bytes(text)
+
+        self.on_signed = changed  # type: ignore[method-assign]
+        self.verified("publish_signed")
+        self.assertEqual("ok", self.published["status"])
 
     def test_a_refused_step_stops_the_call_with_its_own_refusal(self) -> None:
         self.verified("publish_refused")

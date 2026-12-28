@@ -12,8 +12,6 @@ import hashlib
 import json
 import re
 import shlex
-import subprocess
-import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -100,24 +98,10 @@ def parked(root: Path) -> str:
     )
 
 
-def drop_unfinished(root: Path, ledger: str) -> None:
-    """Remove the uncommitted ledger, stage table and O(0) of a call that was stopped."""
-    stem = Path(ledger).stem
-    stages = str(Path(ledger).with_name(f"{stem.replace('-ledger-', '-stages-')}.md"))
-    names = [ledger, stages]
-    names += [
-        path.relative_to(root).as_posix()
-        for path in (root / round_close.EVIDENCE_ROOT).glob(
-            f"round-*/{stem}-open-refs-0.json"
-        )
-    ]
-    round_close.git(
-        root,
-        "open-cycle/unstage",
-        *("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *names),
-    )
-    for name in names:
-        (root / name).unlink(missing_ok=True)
+def package_condition(root: Path, plan: str) -> str:
+    """The Goal condition the committed cycle plan embeds."""
+    text = round_close.git(root, "open-cycle/plan", "show", f"HEAD:{plan}")
+    return text.split("~~~text\n", 1)[-1].split("\n~~~", 1)[0]
 
 
 def open_cycle(
@@ -141,27 +125,14 @@ def open_cycle(
             f"{guide} is a replan of {package['First guide']}; its cycle is open"
         )
     planned = tier.read_plan(text)
-    result = {
-        "schema": "round-close-open-cycle-v1",
-        "goal": goal_path,
-        "cycle_plan": plan_path,
-    }
-
-    def prepare() -> str | None:
-        first = min(agent.wave for agent in planned)
-        tool = str(TOOLKIT_ROOT / "tools" / "wave_driver.py")
-        command = ["python3", tool, "prepare", guide, str(first)]
-        command += [
-            round_close.git(root, "open-cycle/head", "rev-parse", "HEAD").strip()
-        ]
-        command += ["--root", str(root), "--run-id", f"r1w{first}"]
-        return None if plan_only else shlex.join(command)
-
+    scope = {"root": root, "guide": guide, "goal": goal_path, "plan": plan_path}
     held = inner_redispatch.cycle_ledgers(root, plan_path)
+    if len(held) > 1:
+        raise refuse(
+            f"{plan_path} has {len(held)} committed ledgers: {', '.join(held)}"
+        )
     if held:
-        return {**result, "ledger": held[0], "state": "done", "prepare": prepare()}
-    for ledger in inner_redispatch.cycle_ledgers(root, plan_path, tree="worktree"):
-        drop_unfinished(root, ledger)
+        return opened_package(scope, held[0], planned, plan_only)
     name, sections = judged(goal_draft.read_text(encoding="utf-8"))
     guard = report_preflight._guard()
     cards = guard.parse_artifact(root, round_close.artifact_file(root, guide)).cards
@@ -271,55 +242,72 @@ def open_cycle(
         "target_findings": findings,
         "attempted_cards": keys,
     }
-    (root / goal_path).write_text(goal, encoding="utf-8")
-    (root / plan_path).write_text(plan, encoding="utf-8")
-    with tempfile.TemporaryDirectory() as scratch:
-        facts_file = Path(scratch) / "facts.json"
-        facts_file.write_text(json.dumps(facts), encoding="utf-8")
-        opened_ledger = round_close.ledger_init(
-            root=root, facts_file=facts_file, cost_predecessor=None
-        )
-        paths = [guide, goal_path, plan_path, *opened_ledger["staged"]]
-        round_close.git(root, "open-cycle/stage", "add", "--", *paths)
-        paths = round_close.git(
-            root,
-            "open-cycle/staged",
-            *("diff", "--cached", "--name-only", "-z", "--", *paths),
-        ).split("\0")[:-1]
-        message = Path(scratch) / "message.txt"
-        message.write_text(
-            f"docs: open the review cycle — {name}\n"
-            + ("\n" + "\n".join(trailers) + "\n" if trailers else ""),
-            encoding="utf-8",
-        )
-        committed = subprocess.run(
-            [
-                *(
-                    sys.executable,
-                    str(TOOLKIT_ROOT / "tools/lifecycle_gate_dispatch.py"),
-                ),
-                *(
-                    "--root",
-                    str(root),
-                    *(p for path in paths for p in ("--path", path)),
-                ),
-                *("--execute", "--then-commit", "--message-file", str(message)),
-                *("--capture-base", head.split(" ", 1)[0]),
-                *("--capture-output", str(Path(scratch) / "capture.json")),
-            ],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    if committed.returncode:
-        raise refuse(
-            f"the package commit was refused: {(committed.stderr or committed.stdout).strip()}"
-        )
+    created: list[str] = []
+    try:
+        for path, content in ((goal_path, goal), (plan_path, plan)):
+            round_close._write_exclusive(root / path, content, step="open-cycle")
+            created.append(path)
+        with tempfile.TemporaryDirectory() as scratch:
+            facts_file, message = (
+                Path(scratch) / "facts.json",
+                Path(scratch) / "message",
+            )
+            facts_file.write_text(json.dumps(facts), encoding="utf-8")
+            opened_ledger = round_close.ledger_init(
+                root=root, facts_file=facts_file, cost_predecessor=None
+            )
+            created += opened_ledger["staged"]
+            round_close.git(root, "open-cycle/stage", "add", "--", guide, *created)
+            staged = round_close.git(
+                root,
+                "open-cycle/staged",
+                *("diff", "--cached", "--name-only", "-z", "--", guide, *created),
+            ).split("\0")[:-1]
+            lines = [f"docs: open the review cycle — {name}"]
+            message.write_text(
+                "\n".join([*lines, *(["", *trailers] if trailers else [])]) + "\n",
+                encoding="utf-8",
+            )
+            dispatcher = TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"
+            round_close.run_step(
+                "open-cycle/commit",
+                [
+                    *(round_close._python(), str(dispatcher), "--root", str(root)),
+                    *(word for path in staged for word in ("--path", path)),
+                    *("--execute", "--then-commit", "--message-file", str(message)),
+                    *("--capture-base", head.split(" ", 1)[0]),
+                    *("--capture-output", str(Path(scratch) / "capture.json")),
+                ],
+            )
+    except BaseException:
+        # Only what this call wrote; a commit that stands keeps its files.
+        if created and not inner_redispatch.cycle_ledgers(root, plan_path):
+            round_close.git(
+                root,
+                "open-cycle/undo",
+                *("rm", "--cached", "--quiet", "--ignore-unmatch", "--", *created),
+            )
+            for path in created:
+                (root / path).unlink()
+        raise
+    return opened_package(scope, opened_ledger["ledger"], planned, plan_only)
+
+
+def opened_package(
+    scope: Mapping[str, Any], ledger: str, planned: Sequence[Any], plan_only: bool
+) -> dict[str, Any]:
+    """The committed package, its condition and the first wave's launch."""
+    root, first = scope["root"], min(agent.wave for agent in planned)
+    head = round_close.git(root, "open-cycle/head", "rev-parse", "HEAD").strip()
+    tool = str(TOOLKIT_ROOT / "tools" / "wave_driver.py")
+    prepare = ["python3", tool, "prepare", scope["guide"], str(first), head]
     return {
-        **result,
-        "ledger": opened_ledger["ledger"],
-        "state": "committed",
-        "prepare": prepare(),
-        **({"condition": condition} if goal_loop else {}),
+        "schema": "round-close-open-cycle-v1",
+        "goal": scope["goal"],
+        "cycle_plan": scope["plan"],
+        "ledger": ledger,
+        "condition": package_condition(root, scope["plan"]),
+        "prepare": None
+        if plan_only
+        else shlex.join([*prepare, "--root", str(root), "--run-id", f"r1w{first}"]),
     }
