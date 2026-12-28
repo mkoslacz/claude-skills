@@ -2837,7 +2837,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                     self.assertIsNone(result["blocked"])
                     self.assertEqual(
                         {
-                            "guide": self.GUIDE_REF,
+                            "guide": self.GUIDE,
                             "delivery_round": spent + 1,
                             "round_bound": 50,
                             "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],
@@ -7698,7 +7698,7 @@ class LedgerInitTests(GitFixture):
         self.assertEqual(0, result["observation"]["delivery_round"])
         self.assertEqual(
             {
-                "guide": self.GUIDE_REF,
+                "guide": self.GUIDE,
                 "delivery_round": 1,
                 "round_bound": 2,
                 "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],

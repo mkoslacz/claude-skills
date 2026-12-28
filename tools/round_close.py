@@ -2839,9 +2839,7 @@ def replay(
         "prior_verdict": "unavailable" if committed_cost is not None else "none",
         "inherited_verification_head": None,
         "blocked": blocked,
-        "admission": {**decision, "guide": canonical_ref(decision["guide"])}
-        if blocked is None
-        else None,
+        "admission": decision if blocked is None else None,
     }
 
 

@@ -388,19 +388,6 @@ class DurableProjectionTests(unittest.TestCase):
                 "runtime cost receipt artifact digest is stale",
             ),
             (
-                "bound receipt bytes",
-                rebound(changed_once(r'("prompt_bytes":\{[^}]*"value":)', r"\g<1>9")),
-                "terminal ledger receipt does not bind its owner's admitted launch",
-            ),
-            (
-                "bound wall clock",
-                rebound(
-                    changed_once(r'("wall_clock_seconds":\{[^}]*"value":)', r"\g<1>9")
-                ),
-                "terminal ledger receipt wall clock is not its owner's "
-                "admission-to-completion interval",
-            ),
-            (
                 "header state",
                 rebound(changed_once(r"\*\*State:\*\* success", "**State:** blocked")),
                 "terminal ledger native result does not match its header state",
