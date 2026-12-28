@@ -21,22 +21,15 @@ class LegacyAgyAdmissionFirstTests(agy.AgyRefusalFixture):
         implementation, head, verification = self.launched_verifier(path)
         out = self.judgment_out["verifier"]
         self.admission_first(out)
-        self.refused_verification(implementation, path, (2, "posted [blocked]"))
-        self.assertEqual(
-            (
-                "wave driver: WAVE_DRIVER_AGY_ADMISSION: member 'verifier' posted "
-                f"[blocked]: {json.dumps(agy.PRE_ADMISSION_DEADLOCK)}; publication refused",
-                head,
-                False,
-                False,
-            ),
-            (
-                self.refused,
-                base.git(self.root, "rev-parse", "HEAD"),
-                (self.root / verification).exists(),
-                (out / "agy-admission.json").exists(),
-            ),
+        self.refused_verification(implementation, path, (1, "posted [blocked]"))
+        self.assertIn(
+            "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' posted "
+            f"[blocked]: {json.dumps(agy.PRE_ADMISSION_DEADLOCK)}; publication refused",
+            self.refused or "",
         )
+        self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        self.assertFalse((self.root / verification).exists())
+        self.assertFalse((out / "agy-admission.json").exists())
 
 
 class NewAgyChainTests(agy.AgyDeliveryFixture):

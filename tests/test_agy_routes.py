@@ -3,10 +3,10 @@
 `wave_driver.py prepare --orchestrator-runtime antigravity` renders the Claude
 route's briefs and worktrees and writes the writer swarm plan in place of the
 Workflow script; close-round admits each writer's collection record through the
-`antigravity` adapter; `round_close.py report-route`/`report-kit --runtime
-antigravity` resolve and plan the signer, and `report-author` admits its
+`antigravity` adapter; `round_close.py report-kit --runtime
+antigravity` resolves and plans the signer, and `report-author` admits its
 collection. `launch-verify` and `launch-outcome` write
-one judgment-role plan at the floor; admission and `terminal --collect` read its
+one judgment-role plan at the floor; admission and terminal collection read its
 member's collection through the adapter. Every collection here is built from
 IMPL-2's committed fixtures, re-bound to this test's own plan, member, model and
 worktree.
@@ -18,7 +18,6 @@ import hashlib
 import io
 import json
 import os
-import shlex
 import shutil
 import sqlite3
 import tempfile
@@ -1228,7 +1227,6 @@ class AgyLaunchVerifyTests(unittest.TestCase):
         ]["envelope"]
         inventory = json.loads((out / "inventory.json").read_text())
         prompt = out / "prompt.txt"
-        collect = shlex.split(result["launch"]["collect"])
         self.assertEqual(
             (
                 "verifier",
@@ -1267,14 +1265,8 @@ class AgyLaunchVerifyTests(unittest.TestCase):
                         out / "verifier" / wave_driver.REPORT_DRAFT_NAME
                     ),
                     "records_dir": str(out / "agy"),
-                    "collect": result["launch"]["collect"],
                     "publish": result["launch"]["publish"],
                 },
-                (
-                    ["python3", str(Path(wave_driver.__file__).resolve())],
-                    ["launch-verify", "--collect"],
-                    str(self.fixture.out),
-                ),
                 (wave_driver.AGY_VERIFY_PUBLICATION, wave_driver.AGY_NATIVE_ADMISSION),
             ),
             (
@@ -1295,11 +1287,6 @@ class AgyLaunchVerifyTests(unittest.TestCase):
                 [entry["id"] for entry in inventory["launch_calls"]],
                 (out / "args.json").exists(),
                 result["launch"],
-                (
-                    collect[:2],
-                    [collect[2], collect[-1]],
-                    collect[collect.index("--out") + 1],
-                ),
                 (envelope["publication"], envelope["native_admission"]),
             ),
         )
@@ -1456,7 +1443,7 @@ def captured_writer(head: str) -> dict[str, Any]:
 
 
 class AgyJudgmentCollectTests(unittest.TestCase):
-    """IV-01: a launch's `--collect` admits a killed judgment member, then binds its draft.
+    """IV-01: publication admits a killed judgment member, then binds its draft.
 
     The member read, judged and drafted with no admission of its own; the host
     admits its retained collection and writes the record into the draft, or
@@ -1646,27 +1633,13 @@ class AgyJudgmentCollectTests(unittest.TestCase):
 
     def test_collect_before_retain_refuses_naming_retain(self) -> None:
         self.launch()
-        launch = ["--guide", "g.md", "--report", "r.md", "--head", "h", "--wave", "1"]
-        code, out, err = run_quietly(
-            wave_driver.main,
-            [
-                "launch-verify",
-                *launch,
-                *("--required-readings", "x.json", "--model", "opus"),
-                *("--effort", "high", "--run-nonce", "n", "--out", str(self.out)),
-                "--collect",
-            ],
-        )
+        with self.assertRaises(wave_driver.WaveDriverError) as raised:
+            wave_driver._collect_judgment_for_cli(self.out)
         self.assertEqual(
-            (
-                2,
-                "",
-                "wave driver: WAVE_DRIVER_AGY_ADMISSION: no collection record at "
-                f"{self.collection}; kill the member, run `agy_models.py retain "
-                f"--records-dir {self.out / 'agy'}`, then collect; publication "
-                "refused\n",
-            ),
-            (code, out, err),
+            "WAVE_DRIVER_AGY_ADMISSION: no collection record at "
+            f"{self.collection}; kill the member, run `agy_models.py retain "
+            f"--records-dir {self.out / 'agy'}`, then collect; publication refused",
+            str(raised.exception),
         )
 
     def test_a_blocked_post_refuses_publication_naming_the_post(self) -> None:

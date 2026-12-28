@@ -20,7 +20,7 @@ reads `~/.gemini`.
 The verifier and the outcome owner receive the exact protected dispatch payload
 their launch wrote and act on its admission order (IV-01): a payload whose
 envelope makes the admission host-bound is read, judged and drafted with an
-empty admission fence, and the host's `--collect` rerun of the launch binds the
+empty admission fence, and the host binds the
 retained record into the draft that publication then renders byte for byte; an
 admission-first payload, as the launch wrote it before that repair, leaves the
 member nothing to admit itself with, so it posts the live run's `[blocked]`.
@@ -32,7 +32,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import site
 import sqlite3
 import subprocess
@@ -586,11 +585,9 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         self.next_slot = datetime.now(UTC).replace(microsecond=0)
         self.launches = 0
         self.judgment_out: dict[str, Path] = {}
-        #: Each judgment role's launch result, whose `launch.collect` the host runs.
-        self.judgment_launch: dict[str, dict[str, Any]] = {}
-        #: Each `--collect` result, in the order the host ran them.
+        #: Each judgment collection result, in the order the host admitted it.
         self.collected: list[dict[str, Any]] = []
-        #: A refusal the next `--collect` must end in, and the stderr it printed.
+        #: A refusal the next publication must end in, and the stderr it printed.
         self.collect_refusal: tuple[int, str] | None = None
         self.refused: str | None = None
         #: Judgment members whose board return differs from their post by one byte.
@@ -641,7 +638,6 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         if command in {"launch-verify", "launch-outcome"} and refusal is None:
             role = "verifier" if command == "launch-verify" else "outcome-owner"
             self.judgment_out[role] = Path(argv[argv.index("--out") + 1])
-            self.judgment_launch[role] = result
         return result
 
     def close_round(
@@ -839,7 +835,7 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         guide: str | None = None,
         suffix: str = "",
     ) -> dict[str, Any]:
-        """The owner reads at `--target`, where `--collect` admits it: a clean clone at HEAD."""
+        """The owner reads at `--target`, where publication admits it: a clean clone at HEAD."""
         target = self.directory / f"{path}{suffix}-outcome-target"
         base.git(self.root, "clone", "--shared", "--quiet", str(self.root), str(target))
         return super().launch_outcome(
@@ -869,9 +865,9 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         """A judgment report is the member's draft with the host's record bound in.
 
         The member drafts from the payload its launch wrote; after `kill` and
-        `retain` the host runs the launch's `collect` command, and publication
-        renders the same facts with that record, which must equal the bound
-        report byte for byte. A refused collect publishes nothing.
+        `retain` the host uses the publication collector. The fixture commits the
+        report separately because it drives observation and resume as explicit steps.
+        Both paths must agree on every byte of the bound report.
         """
 
         member = JUDGMENT_REPORTS.get(str(facts.get("role")))
@@ -901,8 +897,8 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         records the *artifact* path it preflighted beside it, and posts the four
         lines its publication asks for (v166 IMPL-12); otherwise the admission
         must precede reading, and with no record yet it posts the live
-        `[blocked]`. After `kill` and `retain` the host runs the launch's
-        `collect` command. Returns its result, or None when it refused.
+        `[blocked]`. After `kill` and `retain` the host admits the collection.
+        A refused collection stops `publish` at commit-report.
         """
 
         out = self.judgment_out[role]
@@ -932,23 +928,21 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             altered=self.altered & {name},
             blocked=frozenset({name}) if blocked else frozenset(),
         )
-        collect = shlex.split(self.judgment_launch[role]["launch"]["collect"])
-        self.assertEqual(
-            ["python3", str((base.ROOT / "tools" / "wave_driver.py").resolve())],
-            collect[:2],
-        )
-        result = base.run_toolkit_step(
-            self,
-            path,
-            f"{role}-collect",
-            "wave_driver.py",
-            collect[2:],
-            cwd=self.root,
-            refusal=self.collect_refusal,
-        )
         if self.collect_refusal is not None:
-            self.refused = result["refusal"]
+            publication = base.run_toolkit_step(
+                self,
+                path,
+                f"{role}-publish",
+                "wave_driver.py",
+                ["publish", str(out)],
+                cwd=self.root,
+                refusal=self.collect_refusal,
+            )
+            self.refused = publication["refusal"]
+            self.assertEqual("failed", publication["status"])
+            self.assertEqual(["commit-report"], list(publication["steps"]))
             return None
+        result = wave_driver._collect_judgment_for_cli(out)
         self.collected.append(result)
         return result
 
@@ -1100,7 +1094,7 @@ class AgyRefusalFixture(AgyDeliveryFixture):
     def refused_verification(
         self, implementation: str, path: str, refusal: tuple[int, str]
     ) -> None:
-        """The verifier drafts or blocks, and the host's `--collect` ends in *refusal*."""
+        """The verifier drafts or blocks, and publication ends in refusal."""
         self.collect_refusal = refusal
         self._verification_report(
             implementation,
@@ -1169,24 +1163,18 @@ class LegacyAgyChainTests(AgyRefusalFixture):
         path = "agy_refusal"
         implementation, head, verification = self.launched_verifier(path)
         self.altered = frozenset({"verifier"})
-        self.refused_verification(implementation, path, (2, "unaltered return"))
+        self.refused_verification(implementation, path, (1, "unaltered return"))
         collection = (
             self.judgment_out["verifier"] / "agy" / "verifier" / "collection.json"
         )
-        self.assertEqual(
-            (
-                "wave driver: WAVE_DRIVER_AGY_ADMISSION: member 'verifier' collection "
-                f"{collection}: Antigravity unaltered return: member 'verifier' has a "
-                "board row that differs from its post; publication refused",
-                head,
-                False,
-            ),
-            (
-                self.refused,
-                base.git(self.root, "rev-parse", "HEAD"),
-                (self.root / verification).exists(),
-            ),
+        self.assertIn(
+            "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' collection "
+            f"{collection}: Antigravity unaltered return: member 'verifier' has a "
+            "board row that differs from its post; publication refused",
+            self.refused or "",
         )
+        self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        self.assertFalse((self.root / verification).exists())
 
 
 if __name__ == "__main__":
