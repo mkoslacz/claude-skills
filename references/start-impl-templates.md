@@ -40,7 +40,7 @@ refuses admission while the rule prose stays.
 
 ## Update CLAUDE.md (mandatory)
 
-Update CLAUDE.md after every guide execution wave: architecture, shared mechanisms, conventions,
+Update an existing CLAUDE.md after every guide execution wave: architecture, shared mechanisms, conventions,
 changed module patterns, gotchas and root causes. Remove fixed issues; add two-occurrence warnings
 and failed-card debt so later work can reuse the new patterns.
 

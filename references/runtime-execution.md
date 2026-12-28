@@ -861,15 +861,15 @@ Rules:
 - **A rung resolves per launched agent, from that agent's task class, whether or not a card names
   it.** Every rule above resolves the tier of a card; a review, research or evidence fan-out
   carries no card at all, and the orchestrator still owes each agent in it a resolution it
-  performs **before launch** via `tools/launch_preconditions.py rung`. Read the agent's class off
+  performs **before launch** via `tools/launch_preconditions.py rung`, except the two protected
+  classes (their row's pair; the launch itself admits it). Read the agent's class off
   `## Task-class routing policy` and resolve that row: a read-only enumeration or
   evidence-gathering agent is `mechanical evidence gathering`, so it resolves to `economy`,
   `evidence-only`; a read-only research, mapping or drafting helper is `research and drafting`,
-  so it resolves to `standard/default`, `advisory` with every claim re-verified. The rule keys on the task class and never on whether the agent mutates
-  anything — a cardless agent whose class is `independent verification` or `outcome measurement`
-  resolves above `economy` under those rows' standing "never economy" even though it writes
-  nothing, and a cardless agent of any other class resolves from its own row rather than falling
-  to `economy` because it happens to be read-only. Missing selectors follow
+  so it resolves to `standard/default`, `advisory` with every claim re-verified. The rule keys on
+  the task class and never on whether the agent mutates anything: a cardless agent whose class
+  is `independent verification` or `outcome measurement` resolves above `economy`, and one of any
+  other class from its own row. Missing selectors follow
   [Delegated routing authority](#delegated-routing-authority).
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the guide execution wave. This
@@ -906,7 +906,8 @@ shared-directory path below or move the card into its own guide execution wave �
 
 Step 2's enumerated values always win; record degradation.
 
-Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family
+Claude launches use canonical IDs, never aliases; `launch-verify` and `launch-outcome` take the
+family alias and resolve its ID themselves. `tools/claude_models.py` resolves newest-in-family
 and per-model efforts from fresh `~/.claude/cache/model-catalog` (`refresh` renews it), else
 `record-probes` JSONL probes (`--claude-probes`); retain evidence in launch input/resolution.
 Missing evidence, older models and unmeasured efforts are named refusals, including under overrides.
@@ -1011,8 +1012,8 @@ Every agent prompt must carry the `## Mandatory HEAD precondition` block below a
 blocks of this section — first the exact-base stop rule, phrased for the agent that runs it, then the
 isolated setup/commit rule:
 
-That commit block is carried only for a harness-managed card worker. It is not carried for a
-delegated execution runtime: that runtime never commits, even when its checkout is isolated.
+That commit block is carried only by a hand-written brief for a harness-managed card worker. A brief
+from `wave_driver.py prepare`, native or delegated, says `You do not commit` and wins.
 
 > Report `git rev-parse HEAD` as your first action, before any work, then report
 > `git status --porcelain`. **Proceed** only when HEAD equals the expected base and the status output

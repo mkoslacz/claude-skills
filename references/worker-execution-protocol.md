@@ -373,15 +373,11 @@ the launching process.
 
 ### Step 6: Commit
 
-This commit obligation applies only to a card-carrying harness worker. It does not apply to a
-delegated execution runtime, which never commits; the orchestrator owns that runtime's verbatim
-writer commit, integration-writer repair commit, refreshed capture, and workspace closeout.
-
-**Who commits depends on the workspace mode** (`references/runtime-execution.md`). In an isolated
-workspace you MUST commit before finishing — uncommitted work is lost to worktree cleanup — and
-follow that reference's commit rule verbatim: clean `git status`, note the hash, tag it, report it.
-In a shared working directory you must NOT commit, stash, checkout, branch, or reset; you edit only
-the files you own and the orchestrator integrates serially.
+**Your brief says who commits** (`references/runtime-execution.md`, `## Isolated workspace`). When it
+says `You do not commit`, or you share a working directory or are a delegated execution runtime,
+never commit, stash, checkout, branch, or reset: edit only the files you own; the orchestrator
+commits them. In an isolated workspace you MUST commit before finishing when it carries that
+reference's commit block — uncommitted work is lost to worktree cleanup. Follow the block verbatim.
 
 Commit message reflects the actual scope, not just the card title:
 

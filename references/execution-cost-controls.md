@@ -309,7 +309,7 @@ minimal shape; every key below is read, and each path may be written in its `doc
     "goal_doc": "docs/impl-guides/<first-guide>-goal.md",
     "goal_sha256": "<64 lowercase hex characters: the SHA-256 of the goal doc's bytes>",
     "first_guide": "docs/impl-guides/<first-guide>.md",
-    "parent_cycle": "docs/cycle-state/<cycle-plan>.md",
+    "parent_cycle": "docs/impl-guides/<cycle-plan>.md",
     "entry_guide": "docs/impl-guides/<first-guide>.md",
     "severity_floor": "medium",
     "start_profile": "default",

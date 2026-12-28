@@ -108,7 +108,8 @@ but never blend it into the request.
 
 ## Promotion — the operator-findings source report
 
-Promote only after the operator accepts, and only into **exactly one**
+Promote only after the operator accepts (on a `review-cycle` change entry the request is that
+acceptance, with no specification), and only into **exactly one**
 `{audit-directory}/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`: one stable `OP-nn` per
 independently verifiable outcome, a matching executable `## Expected effects` row, and a complete
 five-field `## Handoff`. Repository prose is English even when the brief is Polish. A conversational

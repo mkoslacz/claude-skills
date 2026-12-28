@@ -430,7 +430,7 @@ Bind the review to the diff when the final check runs: `references/start-impl-te
 
 ### Update CLAUDE.md and version bump
 
-When each guide execution wave ends, update CLAUDE.md, and only if a version is defined, bump it:
+When each guide execution wave ends, update an existing CLAUDE.md and bump a defined version:
 `references/start-impl-templates.md` → `## Update CLAUDE.md (mandatory)` and `## Version bump (if defined)`.
 
 ### Implementation report

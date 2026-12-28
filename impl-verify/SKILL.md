@@ -181,7 +181,7 @@ replacement guide.
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read source reports for each finding's INTENT, not just the card text.
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
-4. Read CLAUDE.md — use project conventions, architecture patterns, and its "When Writing New Code" checklist in step 2d; a missing file is a finding.
+4. Read CLAUDE.md — use project conventions, architecture patterns, and its "When Writing New Code" checklist in step 2d; a repository without one is no finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`; focus on `feedback` (verification preferences and known deviations).
 
 **Re-measurement uses the original guide.** Apply independently adjudicated reader corrections

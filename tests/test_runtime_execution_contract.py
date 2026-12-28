@@ -706,9 +706,9 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
     (
         "runtime isolated delegated exception paragraph",
         "references/runtime-execution.md",
-        "That commit block is carried only for a harness-managed card worker. It is "
-        "not carried for a delegated execution runtime: that runtime never commits, "
-        "even when its checkout is isolated.",
+        "That commit block is carried only by a hand-written brief for a harness-managed "
+        "card worker. A brief from `wave_driver.py prepare`, native or delegated, says "
+        "`You do not commit` and wins.",
     ),
     (
         "runtime delegated workspace closeout paragraph",
@@ -784,10 +784,9 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
     (
         "protocol delegated commit-scope paragraph",
         "references/worker-execution-protocol.md",
-        "This commit obligation applies only to a card-carrying harness worker. It "
-        "does not apply to a delegated execution runtime, which never commits; the "
-        "orchestrator owns that runtime's verbatim writer commit, integration-writer "
-        "repair commit, refreshed capture, and workspace closeout.",
+        "When it says `You do not commit`, or you share a working directory or are a "
+        "delegated execution runtime, never commit, stash, checkout, branch, or reset: "
+        "edit only the files you own; the orchestrator commits them.",
     ),
 )
 
@@ -3628,7 +3627,8 @@ def ordered_profile_rungs(cell: str) -> list[tuple[str | None, str]]:
 
 
 CLAUDE_MODEL_RESOLUTION_PARAGRAPH = (
-    "Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family "
+    "Claude launches use canonical IDs, never aliases; `launch-verify` and `launch-outcome` take the "
+    "family alias and resolve its ID themselves. `tools/claude_models.py` resolves newest-in-family "
     "and per-model efforts from fresh `~/.claude/cache/model-catalog` (`refresh` renews it), else "
     "`record-probes` JSONL probes (`--claude-probes`); retain evidence in launch input/resolution. "
     "Missing evidence, older models and unmeasured efforts are named refusals, including under overrides."
