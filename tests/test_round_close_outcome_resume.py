@@ -2838,7 +2838,10 @@ class DecidedInCycleClosingTests(unittest.TestCase):
                 result["commit_command"], shell=True, check=True, capture_output=True
             )
             self.assertEqual(
-                {path.relative_to(fixture.root).as_posix() for path in paths},
+                {
+                    path.resolve().relative_to(fixture.root.resolve()).as_posix()
+                    for path in paths
+                },
                 set(
                     git(
                         fixture.root,
