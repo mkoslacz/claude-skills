@@ -706,7 +706,7 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
     (
         "runtime isolated delegated exception paragraph",
         "references/runtime-execution.md",
-        "That commit block is carried only by a hand-written brief for a harness-managed "
+        "That commit block is carried only by a brief for a harness-managed "
         "card worker. A brief from `wave_driver.py prepare`, native or delegated, says "
         "`You do not commit` and wins.",
     ),

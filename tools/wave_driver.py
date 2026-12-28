@@ -9482,9 +9482,10 @@ def close_round(
             ),
             (
                 "Launch the closing outcome review of each source and commit its report as in step "
-                "6. After the last one, `observe` the next `O(n)` as in step 7 with `--terminator "
-                "success`, an `--outcome` per outcome report and the snapshot of step 7 as "
-                "`--previous`; it also writes the closing stage row. Commit what it wrote.",
+                "6. After the last one, with no effect open, `observe` the next `O(n)` as in step 7 "
+                "with `--terminator success`, an `--outcome` per outcome report and the snapshot "
+                "of step 7 as `--previous`; it also writes the closing stage row. Commit what it "
+                "wrote.",
                 (
                     f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-outcome "
                     f"--root {shlex.quote(str(root))} "

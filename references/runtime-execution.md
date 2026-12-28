@@ -1008,11 +1008,11 @@ before launch, not from a stale remote tracking ref (30 of 54 agents in one sess
 guide's newer local commit. The delegated sandbox cannot update linked-worktree Git administration,
 so that mismatch is a provisioning defect the worker reports blocked, never a recovery it attempts.
 
-Every agent prompt must carry the `## Mandatory HEAD precondition` block below and both verbatim
-blocks of this section — first the exact-base stop rule, phrased for the agent that runs it, then the
-isolated setup/commit rule:
+Every hand-written agent prompt carries the `## Mandatory HEAD precondition` block below and both
+verbatim blocks of this section — first the exact-base stop rule, phrased for the agent that runs
+it, then the isolated setup/commit rule:
 
-That commit block is carried only by a hand-written brief for a harness-managed card worker. A brief
+That commit block is carried only by a brief for a harness-managed card worker. A brief
 from `wave_driver.py prepare`, native or delegated, says `You do not commit` and wins.
 
 > Report `git rev-parse HEAD` as your first action, before any work, then report
