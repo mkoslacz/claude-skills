@@ -308,6 +308,8 @@ python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --roo
 
    A planned wave's launch request is derived from the cycle's ledger; any other kind passes
    `--execution-budget <request.json>`.
+   The command prepares a Claude wave: for an executor the operator chose, add the flags of
+   `implementation-report-authorship.md` → `### Direct runner`.
 
 3. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
    tool and the args below, in epoch milliseconds read at that moment; the script reads no clock.

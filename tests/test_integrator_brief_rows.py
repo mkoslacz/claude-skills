@@ -26,7 +26,6 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
         sentence = re.compile(r"A card with no test of its own[^.]*\.")
         self.assertEqual(sentence.findall(briefs["integrator"]), [NO_TEST_SENTENCE])
         self.assertEqual(sentence.findall(briefs["fix"]), [])
-        self.assertEqual(sentence.findall(briefs["launcher"]), [])
 
     def test_disposable_copy_guidance_is_only_in_integrator_brief(self):
         prepared = self.prepare()
@@ -44,7 +43,6 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
         for instruction in instructions:
             with self.subTest(instruction=instruction):
                 self.assertEqual(briefs["integrator"].lower().count(instruction), 1)
-                self.assertEqual(instruction in briefs["launcher"].lower(), False)
                 self.assertEqual(instruction in briefs["fix"].lower(), False)
 
     def test_corpus_sweep_is_absent_without_a_test_module_and_test_scope(self):
@@ -99,12 +97,6 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
                 "python3 -m unittest tests.test_lightweight_contract"
             ),
             1,
-        )
-        self.assertEqual(
-            briefs["launcher"].count(
-                "python3 -m unittest tests.test_lightweight_contract"
-            ),
-            0,
         )
         # A committing fix stage moves the final commit, so it re-runs the sweep (IV-01).
         self.assertEqual(

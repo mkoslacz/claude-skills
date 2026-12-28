@@ -1638,7 +1638,8 @@ class AgyJudgmentCollectTests(unittest.TestCase):
         self.assertEqual(
             "WAVE_DRIVER_AGY_ADMISSION: no collection record at "
             f"{self.collection}; kill the member, run `agy_models.py retain "
-            f"--records-dir {self.out / 'agy'}`, then collect; publication refused",
+            f"--plan <plan> --coordinator <conversation ID> "
+            f"--records-dir {self.out / 'agy'}`, then publish; publication refused",
             str(raised.exception),
         )
 
