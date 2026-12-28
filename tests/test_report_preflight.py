@@ -2892,13 +2892,40 @@ class StagedGateDryRunTests(unittest.TestCase):
 class StagedGateProducerRouteTests(unittest.TestCase):
     """G-399 (v147 CR-01): every report producer's route runs the dry run."""
 
-    def test_every_generated_producer_instruction_names_the_staged_gate(self) -> None:
-        from tools import report_kit, wave_driver
+    def test_implementation_signing_refuses_a_failed_staged_gate(self) -> None:
+        from tests.test_round_close import RoundCloseReportCommandTests
+        from tools import attempt_identity, report_kit
+
+        fixture = RoundCloseReportCommandTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        kit = fixture.directory
+        facts = fixture.facts()
+        (kit / attempt_identity.LAUNCH_INPUTS_NAME).write_text(
+            json.dumps({"root": str(fixture.root)})
+        )
+        (kit / "artifact-path.txt").write_text(fixture.artifact_path)
+        (kit / "facts-draft.json").write_text(json.dumps(facts))
+        (kit / "judgment.json").write_text("{}")
+        (kit / "diff.json").write_text("null")
+        refusal = "staged role gate refused the draft"
+        with (
+            patch.object(subject, "staged_gate_errors", return_value=[refusal]) as gate,
+            self.assertRaisesRegex(ValueError, refusal),
+        ):
+            report_kit.sign(kit)
+        gate.assert_called_once_with(
+            fixture.render(facts),
+            root=fixture.root,
+            artifact_path=fixture.artifact_path,
+        )
+        self.assertFalse((kit / "facts-signed.json").exists())
+
+    def test_judgment_producer_instructions_name_the_staged_gate(self) -> None:
+        from tools import wave_driver
 
         self.assertEqual(
             [
-                "preflight --role implementation --staged-gate"
-                in report_kit.STAGED_GATE_DRY_RUN,
                 "preflight --role verification --staged-gate"
                 in wave_driver.VERIFY_PUBLICATION,
                 "TMPDIR set to verifier_scratch" in wave_driver.VERIFY_PUBLICATION,
@@ -2906,7 +2933,7 @@ class StagedGateProducerRouteTests(unittest.TestCase):
                 in wave_driver.OUTCOME_PUBLICATION,
                 "TMPDIR set to outcome_scratch" in wave_driver.OUTCOME_PUBLICATION,
             ],
-            [True] * 5,
+            [True] * 4,
         )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)

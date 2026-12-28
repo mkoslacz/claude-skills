@@ -253,7 +253,7 @@ REPORT_DRAFT_NAME = "report.md"
 #: IV-01: an agy judgment member's admission record exists only once `retain`
 #: has copied its records after `kill`, so the member cannot admit itself before
 #: reading. The member reads, judges and drafts; the host's
-#: `--collect` rerun of its launch admits the collection and binds the record.
+#: `publish` admits the collection and binds the record.
 AGY_ADMISSION_PENDING = "bound by the host after kill"
 AGY_ADMISSION_PLACEHOLDER = "## Protected independent admission\n\n```json\n{}\n```\n"
 AGY_NATIVE_ADMISSION = (
@@ -10261,29 +10261,10 @@ def publish_agy_dispatch(
     return bound
 
 
-#: What `--collect` writes beside an agy judgment launch's other inputs.
+#: What judgment collection writes beside the launch inputs.
 AGY_ADMITTED_STATE_NAME = "agy-admitted-state.json"
 AGY_ADMISSION_NAME = "agy-admission.json"
 AGY_BOUND_REPORT_NAME = "report-admitted.md"
-AGY_COLLECT_HELP = (
-    "antigravity, after kill and `agy_models.py retain --records-dir <out>/agy`: "
-    "admit the judgment member's collection and bind the record into its draft, "
-    "or refuse publication by name; every other launch step is skipped"
-)
-
-
-def _agy_collect_command(result: Mapping[str, Any], argv: Sequence[str] | None) -> None:
-    """Name an agy judgment launch's collect step: the same invocation plus --collect."""
-
-    launch = result.get("launch")
-    if (
-        isinstance(launch, dict)
-        and launch.get("runtime") == agy_models.ANTIGRAVITY_RUNTIME
-    ):
-        invocation = list(argv if argv is not None else sys.argv[1:])
-        launch["collect"] = shlex.join(
-            ["python3", str(Path(__file__).resolve()), *invocation, "--collect"]
-        )
 
 
 def bind_agy_admission(draft: str, record: str, *, root: Path, role: str) -> str:
@@ -13195,8 +13176,6 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--claude-catalogue", type=Path)
     outcome.add_argument("--claude-probes", type=Path)
     outcome.add_argument("--codex-catalogue", type=Path)
-    for judging in (verifying, outcome):
-        judging.add_argument("--collect", action="store_true", help=AGY_COLLECT_HELP)
     publishing = commands.add_parser(
         "publish",
         help="after the agent of a report-kit, launch-verify or launch-outcome "
@@ -13493,11 +13472,6 @@ def main(
             if "refusal" in result:
                 print(result["refusal"], file=sys.stderr)
             return int("refusal" in result)
-        if getattr(args, "collect", False):
-            result = _collect_judgment_for_cli(args.out.resolve(), toolkit=args.toolkit)
-            json.dump(result, sys.stdout, indent=2, sort_keys=True)
-            sys.stdout.write("\n")
-            return 0
         if args.command == "retain":
             result = retain_workflow_records(
                 args.records_root / args.run_id, args.workflow_dir
@@ -13558,7 +13532,6 @@ def main(
                 ),
                 toolkit=args.toolkit,
             )
-            _agy_collect_command(result, argv)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)
             sys.stdout.write("\n")
             return 0 if result["status"] == "ok" else 1
@@ -13590,7 +13563,6 @@ def main(
                 ),
                 toolkit=args.toolkit,
             )
-            _agy_collect_command(result, argv)
             if result.get("refusal"):
                 print(result["refusal"], file=sys.stderr)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)

@@ -196,7 +196,7 @@ Measured failure this is written against: in one unattended run `outcome-review`
 never ran once, and two of three delivered guides still owed their implementation report and their
 verification while the run reported progress.
 
-`round_close.py stage-row` appends a guide's `impl`, `impl-verify` and `outcome-review` states:
+The stage table records a guide's `impl`, `impl-verify` and `outcome-review` states:
 `**owed**`, `**in flight**` or `done —` and an exact backticked report path. `impl` may also read
 ``**in flight** — wave <k> of <n> <launched|collected> · dispatch `<dispatch>` · run `<run>` ``: `prepare`'s
 reservation commit appends the `launched` row, and a non-final `close-round`'s last act the `collected`

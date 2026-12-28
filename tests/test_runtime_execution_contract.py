@@ -8934,7 +8934,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         for clause in (
             "`authorship` key",
             "## Implementation report authorship",
-            "round_close.py report-route",
+            "round_close.py report-kit",
             "round_close.py report-author",
             "`sign()`",
             "`round_close.py draft",

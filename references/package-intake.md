@@ -15,8 +15,8 @@ reports exist. Never re-initialize to regain budget. Read the current guide and 
 
 **Facts by hand.** Only a metadata successor or a legacy package writes `<facts.json>`, for
 `round_close.py ledger-init --root <repo> --facts <facts.json> --cost-predecessor <old ledger>@<full sha>`,
-which stages the successor's ledger with its spent rounds and commits nothing, and for `package-preflight`
-and `replay`. Every key is read:
+which stages the successor's ledger with its spent rounds and commits nothing. Both `replay` and
+`package-preflight` take `--facts --ledger --stages`; preflight also requires `--root`.
 
 ```json
 {

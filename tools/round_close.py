@@ -127,25 +127,14 @@ CARD_HEADING = re.compile(r"^### (IMPL-\d+):", re.MULTILINE)
 CARD_BLOCK = re.compile(
     r"^### (IMPL-\d+):.*?(?=\n### IMPL-\d+:|\Z)", re.MULTILINE | re.DOTALL
 )
-#: A card's `#### Scope` → `- Files:` value, verbatim.
-SCOPE_FILES_LINE = re.compile(r"^- Files:\s*(.+?)\s*$", re.MULTILINE)
-#: An evidence cell's own assertion about a card's Scope, e.g. ``Scope `Files: none```.
-SCOPE_EVIDENCE_CLAIM = re.compile(r"Scope `Files:\s*([^`]*)`")
 #: The Summary label naming the round's own delivered commit — the tree an evidence
 #: cell's copied reading must belong to (`OP-06`).
 RESULT_COMMIT_LABEL = "Result commit"
-#: A backticked commit span inside an evidence cell or the `Result commit` label's
-#: own value. 7-to-40 hex chars, the same shape `whole_tree_reading_errors` in
-#: `tests/test_report_content_contract.py` already reads a measurement commit with.
-READING_COMMIT_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
 CARD_WALK_HEADING = "## Card walk"
 HANDOFF_HEADING = "## Handoff"
 #: The Handoff block's own `- Source:` line, captured raw so an extra
 #: comma-joined item (the measured mistake) is visible rather than swallowed.
 HANDOFF_SOURCE_LINE = re.compile(r"^- Source: (.+)$")
-#: The report's standalone `**Source:**` line — guide path plus previous-chain-head.
-STANDALONE_SOURCE_LINE = re.compile(r"^\*\*Source:\*\* (.+)$", re.MULTILINE)
-SOURCE_CELL_ITEM = re.compile(r"`([^`]*)`")
 #: A wave's own in-flight cell, written by `prepare` (`launched`) and `close-round`
 #: (`collected`): wave `k` of `n`, the dispatch and the run directory, nothing after.
 STAGE_WAVE_SHAPE = (
@@ -189,7 +178,6 @@ NEXT_REPORT = (
     "--capture-output <capture.json>"
 )
 NEXT_REPORT_OWNER = f"{NEXT_REPORT} --capture-owner {REPORT_CAPTURE_OWNER}"
-NEXT_REPORT_SKILL = f"{NEXT_REPORT} --skill <resolved-toolkit>/start-impl/SKILL.md"
 NEXT_REPORT_DRAFTER = (
     f"{_TOOL} report-author --role drafter --resolution <route.json> "
     "--native <native.json>"
@@ -215,10 +203,7 @@ NEXT_PACKAGE = (
 )
 NEXT_LEDGER_INIT = f"{_TOOL} ledger-init --root <target> --facts <facts.json>"
 NEXT_COST_PREDECESSOR = f"{NEXT_LEDGER_INIT} --cost-predecessor <ledger>@<full sha>"
-NEXT_STAGE_ROW = (
-    f"{_TOOL} stage-row --stages <stages> --guide <guide> --impl <status> "
-    "--impl-verify <status> --outcome-review <status>"
-)
+NEXT_STAGE_ROW = "check the guide's stage history against its ledger and retry"
 NEXT_OBSERVE = (
     f"{_TOOL} observe --root <target> --ledger <ledger> --iter <n> "
     "--delivery-round <round> --phase <phase> --guide <guide> --round-cost <cost> "
@@ -739,7 +724,7 @@ def report_template(skill: Path) -> str:
     except ValueError as error:
         raise RoundCloseError(
             f"report/template: {skill} publishes no implementation-report template"
-            f"; {next_step(NEXT_REPORT_SKILL)}"
+            f"; {next_step(NEXT_REPORT)}"
         ) from error
     body = text[start + len("```markdown\n") :]
     try:
@@ -747,7 +732,7 @@ def report_template(skill: Path) -> str:
     except ValueError as error:
         raise RoundCloseError(
             f"report/template: {skill}'s report template is unterminated"
-            f"; {next_step(NEXT_REPORT_SKILL)}"
+            f"; {next_step(NEXT_REPORT)}"
         ) from error
 
 
@@ -772,191 +757,6 @@ def template_shape(template: str) -> tuple[list[str], list[str]]:
 
 def guide_cards(guide: Path) -> frozenset[str]:
     return frozenset(CARD_HEADING.findall(guide.read_text(encoding="utf-8")))
-
-
-def guide_scope_files(guide_text: str) -> dict[str, str]:
-    """Each carded `IMPL-nn`'s own `#### Scope` → `- Files:` value, verbatim.
-
-    A report's evidence cell must never assert a `` Scope `Files: …` `` the
-    guide itself does not carry (IV-03): this is the guide's own value to check
-    that assertion against, read fresh rather than trusted from prose.
-    """
-
-    scopes: dict[str, str] = {}
-    for match in CARD_BLOCK.finditer(guide_text):
-        section = match.group(0)
-        start = section.find("#### Scope")
-        if start == -1:
-            continue
-        files = SCOPE_FILES_LINE.search(section[start:])
-        if files is not None:
-            scopes[match.group(1)] = files.group(1).strip()
-    return scopes
-
-
-def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
-    """Render ordered template labels and sections, refusing any missing facts."""
-
-    labels, sections = template_shape(template)
-    summary = facts.get("summary")
-    if not isinstance(summary, dict):
-        raise RoundCloseError(
-            "report/facts: `summary` must be an object of labels"
-            f"; {next_step(NEXT_REPORT)}"
-        )
-    missing = [label for label in labels if label not in summary]
-    if missing:
-        raise RoundCloseError(
-            f"report/facts: no value for {', '.join(missing)}; {next_step(NEXT_REPORT)}"
-        )
-    unknown = sorted(set(summary) - set(labels))
-    if unknown:
-        raise RoundCloseError(
-            f"report/facts: {', '.join(unknown)} names no template label"
-            f"; {next_step(NEXT_REPORT)}"
-        )
-    cards = facts.get("cards")
-    if not isinstance(cards, list) or not cards:
-        raise RoundCloseError(
-            f"report/facts: `cards` must be a non-empty list; {next_step(NEXT_REPORT)}"
-        )
-    carried = guide_cards(guide)
-    scope_files = guide_scope_files(guide.read_text(encoding="utf-8"))
-    rows: list[str] = []
-    for entry in cards:
-        card = str(entry["card"])
-        identity = card.rpartition("#")[2]
-        if identity not in carried:
-            raise RoundCloseError(
-                f"report/cards: {card} names a card {guide} does not carry"
-                f"; {next_step(NEXT_REPORT)}"
-            )
-        evidence = str(entry["evidence"])
-        claim = SCOPE_EVIDENCE_CLAIM.search(evidence)
-        actual = scope_files.get(identity)
-        if claim is not None and actual is not None:
-            claimed = claim.group(1).strip()
-            claims_no_files = claimed.lower().startswith("none")
-            guide_names_files = not actual.lower().startswith("none")
-            if claims_no_files == guide_names_files:
-                raise RoundCloseError(
-                    f"report/cards: {card} evidence asserts Scope `Files: "
-                    f"{claimed}` but the guide's own `#### Scope` names `Files: "
-                    f"{actual}`"
-                    f"; {next_step(NEXT_REPORT)}"
-                )
-        open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
-        if open_brace > -1 and close_brace <= open_brace:
-            # OP-01/F-88: an opening brace with no closing one is a cell cut
-            # mid-reading, and the commit-naming branch below skips it — so
-            # truncating a defective cell further used to be the cheapest way
-            # to pass. It is a refusal in its own right.
-            raise RoundCloseError(
-                f"report/cards: {card} evidence quotes an unterminated mapping "
-                "literal — the cell opens `{` and never closes it, so the "
-                "reading it copies is cut mid-token and records nothing"
-                f"; {next_step(NEXT_REPORT)}"
-            )
-        if (
-            open_brace > -1
-            and close_brace > open_brace
-            and evidence != evidence.rstrip()
-        ):
-            # IV-01: the mapping literal closes, but the cell itself still ends
-            # in trailing whitespace — the row template below adds exactly one
-            # separator space of its own, so this is the residue an upstream
-            # fixed-budget elision leaves and a completed cell never has.
-            raise RoundCloseError(
-                f"report/cards: {card} evidence closes its mapping literal but "
-                "the cell itself ends in trailing whitespace, the residue of an "
-                "upstream cut, so the reading it copies is truncated"
-                f"; {next_step(NEXT_REPORT)}"
-            )
-        if open_brace > -1 and close_brace > open_brace:
-            named_match = READING_COMMIT_SPAN.search(evidence)
-            named = named_match.group(1) if named_match is not None else None
-            declared_match = READING_COMMIT_SPAN.search(
-                str(summary.get(RESULT_COMMIT_LABEL, ""))
-            )
-            declared = declared_match.group(1) if declared_match is not None else None
-            if (
-                named is None
-                or declared is None
-                or not (declared.startswith(named) or named.startswith(declared))
-            ):
-                raise RoundCloseError(
-                    f"report/cards: {card} evidence quotes a mapping literal but "
-                    f"names {'no commit' if named is None else f'`{named}`'}, not "
-                    "this report's own "
-                    f"`{RESULT_COMMIT_LABEL}` "
-                    f"{'(no commit named there either)' if declared is None else f'`{declared}`'}"
-                    f"; {next_step(NEXT_REPORT)}"
-                )
-        rows.append(f"| `{card}` | {entry['outcome']} | {evidence} |")
-    bodies = facts.get("sections")
-    if not isinstance(bodies, dict):
-        raise RoundCloseError(
-            "report/facts: `sections` must be an object of headings"
-            f"; {next_step(NEXT_REPORT)}"
-        )
-    absent = [heading for heading in sections if heading not in bodies]
-    if absent:
-        raise RoundCloseError(
-            f"report/facts: no body for {', '.join(absent)}; {next_step(NEXT_REPORT)}"
-        )
-    stray = sorted(set(bodies) - set(sections))
-    if stray:
-        raise RoundCloseError(
-            f"report/facts: {', '.join(stray)} names no template section"
-            f"; {next_step(NEXT_REPORT)}"
-        )
-    lines = [
-        f"# Implementation Report — {facts['title']}",
-        "",
-        f"**Delivery round:** {facts['delivery_round']}",
-        f"**Source:** {facts['source']}",
-        "",
-        "## Summary",
-    ]
-    resumption = facts.get("global_gate_resumption")
-    if resumption is not None:
-        if not isinstance(resumption, str) or not resumption.strip():
-            raise RoundCloseError(
-                "report/facts: `global_gate_resumption` must be a non-empty reference"
-                f"; {next_step(NEXT_REPORT)}"
-            )
-        lines.insert(4, f"**Global-gate resumption:** `{resumption}`")
-    lines.extend(f"- **{label}:** {summary[label]}" for label in labels)
-    lines.extend(
-        [
-            "",
-            "## Card results",
-            "",
-            "| Card | Outcome | Evidence |",
-            "|------|---------|----------|",
-            *rows,
-        ]
-    )
-    template_lines = template.splitlines()
-    card_walk_template = _table_header_rows(
-        _section_body_lines(template_lines, CARD_WALK_HEADING)
-    )
-    for heading in sections:
-        body = str(bodies[heading]).rstrip("\n")
-        if heading == CARD_WALK_HEADING[3:] and card_walk_template:
-            expected_header = card_walk_template[0]
-            if expected_header[0] not in {
-                header for header, _ in _table_header_rows(body.splitlines())
-            }:
-                table_body = list(expected_header)
-                if body:
-                    table_body.extend(["", body])
-                body = "\n".join(table_body)
-        lines.extend(["", f"## {heading}", "", body])
-    rendered = "\n".join(lines).rstrip("\n") + "\n"
-    if "authorship" in facts:
-        rendered = implementation_authorship.embed(rendered, facts["authorship"])
-    return rendered
 
 
 def _section_body_lines(lines: Sequence[str], heading: str) -> list[str]:
@@ -1004,51 +804,6 @@ def _handoff_source(lines: Sequence[str]) -> str | None:
     return None
 
 
-def _guide_alone(source_cell: str) -> str | None:
-    match = SOURCE_CELL_ITEM.search(source_cell)
-    return match.group(1) if match is not None else None
-
-
-def validate_facts_shapes(template: str, rendered: str) -> None:
-    """Before writing, require the exact Card walk header and a guide-only Handoff Source."""
-
-    template_lines = template.splitlines()
-    rendered_lines = rendered.splitlines()
-
-    wanted_tables = _table_header_rows(
-        _section_body_lines(template_lines, CARD_WALK_HEADING)
-    )
-    got_tables = _table_header_rows(
-        _section_body_lines(rendered_lines, CARD_WALK_HEADING)
-    )
-    if wanted_tables:
-        wanted_header = wanted_tables[0][0]
-        for got_header, _ in got_tables:
-            if got_header != wanted_header:
-                raise RoundCloseError(
-                    f"report/facts: `{CARD_WALK_HEADING}` header {got_header!r} must "
-                    f"match the template's own {wanted_header!r}"
-                    f"; {next_step(NEXT_REPORT)}"
-                )
-
-    handoff_source = _handoff_source(
-        _section_body_lines(rendered_lines, HANDOFF_HEADING)
-    )
-    if handoff_source is not None:
-        standalone_match = STANDALONE_SOURCE_LINE.search(rendered)
-        standalone = standalone_match.group(1) if standalone_match is not None else None
-        guide_alone = _guide_alone(standalone) if standalone is not None else None
-        if guide_alone is not None:
-            wanted_source = f"`{guide_alone}`"
-            if handoff_source != wanted_source:
-                raise RoundCloseError(
-                    f"report/facts: Handoff `- Source:` {handoff_source} must "
-                    f"equal the standalone `**Source:**`'s guide alone "
-                    f"{wanted_source}, not the whole line `{standalone}`"
-                    f"; {next_step(NEXT_REPORT)}"
-                )
-
-
 def _restore_refused_write(root: Path, relative: str, output: Path) -> None:
     """Remove the generated report and restore only the index entry this run added."""
 
@@ -1069,7 +824,6 @@ def report(
     message_file: Path,
     capture_base: str,
     capture_output: Path,
-    skill: Path,
     capture_owner: str = REPORT_CAPTURE_OWNER,
 ) -> dict[str, Any]:
     """Validate before writing, write and stage, then run the report's own gate.
@@ -1089,31 +843,20 @@ def report(
         )
     relative = output.resolve().relative_to(root).as_posix()
     facts = json.loads(facts_file.read_text(encoding="utf-8"))
-    if facts.get("schema") == report_preflight.SCHEMA:
+    if not isinstance(facts, Mapping) or facts.get("schema") != report_preflight.SCHEMA:
+        raise RoundCloseError(
+            f"report/facts: expected {report_preflight.SCHEMA}; {next_step(NEXT_REPORT)}"
+        )
+    try:
         rendered = report_preflight.render_draft(
             facts, artifact_path=relative, root=root
         )
-    else:
-        if guide is None:
-            raise RoundCloseError(
-                "report/guide: v1 implementation facts need --guide"
-                f"; {next_step(NEXT_REPORT)}"
-            )
-        template = report_template(skill)
-        rendered = render_report(template, guide, facts)
-        validate_facts_shapes(template, rendered)
-        errors = report_preflight.draft_errors(
-            rendered, artifact_path=relative, role="implementation", root=root
-        )
-        if errors:
-            detail, route = untail(errors, NEXT_REPORT)
-            raise RoundCloseError(f"report/preflight: {detail}; {next_step(route)}")
-    report_role = (
-        facts.get("role")
-        if facts.get("schema") == report_preflight.SCHEMA
-        else "implementation"
-    )
-    if report_role == "implementation":
+    except report_preflight.DraftError as error:
+        detail, route = untail(error, NEXT_REPORT)
+        raise RoundCloseError(
+            f"report/preflight: {detail}; {next_step(route)}"
+        ) from error
+    if facts.get("role") == "implementation":
         errors = implementation_authorship.errors(rendered, recheck_native=True)
         if errors:
             raise RoundCloseError(
@@ -1121,6 +864,7 @@ def report(
                 + "; ".join(errors)
                 + f"; {next_step(NEXT_REPORT)}"
             )
+    artifact, _shape = report_preflight._guard()._artifact_from_text(relative, rendered)
     _write_exclusive(output, rendered, step="report/write")
     git(root, "report/stage", "add", "--", relative)
     try:
@@ -1154,7 +898,7 @@ def report(
         "schema": "round-close-report-v1",
         "guide": str(guide),
         "report": relative,
-        "cards": [str(entry["card"]) for entry in facts.get("cards", [])],
+        "cards": list(artifact.results),
         "committed_head": gate.strip().splitlines()[-1] if gate.strip() else None,
         "capture_owner": capture_owner,
         "capture_owner_forwarded": True,
@@ -5801,7 +5545,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     }
 
 
-#: A report-kit/report-route runtime. `antigravity` resolves as `claude-code` does
+#: A report-kit runtime. `antigravity` resolves as `claude-code` does
 #: and translates the pair once against `--agy-models` (`tools/agy_models.py`).
 PROTECTED_RUNTIME_CHOICES = ("claude-code", "codex", "antigravity")
 AGY_MODELS_HELP = "a saved `agy models` listing; required with --runtime antigravity"
@@ -5866,19 +5610,6 @@ def _parser() -> argparse.ArgumentParser:
         help="the single report author's draft and its card outcomes",
     )
 
-    route = commands.add_parser(
-        "report-route", help="resolve the drafter or final signer before launch"
-    )
-    route.add_argument("--role", choices=implementation_authorship.ROLES, required=True)
-    route.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
-    route.add_argument("--agy-models", type=Path, help=AGY_MODELS_HELP)
-    route.add_argument("--catalogue", type=Path)
-    route.add_argument("--claude-probes", type=Path)
-    route.add_argument(
-        "--report",
-        type=Path,
-        help="the signer's draft: its own card outcomes may admit the single-author class",
-    )
     author = commands.add_parser(
         "report-author",
         help="emit the report's authorship JSON; signer runs mechanical admission",
@@ -5905,16 +5636,13 @@ def _parser() -> argparse.ArgumentParser:
     rendered = commands.add_parser("report")
     rendered.add_argument("--root", type=Path, default=Path.cwd())
     rendered.add_argument(
-        "--guide", type=Path, help="required for v1 implementation facts"
+        "--guide", type=Path, help="guide path for the report receipt"
     )
     rendered.add_argument("--facts", type=Path, required=True)
     rendered.add_argument("--output", type=Path, required=True)
     rendered.add_argument("--message-file", type=Path, required=True)
     rendered.add_argument("--capture-base", required=True)
     rendered.add_argument("--capture-output", type=Path, required=True)
-    rendered.add_argument(
-        "--skill", type=Path, default=TOOLKIT_ROOT / "start-impl" / "SKILL.md"
-    )
     rendered.add_argument(
         "--capture-owner",
         default=REPORT_CAPTURE_OWNER,
@@ -5998,10 +5726,10 @@ def _parser() -> argparse.ArgumentParser:
         "package-preflight",
         help="admit editable Goal/guide/parent package before freezing or launch",
     )
-    package.add_argument("--root", type=Path)
+    package.add_argument("--root", type=Path, required=True)
     package.add_argument("--facts", type=Path, required=True)
-    package.add_argument("--ledger", type=Path)
-    package.add_argument("--stages", type=Path)
+    package.add_argument("--ledger", type=Path, required=True)
+    package.add_argument("--stages", type=Path, required=True)
 
     opening = commands.add_parser(
         "ledger-init",
@@ -6039,13 +5767,6 @@ def _parser() -> argparse.ArgumentParser:
     cycle.add_argument("--goal-loop", choices=("yes", "no"), required=True)
     cycle.add_argument("--plan-only", action="store_true")
     cycle.add_argument("--trailer", action="append", default=[])
-
-    stage = commands.add_parser("stage-row")
-    stage.add_argument("--stages", type=Path, required=True)
-    stage.add_argument("--guide", required=True)
-    stage.add_argument("--impl", required=True)
-    stage.add_argument("--impl-verify", required=True)
-    stage.add_argument("--outcome-review", required=True)
 
     observation = commands.add_parser("observe")
     observation.add_argument("--root", type=Path, default=Path.cwd())
@@ -6204,23 +5925,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report=args.report,
                 agy_models_file=args.agy_models,
             )
-        elif args.command == "report-route":
-            from tools import agy_models
-
-            result = implementation_authorship.resolve_route(
-                args.role,
-                args.runtime,
-                catalogue=args.catalogue,
-                probes=args.claude_probes,
-                report=(
-                    args.report.read_text(encoding="utf-8")
-                    if args.report is not None
-                    else None
-                ),
-                listing=agy_models.listing_text(args.agy_models)
-                if args.agy_models is not None
-                else None,
-            )
         elif args.command == "report-author":
             result = report_author(
                 role=args.role,
@@ -6241,7 +5945,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 message_file=args.message_file,
                 capture_base=args.capture_base,
                 capture_output=args.capture_output,
-                skill=args.skill,
                 capture_owner=args.capture_owner,
             )
         elif args.command == "draft":
@@ -6327,33 +6030,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(canonical_json(result), end="")
             return int(bool(errors))
         elif args.command == "package-preflight":
-            if args.root is None and args.ledger is None and args.stages is None:
-                contract = _phase_contract()
-                facts = _package_facts(args.facts)
-                bootstrap, terminal_context = _package_bootstrap(contract, facts)
-                contract.admit_package_attempt(
-                    pointers=bootstrap,
-                    terminal_context=terminal_context,
-                    target_cards=frozenset(facts["target_cards"]),
-                    target_findings=frozenset(facts["target_findings"]),
-                    attempted_cards=frozenset(facts["attempted_cards"]),
-                )
-                result = {
-                    "schema": "package-identity-preflight-v1",
-                    "limitation": "identity only; draft package, budget approval and resume evidence unchecked; no execution admission",
-                }
-            elif any(value is None for value in (args.root, args.ledger, args.stages)):
-                raise RoundCloseError(
-                    "package-preflight: full draft check needs --root, --ledger and --stages together"
-                    f"; {next_step(NEXT_PACKAGE)}"
-                )
-            else:
-                result = replay(
-                    facts_file=args.facts,
-                    ledger=args.ledger,
-                    stages=args.stages,
-                    draft_root=args.root,
-                )
+            result = replay(
+                facts_file=args.facts,
+                ledger=args.ledger,
+                stages=args.stages,
+                draft_root=args.root,
+            )
         elif args.command == "ledger-init":
             result = ledger_init(
                 root=args.root,
@@ -6372,14 +6054,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 goal_loop=args.goal_loop == "yes",
                 plan_only=args.plan_only,
                 trailers=args.trailer,
-            )
-        elif args.command == "stage-row":
-            result = stage_row(
-                stages=args.stages,
-                guide=args.guide,
-                implementation=args.impl,
-                verification=args.impl_verify,
-                outcome=args.outcome_review,
             )
         elif args.command == "observe":
             if (args.progress is None) == (not args.progress_render):

@@ -319,9 +319,7 @@ class ProtectedStepRouteTests(unittest.TestCase):
             (code, stderr, inputs.runtime, inputs.agy_listing),
         )
 
-    def test_report_kit_and_report_route(self) -> None:
-        # Report signing left the boundary: both commands reach their resolver
-        # with the antigravity runtime and the listing's own text.
+    def test_report_kit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             listing = Path(directory) / "agy-models.txt"
             listing.write_text(LIVE_LISTING, encoding="utf-8")
@@ -340,33 +338,19 @@ class ProtectedStepRouteTests(unittest.TestCase):
                 "--agy-models",
                 str(listing),
             ]
-            route = ["report-route", "--role", "signer", "--runtime", "antigravity"]
-            route += ["--agy-models", str(listing)]
             from tools import report_kit
 
-            with (
-                patch.object(
-                    report_kit, "generate", return_value={"kit": "ok"}
-                ) as generated,
-                patch.object(
-                    round_close.implementation_authorship,
-                    "resolve_route",
-                    return_value={"route": "ok"},
-                ) as resolved,
-            ):
+            with patch.object(
+                report_kit, "generate", return_value={"kit": "ok"}
+            ) as generated:
                 kit_code, kit_stderr = run_quietly(round_close.main, kit)
-                route_code, route_stderr = run_quietly(round_close.main, route)
         self.assertEqual(
-            (0, "", "antigravity", listing, 0, "", "antigravity", LIVE_LISTING),
+            (0, "", "antigravity", listing),
             (
                 kit_code,
                 kit_stderr,
                 generated.call_args.kwargs["runtime"],
                 generated.call_args.kwargs["agy_models_file"],
-                route_code,
-                route_stderr,
-                resolved.call_args.args[1],
-                resolved.call_args.kwargs["listing"],
             ),
         )
 

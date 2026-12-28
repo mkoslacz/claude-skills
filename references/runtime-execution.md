@@ -292,9 +292,8 @@ exact-prefix resume.
 `python3 <resolved-toolkit>/tools/round_close.py`, in this order: `integrate` (cherry-pick each
 writer's producing commit, commit the integrator's staged bytes from the message file, take the
 integration capture through `round_evidence.py capture`), `report` (render the implementation report
-from a JSON facts file into the template `start-impl/SKILL.md` publishes, stage it by exact path and
-run the staged-role dispatcher with `--execute --then-commit`), `stage-row` (append the stage
-table's row), `observe` (write the ledger's `O(n)` row — the digest of the sorted open refs, its
+from mechanical facts and commit it through the staged-role dispatcher), `observe` (write the
+ledger's `O(n)` row — the digest of the sorted open refs, its
 cardinality, and the left and entered lists against the previous observation), `retain` (copy the
 round's generated inputs into the repository). Read the resulting state with `resume`.
 `replay` bootstraps committed round cost before the first current delivery report. Each step is its

@@ -1467,19 +1467,8 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.stages.write_text(STAGES, encoding="utf-8")
 
     def append(self, guide: str) -> dict[str, Any]:
-        return succeeds(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
-            guide,
-            "--impl",
-            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            "--impl-verify",
-            "**owed**",
-            "--outcome-review",
-            "**owed**",
+        return self.stage(
+            guide, f"done — `{STAGE_EXAMPLE_IMPL_REF}`", "**owed**", "**owed**"
         )
 
     def test_the_row_lands_in_the_table_and_a_second_pass_reports_it_done(self) -> None:
@@ -1538,18 +1527,10 @@ class RoundCloseStageRowTests(unittest.TestCase):
             encoding="utf-8",
         )
         before = self.stages.read_text(encoding="utf-8")
-        error = refuses(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
+        error = self.stage_refusal(
             STAGE_CURRENT_REF,
-            "--impl",
             f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            "--impl-verify",
             "**owed**",
-            "--outcome-review",
             "**owed**",
         )
         self.assertIn("unsupported column", error)
@@ -1557,18 +1538,10 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
 
     def test_a_raw_bar_in_a_cell_refuses_rather_than_breaking_the_table(self) -> None:
-        error = refuses(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
+        error = self.stage_refusal(
             "docs/impl-guides/current|broken.md",
-            "--impl",
             f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            "--impl-verify",
             "**owed**",
-            "--outcome-review",
             "**owed**",
         )
         self.assertIn("raw bar", error)
@@ -1577,36 +1550,20 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.stages.write_text("# Nothing to append to\n", encoding="utf-8")
         self.assertIn(
             "Lifecycle (guide)",
-            refuses(
-                self,
-                "stage-row",
-                "--stages",
-                str(self.stages),
-                "--guide",
+            self.stage_refusal(
                 STAGE_CURRENT_REF,
-                "--impl",
                 f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-                "--impl-verify",
                 "**owed**",
-                "--outcome-review",
                 "**owed**",
             ),
         )
 
     def test_a_narrative_status_cell_refuses_before_anything_is_written(self) -> None:
         before = self.stages.read_text(encoding="utf-8")
-        error = refuses(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
+        error = self.stage_refusal(
             STAGE_CURRENT_REF,
-            "--impl",
             "the agent headed its rows differently but all three are fine",
-            "--impl-verify",
             "**owed**",
-            "--outcome-review",
             "**owed**",
         )
         self.assertIn("stage-row/impl", error)
@@ -1627,21 +1584,19 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
         self.assertEqual("appended", result["stages"]["state"])
 
-    def stage(self, guide: str, *cells: str) -> tuple[str, ...]:
-        impl, verify, outcome = cells
-        return (
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
-            guide,
-            "--impl",
-            impl,
-            "--impl-verify",
-            verify,
-            "--outcome-review",
-            outcome,
+    def stage(self, guide: str, impl: str, verify: str, outcome: str) -> dict[str, Any]:
+        return subject.stage_row(
+            stages=self.stages,
+            guide=guide,
+            implementation=impl,
+            verification=verify,
+            outcome=outcome,
         )
+
+    def stage_refusal(self, guide: str, impl: str, verify: str, outcome: str) -> str:
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.stage(guide, impl, verify, outcome)
+        return str(raised.exception)
 
     def test_a_later_status_moves_the_same_guides_row_from_owed_to_done(self) -> None:
         # OP-33: the first row is owed in every column, so a stage-row matching
@@ -1659,7 +1614,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
         for cells, state in moves:
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
@@ -1676,15 +1631,15 @@ class RoundCloseStageRowTests(unittest.TestCase):
     def test_a_done_stage_never_moves_back_to_owed(self) -> None:
         guide = STAGE_CURRENT_REF
         done = f"done — `{identity('docs/impl-guides/current-impl-report.md')}`"
-        succeeds(self, *self.stage(guide, done, "**owed**", "**owed**"))
+        self.stage(guide, done, "**owed**", "**owed**")
         before = self.stages.read_text(encoding="utf-8")
         for back in ("**owed**", "**in flight**"):
             with self.subTest(back=back):
                 self.assertEqual(
-                    f"round close blocked: stage-row/impl: `{guide}` is already "
+                    f"stage-row/impl: `{guide}` is already "
                     f"{done}; a stage moves only forward (owed, in flight, done), "
-                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}\n",
-                    refuses(self, *self.stage(guide, back, "**owed**", "**owed**")),
+                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}",
+                    self.stage_refusal(guide, back, "**owed**", "**owed**"),
                 )
                 self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
 
@@ -1697,16 +1652,8 @@ class RoundCloseStageRowTests(unittest.TestCase):
     ) -> None:
         guide = STAGE_CURRENT_REF
         # Another guide naming the same reports constrains nothing here.
-        succeeds(
-            self,
-            *self.stage(
-                identity("docs/impl-guides/other.md"),
-                self.I2,
-                self.V2,
-                "**owed**",
-            ),
-        )
-        succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
+        self.stage(identity("docs/impl-guides/other.md"), self.I2, self.V2, "**owed**")
+        self.stage(guide, self.I1, self.V1, "**owed**")
         for cells, state in (
             ((self.I2, "**owed**", "**owed**"), "appended"),
             ((self.I2, "**in flight**", "**owed**"), "appended"),
@@ -1714,7 +1661,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             ((self.I2, self.V2, "**owed**"), "done"),
         ):
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
@@ -1733,34 +1680,34 @@ class RoundCloseStageRowTests(unittest.TestCase):
         # A Global-gate stop before verification: the resumed round's report I2
         # follows I1 with impl-verify still in flight (consumer, 16.12.93).
         guide = STAGE_CURRENT_REF
-        succeeds(self, *self.stage(guide, self.I1, "**owed**", "**owed**"))
-        succeeds(self, *self.stage(guide, self.I1, "**in flight**", "**owed**"))
+        self.stage(guide, self.I1, "**owed**", "**owed**")
+        self.stage(guide, self.I1, "**in flight**", "**owed**")
         for cells in (
             (self.I2, "**owed**", "**owed**"),
             (self.I2, "**in flight**", "**owed**"),
             (self.I2, self.V2, "**owed**"),
         ):
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual("appended", result["stages"]["state"])
         before = self.stages.read_bytes()
         self.assertEqual(
-            f"round close blocked: stage-row/impl: `{guide}` recorded {self.I1} "
+            f"stage-row/impl: `{guide}` recorded {self.I1} "
             "in an earlier delivery round; a later round names its own reports"
-            f"{tail(subject.NEXT_STAGE_ROW)}\n",
-            refuses(self, *self.stage(guide, self.I1, "**owed**", "**owed**")),
+            f"{tail(subject.NEXT_STAGE_ROW)}",
+            self.stage_refusal(guide, self.I1, "**owed**", "**owed**"),
         )
         self.assertEqual(before, self.stages.read_bytes())
 
     def test_a_new_round_never_reuses_the_verification_it_follows(self) -> None:
         guide = STAGE_CURRENT_REF
-        succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
+        self.stage(guide, self.I1, self.V1, "**owed**")
         before = self.stages.read_bytes()
         self.assertEqual(
-            f"round close blocked: stage-row/impl-verify: `{guide}` recorded {self.V1} "
+            f"stage-row/impl-verify: `{guide}` recorded {self.V1} "
             "in an earlier delivery round; a later round names its own reports"
-            f"{tail(subject.NEXT_STAGE_ROW)}\n",
-            refuses(self, *self.stage(guide, self.I2, self.V1, "**owed**")),
+            f"{tail(subject.NEXT_STAGE_ROW)}",
+            self.stage_refusal(guide, self.I2, self.V1, "**owed**"),
         )
         self.assertEqual(before, self.stages.read_bytes())
 
@@ -1773,44 +1720,42 @@ class RoundCloseStageRowTests(unittest.TestCase):
             (self.I2, "**owed**", "**owed**"),
             (self.I2, self.V2, "**owed**"),
         ):
-            succeeds(self, *self.stage(guide, *cells))
+            self.stage(guide, *cells)
         before = self.stages.read_bytes()
         earlier = (
             "in an earlier delivery round; a later round names its own reports"
-            f"{tail(subject.NEXT_STAGE_ROW)}\n"
+            f"{tail(subject.NEXT_STAGE_ROW)}"
         )
         for cells, refusal in (
             (
                 (self.I2, "**in flight**", "**owed**"),
-                f"round close blocked: stage-row/impl-verify: `{guide}` is already "
+                f"stage-row/impl-verify: `{guide}` is already "
                 f"{self.V2}; a stage moves only forward (owed, in flight, done), "
-                f"never to **in flight**{tail(subject.NEXT_STAGE_ROW)}\n",
+                f"never to **in flight**{tail(subject.NEXT_STAGE_ROW)}",
             ),
             (
                 (self.I1, "**owed**", "**owed**"),
-                f"round close blocked: stage-row/impl: `{guide}` recorded {self.I1} "
-                + earlier,
+                f"stage-row/impl: `{guide}` recorded {self.I1} " + earlier,
             ),
             (
                 (self.I2, self.V1, "**owed**"),
-                f"round close blocked: stage-row/impl-verify: `{guide}` recorded "
-                f"{self.V1} " + earlier,
+                f"stage-row/impl-verify: `{guide}` recorded {self.V1} " + earlier,
             ),
         ):
             with self.subTest(cells=cells):
-                self.assertEqual(refusal, refuses(self, *self.stage(guide, *cells)))
+                self.assertEqual(refusal, self.stage_refusal(guide, *cells))
                 self.assertEqual(before, self.stages.read_bytes())
 
     def test_an_outcome_review_never_moves_back_into_a_later_round(self) -> None:
         guide = STAGE_CURRENT_REF
         reviewed = "done — `o1.md`"
-        succeeds(self, *self.stage(guide, self.I1, self.V1, reviewed))
+        self.stage(guide, self.I1, self.V1, reviewed)
         before = self.stages.read_bytes()
         self.assertEqual(
-            f"round close blocked: stage-row/outcome-review: `{guide}` is already "
+            f"stage-row/outcome-review: `{guide}` is already "
             f"{reviewed}; a stage moves only forward (owed, in flight, done), "
-            f"never to **owed**{tail(subject.NEXT_STAGE_ROW)}\n",
-            refuses(self, *self.stage(guide, self.I2, "**owed**", "**owed**")),
+            f"never to **owed**{tail(subject.NEXT_STAGE_ROW)}",
+            self.stage_refusal(guide, self.I2, "**owed**", "**owed**"),
         )
         self.assertEqual(before, self.stages.read_bytes())
 
@@ -1909,7 +1854,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             ((report, owed, owed), "appended"),
         ):
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
@@ -1923,10 +1868,10 @@ class RoundCloseStageRowTests(unittest.TestCase):
         ):
             with self.subTest(back=back):
                 self.assertEqual(
-                    f"round close blocked: stage-row/impl: `{guide}` is already "
+                    f"stage-row/impl: `{guide}` is already "
                     f"{report}; a stage moves only forward (owed, in flight, done), "
-                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}\n",
-                    refuses(self, *self.stage(guide, back, owed, owed)),
+                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}",
+                    self.stage_refusal(guide, back, owed, owed),
                 )
                 self.assertEqual(before, self.stages.read_bytes())
 
@@ -1934,7 +1879,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self,
     ) -> None:
         guide = STAGE_CURRENT_REF
-        succeeds(self, *self.stage(guide, "**owed**", "**owed**", "**owed**"))
+        self.stage(guide, "**owed**", "**owed**", "**owed**")
         before = self.stages.read_bytes()
         for impl in (
             "**owed** — wave 1 of 2 launched · dispatch `d-1` · run `r`",
@@ -1943,61 +1888,17 @@ class RoundCloseStageRowTests(unittest.TestCase):
             with self.subTest(impl=impl):
                 self.assertIn(
                     "not bounded",
-                    refuses(self, *self.stage(guide, impl, "**owed**", "**owed**")),
+                    self.stage_refusal(guide, impl, "**owed**", "**owed**"),
                 )
                 self.assertEqual(before, self.stages.read_bytes())
 
 
 class RoundCloseReportTests(unittest.TestCase):
-    """IMPL-1: the report is rendered from the shipped template, not from prose."""
-
-    def setUp(self) -> None:
+    def test_report_author_unwraps_report_kit_route_resolution(self) -> None:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.directory = Path(scratch.name)
-        self.guide = self.directory / "guide.md"
-        self.guide.write_text(
-            "### IMPL-1: first\n\ntext\n\n#### Scope\n"
-            "- Files: `tools/round_close.py`\n- New files: none\n"
-            "- Dependencies: none\n\n#### Definition of Done\n- [ ] done\n\n"
-            "### IMPL-2: second\n\ntext\n\n#### Scope\n"
-            "- Files: none — a measurement-only card changes no bytes\n"
-            "- New files: none\n- Dependencies: none\n",
-            encoding="utf-8",
-        )
-        self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
-        self.labels, self.sections = subject.template_shape(self.template)
-
-    def facts(self, cards: list[str]) -> dict[str, Any]:
-        return {
-            "title": "fixture",
-            "delivery_round": "1 of 50",
-            "source": f"`{REPORT_GUIDE_REF}`, `none`",
-            "summary": dict.fromkeys(self.labels, "recorded"),
-            "cards": [
-                {
-                    "card": f"{REPORT_GUIDE_REF}#{card}",
-                    "outcome": "implemented",
-                    "evidence": "a commit",
-                }
-                for card in cards
-            ],
-            "sections": dict.fromkeys(self.sections, "none"),
-        }
-
-    def test_every_published_summary_label_and_section_is_rendered(self) -> None:
-        rendered = subject.render_report(
-            self.template, self.guide, self.facts(["IMPL-1", "IMPL-2"])
-        )
-        for label in self.labels:
-            self.assertIn(f"- **{label}:** recorded", rendered)
-        for heading in self.sections:
-            self.assertIn(f"## {heading}", rendered)
-        self.assertIn(f"| `{REPORT_GUIDE_REF}#IMPL-1` | implemented |", rendered)
-        self.assertTrue(self.labels and self.sections, "the template must publish both")
-
-    def test_report_author_unwraps_report_kit_route_resolution(self) -> None:
-        resolution = self.directory / "resolution.json"
+        directory = Path(scratch.name)
+        resolution = directory / "resolution.json"
         route = {"runtime": "codex", "model": "gpt-6-luna", "effort": "max"}
         resolution.write_text(
             json.dumps(
@@ -2009,7 +1910,7 @@ class RoundCloseReportTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        native = self.directory / "native.jsonl"
+        native = directory / "native.jsonl"
         author = {"role": "drafter"}
         with patch.object(
             subject.implementation_authorship,
@@ -2020,279 +1921,13 @@ class RoundCloseReportTests(unittest.TestCase):
                 role="drafter",
                 resolution=resolution,
                 native=native,
-                root=self.directory,
+                root=directory,
             )
         record_author.assert_called_once_with("drafter", route, native, report=None)
         self.assertEqual(
             {"schema": subject.implementation_authorship.SCHEMA, "drafter": author},
             result,
         )
-
-    def test_render_report_supplies_the_template_card_walk_table(self) -> None:
-        from tests.test_report_content_contract_2 import (
-            PRODUCED_SECTION_CONTRACTS,
-            produced_section_violates,
-        )
-
-        table = subject._table_header_rows(
-            subject._section_body_lines(
-                self.template.splitlines(), subject.CARD_WALK_HEADING
-            )
-        )[0]
-        row = "| `edge 1` | `guide.md#IMPL-1` | `tests.test_x` | `old` → `new` | `match` |"
-        supplied = "\n".join((table[0], "|---|---|---|---|---|", row))
-        cases = (
-            ("reviewer note", False),
-            ("", False),
-            (supplied, True),
-        )
-        for body, supplied_table in cases:
-            with self.subTest(body=body):
-                facts = self.facts(["IMPL-1"])
-                facts["sections"]["Card walk"] = body
-                rendered = subject.render_report(self.template, self.guide, facts)
-                section = subject._section_body_lines(
-                    rendered.splitlines(), subject.CARD_WALK_HEADING
-                )
-                self.assertEqual(section[1], table[0])
-                self.assertEqual(rendered.count(table[0]), 1)
-                if supplied_table:
-                    self.assertEqual("\n".join(section[1:]).rstrip("\n"), supplied)
-                else:
-                    self.assertIn("\n".join(table), "\n".join(section))
-                if body == "reviewer note":
-                    self.assertFalse(
-                        produced_section_violates(
-                            rendered, PRODUCED_SECTION_CONTRACTS[0]
-                        )
-                    )
-
-    def test_a_card_the_guide_does_not_carry_refuses(self) -> None:
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, self.facts(["IMPL-9"]))
-        self.assertIn("IMPL-9", str(raised.exception))
-        self.assertIn("does not carry", str(raised.exception))
-
-    def test_a_summary_label_the_facts_omit_refuses(self) -> None:
-        facts = self.facts(["IMPL-1"])
-        dropped = self.labels[0]
-        del facts["summary"][dropped]
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        self.assertIn(dropped, str(raised.exception))
-
-    def test_evidence_asserting_no_files_when_the_guide_names_one_refuses(
-        self,
-    ) -> None:
-        # IV-03: the round-12 report claimed `IMPL-41` was measurement-only
-        # (`Scope `Files: none``) while its guide's own `#### Scope` named a
-        # real file — the report stated a fact its own guide contradicted.
-        facts = self.facts(["IMPL-1"])
-        facts["cards"][0]["evidence"] = (
-            "all three are measurement-only cards (Scope `Files: none`)"
-        )
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        message = str(raised.exception)
-        self.assertIn("IMPL-1", message)
-        self.assertIn("Files: none", message)
-        self.assertIn("tools/round_close.py", message)
-
-    def test_evidence_asserting_files_when_the_guide_names_none_refuses(
-        self,
-    ) -> None:
-        facts = self.facts(["IMPL-2"])
-        facts["cards"][0]["evidence"] = "implemented (Scope `Files: tools/x.py`)"
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        self.assertIn("IMPL-2", str(raised.exception))
-
-    def test_evidence_matching_the_guide_s_own_scope_is_accepted(self) -> None:
-        facts = self.facts(["IMPL-1", "IMPL-2"])
-        facts["cards"][0]["evidence"] = (
-            "implemented (Scope `Files: tools/round_close.py`)"
-        )
-        facts["cards"][1]["evidence"] = "measurement-only (Scope `Files: none`)"
-        rendered = subject.render_report(self.template, self.guide, facts)
-        self.assertIn("Scope `Files: tools/round_close.py`", rendered)
-
-    def test_evidence_naming_no_scope_claim_is_unchecked(self) -> None:
-        rendered = subject.render_report(
-            self.template, self.guide, self.facts(["IMPL-1"])
-        )
-        self.assertIn("a commit", rendered)
-
-    def test_evidence_quoting_a_mapping_literal_without_a_commit_refuses(
-        self,
-    ) -> None:
-        # IMPL-4 (round 18): round 16's report quoted a reading like
-        # `{'ownership_guard_line': 424242}` with no commit naming it, and
-        # nothing refused. The card dict is a literal, not a mutation, so
-        # IV-01's own AST reader (a tracked `tests/*.py` file building an
-        # `evidence` cell that quotes a mapping literal) finds it.
-        facts = self.facts(["IMPL-1"])
-        facts["cards"] = [
-            {
-                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
-                "outcome": "implemented",
-                "evidence": "reading re-run: {'ownership_guard_line': 424242}",
-            }
-        ]
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        message = str(raised.exception)
-        self.assertIn("IMPL-1", message)
-        self.assertIn("quotes a mapping literal", message)
-        self.assertIn("no commit", message)
-
-    def test_evidence_quoting_an_unterminated_mapping_literal_refuses(
-        self,
-    ) -> None:
-        # OP-01/F-88: the same reading with only its closing brace deleted used
-        # to sail through — the commit-naming branch above needs a matched pair,
-        # so truncating a defective cell further was the cheapest way to pass.
-        facts = self.facts(["IMPL-1"])
-        facts["cards"] = [
-            {
-                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
-                "outcome": "implemented",
-                "evidence": "reading re-run: {'ownership_guard_line': 424242",
-            }
-        ]
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        message = str(raised.exception)
-        self.assertIn("IMPL-1", message)
-        self.assertIn("unterminated mapping literal", message)
-
-    def test_evidence_closing_its_mapping_literal_but_ending_in_trailing_whitespace_refuses(
-        self,
-    ) -> None:
-        # IV-01 (round 20): the mapping literal closes, but the cell itself
-        # still ends in trailing whitespace — the residue of an upstream
-        # fixed-budget elision — and nothing named this class of truncation.
-        facts = self.facts(["IMPL-1"])
-        facts["cards"] = [
-            {
-                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
-                "outcome": "implemented",
-                "evidence": "reading re-run: {'x': 1} ",
-            }
-        ]
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        message = str(raised.exception)
-        self.assertIn("IMPL-1", message)
-        self.assertIn("trailing whitespace", message)
-
-    def test_evidence_quoting_a_mapping_literal_naming_a_different_commit_refuses(
-        self,
-    ) -> None:
-        facts = self.facts(["IMPL-1"])
-        facts["summary"]["Result commit"] = "`abc1234`"
-        facts["cards"] = [
-            {
-                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
-                "outcome": "implemented",
-                "evidence": "reading re-run: {'x': 1} at `deadbee`",
-            }
-        ]
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.render_report(self.template, self.guide, facts)
-        message = str(raised.exception)
-        self.assertIn("`deadbee`", message)
-        self.assertIn("`abc1234`", message)
-
-    def test_evidence_quoting_a_mapping_literal_naming_the_report_s_own_commit_is_accepted(
-        self,
-    ) -> None:
-        facts = self.facts(["IMPL-1"])
-        facts["summary"]["Result commit"] = "`abc1234567`"
-        facts["cards"] = [
-            {
-                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
-                "outcome": "implemented",
-                "evidence": "reading re-run: {'x': 1} at `abc1234`",
-            }
-        ]
-        rendered = subject.render_report(self.template, self.guide, facts)
-        self.assertIn("{'x': 1} at `abc1234`", rendered)
-
-
-class RoundCloseFactsShapeTests(unittest.TestCase):
-    """IMPL-4: the Card walk header and Handoff Source shapes are pinned.
-
-    OP-20/E-20: a wrong `## Card walk` header or a Handoff `- Source:` copying
-    the whole standalone `**Source:**` line each cost a full ~90s gate cycle to
-    discover; `validate_facts_shapes` catches both before anything is written.
-    """
-
-    def setUp(self) -> None:
-        self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
-        self.good_card_walk = (
-            "| Point | Card | Test | Change applied (old → new) | "
-            "Applied result |\n"
-            "|-------|------|------|-----------------------------|"
-            "----------------|"
-        )
-
-    def rendered(self, *, card_walk_body: str, handoff_body: str) -> str:
-        lines = [
-            "# Implementation Report — fixture",
-            "",
-            "**Delivery round:** 1 of 50",
-            f"**Source:** `{REPORT_GUIDE_REF}`, `none`",
-            "",
-            "## Summary",
-            "- **Total cards:** N | ok N | bad N | pending N",
-            "",
-            "## Card results",
-            "",
-            "| Card | Outcome | Evidence |",
-            "|------|---------|----------|",
-            f"| `{REPORT_GUIDE_REF}#IMPL-1` | implemented | a commit |",
-            "",
-            "## Card walk",
-            "",
-            card_walk_body,
-            "",
-            "## Handoff",
-            "",
-            handoff_body,
-        ]
-        return "\n".join(lines) + "\n"
-
-    def test_a_matching_card_walk_header_and_handoff_source_pass(self) -> None:
-        rendered = self.rendered(
-            card_walk_body=self.good_card_walk,
-            handoff_body=f"- Source: `{REPORT_GUIDE_REF}`",
-        )
-        subject.validate_facts_shapes(self.template, rendered)  # must not raise
-
-    def test_an_ascii_to_in_the_card_walk_header_refuses(self) -> None:
-        bad_card_walk = self.good_card_walk.replace("old → new", "old to new")
-        rendered = self.rendered(
-            card_walk_body=bad_card_walk,
-            handoff_body=f"- Source: `{REPORT_GUIDE_REF}`",
-        )
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.validate_facts_shapes(self.template, rendered)
-        self.assertIn("Card walk", str(raised.exception))
-
-    def test_a_handoff_source_copying_the_whole_standalone_line_refuses(
-        self,
-    ) -> None:
-        rendered = self.rendered(
-            card_walk_body=self.good_card_walk,
-            handoff_body=f"- Source: `{REPORT_GUIDE_REF}`, `none`",
-        )
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            subject.validate_facts_shapes(self.template, rendered)
-        self.assertIn("Handoff", str(raised.exception))
-
-    def test_a_placeholder_section_body_is_left_unchecked(self) -> None:
-        rendered = self.rendered(card_walk_body="none", handoff_body="none")
-        subject.validate_facts_shapes(self.template, rendered)  # must not raise
 
 
 class RoundCloseReportCommandTests(GitFixture):
@@ -2316,64 +1951,97 @@ class RoundCloseReportCommandTests(GitFixture):
             "**Severity floor:** medium\n"
             "**Start profile:** default\n\n"
             "### IMPL-1: first\n\ntext\n\n#### Scope\n"
-            "- Files: `a.py`\n- New files: none\n- Dependencies: none\n",
+            "- Files: `a.py`\n- New files: none\n- Dependencies: none\n"
+            "\n### IMPL-2: measurement only\n\n#### Scope\n- Files: none\n",
             encoding="utf-8",
         )
         self.base = self.commit("guide")
-        self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
-        self.labels, self.sections = subject.template_shape(self.template)
         self.message = self.directory / "message.txt"
         self.message.write_text("chore: report\n", encoding="utf-8")
         self.output = self.root / "docs/impl-guides" / "guide-impl-report.md"
         self.capture_output = self.directory / "capture.json"
 
-    def facts(self, **overrides: Any) -> dict[str, Any]:
-        base: dict[str, Any] = {
-            "title": "fixture",
-            "delivery_round": "1 of 50",
-            "source": f"`{REPORT_GUIDE_REF}`, `none`",
-            "summary": dict.fromkeys(self.labels, "recorded"),
-            "cards": [
-                {
-                    "card": f"{REPORT_GUIDE_REF}#IMPL-1",
-                    "outcome": "implemented",
-                    "evidence": "a commit",
-                }
-            ],
-            "sections": dict.fromkeys(self.sections, "none"),
-        }
-        base["summary"].update(
-            {
-                "Source guide": f"`{REPORT_GUIDE_REF}`",
+    def facts(
+        self,
+        *,
+        previous: str = "none",
+        card: str = "IMPL-1",
+        evidence: str = "a commit",
+    ) -> dict[str, Any]:
+        from tests.report_authorship_fixture import implementation_facts
+
+        return implementation_facts(
+            sources=[REPORT_GUIDE_REF, previous],
+            cards={f"{REPORT_GUIDE_REF}#{card}": ("implemented", evidence)},
+            summary={
                 "Goal doc": f"`{REPORT_GOAL_REF}`",
                 "First guide": f"`{REPORT_FIRST_GUIDE_REF}`",
                 "Parent cycle": "`none — standalone goal`",
                 "Severity floor": "medium",
                 "Start profile": "default",
-                "Previous verification-chain head": "`none`",
-                "Attempted card subset": f"`{REPORT_GUIDE_REF}#IMPL-1`",
-            }
+                "Previous verification-chain head": f"`{previous}`",
+                "Attempted card subset": f"`{REPORT_GUIDE_REF}#{card}`",
+                "Result commit": f"`{self.base}`",
+            },
         )
-        base["sections"]["Handoff"] = (
-            f"- Source: `{REPORT_GUIDE_REF}`\n"
-            f"- Scope: `{REPORT_GUIDE_REF}#IMPL-1`\n"
-            "- State: implemented\n- Evidence: a commit\n- Next: verify"
-        )
-        base.update(overrides)
-        return base
 
-    def write_facts(self, facts: dict[str, Any]) -> Path:
+    @property
+    def artifact_path(self) -> str:
+        return self.output.relative_to(self.root).as_posix()
+
+    def render(self, facts: dict[str, Any]) -> str:
+        return report_preflight.render_draft(
+            facts, artifact_path=self.artifact_path, root=self.root
+        )
+
+    def write_facts(self, facts: dict[str, Any], *, sign: bool = True) -> Path:
         from tests.report_authorship_fixture import signed_authorship
 
-        try:
-            rendered = subject.render_report(self.template, self.guide, facts)
-        except subject.RoundCloseError:
-            pass  # The producer must still name the original malformed-facts defect.
-        else:
-            facts["authorship"] = signed_authorship(rendered, self.directory, self.base)
+        if sign:
+            facts["authorship"] = signed_authorship(
+                self.render(facts), self.directory, self.base
+            )
         path = self.directory / "facts.json"
         path.write_text(json.dumps(facts), encoding="utf-8")
         return path
+
+    def test_mechanical_draft_refuses_evidence_that_contradicts_the_guide_scope(
+        self,
+    ) -> None:
+        for card, evidence, refused in (
+            ("IMPL-1", "measurement-only (Scope `Files: none`)", True),
+            ("IMPL-1", r"read `a\|b` (Scope `Files: none`)", True),
+            ("IMPL-2", "implemented (Scope `Files: a.py`)", True),
+            ("IMPL-1", "implemented (Scope `Files: a.py`)", False),
+            ("IMPL-2", "measurement-only (Scope `Files: none`)", False),
+            ("IMPL-1", "a commit", False),
+        ):
+            with self.subTest(evidence=evidence):
+                facts = self.facts(card=card, evidence=evidence)
+                if refused:
+                    with self.assertRaisesRegex(
+                        report_preflight.DraftError, "evidence asserts Scope"
+                    ):
+                        self.render(facts)
+                else:
+                    self.assertIn(evidence, self.render(facts))
+
+    def test_mechanical_draft_refuses_cut_or_undated_mapping_evidence(self) -> None:
+        for evidence, reason in (
+            ("reading re-run: {'x': 1", "unterminated mapping literal"),
+            (f"reading re-run: {{'x': 1}} at `{self.base}` ", "trailing whitespace"),
+            ("reading re-run: {'x': 1}", "names no commit"),
+            ("reading re-run: {'x': 1} at `deadbee`", "names deadbee"),
+        ):
+            with (
+                self.subTest(evidence=evidence),
+                self.assertRaisesRegex(report_preflight.DraftError, reason),
+            ):
+                self.render(self.facts(evidence=evidence))
+        dated = f"reading re-run: {{'x': 1}} at `{self.base[:7]}`"
+        self.assertIn(dated, self.render(self.facts(evidence=dated)))
+        command = "the guide's command uses `{root}`"
+        self.assertIn(command, self.render(self.facts(evidence=command)))
 
     def call(self, facts_path: Path, *, message: Path | None = None) -> dict[str, Any]:
         return subject.report(
@@ -2384,7 +2052,6 @@ class RoundCloseReportCommandTests(GitFixture):
             message_file=self.message if message is None else message,
             capture_base=self.base,
             capture_output=self.capture_output,
-            skill=ROOT / "start-impl" / "SKILL.md",
         )
 
     def test_a_missing_message_file_refuses_before_anything_is_read(self) -> None:
@@ -2395,19 +2062,19 @@ class RoundCloseReportCommandTests(GitFixture):
         self.assertFalse(self.output.exists())
         self.assertEqual("", git(self.root, "status", "--porcelain"))
 
-    def test_a_bad_facts_shape_refuses_before_writing_anything(self) -> None:
-        facts = self.facts()
-        facts["sections"]["Card walk"] = (
-            "| Point | Card | Test | Change applied (old to new) | "
-            "Applied result |\n"
-            "|-------|------|------|-----------------------------|"
-            "----------------|"
-        )
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            self.call(self.write_facts(facts))
-        self.assertIn("Card walk", str(raised.exception))
-        self.assertFalse(self.output.exists())
-        self.assertEqual("", git(self.root, "status", "--porcelain"))
+    def test_old_facts_are_refused_by_schema_before_writing(self) -> None:
+        for facts in (
+            {"summary": {}, "cards": [], "sections": {}},
+            {**self.facts(), "schema": "unknown"},
+        ):
+            with self.subTest(schema=facts.get("schema")):
+                with self.assertRaisesRegex(
+                    subject.RoundCloseError,
+                    "report/facts: expected mechanical-report-v1",
+                ):
+                    self.call(self.write_facts(facts, sign=False))
+                self.assertFalse(self.output.exists())
+                self.assertEqual("", git(self.root, "status", "--porcelain"))
 
     def test_a_refused_gate_leaves_the_index_exactly_as_it_found_it(self) -> None:
         with _patched_gate(refuse=True), self.assertRaises(subject.RoundCloseError):
@@ -2426,14 +2093,18 @@ class RoundCloseReportCommandTests(GitFixture):
     ) -> None:
         for label in ("implementation", "verification"):
             with self.subTest(label=label):
-                path = self.write_facts(self.facts(role=label))
+                path = self.write_facts(self.facts())
                 facts = json.loads(path.read_text())
+                facts["role"] = label
                 del facts["authorship"]["signer"]
                 del facts["authorship"]["decisions"]
                 del facts["authorship"]["admission"]
                 path.write_text(json.dumps(facts))
                 with self.assertRaisesRegex(
-                    subject.RoundCloseError, "REPORT_UNSIGNED_DRAFT"
+                    subject.RoundCloseError,
+                    "REPORT_UNSIGNED_DRAFT"
+                    if label == "implementation"
+                    else "verification requires",
                 ):
                     self.call(path)
                 self.assertFalse(self.output.exists())
@@ -2462,19 +2133,19 @@ class RoundCloseReportCommandTests(GitFixture):
             encoding="utf-8",
         )
         self.base = self.commit("replan source")
-        facts = self.facts(source=f"`{REPORT_GUIDE_REF}`, `{other}`")
-        facts["summary"]["Previous verification-chain head"] = f"`{other}`"
+        facts = self.facts(previous=other)
         with (
             _patched_gate(refuse=True),
             self.assertRaises(subject.RoundCloseError) as raised,
         ):
-            self.call(self.write_facts(facts))
+            self.call(self.write_facts(facts, sign=False))
+        detail, _ = untail(str(raised.exception))
         self.assertEqual(
-            str(raised.exception).split(": ", 1)[1],
+            detail.split(": ", 1)[1],
             f"Source names `{other}` as the previous verification-chain head, but "
             "its guide's own chain had no verification before this attempt: record "
             "`none`; a replan source or other execution feedback is Verification "
-            f"feedback{tail(subject.NEXT_REPORT)}",
+            "feedback",
         )
         self.assertFalse(self.output.exists())
         self.assertEqual("", git(self.root, "status", "--porcelain"))
@@ -2495,7 +2166,7 @@ class RoundCloseReportCommandTests(GitFixture):
 class CompactReportStdoutTests(unittest.TestCase):
     def fixture(self) -> RoundCloseReportCommandTests:
         case = RoundCloseReportCommandTests(
-            "test_a_bad_facts_shape_refuses_before_writing_anything"
+            "test_old_facts_are_refused_by_schema_before_writing"
         )
         case.setUp()
         self.addCleanup(case.doCleanups)
@@ -2521,8 +2192,6 @@ class CompactReportStdoutTests(unittest.TestCase):
             case.base,
             "--capture-output",
             str(case.capture_output),
-            "--skill",
-            str(ROOT / "start-impl" / "SKILL.md"),
         ]
 
     def test_green_report_prints_only_its_canonical_receipt(self) -> None:
@@ -2553,6 +2222,7 @@ class CompactReportStdoutTests(unittest.TestCase):
             set(receipt),
         )
         self.assertEqual("a" * 40, receipt["committed_head"])
+        self.assertEqual([f"{REPORT_GUIDE_REF}#IMPL-1"], receipt["cards"])
         self.assertNotIn("gate progress", stdout.getvalue())
         self.assertEqual("", stderr.getvalue())
 
@@ -2816,12 +2486,6 @@ class RoundCloseReplayTests(unittest.TestCase):
                 if spent:
                     self.prepare_committed_resume(spent=spent, bound=50)
                 result = self.replay()
-                identity_result = succeeds(
-                    self, "package-preflight", "--facts", str(self.facts)
-                )
-                self.assertEqual(
-                    "package-identity-preflight-v1", identity_result["schema"]
-                )
                 self.assertIsNone(result["inherited_verification_head"])
                 if spent == 50:
                     self.assertIsNone(result["admission"])
@@ -2951,19 +2615,12 @@ class RoundCloseReplayTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        moved = succeeds(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
-            older,
-            "--impl",
-            "**in flight**",
-            "--impl-verify",
-            "**owed**",
-            "--outcome-review",
-            "**owed**",
+        moved = subject.stage_row(
+            stages=self.stages,
+            guide=older,
+            implementation="**in flight**",
+            verification="**owed**",
+            outcome="**owed**",
         )
         self.assertEqual("appended", moved["stages"]["state"])
         self.assertEqual(
@@ -3200,9 +2857,8 @@ class RoundCloseReplayTests(unittest.TestCase):
             refusal.splitlines()[-1],
         )
 
-    def preflight(self) -> dict[str, Any]:
-        return succeeds(
-            self,
+    def preflight_args(self) -> tuple[str, ...]:
+        return (
             "package-preflight",
             "--root",
             str(self.directory),
@@ -3214,28 +2870,39 @@ class RoundCloseReplayTests(unittest.TestCase):
             str(self.stages),
         )
 
+    def preflight(self) -> dict[str, Any]:
+        return succeeds(self, *self.preflight_args())
+
     def save_facts(self, facts: dict[str, Any]) -> None:
         self.facts.write_text(json.dumps(facts), encoding="utf-8")
 
+    def package_identity(self) -> None:
+        contract = subject._phase_contract()
+        facts = subject._package_facts(self.facts)
+        pointers, terminal_context = subject._package_bootstrap(contract, facts)
+        contract.admit_package_attempt(
+            pointers=pointers,
+            terminal_context=terminal_context,
+            target_cards=frozenset(facts["target_cards"]),
+            target_findings=frozenset(facts["target_findings"]),
+            attempted_cards=frozenset(facts["attempted_cards"]),
+        )
+
     def test_projection_is_initial_work_but_cannot_be_a_root(self) -> None:
-        command = ("package-preflight", "--facts", str(self.facts))
         projection = "docs/audits/merged.md"
         facts = self.package()
         facts["pointers"].update(entry_projection=projection, work_source=projection)
         self.save_facts(facts)
-        self.assertEqual(
-            "package-identity-preflight-v1", succeeds(self, *command)["schema"]
-        )
+        self.package_identity()
         facts["pointers"]["root_sources"] = [projection]
         self.save_facts(facts)
-        self.assertEqual(
-            "round close blocked: a combined entry projection is not a root source\n",
-            refuses(self, *command),
-        )
+        with self.assertRaisesRegex(
+            ValueError, "a combined entry projection is not a root source"
+        ):
+            self.package_identity()
 
     def test_package_commands_share_bootstrap_refusals(self) -> None:
         commands = (
-            ("package-preflight",),
             (
                 "package-preflight",
                 "--root",
@@ -3320,7 +2987,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                         refuses(self, *command, "--facts", str(self.facts)),
                     )
 
-    def test_identity_preflight_refuses_inconsistent_package_scope(self) -> None:
+    def test_package_identity_refuses_inconsistent_package_scope(self) -> None:
         wrong_card = f"{self.GUIDE_REF}#OP-01"
         for field, value, reason in (
             (
@@ -3356,10 +3023,9 @@ class RoundCloseReplayTests(unittest.TestCase):
                 section, _, key = field.rpartition(".")
                 (facts[section] if section else facts)[key] = value
                 self.save_facts(facts)
-                self.assertEqual(
-                    f"round close blocked: {reason}\n",
-                    refuses(self, "package-preflight", "--facts", str(self.facts)),
-                )
+                with self.assertRaises(ValueError) as raised:
+                    self.package_identity()
+                self.assertEqual(reason, str(raised.exception))
 
     def assert_refused(self, diagnostic: str) -> None:
         """Run the CLI and inspect its live refusal, separate from fixture reads."""
@@ -3373,32 +3039,29 @@ class RoundCloseReplayTests(unittest.TestCase):
                 self.save_facts(facts)
                 self.assertIn(
                     "positive int",
-                    refuses(self, "package-preflight", "--facts", str(self.facts)),
+                    refuses(self, *self.preflight_args()),
                 )
         facts = self.package()
         facts["terminal_context"]["goal_doc"] = "docs/impl-guides/source-goal.md"
         self.save_facts(facts)
         self.assertIn(
             "derived from the exact first guide",
-            refuses(self, "package-preflight", "--facts", str(self.facts)),
-        )
-        self.save_facts(self.package())
-        identity = succeeds(self, "package-preflight", "--facts", str(self.facts))
-        self.assertEqual("package-identity-preflight-v1", identity["schema"])
-        self.assertIn("no execution admission", identity["limitation"])
-        self.assertIn(
-            "needs --root, --ledger and --stages",
-            refuses(
-                self,
-                "package-preflight",
-                "--facts",
-                str(self.facts),
-                "--root",
-                str(self.directory),
-            ),
+            refuses(self, *self.preflight_args()),
         )
 
-    def test_identity_preflight_accepts_product_ids_and_rejects_malformed_refs(
+    def test_package_preflight_requires_all_three_context_arguments(self) -> None:
+        argv = self.preflight_args()
+        for flag in ("--root", "--ledger", "--stages"):
+            with self.subTest(flag=flag), redirect_stderr(io.StringIO()) as errors:
+                i = argv.index(flag)
+                with self.assertRaises(SystemExit) as raised:
+                    subject.main(list(argv[:i] + argv[i + 2 :]))
+                self.assertEqual(2, raised.exception.code)
+                self.assertIn(
+                    f"the following arguments are required: {flag}", errors.getvalue()
+                )
+
+    def test_package_identity_accepts_product_ids_and_rejects_malformed_refs(
         self,
     ) -> None:
         source = "docs/audits/product-review-report-v1.md"
@@ -3413,10 +3076,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                 facts["pointers"]["global_open_set"] = [ref]
                 facts["target_findings"] = [ref]
                 self.save_facts(facts)
-                identity = succeeds(
-                    self, "package-preflight", "--facts", str(self.facts)
-                )
-                self.assertEqual("package-identity-preflight-v1", identity["schema"])
+                self.package_identity()
 
         malformed_refs = (
             (f"{source}#PROD-11 extra", "not one exact Markdown identity"),
@@ -3435,10 +3095,8 @@ class RoundCloseReplayTests(unittest.TestCase):
                 facts["pointers"]["global_open_set"] = [ref]
                 facts["target_findings"] = [ref]
                 self.save_facts(facts)
-                self.assertIn(
-                    diagnostic,
-                    refuses(self, "package-preflight", "--facts", str(self.facts)),
-                )
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    self.package_identity()
 
     def test_preflight_binds_goal_sources_cards_budget_and_final_ownership(
         self,
@@ -5324,7 +4982,6 @@ class RoundCloseContractTests(unittest.TestCase):
             for command in (
                 "integrate",
                 "report",
-                "stage-row",
                 "observe",
                 "retain",
                 "replay",
@@ -7557,7 +7214,6 @@ class MechanicalReportDraftTests(GitFixture):
                 message_file=message,
                 capture_base="a" * 40,
                 capture_output=self.directory / "capture.json",
-                skill=ROOT / "start-impl/SKILL.md",
             )
         self.assertEqual("a" * 40, result["committed_head"])
         self.assertIn(
@@ -8038,18 +7694,13 @@ class LedgerInitTests(GitFixture):
             row for _, row in subject._register_rows(lines, "| Lifecycle", step="t")[2]
         ]
 
-    def stage_cli(self, impl: str) -> tuple[int, str, str]:
-        return drive(
-            "stage-row",
-            *("--stages", str(self.root / self.STAGES), "--guide", self.GUIDE),
-            *(
-                "--impl",
-                impl,
-                "--impl-verify",
-                "**owed**",
-                "--outcome-review",
-                "**owed**",
-            ),
+    def record_stage(self, impl: str) -> dict[str, Any]:
+        return subject.stage_row(
+            stages=self.root / self.STAGES,
+            guide=self.GUIDE,
+            implementation=impl,
+            verification="**owed**",
+            outcome="**owed**",
         )
 
     def test_a_recorded_terminator_closes_the_stage_table_once(self) -> None:
@@ -8074,13 +7725,14 @@ class LedgerInitTests(GitFixture):
         self.assertEqual("done", json.loads(out)["stage_row"]["stages"]["state"])
         self.assertEqual(2, len(self.stage_rows()))
         # A lifted stop continues the one-way order: forward with `none`, never back.
-        self.assertEqual(0, self.stage_cli("**in flight**")[0])
+        self.record_stage("**in flight**")
         self.assertEqual(
             [guide, "**in flight**", "**owed**", "**owed**", "none"],
             self.stage_rows()[-1],
         )
         self.assertEqual(3, len(self.stage_rows()))
-        self.assertEqual(1, self.stage_cli("**owed**")[0])
+        with self.assertRaises(subject.RoundCloseError):
+            self.record_stage("**owed**")
         self.assertEqual(3, len(self.stage_rows()))
         # The opened ledger still replays over its five-column table.
         self.commit("closed and resumed")
@@ -8183,7 +7835,7 @@ class LedgerInitTests(GitFixture):
             "· run `records/run-1`"
         )
         self.assertEqual(0, self.observe_one()[0])
-        self.assertEqual(0, self.stage_cli(cell)[0])
+        self.record_stage(cell)
         self.commit("the wave collected")
         code, out, err = self.observe_one(terminator="stall", iteration=2)
         self.assertEqual(0, code, err)
@@ -8793,11 +8445,8 @@ class NewLayoutPackageRefFormTests(GitFixture):
             with self.subTest(form=form):
                 self.save_facts(self.forms(*form))
                 self.assertEqual(
-                    ("package-identity-preflight-v1", "package-preflight-v1"),
-                    (
-                        succeeds(self, *preflight)["schema"],
-                        succeeds(self, *preflight, *draft)["schema"],
-                    ),
+                    "package-preflight-v1",
+                    succeeds(self, *preflight, *draft)["schema"],
                 )
         # Negative control: folding is identity, not leniency.
         unplanned = self.CANONICAL.replace("OP-01", "OP-02")
