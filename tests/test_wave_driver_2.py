@@ -4727,6 +4727,8 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "update attempted cards",
         )
         self.head = git(self.root, "rev-parse", "HEAD")
+        if (self.target / ".git").is_dir():
+            git(self.target, "checkout", "--quiet", "--detach", self.head)
 
     def launch_verify(
         self,
@@ -8690,11 +8692,16 @@ class LaunchOutcomeDefaultTargetTests(unittest.TestCase):
 
     def test_an_explicit_target_is_passed_through_without_provisioning(self) -> None:
         case = self.fixture()
+        case.target.rmdir()
+        self.clone_target(case, case.target)
+        git_dir_inode = (case.target / ".git").stat().st_ino
 
         code, result, err = case.launch_outcome()
 
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        self.assertEqual([], list(case.target.iterdir()))
+        self.assertEqual(git_dir_inode, (case.target / ".git").stat().st_ino)
+        self.assertEqual(case.head, git(case.target, "rev-parse", "HEAD"))
+        self.assertEqual("", git(case.target, "status", "--porcelain"))
         context = json.loads((case.out / "launch-context.json").read_text())
         self.assertEqual(
             str(case.target.resolve()),

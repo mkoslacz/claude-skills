@@ -752,12 +752,14 @@ class DefaultVerifyTargetTests(unittest.TestCase):
         )
 
     def test_explicit_target_inside_root_is_still_refused(self) -> None:
-        root = Path(tempfile.gettempdir()) / "verify-source"
-
-        with self.assertRaisesRegex(
-            subject.WaveDriverError,
-            "--target must be outside the source repository",
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            self.assertRaisesRegex(
+                subject.WaveDriverError,
+                "--target must be outside the source repository",
+            ),
         ):
+            root = Path(directory)
             subject._ensure_target(root, root / "target", "0" * 40)
 
     def test_an_output_inside_the_root_puts_the_target_in_the_data_directory(
