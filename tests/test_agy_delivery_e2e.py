@@ -929,18 +929,22 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             blocked=frozenset({name}) if blocked else frozenset(),
         )
         if self.collect_refusal is not None:
-            publication = base.run_toolkit_step(
-                self,
-                path,
-                f"{role}-publish",
-                "wave_driver.py",
-                ["publish", str(out)],
-                cwd=self.root,
-                refusal=self.collect_refusal,
-            )
-            self.refused = publication["refusal"]
-            self.assertEqual("failed", publication["status"])
-            self.assertEqual(["commit-report"], list(publication["steps"]))
+            head = base.git(self.root, "rev-parse", "HEAD")
+            # The repeated call reads the member's post again, never what it kept.
+            for attempt in ("publish", "publish-again"):
+                publication = base.run_toolkit_step(
+                    self,
+                    path,
+                    f"{role}-{attempt}",
+                    "wave_driver.py",
+                    ["publish", str(out)],
+                    cwd=self.root,
+                    refusal=self.collect_refusal,
+                )
+                self.refused = publication["refusal"]
+                self.assertEqual("failed", publication["status"])
+                self.assertEqual(["commit-report"], list(publication["steps"]))
+                self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
             return None
         result = wave_driver._collect_judgment_for_cli(out)
         self.collected.append(result)
