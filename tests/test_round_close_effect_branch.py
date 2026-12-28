@@ -568,7 +568,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
         guide: str | None = None,
         verification: str | None = None,
         outcomes=None,
-        accounting: bool = True,
     ) -> tuple[int, str, str]:
         """What the machine a launch asks says to `cli`'s own options.
 
@@ -583,7 +582,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
             or (self.effect_verification if verified else self.verification),
             ledger=self.ledger,
             outcomes=self.all_outcomes if outcomes is None else outcomes,
-            outcome_accounting=self.accounting if accounting else None,
         )
         return 1, "", f"{refusal}\n"
 
@@ -683,8 +681,10 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((result["spent_rounds"], result["round_bound"]), (1, 2))
         self.assertEqual((result["phase"], result["next_attempt"]), ("implement", 2))
         self.assertEqual(result["outcome_pending"], [])
-        self.assertEqual(result["outcome_accounting"], before["outcome_accounting"])
-        self.assertEqual([], result["outcome_accounting"]["rows"])
+        for state in (before, result):
+            self.assertEqual(
+                set(), state.keys() & {"outcome_accounting", "outcome_evidence_paths"}
+            )
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
 
     def test_a_not_read_effect_closes_through_the_ordinary_eff_replan(self) -> None:
@@ -723,9 +723,6 @@ class EffectBranchResumeTests(unittest.TestCase):
 
     def test_completed_branch_is_idempotent_and_retains_round_cost(self) -> None:
         fixture = self.fixture
-        status, out, err = fixture.cli(guide=fixture.guide)
-        self.assertEqual((status, err), (0, ""))
-        accounting = json.loads(out)["outcome_accounting"]
         fixture.complete_effect_branch()
         ledger_before = fixture.ledger.read_bytes()
         head_before = git(fixture.root, "rev-parse", "HEAD")
@@ -749,8 +746,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertIsNone(state["stop_reason"])
         self.assertFalse(state["launch_admitted"])
         self.assertIsNone(state["next_attempt"])
-        self.assertEqual(state["outcome_accounting"], accounting)
-        self.assertEqual([], state["outcome_accounting"]["rows"])
         self.assertEqual(result, fixture.cli())
         self.assertEqual(fixture.ledger.read_bytes(), ledger_before)
         self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), head_before)
@@ -772,7 +767,7 @@ class EffectBranchResumeTests(unittest.TestCase):
         fixture.add_effect_attempt()
         fixture.add_effect_verification()
         fixture.add_effect_outcome(classification="not read")
-        machine, summary = subject.resume_machine(
+        machine, _ = subject.resume_machine(
             root=fixture.root,
             guide=fixture.effect_guide,
             verification=fixture.effect_verification,
@@ -782,7 +777,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         (entry,) = machine.pointers.entering_ref_accounting
         self.assertEqual(f"{fixture.effect_outcome}#EFF-01", entry.ref)
         self.assertEqual((1, 2), (entry.prior_cycle_count, entry.current_cycle_cost))
-        self.assertEqual([], summary["outcome_accounting"]["rows"])
 
     def test_preflight_prices_attempt_two_without_mutating_durable_history(
         self,
@@ -1276,7 +1270,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                         ["IMPL-8"],
                         # The committed root outcomes supply the missing evidence.
                         outcomes=tuple(outcomes[:1] if target_iv else outcomes),
-                        outcome_accounting=fixture.accounting,
                         recheck_readers=False,
                     )
                     context = fixture.root / ".git/replan-attempt-context.json"
@@ -1454,7 +1447,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                 verification=verification,
                 ledger=fixture.ledger,
                 outcomes=outcomes,
-                outcome_accounting=fixture.accounting,
             )
             self.assertEqual(
                 (True, delivery, []),
@@ -2092,7 +2084,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                     guide=fixture.effect_guide,
                     verification=fixture.effect_verification,
                     outcomes=fixture.all_outcomes,
-                    outcome_accounting=fixture.accounting,
                 )
 
     def test_a_first_guide_report_naming_an_effect_source_is_not_judged(self) -> None:
@@ -2103,7 +2094,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                 guide=fixture.guide,
                 verification=fixture.verification,
                 outcomes=fixture.all_outcomes,
-                outcome_accounting=fixture.accounting,
             )
             fixture.add_effect_guide()
             self.assertEqual((0, False, [identity(fixture.effect)], 0), fixture.said())
@@ -2198,7 +2188,7 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         fixture = self.fixture
         self.assertEqual([], self.errors(guide))
         self.assertEqual(
-            (fixture.root_outcomes, None),
+            fixture.root_outcomes,
             subject.chain_closing_evidence(
                 fixture.root,
                 guide=guide,
@@ -2246,26 +2236,24 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         git(fixture.root, "commit", "--quiet", "--message", "target-IV replan guide")
         arguments = {"guide": guide, "verification": fixture.effect_verification}
         self.assertEqual(
-            ((), None),
+            (),
             subject.chain_closing_evidence(fixture.root, **arguments),
         )
-        outcomes, accounting = subject.chain_closing_evidence(
+        outcomes = subject.chain_closing_evidence(
             fixture.root, **arguments, budget_amendments=[approval]
         )
         self.assertEqual(fixture.root_outcomes, outcomes)
-        self.assertIsNone(accounting)
 
     def test_the_outcomes_are_handed_over_in_original_root_order(self) -> None:
         self.retain()
         self.replan(commit=True)
         fixture = self.fixture
-        outcomes, accounting = subject.chain_closing_evidence(
+        outcomes = subject.chain_closing_evidence(
             fixture.root,
             guide=TARGET_IV_GUIDE,
             verification=fixture.effect_verification,
         )
         self.assertEqual(fixture.root_outcomes, outcomes)
-        self.assertIsNone(accounting)
 
     def test_target_iv_draft_refuses_mixed_sources_and_an_older_head(self) -> None:
         guide = self.replan()
@@ -2326,7 +2314,7 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         fixture = self.fixture
         self.retain()
         self.assertEqual(
-            ((), None),
+            (),
             subject.chain_closing_evidence(
                 fixture.root, guide=fixture.guide, verification=fixture.verification
             ),

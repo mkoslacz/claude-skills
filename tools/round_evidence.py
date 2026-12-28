@@ -3274,7 +3274,6 @@ def repair_preflight(
     *,
     recheck_readers: bool = True,
     outcomes: Sequence[str] = (),
-    outcome_accounting: Mapping[str, Any] | None = None,
     parked: Sequence[str] = (),
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
@@ -3754,6 +3753,7 @@ def repair_dispatch_context(
                 not isinstance(path, str) for path in outcomes
             ):
                 raise ValueError("attempt context has invalid outcome evidence")
+            # Older saved attempts may carry the retired hint.
             outcome_inputs = inputs.keys() & {"outcomes", "outcome_accounting"}
             parked = inputs.get("parked", [])
             if not isinstance(parked, list) or any(

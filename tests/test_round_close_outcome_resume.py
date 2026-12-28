@@ -460,7 +460,6 @@ class OutcomeResumeFixture:
             verification=self.verification,
             ledger=self.ledger,
             outcomes=[self.outcome, *([self.second_outcome] if second else [])],
-            outcome_accounting=self.accounting,
         )
 
     def resume_with_open_set(self, opened: frozenset[str]):
@@ -468,9 +467,7 @@ class OutcomeResumeFixture:
         with patch.object(subject, "open_refs", return_value=tuple(sorted(opened))):
             return self.resume()
 
-    def launch_refusal(
-        self, *, second: bool = False, accounting: bool = True, outcomes=None
-    ) -> str:
+    def launch_refusal(self, *, second: bool = False, outcomes=None) -> str:
         """The refusal of the machine a launch asks, for `cli`'s own options."""
         if outcomes is None:
             outcomes = [self.outcome, *([self.second_outcome] if second else [])]
@@ -481,7 +478,6 @@ class OutcomeResumeFixture:
             verification=self.verification,
             ledger=self.ledger,
             outcomes=outcomes,
-            outcome_accounting=self.accounting if accounting else None,
         )
         return f"{refusal}\n"
 
@@ -886,10 +882,8 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual(result["outcome_pending"], [])
         self.assertEqual(result["open_set_cardinality"], 1)
         self.assertEqual((result["spent_rounds"], result["round_bound"]), (1, 2))
-        machine, summary = fixture.resume(second=True)
+        machine, _ = fixture.resume(second=True)
         self.assertEqual(machine.pointers.entering_ref_accounting, ())
-        self.assertEqual([], summary["outcome_accounting"]["rows"])
-        self.assertEqual([], result["outcome_evidence_paths"])
         with self.assertRaisesRegex(
             subject._phase_contract().ContractViolation, "success|effect|queue"
         ):
@@ -1370,7 +1364,7 @@ class ClosingOutcomeGoalsTests(unittest.TestCase):
         fixture.commit("retain a report with conflicting source fields")
         self.assertIn(
             "duplicate Source report metadata",
-            fixture.launch_refusal(second=True, accounting=False),
+            fixture.launch_refusal(second=True),
         )
 
     def test_committed_placeholder_evidence_leaves_a_criterion_owed(self):
@@ -1608,7 +1602,7 @@ class ClosingOutcomeCommitOrderTests(unittest.TestCase):
         # The order they are named in changes no state, only what a launch replays.
         named = [fixture.second_outcome, fixture.outcome]
         self.assertEqual((0, out, ""), fixture.cli(outcomes=named, accounting=False))
-        error = fixture.launch_refusal(outcomes=named, accounting=False)
+        error = fixture.launch_refusal(outcomes=named)
         self.assertIn(
             "round close blocked: resume/outcome: closing source, head, mode or findings differ",
             error,
@@ -1654,17 +1648,17 @@ class ClosingOutcomeCommitOrderTests(unittest.TestCase):
                 fixture.write(extra, extra_text)
                 fixture.commit("publish named outcomes and an unnamed rerun")
 
-                options = {
-                    "outcomes": [fixture.outcome, fixture.second_outcome],
-                    "accounting": False,
-                }
+                outcomes = [fixture.outcome, fixture.second_outcome]
                 effects = [] if achieved else [f"{extra}#EFF-01"]
-                self.assertEqual((0, achieved, effects, 0), fixture.said(**options))
+                self.assertEqual(
+                    (0, achieved, effects, 0),
+                    fixture.said(outcomes=outcomes, accounting=False),
+                )
                 if not achieved:
                     self.assertIn(
                         f"resume/outcome: {extra}#EFF-01: an open effect of "
                         f"{fixture.sources[0]} from an outcome nobody named",
-                        fixture.launch_refusal(**options),
+                        fixture.launch_refusal(outcomes=outcomes),
                     )
 
 
@@ -1876,7 +1870,7 @@ class CycleScopedReconcileTests(unittest.TestCase):
         )
         self.assertIn(
             "current canonical open set",
-            fixture.launch_refusal(second=True, accounting=False),
+            fixture.launch_refusal(second=True),
         )
 
     def test_an_open_below_floor_iv_of_the_cycle_does_not_block_cycle_complete(
@@ -2468,7 +2462,7 @@ class InlineLandedReReadTests(unittest.TestCase):
                 if expected != (0, ""):
                     self.assertEqual(
                         expected[1],
-                        fixture.launch_refusal(second=True, accounting=False),
+                        fixture.launch_refusal(second=True),
                     )
 
     def test_an_outcome_past_the_drained_queue_is_refused_by_name(self):
@@ -2491,16 +2485,13 @@ class InlineLandedReReadTests(unittest.TestCase):
         fixture.write(third, third_text)
         fixture.commit("publish unqueued closing outcome")
 
-        options = {
-            "outcomes": [fixture.outcome, fixture.second_outcome, third],
-            "accounting": False,
-        }
-        status, out, err = fixture.cli(**options)
+        outcomes = [fixture.outcome, fixture.second_outcome, third]
+        status, out, err = fixture.cli(outcomes=outcomes, accounting=False)
         self.assertEqual(
             (0, True, True), (status, json.loads(out)["cycle_complete"], third in err)
         )
         self.assertEqual(
-            fixture.launch_refusal(**options),
+            fixture.launch_refusal(outcomes=outcomes),
             "round close blocked: resume/outcome: no queued root or effect source "
             f"is left for {third}; omit it from --outcome; "
             + next_step(subject.NEXT_RESUME_OUTCOME)
