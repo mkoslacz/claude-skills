@@ -159,31 +159,28 @@ replacement guides and reports copy the adopted tuple like any other package.
 ## Goal-doc template
 
 ```markdown
-# Goal — {short goal name}
+# Goal — {name}
 
-**Toolkit version:** {version from version.txt}
-**Generated:** {YYYY-MM-DD HH:MM:SS}
-**Goal doc:** {this exact goal-doc path}
-**First guide:** {path to the iteration-0 impl-guide}
-**Parent cycle:** {exact Review Cycle plan path | none — standalone goal}
-**Severity floor:** {critical | medium | low}
-**Start profile:** {default | promoted, copied from the first guide}
-**Round bound:** {selected positive integer; historical attempts included}
-**Review Cycle pipeline:** {none | full | delivery | capability | direct-change}
-**Resume artifact:** {none | exact existing guide or verification report}
-**Source reports:** {ordered exact root paths copied from the first guide}
+**Toolkit version:** {version}
+**Generated:** {generated}
+**Goal doc:** `{goal doc}`
+**First guide:** `{first guide}`
+**Parent cycle:** `{parent cycle}`
+**Severity floor:** {floor}
+**Start profile:** {start profile}
+**Round bound:** {round bound}
+**Review Cycle pipeline:** {pipeline}
+**Resume artifact:** none
+**Source reports:** {source reports}
 
 ## Goal
-{One sentence: the business outcome we are converging toward.}
+{goal}
 
 ## Business acceptance criteria
-These are goal-level and immutable for the whole loop. They are NOT per-card DoD —
-per-card DoD is verified by impl-verify; these verify the emergent outcome.
+{business criteria}
 
-| ID | Criterion (observable) | How to verify |
-|----|------------------------|---------------|
-| BC-1 | {what a user/consumer can observably do} | {run the app and do X / run command Y / inspect Z} |
-| BC-2 | ... | ... |
+## Scope
+{scope}
 
 ## Loop playbook (what each turn does)
 1. A `delivery_round` is exactly one `/start-impl` implementation attempt plus its fresh independent
@@ -212,7 +209,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
    `references/judgment-routing.md`.
    Clean verification may enter closing outcome only with the current conformance branch's target
    OP/IV/EFF subset empty, complete global checks, and the supplied closing chain head.
-5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
+5. In a fresh session run `/outcome-review <current root or effect source> <closing chain head>`.
    Account for ordered original roots against that same head, then drain effect branches in order. An
    emitted EFF replaces only its branch head; achieved emits nothing.
 6. In closing `/outcome-review`, measure every BC and persist the criterion judgments with evidence
@@ -235,7 +232,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
   `references/review-cycle-scheduling.md` → Hand-written pre-verify stop.
 
 ## Guardrails
-- Max delivery rounds: the plan-selected positive bound `N` (default 5) of executable
+- Max delivery rounds: `N`, the `Round bound` above, of executable
   implementation → fresh-verification attempts. The `N`th may reach its cumulative-clean outcome;
   admission for attempt `N + 1` is `BLOCKED` before agents or an implementation
   report.
@@ -261,7 +258,7 @@ Review Cycle `run` also submits it directly. The condition string is Polish oper
 (commands, paths, IDs, field names, exact states).
 
 ```text
-Prowadź {GOAL-DOC PATH}. Review Cycle `run` lub jawna aktywacja przez operatora
+Prowadź {goal doc}. Review Cycle `run` lub jawna aktywacja przez operatora
 zezwala na bounded multi-agent; samo wygenerowanie condition nie zezwala.
 Czytaj round_close.py resume --root <repo> --guide <guide> --verification <head> --ledger <ledger>.
 Zapisz BC, routing/admission, gates, target delta i cost w report/ledger.
@@ -282,7 +279,7 @@ Każdy original root/effect source rozlicz w świeżej sesji:
 /outcome-review <current-source> <verification_chain_head> przeciw temu samemu head;
 opróżniaj effect_queue kolejno: EFF zastępuje tylko własny branch head, achieved nic nie emituje.
 Po rozliczeniu wszystkich roots wróć do resume.
-Zapisz werdykt {BC-1..BC-n} z dowodem w closing outcome; nie osłabiaj testów.
+Zapisz werdykt {criteria} z dowodem w closing outcome; nie osłabiaj testów.
 Fresh /impl-verify i każdy /outcome-review: osobny no-history agent z jawnym model+effort i validated
 exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
 <resolved-toolkit>` bez zmian, zgodnie z references/worker-execution-protocol.md → Stable launch prefix.
@@ -292,7 +289,7 @@ exact invocation/paths, references/untrusted-content.md i zakaz implementation r
 v2: owner wybiera read-source; v1 czyta pełne oryginały.
 brak fresh execution kończy BLOCKED; brak protected capability kończy BLOCKED.
 delivery_round = /start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) nie liczą się.
-BOUND dla próby {N + 1} po {N}-tym verify, bez zgody na większy budżet; najpierw dokończ dopuszczony
+BOUND dla próby {next attempt} po {round bound}-tym verify, bez zgody na większy budżet; najpierw dokończ dopuszczony
 verify i outcome. Zastój odczytaj z resume, które stosuje bieżący stall_window.
 SUKCES tylko po dokładnym `"cycle_complete":true` z round_close.py resume.
 BLOCKED kończy Goal, gdy resume podaje `"next_attempt":null` i powód w next_action: limit,

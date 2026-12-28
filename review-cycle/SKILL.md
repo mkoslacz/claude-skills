@@ -476,37 +476,37 @@ command writes that cell while it writes the observation. A read-back must inspe
 ## Cycle plan format
 
 ```markdown
-# Cycle plan — {pipeline} — {short scope name}
+# Cycle plan — {pipeline} — {name}
 
-**Toolkit version:** {version from version.txt}
-**Generated:** YYYY-MM-DD HH:MM:SS
-**Parent cycle:** {this exact cycle-plan path}
-**Commit:** {reachable SHA} — {message}
-**Entry artifact:** {exact path, or the named opening review skill}
-**First guide:** {exact iteration-0 guide path}
-**Goal doc:** {exact stable goal-doc path}
-**Severity floor:** {critical | medium | low}
-**Start profile:** {default | promoted}
-**Round bound:** {selected positive integer; historical attempts included}
-**Execution mode:** {run | plan-only}
-**Loop driver:** {Goal activated directly | direct phase driver | not started — plan-only}
-**Goal loop available:** {yes | no}
+**Toolkit version:** {version}
+**Generated:** {generated}
+**Parent cycle:** `{parent cycle}`
+**Commit:** {commit}
+**Entry artifact:** {source reports}
+**First guide:** `{first guide}`
+**Goal doc:** `{goal doc}`
+**Severity floor:** {floor}
+**Start profile:** {start profile}
+**Round bound:** {round bound}
+**Execution mode:** {mode}
+**Loop driver:** {driver}
+**Goal loop available:** {goal loop}
 
 ## Scope
-{For change entries: target, route-specific inputs, exact target OP refs, and legacy refs outside
-planning scope. Otherwise: scope from the entry artifact.}
+{scope}
+
+Parked branches, each with its commits ahead of `HEAD`: {parked}
 
 ## Steps
 | # | Step | Invocation | Fresh session | Notes |
 |---|---|---|---|---|
-| 1 | package | `/impl-guide {exact source report path} {floor}{PROFILE} --goal` or `/impl-guide {exact current guide or verification report} --goal` | no | always executed during bootstrap; plan a source once or reuse the existing guide; record guide, goal-doc, condition, roots, and resume artifact |
-| 2 | implement | `{preflight: check exact guide/cards through launch admission; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
-| 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
-| 4b | closing measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
-| 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | after `references/goal-loop.md` IV/EFF check, its output replaces the current guide |
+| 1 | package | `/impl-guide {sources} {floor}{profile suffix} --goal` | no | done: this plan is part of it |
+| 2 | implement | initial: `/start-impl {first guide}`; repair: `/start-impl <current guide> <repair IDs> <exact verify report>` | no | preflight admission before agents; then resolve cost |
+| 3 | verify | `/impl-verify <current guide> <newer impl report>` | yes | every route requires newer exact implementation evidence |
+| 4b | closing measure | `/outcome-review <source report> <closing report>` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
+| 5 | re-plan if target work remains | `/impl-guide <newest exact *-verify-report-*.md> {floor}{profile suffix}` | no | after `references/goal-loop.md` IV/EFF check, its output replaces the current guide |
 
-Each row uses `{PROFILE}`: empty for `default`, exact ` --runtime-profile promoted` for `promoted`;
-planner is vendor-neutral. Row 5's `{floor}` maps a non-native vocabulary via
+The planner is vendor-neutral. Row 5's floor maps a non-native vocabulary via
 `references/severity-mapping.md` when present.
 
 A `Fresh session: yes` row runs in a launched **no-history** agent. Its launch call passes explicit
@@ -529,7 +529,7 @@ cumulative clean and consumes no round; an IV/EFF row 1 only prepares its later 
 | Value | Resolution |
 |---|---|
 | source report | exact at emission |
-| baseline commit | exact at emission; `git cat-file -t {SHA}` returned `commit` |
+| baseline commit | the `Commit` above |
 | current guide | exact at plan emission; replace after every re-plan |
 | Goal package identity | exact Goal doc + First guide + this Cycle plan as Parent cycle; copied into every in-loop guide and report |
 | start profile | plan metadata even with zero standard cards; `promoted` copies into every `/impl-guide`, else the suffix is empty |
@@ -541,10 +541,10 @@ cumulative clean and consumes no round; an IV/EFF row 1 only prepares its later 
 | invocation interface | open — every named interface card is independently verified |
 
 ## Delivery state
-{Use `resume` for current guide, head, cards, open targets, budget, outcome queue and next action.
+Use `resume` for current guide, head, cards, open targets, budget, outcome queue and next action.
 Use the committed ledger for global `O(n)`/`left(n)`/`entered(n)` and the target subset. After
 staged-role check, commit, and digest, give the eight-field compact projection from
-`references/review-lifecycle.md`.}
+`references/review-lifecycle.md`.
 
 ## Goal package and activation
 
@@ -554,23 +554,22 @@ directive otherwise. `plan-only` leaves it inactive and paste-ready; emitting it
 authorization:
 
 ~~~text
-{paste-ready condition: steps 1-6, exact set identities, scope gate, current-guide replacement,
-runtime-profile preservation, checkpoints, every terminator; defer only paths not yet existing}
+{condition}
 ~~~
 
 ## Termination
 | Element | Value | Where it comes from |
 |---|---|---|
 | progress measure | refs leaving the open set between iterations | this plan |
-| stall window K | {K} | goal-loop default |
-| round bound | {N} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {N + 1} | this plan (default 5) |
+| stall window K | {stall window} | goal-loop default |
+| round bound | {round bound} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {next attempt} | this plan (default 5) |
 | severity floor | {floor} | operator argument |
 | success | `cycle_complete` after closing measurements and required global checks | `round_close.py resume` |
 
 ## Open set at emission
 | Ref | State | Severity | Target scope |
 |---|---|---|---|
-| `docs/audits/report.md#CR-01` | not attempted | ⚠️ med. | yes / legacy integrity |
+{open set}
 
 ## Operator gates
 | Gate | What pauses the loop | What it asks |
@@ -583,8 +582,8 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 | paperwork spinning | a round would serve only a trifle or the cycle's own documents | which of two ways on, each with its cost |
 
 ## Cost
-Σ attempt costs: `Σ(2 + implementation_agents(round))` through `{bound}` rounds, plus exact guide
-and outcome sessions = `{total}`.
+Round 1: 2 + {agents} implementation agents = {attempt} sessions. At most {round bound} such rounds, 1 guide
+session and {outcomes} closing outcomes = {total}. `bytes(guide)` = {guide bytes}.
 
 ## Iteration ledger — one row per open-set observation
 `Iter` is the `O(n)` observation, never the delivery-round counter.

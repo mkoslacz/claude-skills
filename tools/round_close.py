@@ -6017,6 +6017,29 @@ def _parser() -> argparse.ArgumentParser:
         help="<ledger path>@<full sha> whose spent rounds a metadata successor keeps",
     )
 
+    cycle = commands.add_parser(
+        "open-cycle",
+        help="complete the Goal doc and cycle plan of a new cycle's first guide, open its "
+        "ledger, check the whole package and commit it; prints the first wave's prepare",
+    )
+    cycle.add_argument("--root", type=Path, default=Path.cwd())
+    cycle.add_argument("--guide", required=True, help="repository-relative first guide")
+    cycle.add_argument(
+        "--goal-draft",
+        type=Path,
+        required=True,
+        help="`# Goal — <name>` with `## Goal`, `## Business acceptance criteria`, `## Scope`",
+    )
+    cycle.add_argument(
+        "--pipeline",
+        choices=("full", "delivery", "capability", "direct-change"),
+        required=True,
+    )
+    cycle.add_argument("--round-bound", type=int, required=True)
+    cycle.add_argument("--goal-loop", choices=("yes", "no"), required=True)
+    cycle.add_argument("--plan-only", action="store_true")
+    cycle.add_argument("--trailer", action="append", default=[])
+
     stage = commands.add_parser("stage-row")
     stage.add_argument("--stages", type=Path, required=True)
     stage.add_argument("--guide", required=True)
@@ -6333,6 +6356,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 root=args.root,
                 facts_file=args.facts,
                 cost_predecessor=args.cost_predecessor,
+            )
+        elif args.command == "open-cycle":
+            from tools import cycle_opening
+
+            result = cycle_opening.open_cycle(
+                root=args.root,
+                guide=args.guide,
+                goal_draft=args.goal_draft,
+                pipeline=args.pipeline,
+                round_bound=args.round_bound,
+                goal_loop=args.goal_loop == "yes",
+                plan_only=args.plan_only,
+                trailers=args.trailer,
             )
         elif args.command == "stage-row":
             result = stage_row(

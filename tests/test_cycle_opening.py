@@ -1,0 +1,153 @@
+"""`round_close.py open-cycle`: the package of a new cycle from its guide and a Goal draft."""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from unittest.mock import patch
+
+from tests import test_delivery_flow_e2e as base
+from tools import cycle_opening, cycle_fold, round_close, wave_driver
+
+DRAFT = """# Goal — fixture delivery flow
+
+## Goal
+The fixture prints its new value.
+
+## Business acceptance criteria
+| ID | Criterion (observable) | How to verify |
+|---|---|---|
+| BC-1 | Fixture source exists. | Run `python3 -c "print({'a': 1})"`. |
+
+## Scope
+Only the fixture sources.
+"""
+
+
+class OpenCycleTests(base.DeliveryFlowFixture):
+    artifact_root = base.LAYOUT_NEW_ROOT
+
+    def setUp(self) -> None:
+        """The state a planner leaves: a guide without Goal doc, plan or ledger."""
+        super().setUp()
+        base.git(self.root, "rm", "-r", "-q", self.goal, self.plan, "docs/cycle-state")
+        base.git(self.root, "commit", "-q", "-m", "a planner has just returned")
+        self.head = base.git(self.root, "rev-parse", "HEAD")
+        self.draft = self.directory / "goal-draft.md"
+        self.draft.write_text(DRAFT, encoding="utf-8")
+
+    def open_cycle(self, *extra: str) -> tuple[int, str, str]:
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = round_close.main(
+                [
+                    *("open-cycle", "--root", str(self.root), "--guide", self.guide),
+                    *("--goal-draft", str(self.draft), "--pipeline", "direct-change"),
+                    *("--round-bound", "2", "--goal-loop", "yes", *extra),
+                ]
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_one_command_commits_a_package_the_first_wave_launches_from(self) -> None:
+        code, out, err = self.open_cycle("--trailer", "Trailer: fixture")
+        self.assertEqual(0, code, err)
+        opened = json.loads(out)
+        self.assertEqual("", base.git(self.root, "status", "--porcelain"))
+        self.assertEqual(
+            sorted(
+                [self.goal, self.plan, opened["ledger"]]
+                + [opened["ledger"].replace("-ledger-", "-stages-")]
+            ),
+            [
+                path
+                for path in base.git(
+                    self.root, "diff", "--name-only", self.head, "HEAD"
+                ).splitlines()
+                if "open-refs" not in path
+            ],
+        )
+        self.assertEqual(
+            "Trailer: fixture",
+            base.git(
+                self.root, "log", "-1", "--format=%(trailers:key=Trailer)"
+            ).strip(),
+        )
+        for path in (self.goal, self.plan):
+            text = (self.root / path).read_text(encoding="utf-8")
+            self.assertEqual(
+                [], re.findall(r"\{[^{}\n']+\}", text), f"an open value in {path}"
+            )
+        self.assertLessEqual(len(opened["condition"]), cycle_opening.CONDITION_LIMIT)
+        self.assertRegex(
+            text,
+            r"(?m)^\| `docs/audits/\S+#OP-01` \| not attempted \| medium \| yes \|$",
+        )
+        state = round_close.cycle_state(
+            self.root, self.guide, ledger=self.root / opened["ledger"]
+        )
+        self.assertEqual((2, 0, ()), (state.bound, state.spent, state.contradictions))
+
+        # A repeated call finds the committed ledger and changes nothing.
+        code, again, err = self.open_cycle()
+        self.assertEqual((0, "done"), (code, json.loads(again)["state"]), err)
+        self.assertEqual(opened["prepare"], json.loads(again)["prepare"])
+
+        # The printed command launches the wave without a hand-written request.
+        prepare = shlex.split(opened["prepare"])[2:]
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as launched:
+            code = wave_driver.main(
+                [
+                    *(*prepare, "--install-command", "none"),
+                    *("--records-root", str(self.records)),
+                    *("--claude-catalogue", str(self.claude_catalogue)),
+                ]
+            )
+        self.assertEqual(0, code, launched.getvalue())
+        text = base.git(self.root, "show", f"HEAD:{opened['ledger']}")
+        self.assertIn(
+            "| attempt1-wave1 |", text.partition("## Internal dispatch cost")[2]
+        )
+
+    def test_a_section_nobody_wrote_stops_the_package(self) -> None:
+        for name in cycle_opening.JUDGED_SECTIONS:
+            with self.subTest(section=name):
+                self.draft.write_text(
+                    re.sub(rf"(?ms)^## {name}\n.*?(?=^## |\Z)", f"## {name}\n\n", DRAFT)
+                )
+                code, _out, err = self.open_cycle()
+                self.assertEqual(1, code)
+                self.assertIn(f"empty or absent: {name}", err)
+                self.assertEqual("", base.git(self.root, "status", "--porcelain"))
+
+    def test_a_template_value_without_a_source_stops_the_package(self) -> None:
+        with self.assertRaisesRegex(round_close.RoundCloseError, r"\{owner\}"):
+            cycle_opening.filled("**Owner:** {owner}", {"name": "x"})
+
+    def test_a_refused_or_stopped_call_starts_over_with_one_ledger(self) -> None:
+        # A stray staged file is foreign to the package: the commit refuses it.
+        (self.root / "stray.txt").write_text("stray\n", encoding="utf-8")
+        base.git(self.root, "add", "stray.txt")
+        code, _out, err = self.open_cycle()
+        self.assertEqual(1, code)
+        self.assertIn("stray.txt", err)
+        self.assertEqual(self.head, base.git(self.root, "rev-parse", "HEAD"))
+        base.git(self.root, "rm", "-q", "--cached", "-f", "stray.txt")
+        (self.root / "stray.txt").unlink()
+        with (
+            patch.object(
+                cycle_opening.subprocess, "run", side_effect=KeyboardInterrupt
+            ),
+            patch.object(round_close, "_minute_stamp", return_value="20261130-0101"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.open_cycle()
+        code, out, err = self.open_cycle()
+        self.assertEqual(0, code, err)
+        ledgers = list((self.root / "docs/cycle-state").glob("*-ledger-*.md"))
+        self.assertEqual([self.root / json.loads(out)["ledger"]], ledgers)
+        self.assertEqual("", base.git(self.root, "status", "--porcelain"))
+        rows = cycle_fold.read_ledger(ledgers[0].read_text(encoding="utf-8"), "x").rows
+        self.assertEqual(["0"], [row["Iter"] for row in rows])

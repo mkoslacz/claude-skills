@@ -1888,6 +1888,27 @@ def render_judgment_script(
     )
 
 
+def _planned_request(root: Path, guide: Path, wave: int) -> dict[str, Any] | None:
+    """The launch request of a cycle guide's planned wave: its own ledger and attempt."""
+
+    from tools import round_close, round_evidence
+
+    path = guide if guide.is_absolute() else root / guide
+    if not path.is_file():
+        return None
+    ledger = round_evidence._oracle_ledger(root, path.read_text(encoding="utf-8"))
+    if ledger is None:
+        return None
+    state = round_close.cycle_state(root, str(path.relative_to(root)), ledger=ledger)
+    return {
+        "record": str(ledger.relative_to(root)),
+        "feedback": "initial",
+        "kind": "planned",
+        "cycle": 0,
+        "dispatch": f"attempt{state.spent + 1}-wave{wave}",
+    }
+
+
 def _initial_target_iv_feedback(
     root: Path, guide_path: Path, guide_text: str, execution_budget: Mapping[str, Any]
 ) -> str | None:
@@ -13309,6 +13330,8 @@ def main(
                 routing_override=args.routing_override,
                 execution_budget=json.loads(args.execution_budget.read_text())
                 if args.execution_budget
+                else _planned_request(args.root.resolve(), args.guide, args.wave)
+                if args.cards is None and args.verification is None
                 else None,
                 decisions=args.decisions,
                 claude_catalogue=args.claude_catalogue,
