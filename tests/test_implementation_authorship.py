@@ -257,23 +257,9 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             ),
         )
 
-    def test_report_route_cli_records_canonical_pair_and_operator_reason(self):
+    def test_drafter_resolution_records_canonical_pair_and_operator_reason(self):
         cache = write_cache(self.root / "catalogue.json")
-        out = io.StringIO()
-        with redirect_stdout(out):
-            code = round_close.main(
-                [
-                    "report-route",
-                    "--role",
-                    "drafter",
-                    "--runtime",
-                    "claude-code",
-                    "--catalogue",
-                    str(cache),
-                ]
-            )
-        r = json.loads(out.getvalue())
-        self.assertEqual(code, 0)
+        r = subject.resolve_route("drafter", "claude-code", catalogue=cache)
         self.assertEqual(
             r["arguments"], {"model": "claude-sonnet-5-6", "effort": "medium"}
         )
@@ -444,7 +430,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         artifact = fixture.output.relative_to(fixture.root).as_posix()
         facts = fixture.facts()
-        rendered = round_close.render_report(fixture.template, fixture.guide, facts)
+        rendered = fixture.render(facts)
         cache = write_cache(self.root / "catalogue.json")
 
         def cli(args, *, status=0):
@@ -455,17 +441,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             return json.loads(output.getvalue()) if status == 0 else errors.getvalue()
 
         def launch_material(role):
-            resolution = cli(
-                [
-                    "report-route",
-                    "--role",
-                    role,
-                    "--runtime",
-                    "claude-code",
-                    "--catalogue",
-                    str(cache),
-                ]
-            )
+            resolution = subject.resolve_route(role, "claude-code", catalogue=cache)
             resolution_path = self.root / f"{role}-resolution.json"
             resolution_path.write_text(json.dumps(resolution))
             native = self.root / f"{role}-native.jsonl"
@@ -670,7 +646,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         record["admission"]["report_sha256"] = digest
         self.assertEqual([], subject.errors(subject.embed(three, record)))
 
-    def test_multi_card_report_route_cli_resolves_codex_signer_to_luna(self):
+    def test_multi_card_report_route_resolves_the_codex_economy_pair(self):
         from tests.test_launch_preconditions import model_catalogue_fixture
 
         catalogue = self.root / "codex.json"
@@ -683,30 +659,14 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 }
             )
         )
-        report = self.root / "report.md"
-        report.write_text(
-            report_of("implemented", "implemented", "implemented"),
-            encoding="utf-8",
+        route = subject.resolve_route(
+            "signer",
+            "codex",
+            catalogue=catalogue,
+            report=report_of("implemented", "implemented", "implemented"),
         )
-        output = io.StringIO()
-        with redirect_stdout(output):
-            code = round_close.main(
-                [
-                    "report-route",
-                    "--role",
-                    "signer",
-                    "--runtime",
-                    "codex",
-                    "--catalogue",
-                    str(catalogue),
-                    "--report",
-                    str(report),
-                ]
-            )
-        self.assertEqual(0, code)
         self.assertEqual(
-            {"model": "gpt-6.1-terra", "reasoning_effort": "low"},
-            json.loads(output.getvalue())["arguments"],
+            {"model": "gpt-6.1-terra", "reasoning_effort": "low"}, route["arguments"]
         )
 
     def _history_repository(self, root, *, with_contract=True):
@@ -1288,48 +1248,20 @@ class SingleAuthorReportTests(unittest.TestCase):
             },
         )
 
-    def test_the_report_route_cli_reaches_the_class_through_its_report(self):
-        """Integration repair of IMPL-5: `report-route --report` reads the draft's outcomes."""
-
+    def test_the_signer_route_reads_the_report_outcomes(self):
         cache = write_cache(self.root / "catalogue.json")
-        small = self.root / "small.md"
-        small.write_text(report_of("implemented"), encoding="utf-8")
-        large = self.root / "large.md"
-        large.write_text(
-            report_of("implemented", "implemented", "implemented"), encoding="utf-8"
-        )
-
-        def model(*extra):
-            out = io.StringIO()
-            with redirect_stdout(out):
-                code = round_close.main(
-                    [
-                        "report-route",
-                        "--role",
-                        "signer",
-                        "--runtime",
-                        "claude-code",
-                        "--catalogue",
-                        str(cache),
-                        *extra,
-                    ]
-                )
-            self.assertEqual(code, 0)
-            return json.loads(out.getvalue())["arguments"]["model"]
-
         strict = subject.resolve_route("signer", "claude-code", catalogue=cache)
         single = subject.resolve_route(
             "signer", "claude-code", catalogue=cache, report=report_of("implemented")
         )
-        self.assertNotEqual(strict["arguments"], single["arguments"])
-        self.assertEqual(
-            [
-                single["arguments"]["model"],
-                single["arguments"]["model"],
-                strict["arguments"]["model"],
-            ],
-            [model("--report", str(small)), model("--report", str(large)), model()],
+        multiple = subject.resolve_route(
+            "signer",
+            "claude-code",
+            catalogue=cache,
+            report=report_of("implemented", "implemented", "implemented"),
         )
+        self.assertNotEqual(strict["arguments"], single["arguments"])
+        self.assertEqual(single["arguments"], multiple["arguments"])
 
     def test_report_author_hands_the_signer_floor_its_draft(self):
         """Integration repair of IMPL-5: the signer's record is judged with its draft."""
@@ -1570,9 +1502,7 @@ class SingleAuthorReportTests(unittest.TestCase):
         artifact = fixture.output.relative_to(fixture.root).as_posix()
         facts = fixture.facts()
         draft = self.root / "draft.md"
-        draft.write_text(
-            round_close.render_report(fixture.template, fixture.guide, facts)
-        )
+        draft.write_text(fixture.render(facts))
         cache = write_cache(self.root / "catalogue.json")
 
         def cli(*args):
@@ -1585,16 +1515,8 @@ class SingleAuthorReportTests(unittest.TestCase):
         route = self.root / "route.json"
         route.write_text(
             json.dumps(
-                cli(
-                    "report-route",
-                    "--role",
-                    "signer",
-                    "--runtime",
-                    "claude-code",
-                    "--catalogue",
-                    str(cache),
-                    "--report",
-                    str(draft),
+                subject.resolve_route(
+                    "signer", "claude-code", catalogue=cache, report=draft.read_text()
                 )
             )
         )
@@ -1693,32 +1615,18 @@ class SingleAuthorReportTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         facts = fixture.facts()
         draft = self.root / "draft.md"
-        draft.write_text(
-            round_close.render_report(fixture.template, fixture.guide, facts)
-        )
+        draft.write_text(fixture.render(facts))
         facts_path = self.root / "facts.json"
         facts_path.write_text(json.dumps(facts))
         cache = write_cache(self.root / "catalogue.json")
-        output, errors = io.StringIO(), io.StringIO()
-        with redirect_stdout(output), redirect_stderr(errors):
-            self.assertEqual(
-                0,
-                round_close.main(
-                    [
-                        "report-route",
-                        "--role",
-                        "signer",
-                        "--runtime",
-                        "claude-code",
-                        "--catalogue",
-                        str(cache),
-                        "--report",
-                        str(draft),
-                    ]
-                ),
-            )
         route = self.root / "route.json"
-        route.write_text(output.getvalue())
+        route.write_text(
+            json.dumps(
+                subject.resolve_route(
+                    "signer", "claude-code", catalogue=cache, report=draft.read_text()
+                )
+            )
+        )
         native = self.root / "signer.jsonl"
         native.write_text(
             json.dumps(
@@ -1727,7 +1635,7 @@ class SingleAuthorReportTests(unittest.TestCase):
                     "subtype": "init",
                     "agentId": "report-signer",
                     "timestamp": datetime.now(UTC).isoformat(),
-                    **json.loads(output.getvalue())["arguments"],
+                    **json.loads(route.read_text())["arguments"],
                 }
             )
             + "\n"

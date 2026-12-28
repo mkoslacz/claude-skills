@@ -61,6 +61,6 @@ round, taken once at the round's final integration commit — never once per wav
 ## Mapping literals in Evidence
 
 An Evidence cell quoting a mapping literal must name, beside it, the same commit as
-this report's own `Result commit` — `render_report` refuses one naming no commit or a different one.
+this report's own `Result commit`.
 Quote that literal whole: a cell that opens `{` and never closes it is refused too, so shorten a
 long reading by stating the elision as an elision rather than by cutting it mid-token.

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -145,7 +143,7 @@ class ReportRouteLaunchMarginTests(unittest.TestCase):
             "then resolve again",
         )
 
-    def test_report_route_subprocess_refuses_short_window_and_records_long_window(self):
+    def test_report_route_refuses_short_window_and_records_long_window(self):
         with tempfile.TemporaryDirectory() as directory:
             catalogue = Path(directory) / "catalogue.json"
             for seconds in (184, 3_000):
@@ -154,29 +152,17 @@ class ReportRouteLaunchMarginTests(unittest.TestCase):
                     payload = cache(now=now)
                     payload["staleAt"] = now + seconds * 1000
                     catalogue.write_text(json.dumps(payload), encoding="utf-8")
-                    result = subprocess.run(
-                        [
-                            sys.executable,
-                            "tools/round_close.py",
-                            "report-route",
-                            "--role",
-                            "signer",
-                            "--runtime",
-                            "claude-code",
-                            "--catalogue",
-                            str(catalogue),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
                     if seconds == 184:
-                        self.assertEqual(result.returncode, 1)
-                        self.assertEqual(result.stdout, "")
-                        self.assertIn("CLAUDE_CATALOGUE_EXPIRING", result.stderr)
+                        with self.assertRaisesRegex(
+                            ValueError, "CLAUDE_CATALOGUE_EXPIRING"
+                        ):
+                            implementation_authorship.resolve_route(
+                                "signer", "claude-code", catalogue=catalogue
+                            )
                     else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        record = json.loads(result.stdout)
+                        record = implementation_authorship.resolve_route(
+                            "signer", "claude-code", catalogue=catalogue
+                        )
                         self.assertIn("model_evidence_stale_at", record)
                         self.assertIn("model_evidence_seconds_left", record)
 

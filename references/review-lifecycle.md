@@ -140,10 +140,8 @@ Until active at HEAD, even as a committed Handoff-less stub, its exact `Attempte
 refs and Handoff Scope must equal these rows; then they are its attempted set.
 
 An Evidence cell quoting a mapping literal must name, beside it, the same commit as the report's own
-`Result commit` label, in a backtick span. `render_report` refuses a missing or different commit. A
-mapping literal may be a pasted reading (`{...}`); truncation is refused, so write elisions as one.
-Readers: `RoundCloseReportTests` in `tests/test_round_close.py` and
-`card_result_cell_termination_errors` in `tests/test_report_content_contract.py`.
+`Result commit` label, in a backtick span. Draft preflight also refuses cut literals and Evidence
+claims that contradict whether the guide lists Scope files.
 
 A report claim about another lifecycle artifact must resolve in the tree receiving it. A claimed
 failure-register ID must occur in that run's register under `docs/cycle-state/`; a path in

@@ -1363,6 +1363,63 @@ def _card_identifier(value: str) -> str:
     return f"IMPL-{int(match['card'].split('-', 1)[1])}"
 
 
+def _implementation_evidence_errors(lines: list[str], guide: str) -> list[str]:
+    """Keep the draft's card claims bound in consumer repositories too."""
+    from tools.round_close import CARD_BLOCK
+
+    files_by_card = {}
+    for block in CARD_BLOCK.finditer(guide):
+        scope = _card_subsection(block[0].splitlines(), "#### Scope")
+        if files := re.search(r"(?m)^- Files:[ \t]*(.+)$", scope):
+            files_by_card[_card_identifier(block[1])] = files[1].strip()
+
+    sha_span = r"`([0-9a-f]{7,40})`"
+    result = re.search(
+        sha_span, _field(_section(lines, "## Summary"), "Result commit") or ""
+    )
+    errors = []
+    for line in _section(lines, "## Card results"):
+        row = line.strip()
+        if not row.startswith("|"):
+            continue
+        cells = row.removeprefix("|").removesuffix("|").split("|", 2)
+        if len(cells) != 3 or not (card := _card_identifier(cells[0].strip())):
+            continue
+        evidence = cells[2].strip()
+        actual = files_by_card.get(card)
+        claim = re.search(r"Scope `Files:\s*([^`]*)`", evidence)
+        if actual is not None and claim is not None:
+            claimed = claim[1].strip()
+            if claimed.lower().startswith("none") != actual.lower().startswith("none"):
+                errors.append(
+                    f"{card} evidence asserts Scope `Files: {claimed}` but the guide names `Files: {actual}`"
+                )
+        opening = evidence.find("{")
+        if opening == -1:
+            continue
+        if evidence.rfind("}") <= opening:
+            errors.append(f"{card} evidence quotes an unterminated mapping literal")
+            continue
+        if re.search(r"\s{2,}\|\s*$", line):
+            errors.append(
+                f"{card} evidence ends in trailing whitespace after a mapping literal"
+            )
+        literal = re.sub(r"\{[A-Za-z_][\w .,\-]*\}", "", evidence)
+        if "{" not in literal or literal.rfind("}") <= literal.find("{"):
+            continue
+        commits = re.findall(sha_span, evidence)
+        if result is None or not any(
+            result[1].startswith(commit) or commit.startswith(result[1])
+            for commit in commits
+        ):
+            errors.append(
+                f"{card} evidence quotes a mapping literal but names "
+                f"{', '.join(commits) or 'no commit'}; Result commit is "
+                f"{result[1] if result else 'unnamed'}"
+            )
+    return errors
+
+
 def _class_report_rows(text: str, heading: str) -> list[dict[str, str]]:
     return _table_records(_section(_visible(text), heading))
 
@@ -2263,7 +2320,8 @@ def implementation_readiness_errors(
     from tools import round_close
 
     errors = []
-    if _guard()._committed_history(root, artifact_path) is not True:
+    new_report = _guard()._committed_history(root, artifact_path) is not True
+    if new_report:
         # A committed report's head and `Source reports` are not judged.
         errors += chain_head_errors(text, root=root, artifact_path=artifact_path)
         errors += source_reports_errors(text, root=root, artifact_path=artifact_path)
@@ -2291,6 +2349,8 @@ def implementation_readiness_errors(
                 text, root=root, artifact_path=artifact_path, guide=guide_text
             )
         )
+        if new_report:
+            errors.extend(_implementation_evidence_errors(_visible(text), guide_text))
     try:
         round_close.attempt_measurement_corrections(root, sources[0], sources[1], text)
     except (round_close.RoundCloseError, OSError, ValueError) as error:
@@ -4250,6 +4310,10 @@ def render_draft(
     lines = [f"# {_line(facts.get('title'))}", "", f"**Source:** {source}"]
     if "delivery_round" in facts:
         lines.extend([f"**Delivery round:** {_line(facts['delivery_round'])}"])
+    if "global_gate_resumption" in facts:
+        lines.append(
+            f"**Global-gate resumption:** `{_line(facts['global_gate_resumption'])}`"
+        )
     for heading, value in bodies.items():
         lines.extend(["", f"## {_line(heading)}", "", _body(value)])
     if "admission" in facts:

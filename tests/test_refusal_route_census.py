@@ -594,7 +594,6 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "package_surfaces": 13,
         "read_progress_cell": 2,
         "render_progress": 1,
-        "render_report": 13,
         "replay": 3,
         "report": 5,
         "report_author": 9,
@@ -603,7 +602,6 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "run_step": 1,
         "stage_row": 3,
         "superseded_report": 1,
-        "validate_facts_shapes": 2,
     },
     "tools/round_evidence.py": {
         "_capture_unadmitted": 30,

@@ -78,7 +78,6 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
     ("tools/round_close.py", ""): ("none", "a subcommand is required"),
     ("tools/round_close.py", "integrate"): ("inherits", "a prepared wave's writers"),
     ("tools/round_close.py", "report-kit"): ("none", "renders an author brief"),
-    ("tools/round_close.py", "report-route"): ("none", "resolves an author route"),
     ("tools/round_close.py", "report-author"): ("inherits", "an admitted attempt"),
     ("tools/round_close.py", "report"): ("inherits", "an admitted attempt's report"),
     ("tools/round_close.py", "draft"): ("none", "renders to stdout"),

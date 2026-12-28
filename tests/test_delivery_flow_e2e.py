@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
+from tests.report_authorship_fixture import implementation_facts
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.artifact_layout import identity
 from tools import (
@@ -149,10 +150,7 @@ def _new_status_lines(before: str, after: str) -> set[str]:
 
 
 def _published_role(arguments: list[str], cwd: Path) -> str | None:
-    """The lifecycle role a `round_close.py report` call publishes, else None.
-
-    Mechanical facts name their role; v1 implementation facts carry no schema.
-    """
+    """The lifecycle role a `round_close.py report` call publishes, else None."""
     if arguments[:1] != ["report"] or "--facts" not in arguments:
         return None
     facts = json.loads(
@@ -160,7 +158,7 @@ def _published_role(arguments: list[str], cwd: Path) -> str | None:
     )
     if facts.get("schema") == report_preflight.SCHEMA:
         return str(facts.get("role"))
-    return "implementation"
+    return None
 
 
 def run_toolkit_step(
@@ -1803,7 +1801,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         )
         if deviations is not None:
             facts["sections"]["Deviations from plan"] = deviations
-        draft = self._render_implementation_draft(report, facts, guide=guide)
+        draft = self._render_implementation_draft(report, facts)
         draft_path = self.directory / f"{path}-implementation-draft.md"
         draft_path.write_text(draft, encoding="utf-8")
         kit = self.report_route(path, run_ids, draft=draft_path, guide=guide)
@@ -1922,10 +1920,9 @@ class DeliveryFlowFixture(unittest.TestCase):
         overrides: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         delivered = guide or self.guide
-        labels, section_names = round_close.template_shape(
+        labels, _ = round_close.template_shape(
             round_close.report_template(ROOT / "start-impl" / "SKILL.md")
         )
-        sections = dict.fromkeys(section_names, "none")
         refs = [f"{delivered}#{card}" for card in cards]
         summary = dict.fromkeys(labels, "fixture evidence")
         summary.update(
@@ -1975,38 +1972,20 @@ class DeliveryFlowFixture(unittest.TestCase):
             if outcome == "implemented"
             else f"fixture writer capture contains no product bytes; reading {self.reading}; output: no change"
         )
-        handoff_state = "implemented" if outcome == "implemented" else "partial"
-        sections["Handoff"] = (
-            f"- Source: `{delivered}`\n"
-            f"- Scope: {', '.join(f'`{ref}`' for ref in refs)}\n"
-            f"- State: {handoff_state}\n- Evidence: fixture report\n- Next: verification"
+        return implementation_facts(
+            title="Fixture delivery",
+            delivery_round=delivery_round,
+            sources=[delivered, previous],
+            summary=summary,
+            cards={
+                ref: ((card_outcomes or {}).get(card, outcome), evidence)
+                for card, ref in zip(cards, refs, strict=True)
+            },
+            state="implemented" if outcome == "implemented" else "partial",
         )
-        sections["Card walk"] = "none — fixture card has no probe-bearing walk"
-        sections["Probe results"] = "none — fixture guide names no probe"
-        return {
-            "title": "Fixture delivery",
-            "delivery_round": delivery_round,
-            "source": f"`{delivered}`, `{previous}`",
-            "summary": summary,
-            "cards": [
-                {
-                    "card": f"{delivered}#{card}",
-                    "outcome": (card_outcomes or {}).get(card, outcome),
-                    "evidence": evidence,
-                }
-                for card in cards
-            ],
-            "sections": sections,
-        }
 
-    def _render_implementation_draft(
-        self, report: str, facts: dict[str, Any], *, guide: str | None = None
-    ) -> str:
-        template = round_close.report_template(ROOT / "start-impl" / "SKILL.md")
-        rendered = round_close.render_report(
-            template, self.root / (guide or self.guide), facts
-        )
-        return rendered
+    def _render_implementation_draft(self, report: str, facts: dict[str, Any]) -> str:
+        return report_preflight.render_draft(facts, artifact_path=report)
 
     def _manual_implementation_report(
         self,
@@ -2630,8 +2609,6 @@ class DeliveryFlowFixture(unittest.TestCase):
             git(self.root, "rev-parse", "HEAD"),
             "--capture-output",
             str(self.directory / f"{step}-{Path(report).stem}-capture.json"),
-            "--skill",
-            str(ROOT / "start-impl" / "SKILL.md"),
             "--capture-owner",
             f"fixture:{step}",
         )
@@ -2762,14 +2739,14 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         os.environ["PLUMBRULE_E2E_STEP_LOG"] = str(log)
         try:
             with self.assertRaisesRegex(
-                AssertionError, r"helper_failure/report-route: expected exit 0"
+                AssertionError, r"helper_failure/report-kit: expected exit 0"
             ):
                 run_toolkit_step(
                     None,
                     "helper_failure",
-                    "report-route",
+                    "report-kit",
                     "round_close.py",
-                    ["report-route", "--role", "invalid", "--runtime", "claude-code"],
+                    ["report-kit", "--runtime", "invalid"],
                     cwd=self.root,
                 )
         finally:

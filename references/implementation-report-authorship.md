@@ -36,14 +36,8 @@ route-bound launch script. The author answers only the open values, in `judgment
 gate. `wave_driver.py publish <report-kit directory>` then records the native launch, commits the report
 and launches the verifier. The steps below are what those commands run.
 
-Resolve the author before launch with
-`round_close.py report-route --role signer --runtime claude-code|codex`. It resolves the canonical
-pair through the existing route authority and returns the resolution to bind to that launch.
-
-The author's report draft has no drafter record. Render it with
-`round_close.py draft --facts <facts.json> --artifact-path <report path>`, and pass that draft as
-`--report` to `report-kit` and `report-author` so the route and record use its card outcomes. The
-author's `report-author` output replaces the draft facts' `authorship` value. `sign()` and the
+For a manual draft, `round_close.py draft --facts <facts.json> --artifact-path <report path>` renders
+the mechanical facts. `report-kit --report` and `report-author --draft` read its card outcomes. `sign()` and the
 report reader derive the one-author class from the signed report's bytes, never from a caller flag.
 The one-author class uses at least the `standard/default` judgment floor; a lower route is refused
 `REPORT_SIGNER_BELOW_FLOOR`. Codex's economy signer pair does not lower that tier/profile floor. A

@@ -835,22 +835,9 @@ class AgySigningTests(unittest.TestCase):
         self.listing.write_text(LIVE_LISTING, encoding="utf-8")
 
     def route(self, role: str) -> dict[str, Any]:
-        code, out, err = run_quietly(
-            round_close.main,
-            [
-                "report-route",
-                "--role",
-                role,
-                "--runtime",
-                "antigravity",
-                "--agy-models",
-                str(self.listing),
-                "--catalogue",
-                str(self.cache),
-            ],
+        return implementation_authorship.resolve_route(
+            role, "antigravity", catalogue=self.cache, listing=LIVE_LISTING
         )
-        self.assertEqual(0, code, err)
-        return dict(json.loads(out))
 
     def claude_route(self, role: str) -> dict[str, Any]:
         return dict(
