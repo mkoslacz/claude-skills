@@ -64,13 +64,21 @@ class EffectReplanCell(cells.AdmissionParityFixture):
 
         partial = self.effect_guide(outcome, refs[:1])
         oracle = self.oracle(partial, head, "IMPL-1", *replay)
+        reply = json.loads(oracle.stdout)
         self.assertEqual(
             (
                 1,
+                "",
+                False,
                 f"resume: effect replan {partial}: effect replan target-card "
                 f"sources must cover every queued EFF ref; {next_step()}",
             ),
-            (oracle.returncode, self.reason(oracle, "round evidence blocked: ")),
+            (
+                oracle.returncode,
+                oracle.stderr,
+                reply["launch_admitted"],
+                reply["reason"],
+            ),
         )
         for run_id, extra in (
             ("effect-partial-1", ()),

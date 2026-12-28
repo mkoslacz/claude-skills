@@ -284,18 +284,18 @@ class ContractShapeTests(unittest.TestCase):
                 self.assertTrue(fields[delta].startswith("["))
                 self.assertRegex(fields[delta], r"(?i)\ball\b")
 
-        collapsed = " ".join(printout.split())
-        self.assertIn("bounded stand-in", collapsed)
-        self.assertIn(
-            "stored `O(n-1)` minus the printed `left(n)` plus the printed "
-            "`entered(n)` re-derives `O(n)` exactly",
-            collapsed,
-        )
-        self.assertIn("printed digest", collapsed)
-        self.assertIn("Cardinality alone never satisfies the check", collapsed)
-        self.assertIn(
-            "`round_close.py resume` checks each ledger row's printed digest against its retained snapshot",
-            collapsed,
+        paragraph = printout.split("```", 2)[2].strip().split("\n\n", 1)[0]
+        self.assertEqual(
+            "`O(n)` is printed as a bounded stand-in — one SHA-256 digest over the "
+            "canonically ordered (sorted) open refs, plus its cardinality — while "
+            "`left(n)` and `entered(n)` stay full literal enumerations: the "
+            "reconstruction needs the deltas and the round's own work bounds them. "
+            "The stored `O(n-1)` minus the printed `left(n)` plus the printed "
+            "`entered(n)` re-derives `O(n)` exactly. `round_close.py resume` checks "
+            "each ledger row's printed digest against its retained snapshot. "
+            "Cardinality alone never satisfies the check, because two distinct "
+            "same-size sets carry different digests.",
+            " ".join(paragraph.split()),
         )
 
     def test_projection_is_legal_initial_work_but_never_a_singleton_root(self) -> None:

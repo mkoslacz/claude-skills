@@ -1081,9 +1081,14 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 f"**Source:** `{identity(paths['v5'])}`, `{identity(paths['v4'])}`",
             )
         )
-        self.assertRegex(
-            subject.prospective_replan_errors(self.root, guide, text=text)[0],
-            "lists 2 Sources",
+        self.assertEqual(
+            [
+                f"resume: replan guide {identity(guide)} lists 2 Sources; a replan "
+                "guide in a Goal package names exactly one Source, its predecessor "
+                "verification or closing outcome report; Next: "
+                "/impl-guide <verification or closing outcome report> medium"
+            ],
+            subject.prospective_replan_errors(self.root, guide, text=text),
         )
 
     def test_a_staged_replan_finds_its_one_ledger_through_its_parent_cycle(

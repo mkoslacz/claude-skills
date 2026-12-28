@@ -42,7 +42,6 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/round_close.py:_appended_registers": "Reads the cycle-state register and its pending index version.",
     "tools/round_close.py:_continued_initial_attempt": "Reads the execution-budget ledger; report artifacts use the lifecycle path owner.",
     "tools/round_close.py:_head_texts": "One cat-file --batch read of the names ls-tree printed at HEAD; Git-printed physical names (the guide's named batch residual).",
-    "tools/round_close.py:_historical_snapshot": "Reads the round's open-ref snapshot blob at an observation's first-write commit.",
     "tools/round_close.py:_suspended": "Snapshots cycle-state register bytes during writer integration.",
     "tools/round_evidence.py:_all_plan_ownership": "Builds a wave-and-agent lookup key, not a Git object name.",
     "tools/round_evidence.py:_capture_unadmitted": "Builds an agent-evidence lookup key from a decision reference.",

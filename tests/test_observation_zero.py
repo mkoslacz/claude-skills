@@ -312,8 +312,12 @@ class PublicObservationClosureTests(unittest.TestCase):
         self.assertEqual(sorted(self.cards), resumed["verified"])
         self.assertEqual(original_source, (self.root / self.source).read_bytes())
         self.assertEqual([identity(self.source)], resumed["outcome_pending"])
-        self.assertIn(
-            f"/outcome-review {self.source} {self.verification}", resumed["next_action"]
+        self.assertEqual(
+            "after the committed post-verification O(n) observation, launch "
+            f"/outcome-review {self.source} {self.verification} with wave_driver.py "
+            "launch-outcome --collection <each close-round collect.json of --guide's "
+            "own waves> --collection <launch-verify collect-final.json>",
+            resumed["next_action"],
         )
 
 

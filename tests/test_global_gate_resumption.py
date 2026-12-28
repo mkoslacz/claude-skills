@@ -397,7 +397,29 @@ class GlobalGateResumptionTests(TestCase):
         chain.commit()
         stopped_state = chain.resume()
         self.assertIsNone(stopped_state["next_attempt"])
-        self.assertIn("GLOBAL GATE", stopped_state["next_action"])
+        command = shlex.join(
+            [
+                "python3",
+                str(ROOT / "tools" / "round_close.py"),
+                "resume",
+                "--root",
+                str(chain.root.resolve()),
+                "--guide",
+                GUIDE,
+                "--verification",
+                VERIFY1,
+                "--ledger",
+                str(chain.ledger),
+            ]
+        )
+        self.assertEqual(
+            f"GLOBAL GATE: {VERIFY1}: full regression is not PASS; quality gates is "
+            "not PASS; only an operator resumption act continues the cycle; Next: "
+            f"commit one approved Global-gate resumption act binding {VERIFY1} "
+            f"(references/review-cycle-scheduling.md), then {command} "
+            "--global-gate-resumption <act>",
+            stopped_state["next_action"],
+        )
         git(chain.root, "reset", "-q", "--hard", blocked)
         edited = chain.act("1210", 2)
         act_file = chain.root / edited.partition("#")[0]
