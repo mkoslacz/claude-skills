@@ -313,7 +313,7 @@ class PlanTests(PlanFixture):
         self,
     ) -> None:
         rows = []
-        for role in ("signer", "verifier", "outcome-owner", "terminal-owner"):
+        for role in ("signer", "verifier", "outcome-owner"):
             plan = self.single_plan(role, "owner")
             rows.append(
                 (
@@ -329,7 +329,6 @@ class PlanTests(PlanFixture):
                 ("signer", 1, "inherit", "gemini-4-neon-high"),
                 ("verifier", 1, "inherit", "gemini-4-neon-xhigh"),
                 ("outcome-owner", 1, "inherit", "gemini-4-neon-xhigh"),
-                ("terminal-owner", 1, "inherit", "gemini-4-neon-xhigh"),
             ],
         )
         self.assertEqual(subject.judgment_model(LIVE_LISTING), "gemini-4-neon-xhigh")
@@ -532,7 +531,7 @@ class PlanTests(PlanFixture):
             )["launcher"]["member"]
             for role in subject.JUDGMENT_ROLES
         ]
-        self.assertEqual(names, ["verifier", "outcome-owner", "terminal-owner"])
+        self.assertEqual(names, ["verifier", "outcome-owner"])
 
     def test_a_wrong_workspace_or_brief_digest_refuses(self) -> None:
         wrong_workspace = member(

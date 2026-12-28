@@ -270,6 +270,60 @@ class DurableProjectionTests(unittest.TestCase):
         with self.assertRaises(ProjectionRefused):
             project_artifact(root, "docs/report.md", commit)
 
+    def test_committed_legacy_terminal_attestation_still_projects(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        artifact = (
+            "docs/impl-guides/"
+            "review-cycle-protected-prerequisites-20260930-2244-ledger-20261001-1217.md"
+        )
+        commit = "673158feb3928bf809853aee6f112b39ff0359b6"
+        projection = project_artifact(root, artifact, commit)
+        source = (
+            "docs/audits/operator-findings-20260930-2244-protected-prerequisites.md"
+        )
+        self.assertEqual(PROJECTION_FIELDS, tuple(projection))
+        self.assertEqual(
+            {
+                "artifact_path": artifact,
+                "artifact_commit": commit,
+                "artifact_sha256": "sha256:3fdc4c99e0de053d9ba72e80fa47b28fa8a19c3ad66d844271af08a4c87a9af5",
+                "cost_vector": {
+                    "coordination": {
+                        "handoffs": 0,
+                        "launches": 1,
+                        "retries": 0,
+                        "waits": 0,
+                        "provenance": "event-identities",
+                    },
+                    "prompt_context_bytes": {
+                        "context": self.value(
+                            338627,
+                            "protected-payload-binding-v1 payload_bytes + sum of source_tuple bytes",
+                        ),
+                        "prompt": self.value(
+                            41243, "protected-payload-binding-v1 payload_bytes"
+                        ),
+                        "provenance": "runtime-cost-receipt-v1.local",
+                    },
+                    "wall_clock": self.value(
+                        791.533,
+                        "native admission start 2026-10-01T10:19:48.945Z to native terminal completion 2026-10-01T10:33:00.478Z",
+                    ),
+                },
+                "gate_state": "success",
+                "highest_severity_rows": [],
+                "next_action": "none",
+                "target_refs_and_counts": {
+                    "closed": 3,
+                    "count": 3,
+                    "open": 0,
+                    "open_refs": [],
+                    "refs": [f"{source}#OP-0{number}" for number in (1, 2, 3)],
+                },
+            },
+            projection,
+        )
+
     def test_manual_cost_vector_with_stale_digest_is_refused(self) -> None:
         root, _, _ = self._committed_fixture(manual="- **Cost vector:** launches 1\n")
         artifact = root / "docs" / "report.md"
@@ -360,11 +414,11 @@ class AuthoredReviewReceiptTests(unittest.TestCase):
             require_cost_receipt=require,
         )
 
-    def commit(self, text: str) -> str:
-        report = self.root / REVIEW_PATH
+    def commit(self, text: str, *, artifact_path: str = REVIEW_PATH) -> str:
+        report = self.root / artifact_path
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(text, encoding="utf-8")
-        self._git(self.root, "add", REVIEW_PATH)
+        self._git(self.root, "add", artifact_path)
         self._git(self.root, "commit", "-q", "-m", "review report")
         return self._git(self.root, "rev-parse", "HEAD")
 
@@ -594,6 +648,36 @@ class AuthoredReviewReceiptTests(unittest.TestCase):
             ):
                 project_artifact(self.root, REVIEW_PATH, self.commit(text))
             self.assertEqual(message, str(refused.exception))
+
+    def test_hand_written_ledger_with_a_receipt_projects_its_handoff(self) -> None:
+        path = "docs/impl-guides/guide-terminal-ledger-20260101-1200.md"
+        text = bind_cost_receipt(
+            "# Terminal ledger\n\n"
+            "stop_reason: global gate\n"
+            "phase_at_stop: verify\n"
+            "latest_impl_report: docs/impl-guides/guide-impl-report-20260101-1100.md\n"
+            "verification_chain_head: none\n"
+            "failed_global_checks: full regression\n\n"
+            "## Handoff\n"
+            "- Source: operator\n"
+            "- Scope: none\n"
+            "- State: `blocked`\n"
+            "- Evidence: full regression failed\n"
+            "- Next: `operator resumption act`\n",
+            artifact_path=path,
+            cost=self.cost,
+        )
+        commit = self.commit(text, artifact_path=path)
+        projection = project_artifact(self.root, path, commit)
+        self.assertEqual(PROJECTION_FIELDS, tuple(projection))
+        self.assertEqual(
+            ("`blocked`", "`operator resumption act`", 2),
+            (
+                projection["gate_state"],
+                projection["next_action"],
+                projection["cost_vector"]["coordination"]["launches"],
+            ),
+        )
 
     def test_the_receipt_commit_must_be_head_or_its_ancestor(self) -> None:
         stray = bind_cost_receipt(

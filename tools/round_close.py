@@ -95,7 +95,6 @@ CYCLE_PLAN_LINE = re.compile(r"^\*\*Cycle plan:\*\* `([^`]+)`$", re.MULTILINE)
 RETAINED_SUFFIXES = frozenset({".json", ".txt", ".md"})
 RETAINED_BYTE_LIMIT = 256 * 1024
 EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
-ACCOUNTING_SCHEMA = "outcome-entering-ref-accounting-v1"
 #: The wave's own integration capture owner, and the only owner this module names.
 #: It is a threaded argument rather than a literal at the call site because a round
 #: takes more than one capture and two captures sharing an owner are refused as
@@ -1514,7 +1513,6 @@ def observe(
     terminator: str,
     previous: Path | None,
     outcomes: Sequence[str] = (),
-    outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
     round_bound: int | None = None,
@@ -3741,8 +3739,6 @@ class _ClosingOutcomeReplay:
             )
         return {
             "replayed_outcomes": self.done,
-            "outcome_evidence_paths": [],
-            "outcome_accounting": {"schema": ACCOUNTING_SCHEMA, "rows": []},
         }
 
 
@@ -3986,7 +3982,7 @@ def chain_closing_evidence(
     budget_amendments: Sequence[str] = (),
     at_head: bool = False,
     draft_guide: tuple[str, str] | None = None,
-) -> tuple[tuple[str, ...], Mapping[str, Any] | None]:
+) -> tuple[str, ...]:
     """Read the committed closing outcomes feeding the named guide's effect branches."""
     from tools import cycle_fold
 
@@ -4006,21 +4002,21 @@ def chain_closing_evidence(
                 replace(facts, documents={**facts.documents, **facts.drafts}), guide
             )
     except RoundCloseError:
-        return (), None
+        return ()
     segments = []
     for part in chain.segments:
         segments.append(part)
         if part.guide.ref == canonical_ref(guide):
             break
     if chain.faults or not segments or segments[-1].guide.ref != canonical_ref(guide):
-        return (), None
+        return ()
     if any(
         not (round_cell := DELIVERY_ROUND_FIELD.search(check.text))
         or int(round_cell[2]) > state.bound
         for part in segments
         for check in part.checks
     ):
-        return (), None
+        return ()
     heads = {
         check.ref
         for prior, part in zip(segments, segments[1:], strict=False)
@@ -4034,7 +4030,7 @@ def chain_closing_evidence(
         outcome.path
         for outcome in state.closing
         if outcome.record.closing_report in heads
-    ), None
+    )
 
 
 def _refuse_scoped_outcomes(
@@ -5243,14 +5239,13 @@ def replay_chain(
     ledger: Path,
     budget_amendments: Sequence[str] = (),
     outcomes: Sequence[str] | None = None,
-    outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     pending_attempt: attempt_identity.AttemptIdentity | None = None,
     draft_guide: tuple[str, str] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Read replan admission for a draft or first launch from the same chain."""
     if outcomes is None:
-        outcomes, _ = chain_closing_evidence(
+        outcomes = chain_closing_evidence(
             root,
             guide=guide,
             verification=verification,
@@ -6026,7 +6021,6 @@ def resume_machine(
     verification: str,
     ledger: Path,
     outcomes: Sequence[str] = (),
-    outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
     _pending_attempt: attempt_identity.AttemptIdentity | None = None,
@@ -7379,7 +7373,6 @@ def resume(
     verification: str,
     ledger: Path,
     outcomes: Sequence[str] = (),
-    outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
     budget_amendments: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -8915,34 +8908,6 @@ def _parser() -> argparse.ArgumentParser:
     supplement_correction.add_argument("--supplement", required=True)
     supplement_correction.add_argument("--output", type=Path, required=True)
 
-    terminal = commands.add_parser(
-        "terminal", help="launch/receive the independent protected terminal owner"
-    )
-    terminal.add_argument("--context", type=Path, required=True)
-    terminal_mode = terminal.add_mutually_exclusive_group()
-    terminal_mode.add_argument(
-        "--collect",
-        action="store_true",
-        help="receive an already completed native launch without launching again",
-    )
-    terminal_mode.add_argument(
-        "--status",
-        action="store_true",
-        help="read retained Codex transport status without publishing",
-    )
-    terminal_mode.add_argument(
-        "--recover-aborted",
-        type=Path,
-        help="reserve one replacement of this proven aborted Codex context; --context names a fresh current context",
-    )
-    terminal.add_argument("--socket")
-    terminal.add_argument(
-        "--timeout",
-        type=float,
-        default=3600,
-        help="Codex execution bound (timeout stops its server); Claude caller wait only; default 3600 seconds",
-    )
-
     rehydration = commands.add_parser(
         "replay",
         help="cost-only bootstrap; use resume once current verification exists",
@@ -9207,24 +9172,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 supplement=args.supplement,
                 output=args.output,
             )
-        elif args.command == "terminal":
-            from tools import terminal_owner, terminal_recovery
-
-            if args.status:
-                result = terminal_recovery.native_status(args.context)
-            elif args.recover_aborted:
-                result = terminal_recovery.recover(
-                    args.recover_aborted,
-                    args.context,
-                    socket=args.socket,
-                    timeout=args.timeout,
-                )
-            elif args.collect:
-                result = terminal_owner.collect(args.context)
-            else:
-                result = terminal_owner.launch(
-                    args.context, socket=args.socket, timeout=args.timeout
-                )
         elif args.command == "retain":
             result = retain(
                 root=args.root,
@@ -9240,9 +9187,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"round close blocked: {error}", file=sys.stderr)
         return 1
     print(canonical_json(result), end="")
-    # An agy terminal launch returns its swarm plan; only a collected verdict hands off.
-    if args.command == "terminal" and not args.status and "goal_handoff" in result:
-        print(result["goal_handoff"])
     return 0
 
 

@@ -144,17 +144,15 @@ class DodReadingChainCell(base.DeliveryFlowFixture):
         self.assertEqual(
             ("ok", "launch-outcome"), (launched["status"], launched["command"])
         )
-        completed = self.finish_closing_outcome(
-            path, verification, collections, observed
-        )
+        completed = self.finish_closing_outcome(path, verification, observed)
         self.assertIs(completed.get("cycle_complete"), True)
         records = base._step_records(self.class_step_log) + base._step_records(
             self.test_step_log
         )
         self.assertEqual(
-            list(chain.THROUGH_TERMINAL), chain.logged_chain_steps(records)
+            list(chain.THROUGH_COMPLETION), chain.logged_chain_steps(records)
         )
-        self.assertEqual("terminal", self.cell().steps[-1])
+        self.assertEqual("resume-cycle-complete", self.cell().steps[-1])
 
     def cell(self) -> chain.ChainCell:
         found = next(

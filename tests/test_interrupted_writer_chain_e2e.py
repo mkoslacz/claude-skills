@@ -179,12 +179,12 @@ class InterruptedWriterChainCell(base.DeliveryFlowFixture):
         )
         self.assertEqual("ok", launched["status"])
         # `finish_closing_outcome` asserts `cycle_complete` and reaches terminal.
-        self.finish_closing_outcome(path, verification, collections, observed)
+        self.finish_closing_outcome(path, verification, observed)
         records = base._step_records(self.class_step_log) + base._step_records(
             self.test_step_log
         )
         self.assertEqual(
-            list(chain.THROUGH_TERMINAL), chain.logged_chain_steps(records)
+            list(chain.THROUGH_COMPLETION), chain.logged_chain_steps(records)
         )
 
 

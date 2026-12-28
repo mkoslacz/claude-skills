@@ -234,6 +234,18 @@ class GitFixture(unittest.TestCase):
         return git(self.root, "rev-parse", "HEAD")
 
 
+class RetiredCommandTests(unittest.TestCase):
+    def test_terminal_command_is_absent_from_the_public_cli(self):
+        result = subprocess.run(
+            [sys.executable, str(ROUND_CLOSE_TOOL), "terminal", "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((2, ""), (result.returncode, result.stdout))
+        self.assertIn("invalid choice: 'terminal'", result.stderr)
+
+
 class RefusalRouteTailTests(unittest.TestCase):
     """OP-03: `tools/round_close.py` is swept, so its table declares it complete."""
 
@@ -6162,11 +6174,9 @@ class RoundCloseProgressTests(GitFixture):
                 )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_progress_resume_and_terminal_print_the_unadmitted_writer_deviation(
+    def test_progress_and_resume_print_the_unadmitted_writer_deviation(
         self,
     ) -> None:
-        from tools import terminal_owner
-
         recovered = _unadmitted_resume_history(self, recovered=True)
         rendered = subject.render_progress(recovered["root"], recovered["guide"])
         self.assertIn(
@@ -6199,10 +6209,6 @@ class RoundCloseProgressTests(GitFixture):
                 }
             ],
             summary["unadmitted_writer"],
-        )
-        self.assertIn(
-            "## Unadmitted writer\n\n- " + recovered["deviation"],
-            terminal_owner._unadmitted_writer_section(summary),
         )
         report_text = (recovered["root"] / recovered["implementation"]).read_text(
             encoding="utf-8"
@@ -8244,7 +8250,7 @@ class MechanicalReportDraftTests(GitFixture):
 class LedgerInitTests(GitFixture):
     """A new cycle's live ledger has one public creator, `round_close.py ledger-init`.
 
-    Writer admission, replay, resume and the terminal owner all read the live
+    Writer admission, replay and resume all read the live
     ledger, and nothing created it: a plain `run` kept rows "in memory", every
     writer launch was then refused, and the session wrote briefs by hand around
     the refusal. Every case here starts from a committed package with no

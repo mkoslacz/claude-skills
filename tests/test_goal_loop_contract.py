@@ -1500,18 +1500,18 @@ def resume_projection_integration_defects(
     defects.extend(
         f"retained attestation contract omits {fragment}"
         for fragment in (
-            "writes exactly one new immutable terminal ledger",
-            "Stage-role check and commit that ledger, then digest-read it",
+            "wrote exactly one new immutable terminal ledger",
+            "committed the ledger, then digest-read it",
             "No terminal compact output or marker for that terminator",
-            "DeliveryPhaseMachine.mint_terminal_attestation` is the only mint",
+            "DeliveryPhaseMachine.mint_terminal_attestation` was the only mint",
             "`terminal_goal_handoff(expected, observed_marker, required_state)`",
-            "Only a successful call emits the reserved",
-            "raw or well-shaped fabricated marker cannot satisfy Goal",
-            "BLOCKED can end the binary loop only as BLOCKED",
+            "Only a successful call emitted the reserved",
+            "raw or well-shaped fabricated marker could not satisfy Goal",
+            "BLOCKED could end the binary loop only as BLOCKED",
             "process-local handoff, not a registry, cache, sidecar, or lifecycle artifact",
             "`target_refs` is the immutable cycle-wide union of every admitted OP/IV/EFF/CR identity",
             "`target_open_refs` is the exact terminal open snapshot within the union",
-            "this attestation is optional and runs only when the operator requests one",
+            "attestation ran at the operator's request",
         )
         if fragment not in collapsed_terminal
     )
@@ -2143,7 +2143,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             ),
             (
                 "prototype",
-                "No terminal\ncompact output or marker for that terminator",
+                "No terminal compact output or marker for that terminator",
                 "Terminal compact output may precede the ledger",
             ),
             (

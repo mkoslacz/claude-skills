@@ -3335,11 +3335,6 @@ class State:
             "outcome_pending": list(self.outcome_pending),
             "effect_pending": self.effect_pending,
             "replayed_outcomes": [outcome.path for outcome in self.closing],
-            "outcome_evidence_paths": [],
-            "outcome_accounting": {
-                "schema": round_close.ACCOUNTING_SCHEMA,
-                "rows": [],
-            },
             "unadmitted_writer": round_close._unadmitted_writer_deviation_records(
                 reports
             ),

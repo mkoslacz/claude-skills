@@ -797,10 +797,7 @@ def validate_historical_context(metadata: dict[str, Any]) -> None:
     """The real protected launch validates the same bounded public preparation."""
     spec = metadata["historical_reader_adjudication"]
     request = metadata["protected_dispatch"]
-    if (
-        set(spec) != {"guide", "source", "card", "closure", "reader_scope"}
-        or "terminal_owner" in metadata
-    ):
+    if set(spec) != {"guide", "source", "card", "closure", "reader_scope"}:
         raise ReaderAdjudicationError(
             "historical adjudication launch needs its exact bounded subject"
         )

@@ -31,7 +31,7 @@ class NewRefusalRouteChainTests(refusal.RefusalRouteChainCell):
             if (cell.layout, cell.shape) == ("new", "refusal-route")
         )
         self.assertEqual(refusal.PROVENANCE, cell.provenance)
-        self.assertEqual(chain.THROUGH_TERMINAL, cell.steps)
+        self.assertEqual(chain.THROUGH_COMPLETION, cell.steps)
         self.exercise_attempt("new_refusal_route_chain")
 
 

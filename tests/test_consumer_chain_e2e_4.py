@@ -80,10 +80,6 @@ class LandedChainCell(base.DeliveryFlowFixture):
         self.finish_closing_outcome(
             path,
             verification,
-            (
-                *collections,
-                self.records / f"verify-{path}" / "collect-final.json",
-            ),
             observed_two,
             iteration=3,
         )

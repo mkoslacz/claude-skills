@@ -4,7 +4,7 @@ The mapping is the operator's decision (OP-01 of the antigravity-runtime source
 report); these tests pin it row by row, check it against the live `agy models`
 listing recorded on 2026-12-02, and prove that every protected delivery entry
 point reaches its agy route with the `antigravity` runtime value: the writer
-wave, report signing, the verifier, the outcome owner and the terminal owner.
+wave, report signing, the verifier and the outcome owner.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from tools import (
     codex_wave,
     protected_runtime_record,
     round_close,
-    terminal_owner,
     wave_driver,
 )
 
@@ -424,17 +423,6 @@ class ProtectedStepRouteTests(unittest.TestCase):
                 },
             },
             result,
-        )
-
-    def test_terminal_owner(self) -> None:
-        launched = {"schema": terminal_owner.AGY_LAUNCH_SCHEMA, "state": "launched"}
-        with patch.object(terminal_owner, "launch", return_value=launched) as launching:
-            stdout = io.StringIO()
-            with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
-                code = round_close.main(["terminal", "--context", "terminal.json"])
-        self.assertEqual(
-            (0, round_close.canonical_json(launched), (Path("terminal.json"),)),
-            (code, stdout.getvalue(), launching.call_args.args),
         )
 
 

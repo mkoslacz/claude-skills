@@ -116,7 +116,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 "verification": fixture.verification,
                 "ledger": fixture.ledger,
                 "outcomes": [fixture.outcome],
-                "outcome_accounting": fixture.accounting,
             }
             with patch.object(round_close, "open_refs", return_value=()):
                 with self.assertRaisesRegex(
@@ -693,7 +692,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 verification=fixture.effect_verification,
                 ledger=fixture.ledger,
                 outcomes=fixture.root_outcomes,
-                outcome_accounting=fixture.accounting,
             )
             state = round_close.cycle_state(
                 fixture.root,

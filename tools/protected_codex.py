@@ -17,7 +17,6 @@ from tools.launch_preconditions import (
     JUDGMENT_TIERS,
     assert_verifier_readiness,
     codex_preflight,
-    is_terminal_dispatch,
     judgment_pairs_at_or_above,
     judgment_strength,
     judgment_tiers,
@@ -80,11 +79,6 @@ def require_external_outputs(
 
 
 def _collections(metadata: Mapping[str, Any]) -> list[dict[str, Any]]:
-    if is_terminal_dispatch(metadata):
-        return [
-            json.loads(Path(p).read_text())
-            for p in metadata["terminal_owner"]["collected"]
-        ]
     if metadata.get("before_verifier"):
         ready = json.loads(Path(metadata["before_verifier"]).read_text())
         if isinstance(ready.get("collection"), dict):

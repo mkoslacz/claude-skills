@@ -459,7 +459,6 @@ class DefaultJobsTests(ConcurrentRunnerHarness):
 
 #: Shards split by TestCase from modules that outran the unchanged per-module bound.
 SPLIT_SHARDS = (
-    "tests.test_terminal_owner_2",
     "tests.test_round_close_2",
     "tests.test_delivery_flow_e2e_2",
     # `docs/audits/pragmatic-review-report-v73.md`: five more shards, and the three
@@ -467,8 +466,6 @@ SPLIT_SHARDS = (
     # only its own tests).
     "tests.test_report_content_contract_2",
     "tests.test_report_content_contract_3",
-    "tests.test_terminal_owner",
-    "tests.test_terminal_owner_3",
     "tests.test_wave_driver",
     "tests.test_wave_driver_2",
     "tests.test_delivery_flow_e2e_3",

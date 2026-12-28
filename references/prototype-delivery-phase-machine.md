@@ -393,22 +393,27 @@ Unrelated legacy refs may remain in global `O(n)`; they are reported, not adopte
 condition. `round_close.py resume` reconciles only the cycle's own refs, lists any other open ref as
 `open_outside_cycle`, and reports `cycle_complete` at a clean chain plus drained, achieved outcomes.
 
+When an operator transfers unfinished work to another cycle, name the destination and copy the
+exact dirty cards and open target refs from `resume` into the committed decision and stop handover.
+Keep that handover with the live register. The stopped cycle keeps its reason and spent rounds.
+
 ## Frozen v1 terminal attestation
 
 This section describes retained evidence. Read a committed attestation with `durable_projection.py`
 and the exact artifact path and commit. For a live run only `resume` supplies the Goal verdict.
 
-The cycle ends at `cycle_complete`; this attestation is optional and runs only when the operator
-requests one. The full terminal artifact remains authoritative. After the oracle first reaches
-`success` or `blocked`, the protected phase owner writes exactly one new immutable terminal ledger. A SUCCESS
+A live cycle ends at `cycle_complete` or a stop reported by `resume`. Previously, the optional
+attestation ran at the operator's request. The full historical terminal artifact remains authoritative.
+After the oracle reached `success` or `blocked`, the protected phase owner wrote exactly one new
+immutable terminal ledger. A SUCCESS
 ledger contains the complete phase snapshot, exact report inventory, routing/admission receipt, all
 BC and global-gate rows, target proof, and four-dimension cost evidence. A BLOCKED ledger is the
-complete `BlockedHandover` plus the same retained evidence. Stage-role check and commit that ledger,
-then digest-read it and every report before constructing `TerminalAttestationEvidence`. No terminal
-compact output or marker for that terminator, and no evaluator verdict, may precede those steps;
-earlier committed nonterminal projections remain legal.
+complete `BlockedHandover` plus the same retained evidence. The owner checked the staged role and
+committed the ledger, then digest-read it and every report before constructing
+`TerminalAttestationEvidence`. No terminal compact output or marker for that terminator, and no
+evaluator verdict, preceded those steps.
 
-`DeliveryPhaseMachine.mint_terminal_attestation` is the only mint. Its frozen v1 payload binds the
+`DeliveryPhaseMachine.mint_terminal_attestation` was the only mint. Its frozen v1 payload binds the
 protected final owner and admission HEAD/Goal, ledger and exact phase-report SHA-256 inventory,
 canonical BC inventory/results, canonical global gates, and exact target/open-target proof. It
 rejects a nonterminal phase, missing/extra report, red SUCCESS row, open SUCCESS target, stale Goal
@@ -422,218 +427,11 @@ that lineage. `target_open_refs` is the exact terminal open snapshot within the 
 ledger and compact `target_refs_and_counts` derive total/open/closed counts from those two values, so
 a branch-local replan cannot make an original root disappear from closure evidence.
 
-Only after that mint may the reply carry the eight-field compact projection and exact marker. The
-direct phase driver retains the sealed in-memory `TerminalAttestation` just long enough to call
+Only after that mint could the reply carry the eight-field compact projection and exact marker. The
+former driver retained the sealed in-memory `TerminalAttestation` just long enough to call
 `terminal_goal_handoff(expected, observed_marker, required_state)`, which first calls
-`match_terminal_attestation`; it then discards the object. Only a successful call emits the reserved
-`review-cycle-terminal-goal-handoff/v1:<state>:<digest>` line into the transcript. Agents never
-author that line, and a raw or well-shaped fabricated marker cannot satisfy Goal. The cheap evaluator
-exact-matches only this driver-emitted line and interprets no report/projection. BLOCKED can end the
-binary loop only as BLOCKED and never matches required SUCCESS. This is process-local handoff, not a
-registry, cache, sidecar, or lifecycle artifact.
-
-### Public terminal-owner driver
-
-The former driver commands below identify the provenance of retained records. Live cycles read
-`resume` at the current guide, verification head and live ledger.
-
-`python3 <resolved-toolkit>/tools/round_close.py terminal --context <launch-context.json>`
-runs a fresh independent owner in the orchestrator's actual runtime family: Claude Code uses its
-native CLI; Codex uses its app-server transport. Both receive native completion before publication.
-Declare the actual host and executor; Claude→Codex and Codex→Claude remain refused by the existing
-protected capability rule. Obtain writer collections through the existing runtime procedures, plus
-the current catalogue for Codex. Keep launch inputs outside the frozen target checkout:
-
-```json
-{
-  "task_class": "verification",
-  "orchestrator_runtime": "codex",
-  "execution_runtime": "codex",
-  "catalogue": "/absolute/current-model-list.json",
-  "record": "/absolute/new-terminal-native.json",
-  "calls": "/absolute/new-terminal-calls.json",
-  "terminal_owner": {
-    "schema": "review-cycle-terminal-owner-v1",
-    "root": "/absolute/target",
-    "guide": "docs/impl-guides/current-guide.md",
-    "verification": "docs/impl-guides/current-guide-verify-report-YYYYMMDD-HHMM.md",
-    "ledger": "docs/impl-guides/current-cycle-ledger-YYYYMMDD-HHMM.md",
-    "expected_base": "<full current HEAD>",
-    "orchestrator_owner": "<actual current runtime session id>",
-    "collected": ["/absolute/current-writer-collection.json"],
-    "outcomes": [],
-    "output": "docs/impl-guides/current-cycle-ledger-YYYYMMDD-HHMM.md",
-    "message_file": "/absolute/terminal-commit-message.txt"
-  }
-}
-```
-
-`outcomes` names the ordered committed closing reports. Reconstruction preserves original
-roots before effect work, reads prior effect attempts and round cost from the reports,
-and never turns a `not read` measurement into an achievement.
-
-For a consumed one-measurement permission, `operator_gate` may name existing evidence:
-
-```json
-{
-  "schema": "consumed-measurement-authorization-v1",
-  "authorization": {"path": "docs/cycle-state/evidence/authorization.json", "sha256": "<digest>"},
-  "measurement": {"path": "docs/cycle-state/evidence/measurement.json", "sha256": "<digest>"},
-  "outcome_report": "docs/audits/outcome-review-source-YYYYMMDD-HHMM.md",
-  "native": "/absolute/original-codex-record.jsonl"
-}
-```
-
-The driver checks committed bytes, original native question/reply, exact command, actual child
-start, protected measurement owner/base, outcome linkage and unchanged attempt accounting.
-It binds permission, consumption and subsequent native user messages into the protected task and
-published evidence. The fresh owner must independently
-assess whether this is a single-use
-permission, whether it was consumed, and whether later messages extended it. Context text alone
-cannot establish an operator gate; changed evidence at collection refuses. An open EFF and this
-proved gate can support `BLOCKED` with the real cost, never a fabricated stall or bound.
-
-For an operator decision that transfers the cycle's remaining work elsewhere, `operator_gate` takes
-the exact `committed-operator-decision-v1` shape: `schema` plus `decision.path`, `decision.entry`,
-and `decision.sha256`. The decision path is a committed cycle-state decision register
-(`docs/cycle-state/…-decisions-….md`, or the same path under `docs/plumbrule/`), the entry is one
-`D-nn`, and its SHA-256 must match the register. The same exact row must already be committed at
-`expected_base` and unchanged at the terminal owner's HEAD. The row identity column is `#`; the
-other row columns the gate reads are `The exact question`, `Status`, `Transfer cards`,
-`Target-open refs`, and `Destination`. `Status` must begin with `answered`; `Transfer cards` and
-`Target-open refs` are comma-separated code spans of canonical refs that must exactly match the
-replayed dirty cards and open target refs. `Destination` must be one code-spanned
-repository-relative `.md` path under `docs/audits/`, `docs/impl-guides/` or `docs/cycle-state/`
-(or the same roots under `docs/plumbrule/`) and outside this cycle's own artifacts. The register's
-package fields `Goal doc`, `First guide`, and `Parent cycle` must match the terminal package. A
-valid row attests a committed material decision and ends the run as blocked; it does not authorize
-the terminal owner to carry out the transfer.
-
-This finite adapter supports those two kinds of operator gate, a consumed one-measurement
-authorization and a committed operator decision; other kinds of operator decisions require their own
-supported evidence route. Existing replayed stops remain valid. `SUCCESS` still requires achieved
-effects and an empty root/effect queue.
-
-For Claude Code set `orchestrator_runtime` to `claude` or `claude-code`, set `execution_runtime` to
-one of those aliases, and omit `catalogue`. `orchestrator_owner` is the real hosting Claude session
-ID; the driver generates a different fresh child session UUID. The public command is unchanged:
-
-```bash
-python3 <resolved-toolkit>/tools/round_close.py terminal --context <claude-context.json> --timeout 60
-python3 <resolved-toolkit>/tools/round_close.py terminal --context <same-file.json> --collect
-```
-
-`--timeout` is runtime-specific; its default is 3600 seconds. For Claude it bounds the caller's
-wait: the detached CLI session continues after that wait expires, and collection reads the same
-session. For Codex it bounds the owned app-server execution, including its admission/tool broker.
-Expiry closes that transport and can interrupt the native turn; it is not a detached polling
-interval. Do not copy the Claude 60-second wait example into a Codex launch expecting background
-continuation. Codex collection can still recover a completion recorded before the transport closed.
-An interrupted turn needs the distinct, bounded recovery below; leaving an app-server alive without
-its admission/tool broker is not a supported continuation.
-
-Claude's model family and effort come from the existing advisory table's first high arm (`default`)
-or promoted standard arm. `tools/claude_models.py` resolves only the release, to the newest-in-family
-one, from a fresh `~/.claude/cache/model-catalog` cache, else the probe file the launch context
-names under `claude_probes`; with neither, it refuses `CLAUDE_MODEL_EVIDENCE_REQUIRED`. The CLI pins
-both and keeps `--restricted --safe-mode`, `dontAsk`, no
-permission prompts, MCP, inherited settings, skills or delegated agents. `Read,Glob,Grep` can read
-the checkout and canonical toolkit references. Three bound bootstrap checks recheck protocol/source
-SHA256, HEAD and cleanliness separately.
-Bash runs in a required OS sandbox with bounded original/runtime reads, no network or unsandboxed
-fallback. Only a fresh private runtime scratch directory and runtime I/O devices are writable;
-the CLI needs its cwd receipt there. Source trees, Git administration, the toolkit and home stay
-write-protected. Those checks and bound `context_packet.py read-source` are preapproved;
-collection checks each bound `--source` and optional `--selector` under the
-ID-or-quoted-heading grammar and rejects any other Bash command; native defaults are OS-bound. Native tool results must prove all three checks,
-including every original's hash; merely returning verdict JSON cannot skip bootstrap.
-Authentication remains the installed CLI's own; no credential or permission configuration is
-changed. The native session transcript must expose the accepted model, effort, timestamp and UUID.
-Collection verifies its sole actual user task against the exact bound payload, every assistant's
-session/model/effort, native completion and returned JSON; it rejects continued or delegated verdicts.
-A textual owner refusal is returned with its real reason, without a ledger, attestation or handoff.
-Pass the same process-only `CLAUDE_CONFIG_DIR` to controller, children and collection when using
-an explicit authentication profile; do not change Keychain or global settings. Missing runtime/authentication,
-unavailable native evidence or an unsupported CLI flag is an environment refusal, not a product
-verdict; account-free protocol tests do not establish a successful live Claude execution.
-
-The input ledger and new output ledger are different exact paths; output uses the existing parent
-cycle (or standalone First guide) stem and a fresh minute stamp. The driver reconstructs the current
-verification chain, derives an exhausted dirty/open-target stop as BOUND, and never admits another
-attempt. A stop the replay itself returns (a stall) stays BLOCKED under its own reason, even with the
-budget spent; it consumes no closing outcome, and an observation, round or replan after it refuses. For a cumulative clean chain, `outcomes` must give the exact committed closing outcome
-reports in root order; their protected admissions and complete `achieved` measurements are checked
-before ordinary outcome transitions and `declare_success`. Missing or unsupported closing evidence
-refuses; it cannot be replaced by an asserted SUCCESS. The public reconstruction follows same-guide
-chains and committed direct-only target-IV replans (a guide whose Source is exactly one verification report of an
-earlier guide in the same package): it replays the predecessor chain, admits the replan through
-`accept_target_iv_guide` from the committed guide, keeps spent rounds, and binds every guide of the
-chain in the owner's source inventory. A replan guide citing an IV together with another finding,
-EFF replans and full-audit replans are not reconstructed and refuse.
-
-The driver creates the protected prompt/binding in the launch-input directory, resolves the protected
-pair from its runtime's advisory resolution and frozen profile, with read-only tools and approvals disabled. The owner
-may read and return an assessment; it cannot edit the product, mint markers, change approvals, or
-consume budget. Its exact native completion supplies BC/gate rows and evidence. Caller
-JSON, an old writer receipt, an orchestrator-owned run, missing results and a contradictory state
-cannot substitute for that return. Terminal-role readiness is admitted only for the exact reconstructed
-source inventory and driver-authored terminal instruction; it is no implementation-verifier bypass.
-
-The orchestrator mechanically publishes that returned assessment with the phase snapshot, digest
-inventory, native admission and costs, runs the existing staged-role gate, and commits exactly the
-new ledger. Only after reading back the committed bytes does it mint the terminal evidence and
-emit the driver-owned Goal handoff. A BOUND result has `product_success: false` and a `blocked`
-handoff. It changes no finding or card verdict. `terminal --context <same file> --collect` receives a
-completed native launch without spending another launch, or deterministically rechecks the same
-committed ledger. After a transport timeout, collection recovers only the exact completed Codex
-thread from its retained log/rollout or the same Claude CLI session from its retained stdout/native
-transcript. It never launches another owner. Another launch with the original context refuses.
-After a staged-gate refusal, retry only the unchanged pending ledger from that return. Source drift
-or altered evidence refuses publication. No replacement verdict is fabricated.
-
-For a Codex transport diagnosis, use the retained original context:
-
-```bash
-python3 <resolved-toolkit>/tools/round_close.py terminal --context <original-context.json> --status
-```
-
-This read-only status distinguishes a completed turn, an explicitly aborted/interrupted turn,
-pending execution supported by retained runtime evidence, and unknown/lost transport. An absent
-terminal event alone is not proof that the owner is still running. Status does not publish a ledger,
-attestation or handoff and does not grant recovery. Collection of a proven aborted turn reports that
-terminal transport state instead of recommending indefinite collection. Missing, malformed or
-contradictory evidence does not authorize a new owner.
-
-Exactly one exception permits a fresh protected Codex owner after a proven native abort with no
-completed verdict or terminal ledger. Prepare a separate, unused launch-context JSON with the same
-terminal subject (`root`, `guide`, `verification`, input `ledger` and `outcomes`), actual current
-orchestrator identity, current clean `expected_base`, fresh external record/calls paths and writer
-collections that reach that exact HEAD. Its output must be a new valid terminal-ledger path. Do not
-copy an old `protected_dispatch`, admission, launch record or generated payload into the new context.
-Retain the original context and all its evidence unchanged, then invoke:
-
-```bash
-python3 <resolved-toolkit>/tools/round_close.py terminal \
-  --context <new-context.json> --recover-aborted <original-context.json> --timeout 3600
-```
-
-The driver verifies the original ownership/admission chain, its one native aborted turn and absence
-of a completed result or conflicting output. It requires the same reconstructed terminal subject,
-exact source inventory and unchanged bound source bytes. A later documentation-only HEAD is not an
-automatic exemption: the committed subject must remain identical and fresh writer integration
-evidence must account for the additional bytes. Dirty trees, changed implementation or budget/card
-state, running/unknown/completed owners, substituted evidence, duplicate recovery and conflicting
-outputs refuse before a replacement launch.
-
-The driver exclusively records the recovery transition in the original protected evidence directory
-before launching. That one recovery remains consumed if the replacement fails; recovery-of-recovery
-is refused. The replacement uses a fresh protected admission and native identity, never conversation
-continuation or the old owner's admission. Retained failed-run evidence and its measured cost remain
-bound in the replacement's protected envelope and terminal ledger. Its runtime receipt counts both
-launches and the one retry; prompt/context bytes and wall time cover the new owner, with the prior
-native token snapshot and interval exposed separately as a breakdown, not complete billing. This is transport recovery, not
-another product delivery round: spent rounds, finding/card verdicts and the derived terminal reason
-are unchanged. In particular an exhausted 2/2 BOUND subject remains exhausted and cannot admit attempt
-3, mark a blocked card verified or become SUCCESS through recovery. Ordinary collection of the new
-context remains the path after its successful native completion; if its staged gate refuses, retry
-that same returned ledger. All other replacement-owner launches remain prohibited.
+`match_terminal_attestation`; it then discarded the object. Only a successful call emitted the
+reserved `review-cycle-terminal-goal-handoff/v1:<state>:<digest>` line into the transcript. Agents
+never authored that line, and a raw or well-shaped fabricated marker could not satisfy Goal. The
+former evaluator exact-matched only this driver-emitted line. BLOCKED could end the binary loop
+only as BLOCKED. This was process-local handoff, not a registry, cache, sidecar, or lifecycle artifact.

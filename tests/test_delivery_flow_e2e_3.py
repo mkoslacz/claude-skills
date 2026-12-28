@@ -91,4 +91,4 @@ class DischargedPartialE2ETests(base.DeliveryFlowFixture):
         self.assertEqual(
             ("ok", "launch-outcome"), (launched["status"], launched["command"])
         )
-        self.finish_closing_outcome(path, verification, collections, observed)
+        self.finish_closing_outcome(path, verification, observed)

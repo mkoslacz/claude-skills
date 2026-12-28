@@ -5,7 +5,7 @@ route's briefs and worktrees and writes the writer swarm plan in place of the
 Workflow script; close-round admits each writer's collection record through the
 `antigravity` adapter; `round_close.py report-route`/`report-kit --runtime
 antigravity` resolve and plan the signer, and `report-author` admits its
-collection. `launch-verify`, `launch-outcome` and `round_close.py terminal` write
+collection. `launch-verify` and `launch-outcome` write
 one judgment-role plan at the floor; admission and `terminal --collect` read its
 member's collection through the adapter. Every collection here is built from
 IMPL-2's committed fixtures, re-bound to this test's own plan, member, model and
@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from tests import test_terminal_owner as terminal_tests
 from tests import test_wave_driver as base
 from tests import test_wave_driver_2 as wave_two
 from tests.claude_model_fixture import write_cache
@@ -50,7 +49,6 @@ from tools import (
     report_preflight,
     round_close,
     round_evidence,
-    terminal_owner,
     wave_driver,
 )
 from tools.protected_runtime_record import (
@@ -1775,131 +1773,6 @@ class AgyJudgmentCollectTests(unittest.TestCase):
             "WAVE_DRIVER_AGY_ADMISSION: the draft does not hold the admission "
             f"placeholder exactly once: {wave_driver.AGY_ADMISSION_PLACEHOLDER!r}; "
             + next_step(),
-            self.refusal(),
-        )
-
-
-class AgyTerminalOwnerTests(unittest.TestCase):
-    """`round_close.py terminal` under agy: a plan at the floor, then `--collect`."""
-
-    def setUp(self) -> None:
-        self.owner = terminal_tests.TerminalOwnerTests(
-            "test_bound_cannot_be_reported_as_product_success"
-        )
-        self.owner.setUp()
-        self.addCleanup(self.owner.doCleanups)
-        records = self.owner.records
-        self.listing = write_listing(records)
-        self.record = records / "agy" / "terminal-owner" / "collection.json"
-        metadata = json.loads(self.owner.context.read_text())
-        metadata.update(
-            orchestrator_runtime="antigravity",
-            execution_runtime="antigravity",
-            catalogue=str(self.listing),
-            record=str(self.record),
-        )
-        self.owner.context.write_text(json.dumps(metadata))
-
-    def retain(self, model: str = FLOOR_ID) -> Path:
-        """Stand in for `agy_models.py retain`: the member's collection record."""
-
-        [call] = json.loads((self.owner.records / "calls.json").read_text())
-        return agy_collection(
-            self.record.parent,
-            "reviewer",
-            name="terminal-owner",
-            conversation=JUDGE_CONVERSATION,
-            model=model,
-            brief=call["swarm"]["add_brief"],
-            plan_sha256=call["swarm"]["plan_sha256"],
-            returned=json.dumps(self.owner.result),
-        )
-
-    def collect(self) -> dict[str, Any]:
-        real = round_close.run_step
-
-        def steps(step: str, argv: list[str], *, cwd: Path | None = None) -> str:
-            if step == "terminal/gate":
-                return "fixture staged-role gate passed"
-            return real(step, argv, cwd=cwd)
-
-        with patch.object(round_close, "run_step", side_effect=steps):
-            return terminal_owner.collect(self.owner.context)
-
-    def refusal(self) -> str:
-        with self.assertRaises(ValueError) as raised:
-            self.collect()
-        return str(raised.exception)
-
-    def test_the_launch_writes_a_floor_plan_and_starts_no_process(self) -> None:
-        launched = terminal_owner.launch(self.owner.context)
-        plan, digest = agy_models.load_plan(Path(launched["plan"]))
-        [member] = plan["members"]
-        [call] = json.loads((self.owner.records / "calls.json").read_text())
-        prompt = self.owner.context.with_suffix(".prompt.txt")
-        self.assertEqual(
-            (
-                {
-                    "schema": terminal_owner.AGY_LAUNCH_SCHEMA,
-                    "state": "launched",
-                    "plan": str(self.owner.context.with_suffix(".agy-plan.json")),
-                    "member": "terminal-owner",
-                    "model": FLOOR_ID,
-                    "effort": "xhigh",
-                    "records_dir": str(self.record.parent.parent),
-                    "record": str(self.record),
-                    "launch_admitted": False,
-                },
-                ("terminal-owner", FLOOR_ID, "inherit"),
-                {"path": str(prompt), "sha256": sha256(prompt)},
-                (digest, "antigravity", str(self.record)),
-                False,
-            ),
-            (
-                launched,
-                (plan["role"], member["model"], member["workspace"]),
-                member["brief"],
-                (call["swarm"]["plan_sha256"], call["runtime"], call["record"]),
-                self.record.exists(),
-            ),
-        )
-
-    def test_collect_before_retain_refuses_naming_retain(self) -> None:
-        terminal_owner.launch(self.owner.context)
-        self.assertEqual(
-            f"terminal owner: no Antigravity collection record at {self.record}; "
-            "kill the member, run `agy_models.py retain`, then collect",
-            self.refusal(),
-        )
-
-    def test_collect_twice_returns_one_result(self) -> None:
-        terminal_owner.launch(self.owner.context)
-        self.retain()
-        first = self.collect()
-        second = self.collect()
-        self.assertEqual(first, second)
-        self.assertEqual(
-            ("blocked", JUDGE_CONVERSATION, False),
-            (first["state"], first["owner"], first["product_success"]),
-        )
-
-    def test_a_mutated_retained_byte_refuses_naming_the_file(self) -> None:
-        terminal_owner.launch(self.owner.context)
-        self.retain()
-        board = _agy_retained_paths(E10, JUDGE_CONVERSATION)["board"]
-        retained = self.record.parent / "retained" / board
-        retained.write_bytes(retained.read_bytes() + b"\n")
-        self.assertEqual(
-            f"Antigravity collection: digest mismatch for {board}", self.refusal()
-        )
-
-    def test_a_collection_below_the_floor_refuses_naming_the_floor(self) -> None:
-        terminal_owner.launch(self.owner.context)
-        self.retain("gemini-4-neon-high")
-        self.assertEqual(
-            "terminal owner: native owner does not meet the protected reasoning "
-            f"floor: launched {FLOOR_ID}/xhigh, native gemini-4-neon-high/high, "
-            f"allowed {FLOOR_ID}/xhigh",
             self.refusal(),
         )
 

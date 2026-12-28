@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import importlib
 import json
 from pathlib import Path
@@ -12,8 +11,6 @@ from tools import (
     codex_native,
     codex_thread,
     protected_runtime_record,
-    terminal_owner,
-    terminal_recovery,
 )
 
 try:
@@ -38,41 +35,6 @@ class CodexRolloutCompressionTests(unittest.TestCase):
         sibling = self.path.with_name(self.path.name + ".zst")
         sibling.write_bytes(ZSTD.compress(content or self.content.encode()))
         return sibling
-
-    def _native_result(
-        self, path: Path, *, compressed: bool = False
-    ) -> tuple[dict, dict, object]:
-        row = {
-            "type": "event_msg",
-            "timestamp": "2026-10-19T00:00:00Z",
-            "payload": {"type": "task_complete", "last_agent_message": "{}"},
-        }
-        content = (json.dumps(row) + "\n").encode()
-        if compressed:
-            assert ZSTD is not None
-            path.with_name(path.name + ".zst").write_bytes(ZSTD.compress(content))
-        else:
-            path.write_bytes(content)
-        record = Path(self.temporary.name) / "operator-native.json"
-        record.write_text(
-            json.dumps(
-                {
-                    "status": "completed",
-                    "threadId": "owner",
-                    "children": [],
-                    "path": str(path),
-                }
-            )
-        )
-        with (
-            patch.object(
-                terminal_owner.ADAPTERS["codex"],
-                "read_verifier",
-                return_value={"no_history_run_id": "owner"},
-            ),
-            patch.object(terminal_owner, "_returned_result", return_value={"ok": True}),
-        ):
-            return terminal_owner._native_result(record)
 
     def _child_rollouts(self, path: Path) -> list[dict[str, str]]:
         client = object.__new__(codex_thread.AppServer)
@@ -101,6 +63,23 @@ class CodexRolloutCompressionTests(unittest.TestCase):
         self.assertEqual(codex_native.rows(self.path), self.rows)
         self.assertEqual(protected_runtime_record._records(self.path), self.rows)
         self.assertTrue(sibling.is_file())
+        log = self.path.with_name("verifier.log.jsonl")
+        log.write_text(
+            json.dumps(
+                {
+                    "method": "thread/started",
+                    "params": {"thread": {"id": "fixture", "path": str(self.path)}},
+                }
+            )
+            + "\n"
+        )
+        status = codex_thread.native_status(
+            self.path.with_name("context.json"), {"execution_runtime": "codex"}, log
+        )
+        self.assertEqual(
+            {"owner": "fixture", "path": str(self.path)},
+            {key: status[key] for key in ("owner", "path")},
+        )
 
     def test_plain_file_wins_without_opening_sibling(self) -> None:
         plain = self.content.encode()
@@ -215,68 +194,10 @@ class CodexRolloutCompressionTests(unittest.TestCase):
                 protected_runtime_record._records(self.path)
             self.assertIn(str(sibling), str(protected_error.exception))
             with self.assertRaisesRegex(
-                codex_native.RolloutReadError, "compression.zstd"
-            ) as terminal_recovery_error:
-                terminal_recovery._rows(self.path)
-            self.assertIn(str(sibling), str(terminal_recovery_error.exception))
-            record = Path(self.temporary.name) / "operator-native.json"
-            record.write_text(
-                json.dumps(
-                    {
-                        "status": "completed",
-                        "threadId": "owner",
-                        "children": [],
-                        "path": str(self.path),
-                    }
-                )
-            )
-            with (
-                patch.object(
-                    terminal_owner.ADAPTERS["codex"],
-                    "read_verifier",
-                    return_value={"no_history_run_id": "owner"},
-                ),
-                self.assertRaisesRegex(
-                    codex_native.RolloutReadError, "compression.zstd"
-                ) as terminal_owner_error,
-            ):
-                terminal_owner._native_result(record)
-            self.assertIn(str(sibling), str(terminal_owner_error.exception))
-            with self.assertRaisesRegex(
                 codex_thread.DaemonError, "compression.zstd"
             ) as child_rollout_error:
                 self._child_rollouts(self.path)
             self.assertIn(str(sibling), str(child_rollout_error.exception))
-
-    def test_terminal_recovery_rows_read_plain_rollout(self) -> None:
-        self.path.write_text(self.content)
-        self.assertEqual(terminal_recovery._rows(self.path), self.rows)
-        self.assertEqual(
-            terminal_recovery._hash(self.path),
-            hashlib.sha256(self.content.encode()).hexdigest(),
-        )
-
-    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
-    def test_terminal_recovery_rows_read_zst_only_rollout(self) -> None:
-        self.compressed_sibling()
-        self.assertEqual(terminal_recovery._rows(self.path), self.rows)
-        self.assertEqual(
-            terminal_recovery._hash(self.path),
-            hashlib.sha256(self.content.encode()).hexdigest(),
-        )
-
-    def test_terminal_owner_native_result_reads_plain_rollout(self) -> None:
-        native, result, timestamp = self._native_result(self.path)
-        self.assertEqual(native, {"no_history_run_id": "owner"})
-        self.assertEqual(result, {"ok": True})
-        self.assertEqual(timestamp, "2026-10-19T00:00:00Z")
-
-    @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
-    def test_terminal_owner_native_result_reads_zst_only_rollout(self) -> None:
-        native, result, timestamp = self._native_result(self.path, compressed=True)
-        self.assertEqual(native, {"no_history_run_id": "owner"})
-        self.assertEqual(result, {"ok": True})
-        self.assertEqual(timestamp, "2026-10-19T00:00:00Z")
 
     def test_child_rollouts_read_plain_rollout(self) -> None:
         self.path.write_text(self.content)

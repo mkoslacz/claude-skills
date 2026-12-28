@@ -389,7 +389,7 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             ("ok", "launch-outcome"), (launched["status"], launched["command"])
         )
         completed = self.finish_closing_outcome(
-            path, repaired, collections, second, iteration=3, delivery_round=2
+            path, repaired, second, iteration=3, delivery_round=2
         )
         self.assertIs(completed.get("cycle_complete"), True)
         self.assertEqual([identity(iv)], completed["open_below_floor_ivs"])
@@ -397,7 +397,7 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             self.test_step_log
         )
         self.assertEqual(
-            list(chain.THROUGH_TERMINAL), chain.logged_chain_steps(records)
+            list(chain.THROUGH_COMPLETION), chain.logged_chain_steps(records)
         )
 
     def cell(self, layout: str) -> chain.ChainCell:
@@ -412,7 +412,7 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
 
 class LegacyGlobalGateFloorChainTests(GlobalGateFloorChainCell):
     def test_global_gate_floor(self) -> None:
-        self.assertEqual("terminal", self.cell("legacy").steps[-1])
+        self.assertEqual("resume-cycle-complete", self.cell("legacy").steps[-1])
         self.exercise_floor("legacy_global_gate_floor_chain")
 
 

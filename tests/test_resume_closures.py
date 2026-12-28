@@ -1051,15 +1051,15 @@ class EffectDecisionResumeTests(CycleTestCase):
     def test_resume_requires_the_decision_at_the_omitting_observations_first_write(
         self,
     ) -> None:
-        cycle, outcome, accounting, effect, _ = self.emitted_effect()
+        cycle, outcome, _, effect, _ = self.emitted_effect()
         cycle.observe(3, 1, set())
         cycle.commit("O(3) first omits EFF-01")
         cycle.add_effect_decision(effect)
         with self.assertRaisesRegex(subject.RoundCloseError, "was not committed by"):
-            cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
+            cycle.resume(outcomes=[outcome])
 
     def test_resume_refuses_an_uncommitted_effect_decision_report(self) -> None:
-        cycle, outcome, accounting, effect, _ = self.emitted_effect()
+        cycle, outcome, _, effect, _ = self.emitted_effect()
         cycle.observe(3, 1, set())
         cycle.commit("O(3) first omits EFF-01")
         cycle.add_effect_decision(effect, commit=False)
@@ -1067,7 +1067,7 @@ class EffectDecisionResumeTests(CycleTestCase):
             subject.RoundCloseError,
             "lifecycle corpus identical to HEAD; uncommitted: docs/audits/operator-decisions-20260101-1500.md",
         ):
-            cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
+            cycle.resume(outcomes=[outcome])
 
     def shipped(self, *argv: str) -> tuple[int, str]:
         """The shipped `round_close.py` CLI's exit status and stderr."""
@@ -1124,7 +1124,6 @@ class EffectDecisionResumeTests(CycleTestCase):
             verification=cycle.head,
             ledger=cycle.ledger,
             outcomes=[outcome],
-            outcome_accounting=accounting,
         )
         resumed, observed, resume = self.resume_then_observe(
             cycle, outcome, accounting, 3
@@ -1167,7 +1166,6 @@ class EffectDecisionResumeTests(CycleTestCase):
             verification=cycle.head,
             ledger=cycle.ledger,
             outcomes=[outcome],
-            outcome_accounting=accounting,
         )
         self.assertIsNone(machine.terminal_reason)
         self.assertEqual(("outcome", None, True), self.said(*resume))
@@ -1306,7 +1304,7 @@ class SeveralMeasurementRowsResumeTests(CycleTestCase):
                     subject.RoundCloseError,
                     "resume/outcome: duplicate measured finding",
                 ):
-                    cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
+                    cycle.resume(outcomes=[outcome])
 
 
 class DischargedCardResumeTests(CycleTestCase):

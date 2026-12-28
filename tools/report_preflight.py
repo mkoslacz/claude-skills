@@ -281,7 +281,7 @@ def unfresh_launch_identities(
     The one freshness rule of an independent launch, shared by the closing-outcome
     replay and its draft preflight: each of `no_history_run_id`, `execution_owner`
     and `verdict_owner` must be named and unused. The three may equal one another
-    (a terminal owner or Codex route names one value for all three, a Workflow
+    (a Codex route names one value for all three, a Workflow
     launch distinct labels), so only a collision with ``used`` refuses.
     """
     return [

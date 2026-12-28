@@ -245,7 +245,7 @@ scratch inventory and execution, and require complete TAP summaries with every u
   enumeration wins, and no vendor/model/effort or retry matrix is duplicated here.
 - The coordinator may use a cheaper model; `runtime-execution.md`'s independent judgment route
   selects same-runtime planning, review and verdict owners. Original requirements reach those
-  owners unchanged. Code enforces the floor in exactly four places: `protected_runtime_record.py
+  owners unchanged. Code enforces the floor in three places: `protected_runtime_record.py
   --preflight` blocks a below-floor call; `produce_record` refuses every new admission (the
   producer CLI and the Codex admission broker, both runtimes) below the floor
   `_admit_judgment_pair` derives from the launch context it is handed, never below the
@@ -253,9 +253,8 @@ scratch inventory and execution, and require complete TAP summaries with every u
   release of a listed Claude family at a listed effort and refusing a floor family's alias as
   native evidence (any other non-`claude-*` string stays unjudged), while a bare call is the
   reproduction of a retained admission and adds no envelope or Codex check (a reader pins which
-  call sites are new);
-  `protected_codex.protected_pair` refuses a Codex owner before its thread exists; and the
-  terminal owner reads a retained owner at the floor it launched under. Planning, synthesis,
+  call sites are new); and
+  `protected_codex.protected_pair` refuses a Codex owner before its thread exists. Planning, synthesis,
   gate and inline main-session ownership stay an instruction no executable checks
   (`review-lifecycle.md` `## Action-rule enforcement`,
   disposition 3). Historical evidence is never rewritten.
@@ -582,23 +581,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   PGID/status diagnostics explain the refusal without weakening ownership or signal ordering.
 - `resume` reads every committed closing outcome itself. `launch-outcome` asks the same reader
   which source is due. A committed report's wrong value is printed as a contradiction (exit 1) and
-  what is missing as `owed` (exit 0).
-- The protected terminal owner can assess a consumed one-measurement authorization with an open EFF.
-  Its exact permission, native question/reply and later user messages, consumed measurement and
-  outcome are bound into admission and terminal evidence. A fresh owner must adjudicate that the
-  permission was single-use, consumed and not extended; arbitrary context stop text cannot establish
-  `BLOCKED`. An open effect still forbids `SUCCESS`, regardless of remaining implementation budget.
+  what is missing as `owed` (exit 0). An open effect still forbids success even with budget left.
 - Observation admission now validates target retention before writing, through the same oracle
   rule as resume; post-bootstrap findings must come from committed lifecycle bytes. Both paths
   accept counted, source-backed zero and refuse malformed or absent-source reads.
-- Codex terminal transport now diagnoses native abort separately from a missing completion.
-  `terminal --status` reads retained evidence without publication; `--recover-aborted OLD --context NEW`
-  admits one fresh protected replacement after an authenticated one-turn abort, preserving the
-  original admission/cost and the exhausted delivery budget. The exclusive transition belongs to
-  the original evidence directory; a replacement cannot be replaced again. Documentation-only HEAD
-  advances require unchanged bound originals/semantic subject and fresh integration evidence.
-  See `docs/diagnostics/20260930-1810-terminal-abort-recovery.md`; no consumer recovery or global
-  activation is implied by these toolkit changes.
 - Two heavy gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
   of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all). A repository's gate and
   its class are one committed declaration, `.plumbrule/integration-gate.json`, read by
@@ -917,13 +903,10 @@ provenance resolves.
   path exits 128 — the managed-probe LFS estimator test errors for a reason that reads like a
   toolkit regression. Prepend `/usr/local/bin` (git-lfs, shellcheck) and `~/.local/bin` (codex)
   before measuring anything there; the host's default `node` on `PATH` is used.
-- **The native CLI smoke's 10 s timeout was a macOS first-launch scan, not a hang.**
-  `tests/test_terminal_bootstrap_sandbox.py` starts the real `claude` CLI. The first exec of a
-  newly written binary waits for the OS security scan, and npm reinstalled the same version every
-  30 minutes: 29 scans measured up to 11.92 s, and both retained gate failures coincided with
-  10.45 s and 11.92 s scans. Its start bound, shared with the production `--version` check, is
-  `terminal_owner.CLAUDE_START_BOUND_SECONDS`; a hang still fails. Keep agents idle while a gated
-  commit runs.
+- **The retired Claude smoke test exposed macOS first-launch scans.** The first exec of a newly
+  written binary waits for the OS security scan, and npm reinstalled the same version every
+  30 minutes. Across 29 scans the longest took 11.92 s. Both retained gate failures coincided
+  with scans of 10.45 s and 11.92 s.
 - **A behavioural test that reads fixture text is still checked as prose.** A test method that calls
   `read_text` (directly or through a class/module helper) and then `assertIn`/`assertRegex` with a
   literal needle counts as a new prose-presence assertion, and the whole-tree gate fails it

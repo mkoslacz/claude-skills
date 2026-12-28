@@ -251,7 +251,7 @@ REPORT_DRAFT_NAME = "report.md"
 
 #: IV-01: an agy judgment member's admission record exists only once `retain`
 #: has copied its records after `kill`, so the member cannot admit itself before
-#: reading. As the terminal owner does, it reads, judges and drafts; the host's
+#: reading. The member reads, judges and drafts; the host's
 #: `--collect` rerun of its launch admits the collection and binds the record.
 AGY_ADMISSION_PENDING = "bound by the host after kill"
 AGY_ADMISSION_PLACEHOLDER = "## Protected independent admission\n\n```json\n{}\n```\n"
@@ -5818,7 +5818,6 @@ def _collection_reached_head(
     *,
     error_prefix: str = "WAVE_DRIVER_OUTCOME",
 ) -> str | None:
-    # The default is `tools/terminal_owner.py`'s, which reads the closing outcome's gap.
     from tools import round_evidence
 
     try:
@@ -10102,8 +10101,7 @@ def build_protected_launch_bundle(
         )
     inventory_root = inventory_root or root
     request = {
-        # v156 CR-01: a Claude owner reads its bound originals on demand, as the
-        # terminal owner does (`tools/terminal_owner.py`): a 40-writer round's three
+        # v156 CR-01: a Claude owner reads bound originals on demand: a 40-writer round's three
         # originals held 1,295,980 B, which no single session reads in full. The
         # Codex transport keeps v1.
         "schema": (

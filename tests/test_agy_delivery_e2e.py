@@ -1,8 +1,8 @@
 """IMPL-6: the base delivery chain under an Antigravity (`agy`) orchestrator.
 
-Each cell drives the real CLIs from `prepare` to `terminal` with every protected
+Each cell drives the real CLIs from `prepare` to the final `resume` with every protected
 role launched through its swarm plan: the writers, the report signer, the
-verifier, the outcome owner and the terminal owner. No agy member runs. Each
+verifier and the outcome owner. No agy member runs. Each
 role's coordinator work is replayed as agy records rendered in the shape of
 IMPL-2's committed fixtures (`tests/fixtures/agy/e11`), with values bound to the
 cell's own plan: brief digests, conversation IDs and each role's resolved model.
@@ -542,7 +542,7 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
     The seams it overrides are where a Claude cell's runtime appears: the runtime
     arguments of `prepare`, `launch-verify`, `launch-outcome` and `report-kit`,
     the writers' work, the signer's and the judgment roles' native records, and
-    the terminal owner's launch.
+    their protected launches.
     """
 
     @classmethod
@@ -952,33 +952,6 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         self.collected.append(result)
         return result
 
-    def terminal_runtime(self, records: Path) -> dict[str, str]:
-        return {
-            "orchestrator_runtime": agy_models.ANTIGRAVITY_RUNTIME,
-            "execution_runtime": agy_models.ANTIGRAVITY_RUNTIME,
-            "record": str(records / "agy" / "terminal-owner" / "collection.json"),
-            "catalogue": str(self.listing),
-        }
-
-    def terminal_owner_fixture(self) -> None:
-        """No runtime to stand in for: the owner is a swarm member the plan names."""
-
-    def terminal_member(self, path: str, launched: dict[str, Any]) -> dict[str, Any]:
-        """The terminal owner posts the result, is killed and retained, then collected."""
-
-        self.assertEqual(
-            ("launched", "terminal-owner", FLOOR_ID),
-            (launched["state"], launched["member"], launched["model"]),
-        )
-        self.swarm(
-            Path(launched["plan"]),
-            {"terminal-owner": json.dumps(self.result)},
-            Path(launched["records_dir"]),
-        )
-        return self.terminal_call(
-            path, ["terminal", "--context", str(self.context), "--collect"]
-        )
-
     # --- the cell -----------------------------------------------------------------------
 
     def agy_chain(self, path: str) -> None:
@@ -996,7 +969,7 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         self.assertEqual(
             ("ok", "launch-outcome"), (launched["status"], launched["command"])
         )
-        resumed = self.finish_closing_outcome(path, verification, collections, observed)
+        resumed = self.finish_closing_outcome(path, verification, observed)
         self.assertEqual(True, resumed["cycle_complete"])
         self.assertEqual(
             [("collect", "ok", "verifier"), ("collect", "ok", "outcome-owner")],
@@ -1013,7 +986,6 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             [
                 ("verifier", FLOOR_ID),
                 ("outcome-owner", FLOOR_ID),
-                ("terminal-owner", FLOOR_ID),
             ],
             [
                 (role, model)

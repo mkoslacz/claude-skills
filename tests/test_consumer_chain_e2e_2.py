@@ -31,7 +31,7 @@ class NewBaseChainTests(base.DeliveryFlowFixture):
         self.assertEqual(
             ("ok", "launch-outcome"), (launched["status"], launched["command"])
         )
-        self.finish_closing_outcome("new_base", verification, collections, observed)
+        self.finish_closing_outcome("new_base", verification, observed)
 
 
 class NewPreVerifyResumptionTests(chain.PreVerifyResumptionCell):

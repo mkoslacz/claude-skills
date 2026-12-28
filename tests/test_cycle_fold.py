@@ -757,10 +757,9 @@ class History:
         goal: str,
         *,
         isolated: bool = False,
-        accounting: dict[str, Any] | None = None,
     ) -> None:
         self.root, self.ledger, self.goal = root, ledger, goal
-        self.isolated, self.accounting = isolated, accounting
+        self.isolated = isolated
 
     def patched(self) -> Any:
         """Fixtures without a real admission isolate its reader, as their modules do."""
@@ -1027,7 +1026,7 @@ def shapes(owner: Any) -> dict[str, History]:
     owner.addCleanup(scratch.cleanup)
     branch = effects.EffectBranchFixture(Path(scratch.name).resolve())
     branch.complete_effect_branch()
-    add("EFF replan", branch, accounting=branch.accounting)
+    add("EFF replan", branch)
     gate = gates.Chain(owner)
     gate.dix(ivs={})
     act = gate.act("1200", 1)
@@ -1132,7 +1131,6 @@ class SameStateTests(unittest.TestCase):
                         verification=source.path if source else "none",
                         ledger=history.ledger,
                         outcomes=[outcome.path for outcome in state.closing],
-                        outcome_accounting=history.accounting,
                     )
                 except (subject.RoundCloseError, ValueError):
                     continue
@@ -3088,8 +3086,12 @@ class ResumeOutputTests(unittest.TestCase):
         *("verified", "dirty", "repair_selection", "repair_invocation"),
         *("open_target_ivs", "open_below_floor_ivs", "open_historical_ivs"),
         *("historical_iv_copies", "closed_after_stop", "outcome_pending"),
-        *("effect_pending", "replayed_outcomes", "outcome_evidence_paths"),
-        *("outcome_accounting", "unadmitted_writer", "global_gate_resumptions"),
+        *(
+            "effect_pending",
+            "replayed_outcomes",
+            "unadmitted_writer",
+            "global_gate_resumptions",
+        ),
         *("recovery_feedback_is_semantic_verification", "ledger_iteration"),
         *("raw_ledger_iteration", "next_observation_iteration", "open_set_digest"),
         *("open_set_cardinality", "historical_rounds", "completed_current_rounds"),
@@ -3605,7 +3607,9 @@ class ResumeOutputTests(unittest.TestCase):
             )
             cycle.put(
                 "docs/cycle-state/evidence/accounting.json",
-                json.dumps({"schema": subject.ACCOUNTING_SCHEMA, "rows": rows}),
+                json.dumps(
+                    {"schema": "outcome-entering-ref-accounting-v1", "rows": rows}
+                ),
             )
             cycle.row(ref, guide=guide)
             with self.subTest(turn=turn):
@@ -4765,7 +4769,7 @@ class NothingUnsaidTests(unittest.TestCase):
         chain.commit()
         accounting = chain.root / ".git/accounting file.json"
         accounting.write_text(
-            json.dumps({"schema": subject.ACCOUNTING_SCHEMA, "rows": []})
+            json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []})
         )
         given = (
             "--global-gate-resumption",

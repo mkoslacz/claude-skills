@@ -255,7 +255,7 @@ class _IntegrationGapChain(_Fixture):
                         self.directory / f"outcome-control-{label}",
                     )
 
-        self.finish_closing_outcome(path, verification, outcome_collections, observed)
+        self.finish_closing_outcome(path, verification, observed)
 
 
 class LegacyIntegrationGapTests(_IntegrationGapChain, base.DeliveryFlowFixture):
