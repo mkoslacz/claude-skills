@@ -326,12 +326,15 @@ def git(root: Path, step: str, *arguments: str) -> str:
 
 
 def require_one_version(root: Path, step: str, *paths: str) -> None:
-    """Refuse when Git's index holds other bytes of *paths* than the disk: one is lost."""
-    changed = git(root, step, "diff", "--name-only", "--", *paths)
-    if changed:
+    """Refuse when a staged change of *paths* is not on the disk: writing would lose it."""
+    unstaged, staged = (
+        set(git(root, step, "diff", *cached, "--name-only", "--", *paths).splitlines())
+        for cached in ((), ("--cached",))
+    )
+    if changed := sorted(unstaged & staged):
         status = shlex.join(["git", "-C", str(root), "status", "--", *paths])
         raise RoundCloseError(
-            f"{step}: the index holds another version of {', '.join(changed.split())} "
+            f"{step}: the index holds another version of {', '.join(changed)} "
             f"than the disk; keep one; {next_step(status)}"
         )
 

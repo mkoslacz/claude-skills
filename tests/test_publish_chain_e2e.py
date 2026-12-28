@@ -366,6 +366,18 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.assertIn("operator-findings-stray.md", result["refusal"])
         self.assertEqual(1, len(self.subjects(before)))
         stray.unlink()
+
+        # A remark somebody staged in the ledger and took back on disk is not lost.
+        ledger = self.root / self.ledger
+        held = ledger.read_bytes()
+        ledger.write_bytes(held + b"\na remark\n")
+        base.git(self.root, "add", "--", self.ledger)
+        ledger.write_bytes(held)
+        code, result, err = self.publish()
+        self.assertEqual((1, "failed"), (code, result["status"]))
+        self.assertIn("the index holds another version", err)
+        self.assertIn("a remark", base.git(self.root, "show", f":{self.ledger}"))
+        base.git(self.root, "add", "--", self.ledger)
         code, result, err = self.publish()
         self.assertEqual((0, "ok"), (code, result["status"]), err)
         self.assertEqual(2, len(self.subjects(before)))

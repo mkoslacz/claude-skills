@@ -10361,7 +10361,11 @@ PUBLISH_STEPS["outcome"] = PUBLISH_STEPS["verification"]
 PUBLISH_BY_HAND = (
     f"git -C <repo> add -- <report> && {_tool('lifecycle_gate_dispatch.py')} --root <repo> --path <report> "
     "--execute --then-commit --message-file <message> --capture-base <HEAD> "
-    f"--capture-output <capture.json> && {_tool('round_close.py')} resume --root <repo> "
+    f"--capture-output <capture.json> && {_tool('round_close.py')} observe --root <repo> "
+    "--ledger <ledger> --guide <guide> --iter <n> --delivery-round <round> --phase <phase> "
+    "--round-cost <cost> --progress-render --gate none --terminator <none|success> "
+    "--previous <open-refs file> && git -C <repo> add -- docs/cycle-state && "
+    f"git -C <repo> commit -m <subject> && {_tool('round_close.py')} resume --root <repo> "
     "--guide <guide> --verification <verification report> --ledger <ledger>"
 )
 
@@ -10628,6 +10632,7 @@ def publish(
             done("observe", "another closing outcome comes first")
             return
         published = _git(root, "log", "-1", "--format=%H", "--", named)
+        round_close.require_one_version(root, "publish", ledger)
         rows = _rows(root, ledger, "HEAD")
         held = len(rows)
         closed = not state.settled or rows[-1]["Terminator"] != "none"

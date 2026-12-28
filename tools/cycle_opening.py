@@ -105,7 +105,8 @@ def package_condition(root: Path, plan: str) -> tuple[str, bool]:
     committed = committed_physical_path(root, "HEAD", plan)
     text = blob_at(root, "HEAD", committed).decode("utf-8")
     condition = text.split("~~~text\n", 1)[-1].split("\n~~~", 1)[0]
-    return condition, "**Execution mode:** plan-only" in text
+    mode = re.search(r"(?m)^\*\*Execution mode:\*\* (\S+)$", text)
+    return condition, mode is not None and mode[1] == "plan-only"
 
 
 def open_cycle(
@@ -137,8 +138,8 @@ def open_cycle(
         )
     if held:
         return opened_package(scope, held[0], planned)
-    round_close.require_one_version(root, "open-cycle", guide, goal_path, plan_path)
-    names = [goal_path, plan_path, f":(glob)**/{Path(plan_path).stem}-ledger-*"]
+    round_close.require_one_version(root, "open-cycle", guide)
+    names = [goal_path, plan_path, f":(glob)**/{Path(plan_path).stem}-*"]
     status = ["status", "--porcelain", "--untracked-files=all", "--", *names]
     if left := round_close.git(root, "open-cycle/left", *status):
         raise round_close.RoundCloseError(
@@ -304,7 +305,18 @@ def open_cycle(
                 (root / path).unlink()
             if isinstance(error, round_close.RoundCloseError):
                 # The step's own route names files this call just took away.
-                raise refuse(untail(error)[0]) from error
+                again = [
+                    *("python3", str(TOOLKIT_ROOT / "tools" / "round_close.py")),
+                    *("open-cycle", "--root", str(root), "--guide", guide),
+                    *("--goal-draft", str(goal_draft), "--pipeline", pipeline),
+                    *("--round-bound", str(round_bound)),
+                    *("--goal-loop", "yes" if goal_loop else "no"),
+                    *(["--plan-only"] if plan_only else []),
+                    *(part for value in trailers for part in ("--trailer", value)),
+                ]
+                raise round_close.RoundCloseError(
+                    f"open-cycle: {untail(error)[0]}; {next_step(shlex.join(again))}"
+                ) from error
         raise
     return opened_package(scope, opened_ledger["ledger"], planned)
 

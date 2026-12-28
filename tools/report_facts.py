@@ -48,7 +48,8 @@ def _wave_gate(run: Path) -> dict[str, Any]:
     for record in sorted((run / "close-round").glob("*-close.out")):
         steps = _json(record).get("steps") or ()
         gates = [row for row in steps if row.get("step") == "gate"]
-    return gates[0] if len(gates) == 1 and type(gates[0].get("exit")) is int else {}
+    one = len(gates) == 1 and type(gates[0].get("exit")) is int
+    return gates[0] if one and gates[0].get("detail") else {}
 
 
 def _gate_status(gates: Mapping[int, Any], waves: int, *, repair: bool) -> str:
@@ -367,11 +368,11 @@ def judged(facts: dict[str, Any], answers: Any) -> dict[str, Any]:
         owner = next(
             (part for part in (fields, sections, handoff) if name in part), None
         )
-        if owner is None or name == "Summary":
+        if owner is None or name in ("Summary", "Card results"):
             unknown.append(name)
         else:
             held = owner[name]
-            if not open_values(held) and not str(answer).startswith(str(held)):
+            if not open_values(held) and str(held) not in str(answer):
                 replaced.append(name)
             owner[name] = answer
     said = []
@@ -379,8 +380,8 @@ def judged(facts: dict[str, Any], answers: Any) -> dict[str, Any]:
         said.append(f"the report has no place for {', '.join(unknown)}")
     if still := open_values(facts):
         said.append(f"nobody answered {', '.join(still)}")
-    deviations = str(sections.get("Deviations from plan", "none")).strip(" `*_-.")
-    if replaced and deviations.lower().startswith("none"):
+    deviations = str(sections.get("Deviations from plan", "none")).strip(" `*_-–—.")
+    if replaced and (not deviations or deviations.lower().startswith("none")):
         said.append(
             f"{', '.join(replaced)} replaces a recorded value; say why under "
             "`Deviations from plan`"

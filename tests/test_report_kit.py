@@ -1037,6 +1037,9 @@ class ReportKitTests(unittest.TestCase):
                 f"- **{field}:** {filled}", 1, field
             ),
         )
+        silent = {"steps": [{**gate, "detail": ""}]}
+        close.write_text(json.dumps(silent))
+        self.assertEqual({}, report_facts._wave_gate(self.run_dir))
         close.write_text(json.dumps({"steps": []}))
         unread = {1: report_facts._wave_gate(self.run_dir)}
         for repair in (False, True):
@@ -1533,7 +1536,10 @@ class AuthorJudgmentTests(unittest.TestCase):
             name = "IMPL-1" if isinstance(empty, dict) else "State"
             with self.assertRaisesRegex(ValueError, "nobody answered"):
                 report_facts.judged(self.facts(), {**self.ANSWERS, name: empty})
-        for extra in ({"Surprise": "x"}, {"IMPL-9": {"outcome": "implemented"}}):
+        for extra in (
+            *({"Surprise": "x"}, {"IMPL-9": {"outcome": "implemented"}}),
+            {"Card results": "| `g.md#IMPL-1` | implemented | |"},
+        ):
             with self.assertRaisesRegex(
                 ValueError, f"no place for {next(iter(extra))}"
             ):
@@ -1544,7 +1550,7 @@ class AuthorJudgmentTests(unittest.TestCase):
 
     def test_a_recorded_value_is_replaced_only_with_a_stated_deviation(self) -> None:
         replaced = {**self.ANSWERS, "Result commit": "`def`"}
-        for none in ("none", "`none`", "None."):
+        for none in ("none", "`none`", "None.", "—"):
             with self.assertRaisesRegex(ValueError, "Result commit replaces"):
                 report_facts.judged(
                     self.facts(), {**replaced, "Deviations from plan": none}
@@ -1553,7 +1559,7 @@ class AuthorJudgmentTests(unittest.TestCase):
         fields = report_facts.judged(self.facts(), stated)["sections"]["Summary"]
         self.assertEqual("`def`", fields["fields"]["Result commit"])
         # Rows under a table's header extend it.
-        extended = {**self.ANSWERS, "Warnings": "x\nmore"}
+        extended = {**self.ANSWERS, "Warnings": "before\nx\nmore"}
         report_facts.judged(self.facts(), extended)
 
 

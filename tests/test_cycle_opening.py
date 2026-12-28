@@ -125,6 +125,7 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         theirs = {
             self.goal: "their goal\n",
             self.plan: "their plan\n",
+            ledger.replace("-ledger-", "-stages-"): "their stages\n",
             ledger: f"# Ledger\n\n**Cycle plan:** `{self.plan}`\n\n{table}\n",
         }
         for path, text in theirs.items():
@@ -182,10 +183,11 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         # A stray staged file is foreign to the package: the commit refuses it.
         (self.root / "stray.txt").write_text("stray\n", encoding="utf-8")
         base.git(self.root, "add", "stray.txt")
-        code, _out, err = self.open_cycle()
+        code, _out, err = self.open_cycle("--plan-only")
         self.assertEqual(1, code)
         self.assertIn("stray.txt", err)
-        self.assertEqual(round_close.NEXT_OPEN_CYCLE, untail(err.strip())[1])
+        again = shlex.split(str(untail(err.strip())[1]))
+        self.assertEqual(["--goal-loop", "yes", "--plan-only"], again[-3:])
         self.assertEqual(self.head, base.git(self.root, "rev-parse", "HEAD"))
         base.git(self.root, "rm", "-q", "--cached", "-f", "stray.txt")
         (self.root / "stray.txt").unlink()
