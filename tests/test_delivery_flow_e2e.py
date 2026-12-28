@@ -5,10 +5,7 @@ All writer and verifier evidence is generated locally; no runtime agent is launc
 
 from __future__ import annotations
 
-import contextlib
-import functools
 import hashlib
-import io
 import json
 import os
 import shlex
@@ -910,8 +907,6 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--measurement-repairs", measurement_repairs])
         if attempt_context is not None:
             args.extend(["--attempt-context", str(attempt_context)])
-        if getattr(self, "_workflow_prepare", False):
-            return self.historical_prepare(path, args, environment)
         return self.step(
             path,
             "prepare",
@@ -920,29 +915,6 @@ class DeliveryFlowFixture(unittest.TestCase):
             environment=environment,
             refusal=refusal,
         )
-
-    def historical_prepare(
-        self, path: str, args: list[str], environment: dict[str, str] | None
-    ) -> dict[str, Any]:
-        """The CLI step in-process, preparing the launcher shape the CLI never does."""
-        environ = child_environment(environment)
-        stdout = io.StringIO()
-        with (
-            patch.object(
-                wave_driver,
-                "prepare",
-                functools.partial(wave_driver.prepare, include_launcher=True),
-            ),
-            patch.dict(os.environ, environ, clear=True),
-            contextlib.chdir(self.root),
-            contextlib.redirect_stdout(stdout),
-        ):
-            status = wave_driver.main(args, environ)
-        argv = [sys.executable, str(ROOT / "tools" / "wave_driver.py"), *args]
-        log_step(path, "prepare", "wave_driver.py", argv, status, "ok", self.root)
-        self.assertEqual(status, 0, f"{path}/prepare: {stdout.getvalue()}")
-        payload: dict[str, Any] = json.loads(stdout.getvalue())
-        return payload
 
     def writer_commits(
         self,
@@ -1217,7 +1189,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         finally:
             del self._workflow_prepare
 
-    def _delegated_measure_only_return(self, run_id: str) -> tuple[str, str, str, str]:
+    def _delegated_measure_only_receipt(self, run_id: str) -> None:
         run_dir = self.records / run_id
         launch = json.loads((run_dir / "launch-input.json").read_text(encoding="utf-8"))
         calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
@@ -1296,16 +1268,6 @@ class DeliveryFlowFixture(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        returned = (
-            f"CODEX-OUT-SHA256={digest}\n"
-            "CODEX-EXIT=0\n"
-            "WRAPPER-EXIT=0\n"
-            "CODEX-DELIVERY=[]\n"
-            f"CODEX-FINAL-BEGIN\n{body}\nCODEX-FINAL-END\n"
-        )
-        Path(str(prefix) + ".launcher-return.txt").write_text(
-            returned, encoding="utf-8"
-        )
         Path(str(prefix) + ".integration.md").write_text(
             "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
             "|---|---|---|---|---|---|---|\n"
@@ -1314,10 +1276,6 @@ class DeliveryFlowFixture(unittest.TestCase):
             f"| IMPL-1 | measure-only | no product files are assigned | 0 | no product scope | none | {spec['base']} |\n",
             encoding="utf-8",
         )
-        stage = next(
-            item for item in call["workflow_stages"] if item["role"] == "launcher"
-        )
-        return stage["prompt"], returned, stage["model"], stage["effort"]
 
     def _workflow_transcript(
         self,
@@ -2855,59 +2813,30 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         )
         self.assertEqual("ok", result["status"])
 
-    def test_launcher_relaunch(self) -> None:
-        self._prepare_delegated_fixture("launcher_relaunch", "launcher-relaunch")
-        launcher_prompt, returned, model, effort = self._delegated_measure_only_return(
-            "launcher-relaunch"
+    def test_integrator_relaunch(self) -> None:
+        prepared = self._prepare_delegated_fixture(
+            "integrator_relaunch", "integrator-relaunch"
         )
+        self._delegated_measure_only_receipt("integrator-relaunch")
+        integrator = prepared["agents"][0]["stages"][0]
         first = self.directory / "workflow-attempt-1"
         second = self.directory / "workflow-attempt-2"
-        self._workflow_transcript(
-            launcher_prompt,
-            first,
-            "launcher-first",
-            assistant_text=returned,
-            model=model,
-            effort=effort,
-            session_id="00000000-0000-4000-8000-000000000001",
-        )
-        self._workflow_transcript(
-            launcher_prompt,
-            second,
-            "launcher-second",
-            assistant_text=returned,
-            model=model,
-            effort=effort,
-            session_id="00000000-0000-4000-8000-000000000001",
-        )
-        # An all-measure-only executor runs on past its empty delivery: the
-        # generated pipeline's integrator stage follows the launcher.
-        launch = json.loads(
-            (self.records / "launcher-relaunch" / "launch-input.json").read_text()
-        )
-        call = next(
-            row
-            for row in json.loads(Path(launch["calls"]).read_text())
-            if row["agent"] == "Agent 1"
-        )
-        integrator = next(
-            stage for stage in call["workflow_stages"] if stage["role"] == "integrator"
-        )
-        self._workflow_transcript(
-            integrator["prompt"],
-            second,
-            "integrator",
-            assistant_text="fixture integrator\nREMEASUREMENT=PASS",
-            model=integrator.get("model"),
-            effort=integrator.get("effort"),
-            append=True,
-        )
+        for attempt, directory in enumerate((first, second), 1):
+            self._workflow_transcript(
+                integrator["prompt"],
+                directory,
+                f"integrator-{attempt}",
+                assistant_text=f"fixture integrator attempt {attempt}\nREMEASUREMENT=PASS",
+                model=integrator["model"],
+                effort=integrator["effort"],
+                session_id="00000000-0000-4000-8000-000000000001",
+            )
         retained = self.step(
-            "launcher_relaunch",
+            "integrator_relaunch",
             "retain",
             "wave_driver.py",
             "retain",
-            "launcher-relaunch",
+            "integrator-relaunch",
             "--records-root",
             str(self.records),
             "--workflow-dir",
@@ -2915,16 +2844,15 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             "--workflow-dir",
             str(second),
         )
-        self.assertTrue(retained["retained"])
         self.assertTrue(
             any(
-                "launcher.attempt-2.jsonl" in row["record"]
+                "integrator.attempt-1.jsonl" in row["record"]
                 for row in retained["retained"]
             )
         )
         result = self.close_round(
-            "launcher_relaunch",
-            "launcher-relaunch",
+            "integrator_relaunch",
+            "integrator-relaunch",
             1,
             retain=True,
             extra=(
@@ -3004,16 +2932,6 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             output_path.write_text(output, encoding="utf-8")
             digest = hashlib.sha256(output.encode()).hexdigest()
             Path(str(prefix) + ".done").write_text(digest + "\n", encoding="utf-8")
-            returned = (
-                f"CODEX-OUT-SHA256={digest}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-                f"CODEX-DELIVERY={delivery}\n"
-                f"CODEX-FINAL-BEGIN\n{body}\nCODEX-FINAL-END\n"
-            )
-            if agent_name == "Agent 2":
-                returned = "wrapper died before publishing a receipt\n"
-            Path(str(prefix) + ".launcher-return.txt").write_text(
-                returned, encoding="utf-8"
-            )
             Path(str(prefix) + ".integration.md").write_text(
                 "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
                 "|---|---|---|---|---|---|---|\n"
@@ -3066,22 +2984,8 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 ),
                 encoding="utf-8",
             )
-            stage = next(
-                item for item in call["workflow_stages"] if item["role"] == "launcher"
-            )
-            workflow_dir = (
-                self.directory / f"workflow-{agent_name.replace(' ', '-')}-launcher"
-            )
-            self._workflow_transcript(
-                stage["prompt"],
-                workflow_dir,
-                f"refused-{card}",
-                assistant_text=returned,
-                model=stage["model"],
-                effort=stage["effort"],
-                session_id="00000000-0000-4000-8000-000000000001",
-            )
-            workflow_dirs.append(workflow_dir)
+            if agent_name == "Agent 2":
+                (prefix.parent / f"{prefix.name}.integration.md").unlink()
             integrator = next(
                 item for item in call["workflow_stages"] if item["role"] == "integrator"
             )
@@ -3095,6 +2999,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 assistant_text="Fixture remeasurement completed.\nREMEASUREMENT=PASS",
                 model=integrator["model"],
                 effort=integrator["effort"],
+                session_id="00000000-0000-4000-8000-000000000001",
             )
             workflow_dirs.append(integrator_dir)
             if status == "FAILED":

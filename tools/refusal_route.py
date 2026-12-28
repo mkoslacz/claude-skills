@@ -23,6 +23,10 @@ from typing import Any
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 REPAIR_SKILL = "toolkit-repair"
 NONE_ROUTE_PREFIX = "none at "
+LAUNCHER_REMOVED = (
+    "DELEGATED_LAUNCHER_REMOVED: the launcher stage is no longer supported; "
+    "prepare the wave again with wave_driver.py prepare"
+)
 #: A message's own `Next:` tail: the last one not inside a word, ending the message.
 TAIL = re.compile(r"(?:; )?(?<!\w)Next: (?P<route>(?:(?!Next: )[^\n])+)\Z")
 

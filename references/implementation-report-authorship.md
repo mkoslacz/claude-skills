@@ -69,8 +69,7 @@ as `REPORT_CONTRACT_IDENTITY`.
 
 For a Claude Workflow delegated workstream, retain these four report fields:
 
-1. The mechanical launcher's ID and observed model/effort; a direct run, which has none, names
-   `direct-runner`.
+1. The runner identifier `direct-runner`.
 2. The executor model and effort from its `.out` record.
 3. Both `CODEX-EXIT` and `WRAPPER-EXIT`, with the executor's token usage.
 4. The integrator table with its fresh per-card tests and resulting commit.
@@ -81,8 +80,7 @@ Claude→Codex uses `wave_driver.py prepare` and the cycle act, not `codex_wave.
 progress, `/workflows`, results, and the journal track each pipeline. The launch instant and
 `WORKFLOW_LAUNCH_INSTANT_REQUIRED` refusal are defined at
 `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
-The launcher label is `impl:<workstream>:<tier>:codex-<model>-<effort>`; later Workflow stage labels
-are `<role>:<workstream>:<tier>/<profile>`.
+Workflow stage labels are `<role>:<workstream>:<tier>/<profile>`.
 
 Name durable briefs, logs, markers, and tables in launch input; never use temporary storage. Codex
 briefs omit Claude-only parameters. The pinned sandbox may deny a capability a check needs; the
@@ -93,7 +91,7 @@ On the host, `python3 <resolved-toolkit>/tools/workflow_codex.py toolchain-rules
 
 ### Direct runner
 
-A new delegated wave has no launcher: its stages are `integrator` and `fix`, and each executor spec
+A delegated wave has stages `integrator` and `fix`. Each executor spec
 carries `"runner": "direct"`. `wave_driver.py prepare` writes `launch.workflow.js` as a guard that
 throws `DELEGATED_EXECUTOR_NOT_RUN` and returns `executor_runner`, the exact command to run first.
 A coordinator who launches the guard meets that refusal, and no stage starts.
@@ -101,7 +99,7 @@ A coordinator who launches the guard meets that refusal, and no stage starts.
 `workflow_codex.py run-wave --run-dir <run_dir>` is that command, run as a background shell command
 so no Claude turn waits. It captures Claude model evidence before it starts anything, then starts
 every executor concurrently, except one whose `.started` or `.done` marker exists: a re-run
-reattaches and launches nothing. Python waits, not a Claude stage; a wrapper that ended without
+waits for the existing executor. A wrapper that ended without
 `.done` is published as a `CODEX-EXIT=NOT-COMPLETED` receipt with its digest. Each receipt is then
 classified `ready`, `no_delivery` (an empty delivery whose report marks every card measure-only is
 `ready`) or `failed`. A rollout binding failure names `workflow_codex.py rebind`, after which a
@@ -112,16 +110,12 @@ integrator `REMEASUREMENT=FAIL`, or an executor `FAILED` card the integrator's r
 clear with `REMEASUREMENT=PASS`. Exit 0 renders, 1 reports a failed
 workstream and 75 reports `--max-wait-seconds` expired with executors still running.
 
-`workflow_codex.py collect` and wave close read `.out` and `.done` from disk and need no
-`.launcher-return.txt`; a digest that no longer matches is `DELEGATED_RETURN_INCOMPLETE`, and close
-records `launcher_model` as `direct-runner`. `wave_driver.py retain` keeps `integrator` and `fix`
-transcripts only, and `stage_due` reads the published receipt where a launcher run reads its
-launcher: no-delivery stages go to `not_run`, and a due stage without its transcript refuses
-retention by name. A direct run's session proof is anchored on its `integrator` record, because
-nothing else ran in the dispatching session: another session is `EXECUTOR_INVOCATION_MISMATCH`.
-`workflow_codex.py resume` starts a direct run at `integrator`, and refuses `--from-role launcher`.
-The launcher, `wait` and three-stage text in the sections around this one describes a run
-prepared with a launcher, which retention, close and honouring still accept unchanged.
+`workflow_codex.py collect` and wave close read `.out` and `.done` from disk. A digest that no
+longer matches is `DELEGATED_RETURN_INCOMPLETE`. Close records `launcher_model` as `direct-runner`.
+The integrator's retained record proves the dispatching session. Another session is
+`EXECUTOR_INVOCATION_MISMATCH`. `workflow_codex.py resume` starts at `integrator` by default.
+A spec without `"runner": "direct"` or a request for the retired `launcher` stage returns
+`DELEGATED_LAUNCHER_REMOVED` and instructs the operator to prepare the wave again.
 
 ### Prepare and retain
 
@@ -166,43 +160,19 @@ digest and retains the transcript; a missing or ambiguous completed match refuse
 `--workflow-dir` to include the original Workflow directory when a resume runs in another session.
 A Workflow-tool resume into the same directory is read from its journal: a stage started again
 under the same `key` after its earlier start ended is that stage's next attempt.
-For a delegated pipeline, the starting launcher's transcript is the launcher record; a reattaching
-launcher transcript is kept beside it. A resumed stage transcript replaces that stage's kept record,
-preserving the earlier record as `<stem>.<role>.attempt-<n>.jsonl`; stages before the resumed stage
-keep their existing record without needing a transcript in the new Workflow directory. Different
-transcripts for one stage attempt still refuse. The starting launcher's transcript proves which
-session started the wrapper. For a delegated pipeline, the end verdict comes from the launcher's
-last attempt transcript, including a reattach, read with the generated pipeline's own launcher
-checks, which `stage_due` reads too. When that attempt shows no delivery, each later stage without a transcript is listed in the returned
-`not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that has one refuses
-retention; an attempt that ends the pipeline with `DELEGATED_EXECUTOR_FAILED` lists them with that
-reason the same way. Each such stage is judged by `stage_due` itself over the launcher record retain
-keeps: a stage it still owes (after `workflow_codex.py rebind` republished a delivering receipt, or
-once a resume was rendered through it) goes to the returned `owed` field with that reason instead, and
-the records are still written. An incomplete launcher return ends nothing, so each later stage still
-needs its one match.
+A resumed stage transcript replaces that stage's kept record and preserves the earlier record as
+`<stem>.<role>.attempt-<n>.jsonl`. Earlier stages keep their records. Competing transcripts for one
+attempt refuse retention. The published receipt decides which stages are due. Absent transcripts
+after `DELEGATED_NO_DELIVERY` or `DELEGATED_EXECUTOR_FAILED` go to `not_run`, while a stage still
+due after a rendered resume can appear in `owed`. A transcript after a terminal receipt requires
+a resumed attempt.
 
-### Wait, resume and attribution
+### Resume and attribution
 
-The mechanical launcher resolves the canonical newest economy model/effort and reads no
-implementation files. It copies the Codex brief byte-for-byte and starts `tools/workflow_codex.sh`.
-It waits with `workflow_codex.py wait --spec <spec> [--seconds N]`; the parser defaults to 50
-seconds, and `N` must satisfy `0 < N <= 60`. An out-of-range value refuses with
-`DELEGATED_WAIT_BOUND`; exit 75 means the run is still incomplete when that bounded wait expires.
-`--rounds N` defaults to 1 and must be positive, and `N × --seconds` must not exceed 540; the wait
-repeats the bounded check up to N rounds and exits 75 only after every round expires.
-After a delegated launch, the orchestrator runs `workflow_codex.py threads --spec <spec>` to open each worker's thread.
-If the wrapper is gone while `.done` is absent, the wait returns a terminal stdout receipt with
-`CODEX-EXIT=NOT-COMPLETED`. The Workflow launcher remains the visible waiter and returns the wait
-command's complete stdout verbatim. If its turn ends before `CODEX-EXIT`, the generated launcher
-reattaches to that same run and brief, bounded by its retry limit, and refuses when no complete
-return is published; it does not start a second execution.
-
-An interrupted delegated run, whether a Claude stage stopped while its executor runs or after it
-published, is recovered by rerunning the same prepared `launch.workflow.js`; the `.started` and
-`.done` markers make each launcher re-attach to its executor instead of starting a second one.
-`workflow_codex.py status --spec <spec>` names each workstream's state first. `workflow_codex.py
-resume` keeps its own purpose, re-rendering stages from fresh model evidence.
+Rerun the same `workflow_codex.py run-wave` command to continue waiting for an interrupted
+delegated executor. `workflow_codex.py status --spec <spec>` names each workstream's state and
+`workflow_codex.py threads --spec <spec>` prints worker thread links.
+`workflow_codex.py resume` renders stages from fresh model evidence.
 
 For an interrupted native Claude writer wave, stop the original Workflow, run
 `wave_driver.py resume <run-id>`, launch the script it prints with the real `args.launchedAt`, and
@@ -237,8 +207,7 @@ Every card needs its own `test` or `no-test-owed` row. Card readings belong to `
 which records each card's guide-time readings in `required-readings.json`, and to the independent
 verifier, which re-measures every card. Only the fix stage's own rows may use a `control` row, in
 the form `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it satisfies neither row requirement and never makes remeasurement fail. An unchanged worktree result is
-`DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
-integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with
+`DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The integrator runs at the card's own resolved tier pair with
 an explicit effort, re-runs the pending checks and every failing check of a `FAILED` card, and ends
 its return with `REMEASUREMENT=FAIL` when any re-run check exited non-zero, missed its card's
 expectation or was not run, or the executor ended `blocked`, or `REMEASUREMENT=PASS` otherwise. The

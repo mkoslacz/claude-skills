@@ -28,7 +28,6 @@ import io
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
 import unittest
@@ -148,7 +147,7 @@ def native_records(
     ]
 
 
-#: The orchestrating session an executor act names; the launcher stage records it.
+#: The orchestrating session an executor act names, recorded by the integrator.
 DELEGATED_SESSION = "11111111-2222-4333-8444-555555555555"
 
 
@@ -158,8 +157,7 @@ def delegated_round(
     """One agent launched as a top-level Codex thread under an approved executor act.
 
     Writes the decision register, the declaration and its launch calls, and the
-    executor's own record, which names no session; returns the guide. No
-    launcher record is written.
+    executor's own record and receipt. The caller supplies any stage records.
     """
 
     from tools.delegated_routing import executor_choice_proof
@@ -179,17 +177,8 @@ def delegated_round(
         encoding="utf-8",
     )
     spec_path = root / "codex-A.launch.json"
-    launcher_brief = root / "codex-A.launcher.md"
-    launch_command = shlex.join(
-        [
-            sys.executable,
-            str(Path(__file__).resolve().parents[1] / "tools/workflow_codex.py"),
-            "launch",
-            "--spec",
-            str(spec_path.resolve()),
-        ]
-    )
-    launcher_brief.write_text(launch_command + "\n", encoding="utf-8")
+    spec_path.write_text(json.dumps({"runner": "direct", "cards": ["IMPL-1"]}))
+    publish_receipt(root, wrapper_receipt(["a.txt"]))
     call = {
         "agent": "Agent 1",
         "record": str(records / "executor.jsonl"),
@@ -198,13 +187,7 @@ def delegated_round(
         "executor_choice": "docs/cycle-state/decisions.md#E-01",
         "cycle_invocation": f"claude-code:{DELEGATED_SESSION}",
         "workflow_executor": str(spec_path),
-        "workflow_stages": [
-            {
-                "role": "launcher",
-                "prompt": "launch stage",
-                "brief": str(launcher_brief),
-            }
-        ],
+        "workflow_stages": [{"role": "integrator"}, {"role": "fix"}],
     }
     (records / TIER.LAUNCH_CALLS_FILENAME).write_text(json.dumps([call]))
     entry: dict[str, Any] = {
@@ -221,10 +204,7 @@ def delegated_round(
     }
     if stages is not None:
         entry["workflow_stages"] = stages
-        # The pipeline run whose saved stage returns show which stages ran.
-        run = root / "codex-A.launch.json"
-        run.write_text(json.dumps({"prefix": str(root / "codex-A")}))
-        entry["workflow_executor"] = str(run)
+        entry["workflow_executor"] = str(spec_path)
     (records / TIER.RESOLUTION_FILENAME).write_text(
         json.dumps(
             {
@@ -255,74 +235,26 @@ def delegated_round(
     return guide
 
 
-def write_launcher(
+def write_stage(
     records: Path,
-    session: str,
+    session: str = DELEGATED_SESSION,
     *,
+    role: str = "integrator",
     model: str | None = "model-a",
     effort: str | None = "effort-1",
-    returned: str = "answer",
-    started: bool = True,
-    launch_command: str | None = None,
 ) -> Path:
-    """The launcher stage's own Workflow record, kept beside the executor's."""
-
-    path = records / "executor.launcher.jsonl"
+    path = records / f"executor.{role}.jsonl"
     rows = native_records(model=model, effort=effort)
-    for row in rows:
-        row["sessionId"] = session
-    final = rows[-1]
-    if started:
-        call = json.loads((records / TIER.LAUNCH_CALLS_FILENAME).read_text())[0]
-        command = (
-            launch_command
-            or Path(call["workflow_stages"][0]["brief"]).read_text().strip()
-        )
-        tool_id = "launch-wrapper"
-        rows[-1] = {
-            **final,
-            "message": {
-                **final["message"],
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "name": "Bash",
-                        "id": tool_id,
-                        "input": {"command": command},
-                    }
-                ],
-                "stop_reason": "tool_use",
-            },
-        }
-        rows.append(
-            {
-                "type": "user",
-                "sessionId": session,
-                "message": {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": tool_id,
-                            "content": "wrapper started\n",
-                            "is_error": False,
-                        }
-                    ],
-                },
-            }
-        )
-    rows.append(
-        {
-            **final,
-            "message": {
-                **final["message"],
-                "content": [{"type": "text", "text": returned}],
-                "stop_reason": "end_turn",
-            },
-        }
+    path.write_text(
+        "".join(json.dumps({**row, "sessionId": session}) + "\n" for row in rows)
     )
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     return path
+
+
+def publish_receipt(root: Path, receipt: str) -> None:
+    data = receipt.encode()
+    (root / "codex-A.out").write_bytes(data)
+    (root / "codex-A.done").write_text(hashlib.sha256(data).hexdigest() + "\n")
 
 
 def wrapper_receipt(
@@ -333,17 +265,7 @@ def wrapper_receipt(
     return (
         f"CODEX-EXIT={exit_code}\nWRAPPER-EXIT={wrapper}\n"
         f"CODEX-DELIVERY={json.dumps(delivery)}\n"
-        "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
-    )
-
-
-def launcher_return(
-    delivery: list[str], *, exit_code: str = "0", wrapper: str = "0"
-) -> str:
-    """The wrapper return a delegated launcher relays; no delivery ends its pipeline."""
-
-    return f"CODEX-OUT-SHA256={'0' * 64}\n" + wrapper_receipt(
-        delivery, exit_code=exit_code, wrapper=wrapper
+        "CODEX-FINAL-BEGIN\nIMPL-1: OK\nTerminal state: complete\nCODEX-FINAL-END\n"
     )
 
 
@@ -1530,10 +1452,12 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
 
     def test_a_kept_stage_records_resume_history_is_kept_with_it(self) -> None:
         record = self.write_record("one")
-        for name in ("one.launcher.jsonl", "one.launcher.attempt-2.jsonl"):
+        for name in ("one.integrator.jsonl", "one.integrator.attempt-2.jsonl"):
             (self.records / name).write_text("{}\n", encoding="utf-8")
         paths = TIER.collect_record_paths(
-            directory=self.records, explicit=[], kept=frozenset({"one.launcher.jsonl"})
+            directory=self.records,
+            explicit=[],
+            kept=frozenset({"one.integrator.jsonl"}),
         )
         self.assertEqual(paths, [record])
 
@@ -1900,7 +1824,7 @@ class DelegatedPreflightTests(unittest.TestCase):
                 ]
                 self.assertEqual(["initialize", "initialized", "model/list"], methods)
 
-    def test_the_executor_recheck_reads_the_launcher_record_session(self) -> None:
+    def test_the_executor_recheck_reads_the_integrator_record_session(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             records = root / "records"
@@ -1911,8 +1835,16 @@ class DelegatedPreflightTests(unittest.TestCase):
                 out = io.StringIO()
                 with redirect_stdout(out), redirect_stderr(io.StringIO()):
                     status = TIER.main(
-                        ["check", "--guide", str(guide), "--records", str(records)]
-                        + ["--json"]
+                        [
+                            "check",
+                            "--guide",
+                            str(guide),
+                            "--resolution",
+                            str(records / TIER.RESOLUTION_FILENAME),
+                            "--record",
+                            str(records / "executor.jsonl"),
+                            "--json",
+                        ]
                     )
                 rows = json.loads(out.getvalue())["rows"]
                 return status, [(row["verdict"], row["notes"]) for row in rows]
@@ -1926,38 +1858,17 @@ class DelegatedPreflightTests(unittest.TestCase):
                             TIER.REFUSED,
                             [
                                 "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNREADABLE: "
-                                "executor.jsonl names no session and its launcher "
-                                "record executor.launcher.jsonl is absent"
+                                "executor.jsonl names no session and its integrator "
+                                "record executor.integrator.jsonl is absent"
                             ],
                         )
                     ],
                 ),
             )
-            # The starting session in the launcher record is sufficient, even
-            # when its result includes the wrapper's launch marker.
-            launch_call = json.loads(
-                (records / TIER.LAUNCH_CALLS_FILENAME).read_text()
-            )[0]
-            launch_brief = (
-                Path(launch_call["workflow_stages"][0]["brief"]).read_text().strip()
-            )
-            write_launcher(
-                records,
-                DELEGATED_SESSION,
-                returned="wrapper started\nLAUNCH_DONE_RC=0",
-            )
-            self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
-            write_launcher(
-                records,
-                DELEGATED_SESSION,
-                returned="wrapper started\nWAIT-RC=0",
-                launch_command=f"{launch_brief} && python3 workflow_codex.py wait",
-            )
-            self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
-            write_launcher(records, DELEGATED_SESSION)
+            write_stage(records)
             self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
             other = "99999999-8888-4777-8666-555555555555"
-            write_launcher(records, other)
+            write_stage(records, other)
             self.assertEqual(
                 check(),
                 (
@@ -2014,10 +1925,10 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         self,
         declared: str,
         recorded: str,
-        roles: tuple[str, ...] = ("launcher", "integrator"),
+        roles: tuple[str, ...] = ("integrator",),
         delivery: tuple[str, ...] = (),
     ) -> Path:
-        """A delegated round whose launcher returned *delivery*; none ends it there."""
+        """A delegated round with a published receipt and declared stage pairs."""
 
         guide = delegated_round(
             self.root,
@@ -2032,17 +1943,10 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                 for role in roles
             ],
         )
-        self.launcher(recorded, delivery)
+        self.publish(wrapper_receipt(list(delivery)))
+        if not delivery:
+            self.keep("integrator", recorded)
         return guide
-
-    def launcher(self, effort: str, delivery: tuple[str, ...] = ()) -> None:
-        write_launcher(
-            self.records,
-            DELEGATED_SESSION,
-            model=self.MODEL,
-            effort=effort,
-            returned=launcher_return(list(delivery)),
-        )
 
     def ran(self, role: str) -> None:
         """The stage's own saved return: its pipeline's evidence that it ran."""
@@ -2052,12 +1956,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
     def keep(self, role: str, effort: str) -> None:
         """The stage's own Workflow record, kept beside the executor's."""
 
-        (self.records / f"executor.{role}.jsonl").write_text(
-            "".join(
-                json.dumps(row) + "\n"
-                for row in native_records(model=self.MODEL, effort=effort)
-            )
-        )
+        write_stage(self.records, role=role, model=self.MODEL, effort=effort)
 
     def native(self, declared: str, recorded: str) -> Path:
         guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "economy")))
@@ -2073,7 +1972,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
     def test_a_stage_transcript_at_another_effort_is_a_mismatch(self) -> None:
         guide = self.delegated("low", "max")
         mismatch = (
-            "STAGE_PAIR_MISMATCH: launcher stage record executor.launcher.jsonl "
+            "STAGE_PAIR_MISMATCH: integrator stage record executor.integrator.jsonl "
             f"declared model={self.MODEL} effort=low, recorded model={self.MODEL} "
             "effort=max; the launch input's session_effort_override={} does not "
             "explain it"
@@ -2091,7 +1990,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                     (
                         TIER.AGREE,
                         [
-                            "launcher stage record executor.launcher.jsonl: effort "
+                            "integrator stage record executor.integrator.jsonl: effort "
                             "max above declared low, explained by the launch "
                             "input's session_effort_override"
                         ],
@@ -2106,7 +2005,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             (TIER.EXIT_MISMATCH, [(TIER.MISMATCH, [mismatch.format("xhigh")])]),
         )
         # A stage that ran at its declared pair needs no explanation at all.
-        self.launcher("low")
+        self.keep("integrator", "low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
 
     def test_a_native_writer_above_its_declared_effort_needs_a_recorded_override(
@@ -2176,6 +2075,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
 
     def test_an_unkept_record_of_a_stage_that_ran_is_refused_by_name(self) -> None:
         guide = self.delegated("low", "low")
+        (self.records / "executor.integrator.jsonl").unlink()
         self.ran("integrator")
         missing = (
             "STAGE_RECORD_MISSING: integrator stage record executor.integrator.jsonl "
@@ -2232,56 +2132,22 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         resolution.write_text(kept)
         self.keep("integrator", "low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
-        # Every pipeline starts with its launcher, which started this executor.
-        (self.records / "executor.launcher.jsonl").unlink()
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [
-                    (
-                        TIER.REFUSED,
-                        [
-                            "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNREADABLE: "
-                            "executor.jsonl names no session and its launcher "
-                            "record executor.launcher.jsonl is absent",
-                            "STAGE_RECORD_MISSING: launcher stage record "
-                            "executor.launcher.jsonl was not kept; the executor "
-                            "record executor.jsonl shows the stage ran",
-                        ],
-                    )
-                ],
-            ),
-        )
 
-    STAGES = ("launcher", "integrator", "fix")
+    STAGES = ("integrator", "fix")
+    SESSION_UNPROVEN = (
+        "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNREADABLE: executor.jsonl "
+        "names no session and its integrator record executor.integrator.jsonl is absent"
+    )
 
-    def due(
-        self, role: str, through: str = "fix", source: str = "executor.launcher.jsonl"
-    ) -> str:
+    def due(self, role: str, through: str = "fix", source: str = "codex-A.out") -> str:
         return (
             f"STAGE_RECORD_MISSING: {role} stage record executor.{role}.jsonl was not "
-            f"kept; the launcher return in {source} did not end the "
+            f"kept; the direct receipt {source} did not end the "
             f"pipeline with DELEGATED_NO_DELIVERY, so the stage was due through {through}"
         )
 
-    def relay(self, returned: str) -> None:
-        """The launcher stage's kept record, whose last turn returned *returned*."""
-
-        write_launcher(
-            self.records,
-            DELEGATED_SESSION,
-            model=self.MODEL,
-            effort="low",
-            returned=returned,
-        )
-
     def publish(self, receipt: str) -> None:
-        """The wrapper's published return: `.out` and the `.done` digest binding it."""
-
-        data = receipt.encode()
-        (self.root / "codex-A.out").write_bytes(data)
-        (self.root / "codex-A.done").write_text(hashlib.sha256(data).hexdigest() + "\n")
+        publish_receipt(self.root, receipt)
 
     def resumed(self, first: str, through: str) -> None:
         """What `workflow_codex.py resume --from-role --through-role` renders."""
@@ -2292,33 +2158,39 @@ class DelegatedStageEffortTests(TierHonouringFixture):
 
     def test_a_stage_the_pipeline_never_ran_stays_silent(self) -> None:
         guide = self.delegated("low", "low", roles=self.STAGES)
-        # A launcher that returned DELEGATED_NO_DELIVERY ended its pipeline, so
-        # only its own record is owed.
+        self.records.joinpath("executor.integrator.jsonl").unlink()
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
         # A delivering one resumed through `--through-role integrator` owed that
         # stage alone.
-        self.launcher("low", ("delivered.txt",))
+        self.publish(wrapper_receipt(["delivered.txt"]))
         self.resumed("integrator", "integrator")
         self.keep("integrator", "low")
         self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
 
-    def test_a_delivering_launcher_owes_every_later_stage_record(self) -> None:
-        # OP-35: with no later stage record and no saved return, a launcher whose
-        # return delivered read `agree`, as if its pipeline had ended there. The
-        # fix stage is owed only after a failed integrator re-measurement.
+    def test_a_delivering_executor_owes_the_integrator(self) -> None:
         guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
         self.assertEqual(
             self.reading(guide),
-            (TIER.EXIT_REFUSED, [(TIER.REFUSED, [self.due("integrator")])]),
+            (
+                TIER.EXIT_REFUSED,
+                [(TIER.REFUSED, [self.SESSION_UNPROVEN, self.due("integrator")])],
+            ),
         )
         # The run owes its stages through the furthest stage it was resumed to.
-        self.resumed("launcher", "launcher")
         self.resumed("integrator", "integrator")
         self.assertEqual(
             self.reading(guide),
             (
                 TIER.EXIT_REFUSED,
-                [(TIER.REFUSED, [self.due("integrator", through="integrator")])],
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            self.SESSION_UNPROVEN,
+                            self.due("integrator", through="integrator"),
+                        ],
+                    )
+                ],
             ),
         )
         self.keep("integrator", "low")
@@ -2346,9 +2218,9 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                     encoding="utf-8",
                 )
                 self.assertEqual(
-                    "the launcher return in executor.launcher.jsonl did not end the "
+                    "the direct receipt codex-A.out did not end the "
                     "pipeline with DELEGATED_NO_DELIVERY, so the stage was due through fix",
-                    stage_due(self.records / "executor.jsonl", run, "fix"),
+                    stage_due(run, "fix"),
                 )
                 self.assertEqual(
                     self.reading(guide),
@@ -2400,50 +2272,37 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             ),
         )
 
-    def test_an_unreadable_launcher_return_never_shows_a_stage_did_not_run(
-        self,
-    ) -> None:
+    def test_an_unreadable_receipt_never_shows_a_stage_did_not_run(self):
         guide = self.delegated("low", "low")
-        launcher = self.records / "executor.launcher.jsonl"
-        rows = [json.loads(line) for line in launcher.read_text().splitlines()]
+        self.records.joinpath("executor.integrator.jsonl").unlink()
         missing = (
             "STAGE_RECORD_MISSING: integrator stage record executor.integrator.jsonl was "
-            "not kept; nothing shows whether the stage ran: the launcher record "
-            "executor.launcher.jsonl "
+            "not kept; nothing shows whether the stage ran: the direct receipt "
+            "codex-A.out is unreadable: "
         )
-        # A launcher whose turn ended in a tool call holds no completed return.
-        rows[-1]["message"]["stop_reason"] = "tool_use"
-        launcher.write_text("".join(json.dumps(row) + "\n" for row in rows))
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [(TIER.REFUSED, [missing + "holds no completed return"])],
-            ),
-        )
-        for damage, reason in (("not json\n", "is unreadable"), (None, "is absent")):
-            if damage is None:
-                launcher.unlink()
-            else:
-                launcher.write_text(damage)
-            with self.subTest(reason=reason):
-                status, read = self.reading(guide)
+        for damage in (b"tampered", None):
+            with self.subTest(damage=damage):
+                out = self.root / "codex-A.out"
+                if damage is None:
+                    out.unlink()
+                else:
+                    out.write_bytes(damage)
+                status, rows = self.reading(guide)
                 self.assertEqual(
-                    (status, read[0][0], read[0][1][-1]),
-                    (TIER.EXIT_REFUSED, TIER.REFUSED, missing + reason),
+                    (status, rows[0][0]), (TIER.EXIT_REFUSED, TIER.REFUSED)
                 )
+                self.assertTrue(rows[0][1][-1].startswith(missing), rows)
 
-    def test_a_launcher_whose_executor_failed_ended_its_pipeline_there(self) -> None:
-        # OP-35: each of these returns read as owing every later stage, though the
-        # generated pipeline throws DELEGATED_EXECUTOR_FAILED at its launcher.
+    def test_an_executor_that_failed_ends_its_pipeline_there(self) -> None:
         guide = self.delegated("low", "low", roles=self.STAGES)
         # The pipeline reads a return's lines as JavaScript does: CRLF delivered.
-        self.relay(launcher_return(["a.txt"]).replace("\n", "\r\n"))
+        self.records.joinpath("executor.integrator.jsonl").unlink()
+        self.publish(wrapper_receipt(["a.txt"]).replace("\n", "\r\n", 3))
         self.assertEqual(
             self.reading(guide),
             (
                 TIER.EXIT_REFUSED,
-                [(TIER.REFUSED, [self.due(role) for role in self.STAGES[1:2]])],
+                [(TIER.REFUSED, [self.SESSION_UNPROVEN, self.due("integrator")])],
             ),
         )
         not_completed = (
@@ -2451,11 +2310,11 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             "wrapper process 7 ended without publishing codex-A.done\nCODEX-FINAL-END\n"
         )
         for failed in (
-            launcher_return(["a.txt"], exit_code="1", wrapper="1"),
+            wrapper_receipt(["a.txt"], exit_code="1", wrapper="1"),
             not_completed,
-            launcher_return(["a.txt"], wrapper="1"),
+            wrapper_receipt(["a.txt"], wrapper="1"),
         ):
-            self.relay(failed)
+            self.publish(failed)
             with self.subTest(returned=failed):
                 self.assertEqual(
                     self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])])
@@ -2463,8 +2322,8 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         # After `rebind`, a resume of the run starts the stages it renders.
         self.resumed("integrator", "fix")
         resumed = (
-            " stage record executor.{0}.jsonl was not kept; the launcher return in "
-            "executor.launcher.jsonl ended the pipeline with DELEGATED_EXECUTOR_FAILED, "
+            " stage record executor.{0}.jsonl was not kept; the direct receipt "
+            "codex-A.out ended the pipeline with DELEGATED_EXECUTOR_FAILED, "
             "but a resume of its run was rendered through fix, so the stage was due"
         )
         self.assertEqual(
@@ -2475,171 +2334,43 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                     (
                         TIER.REFUSED,
                         [
-                            "STAGE_RECORD_MISSING: " + role + resumed.format(role)
-                            for role in ("integrator",)
+                            self.SESSION_UNPROVEN,
+                            "STAGE_RECORD_MISSING: integrator"
+                            + resumed.format("integrator"),
                         ],
                     )
                 ],
             ),
         )
 
-    def test_a_reattached_launcher_is_judged_by_the_return_its_pipeline_ended_on(
-        self,
-    ) -> None:
-        # OP-35: `retain` keeps a reattached launcher's first turn, which holds no
-        # CODEX-EXIT, while its pipeline decided on a later attempt's return.
-        guide = self.delegated("low", "low", roles=self.STAGES)
-        self.relay("I will keep waiting")
-        agree = (TIER.EXIT_OK, [(TIER.AGREE, [])])
-        # Without a wrapper receipt no attempt could relay a CODEX-EXIT=0 return.
-        self.assertEqual(self.reading(guide), agree)
-        for receipt in (
-            wrapper_receipt([]),
-            wrapper_receipt(["a.txt"], exit_code="1", wrapper="1"),
-        ):
-            self.publish(receipt)
-            with self.subTest(receipt=receipt):
-                self.assertEqual(self.reading(guide), agree)
-        self.publish(wrapper_receipt(["a.txt"]))
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [
-                    (
-                        TIER.REFUSED,
-                        [
-                            self.due(role, source="codex-A.out")
-                            for role in self.STAGES[1:2]
-                        ],
-                    )
-                ],
-            ),
-        )
-        # The integrator saves the launcher return its pipeline went on with.
-        for name in ("codex-A.out", "codex-A.done"):
-            (self.root / name).unlink()
-        (self.root / "codex-A.launcher-return.txt").write_text(
-            launcher_return(["a.txt"])
-        )
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [
-                    (
-                        TIER.REFUSED,
-                        [
-                            self.due(role, source="codex-A.launcher-return.txt")
-                            for role in self.STAGES[1:2]
-                        ],
-                    )
-                ],
-            ),
-        )
-
-    def test_a_prose_codex_exit_line_is_not_a_header_line(self) -> None:
-        # v69 CR-01: wave c23-16127-w1's launcher B led its relay with
-        # `CODEX-EXIT=0 for workstream B …`. The pipeline's /^CODEX-EXIT=(\S+)$/gm
-        # skipped that line and ran on; honouring counted it and refused the round.
-        guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
-        prose = "CODEX-EXIT=0 for workstream A, its wait output is below, verbatim.\n\n"
-        self.relay(prose + "```\n" + launcher_return(["a.txt"]))
-        self.assertEqual(
-            self.reading(guide),
-            (TIER.EXIT_REFUSED, [(TIER.REFUSED, [self.due("integrator")])]),
-        )
-        self.keep("integrator", "low")
-        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
-        # Prose alone holds no CODEX-EXIT, so the pipeline reattached its launcher
-        # and the wrapper's published return decided.
-        (self.records / "executor.integrator.jsonl").unlink()
-        self.relay(prose)
-        self.publish(wrapper_receipt(["a.txt"]))
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [(TIER.REFUSED, [self.due("integrator", source="codex-A.out")])],
-            ),
-        )
-
-    def test_an_unreadable_deciding_return_never_shows_a_stage_did_not_run(
-        self,
-    ) -> None:
+    def test_a_malformed_receipt_never_shows_a_stage_did_not_run(self):
         guide = self.delegated("low", "low")
+        self.records.joinpath("executor.integrator.jsonl").unlink()
         unknown = (
             "STAGE_RECORD_MISSING: integrator stage record executor.integrator.jsonl was "
             "not kept; nothing shows whether the stage ran: "
+            "the direct receipt codex-A.out is incomplete: "
         )
-        kept = "the launcher return in executor.launcher.jsonl is incomplete: "
-        # Returns the pipeline throws DELEGATED_RETURN_INCOMPLETE on.
         for returned, reason in (
             (
-                launcher_return([]).replace("WRAPPER", "CODEX-EXIT=1\nWRAPPER"),
-                kept + "it holds 2 CODEX-EXIT lines",
+                wrapper_receipt([]).replace("WRAPPER", "CODEX-EXIT=1\nWRAPPER"),
+                "it holds 2 CODEX-EXIT lines",
             ),
             (
-                wrapper_receipt(["a.txt"]),
-                kept + "it holds 0 CODEX-OUT-SHA256 and 1 CODEX-DELIVERY lines",
+                wrapper_receipt([]).replace("=[]", "=[1]"),
+                "its CODEX-DELIVERY is no list of paths",
             ),
             (
-                launcher_return([]).replace("=[]", "=[1]"),
-                kept + "its CODEX-DELIVERY is no list of paths",
-            ),
-            (
-                launcher_return([]).replace("=[]", "=["),
-                kept + "its CODEX-DELIVERY is no list of paths",
+                wrapper_receipt([]).replace("=[]", "=["),
+                "its CODEX-DELIVERY is no list of paths",
             ),
         ):
-            self.relay(returned)
+            self.publish(returned)
             with self.subTest(returned=returned):
+                status, rows = self.reading(guide)
                 self.assertEqual(
-                    self.reading(guide),
-                    (TIER.EXIT_REFUSED, [(TIER.REFUSED, [unknown + reason])]),
-                )
-        self.relay("I will keep waiting")
-        receipt = "the wrapper receipt codex-A.out is unreadable: "
-        self.publish(wrapper_receipt([]))
-        (self.root / "codex-A.out").write_text(wrapper_receipt(["a.txt"]))
-        self.assertEqual(
-            self.reading(guide),
-            (
-                TIER.EXIT_REFUSED,
-                [
-                    (
-                        TIER.REFUSED,
-                        [
-                            unknown
-                            + receipt
-                            + "DELEGATED_RETURN_INCOMPLETE: completion digest differs"
-                        ],
-                    )
-                ],
-            ),
-        )
-        (self.root / "codex-A.done").unlink()
-        status, rows = self.reading(guide)
-        self.assertEqual((status, rows[0][0]), (TIER.EXIT_REFUSED, TIER.REFUSED))
-        self.assertTrue(rows[0][1][-1].startswith(unknown + receipt), rows[0][1])
-        (self.root / "codex-A.out").unlink()
-        saved = self.root / "codex-A.launcher-return.txt"
-        for damage, reason in (
-            (
-                b"I will now wait.\n",
-                "the launcher return in codex-A.launcher-return.txt is incomplete: "
-                "it holds 0 CODEX-EXIT lines",
-            ),
-            (
-                b"\xff\n",
-                "the saved launcher return codex-A.launcher-return.txt is unreadable",
-            ),
-        ):
-            saved.write_bytes(damage)
-            with self.subTest(reason=reason):
-                self.assertEqual(
-                    self.reading(guide),
-                    (TIER.EXIT_REFUSED, [(TIER.REFUSED, [unknown + reason])]),
+                    (status, rows[0][0], rows[0][1][-1]),
+                    (TIER.EXIT_REFUSED, TIER.REFUSED, unknown + reason),
                 )
 
 
@@ -2697,24 +2428,13 @@ class DirectRunnerHonouringTests(TierHonouringFixture):
         rows = json.loads(out)["rows"]
         return status, [(row["verdict"], row["notes"]) for row in rows]
 
-    def test_only_a_historical_declaration_keeps_a_launcher_record_name(self) -> None:
+    def test_only_declared_direct_stage_records_are_kept(self):
         self.direct()
         direct = TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
         self.assertEqual(
             TIER.kept_records(direct),
             {"executor.integrator.jsonl", "executor.fix.jsonl"},
         )
-        historical = TIER.Declaration(
-            guide=direct.guide,
-            declared_at=direct.declared_at,
-            agents=tuple(
-                TIER.DeclaredResolution(
-                    **{**vars(agent), "entry": {**agent.entry, "workflow_stages": None}}
-                )
-                for agent in direct.agents
-            ),
-        )
-        self.assertEqual(TIER.kept_records(historical), {"executor.launcher.jsonl"})
 
     def test_a_fix_not_due_passes(self) -> None:
         guide = self.direct()
@@ -2724,7 +2444,7 @@ class DirectRunnerHonouringTests(TierHonouringFixture):
     def test_a_due_stage_record_that_was_not_kept_is_missing(self) -> None:
         due = (
             "STAGE_RECORD_MISSING: {0} stage record executor.{0}.jsonl was not "
-            "kept; the launcher return in codex-A.out did not end the pipeline "
+            "kept; the direct receipt codex-A.out did not end the pipeline "
             "with DELEGATED_NO_DELIVERY, so the stage was due through fix"
         )
         guide = self.direct(card="FAILED")
@@ -2809,7 +2529,7 @@ class ClearedFixStageHonouringTests(TierHonouringFixture):
                         TIER.REFUSED,
                         [
                             "STAGE_RECORD_MISSING: fix stage record executor.fix.jsonl "
-                            "was not kept; the launcher return in codex-A.out did not "
+                            "was not kept; the direct receipt codex-A.out did not "
                             "end the pipeline with DELEGATED_NO_DELIVERY, so the stage "
                             "was due through fix"
                         ],

@@ -21,6 +21,10 @@ _SUCCESSOR_GUIDE = (
 )
 
 ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
+    ("retain_workflow_records", "{LAUNCHER_REMOVED}"): (
+        "live",
+        "refuses an obsolete prepared wave and names the command to prepare it again",
+    ),
     (
         "read_wave_agents",
         "WAVE_DRIVER_AGENT: {normalized} has no tier or cards",

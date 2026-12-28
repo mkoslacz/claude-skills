@@ -752,12 +752,14 @@ class DefaultVerifyTargetTests(unittest.TestCase):
         )
 
     def test_explicit_target_inside_root_is_still_refused(self) -> None:
-        root = Path(tempfile.gettempdir()) / "verify-source"
-
-        with self.assertRaisesRegex(
-            subject.WaveDriverError,
-            "--target must be outside the source repository",
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            self.assertRaisesRegex(
+                subject.WaveDriverError,
+                "--target must be outside the source repository",
+            ),
         ):
+            root = Path(directory)
             subject._ensure_target(root, root / "target", "0" * 40)
 
     def test_an_output_inside_the_root_puts_the_target_in_the_data_directory(
@@ -3233,18 +3235,6 @@ def stage_task(prompt: str, previous: str) -> str:
     )
 
 
-def launcher_receipt(
-    delivery: list[str], *, exit_code: str = "0", wrapper: str = "0"
-) -> str:
-    """A complete wrapper return a delegated launcher relays, digest line first."""
-
-    return (
-        f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT={exit_code}\n"
-        f"WRAPPER-EXIT={wrapper}\nCODEX-DELIVERY={json.dumps(delivery)}\n"
-        "CODEX-FINAL-BEGIN\ndone\nCODEX-FINAL-END\n"
-    )
-
-
 class NativeRecordRetentionTests(GitFixture):
     """IMPL-10: retain Workflow transcripts by the exact generated prompt."""
 
@@ -3278,7 +3268,7 @@ class NativeRecordRetentionTests(GitFixture):
         for call in self.calls:
             arguments = call.get("arguments")
             prompt = arguments.get("prompt") if isinstance(arguments, dict) else None
-            if isinstance(prompt, str) and subject._launch_attempt(task, prompt):
+            if isinstance(prompt, str) and subject._launched_with(task, prompt):
                 scope = call.get("writer_dispatch", {}).get("test_scope", {})
                 cards = scope.get("cards") or call.get("cards") or ()
                 return "\n".join(
@@ -3293,8 +3283,7 @@ class NativeRecordRetentionTests(GitFixture):
         trailing: tuple[dict[str, Any], ...] = (),
         *,
         workflow_dir: Path | None = None,
-        wrapper_result: str = "wrapper started",
-        launcher_return: str | None = None,
+        returned: str | None = None,
     ) -> tuple[Path, bytes, bytes]:
         """One agent's Workflow transcript, its *task* framed as the harness does.
 
@@ -3304,69 +3293,6 @@ class NativeRecordRetentionTests(GitFixture):
         path = (workflow_dir or self.workflow) / f"agent-{identity}.jsonl"
         rows = [{"type": "user", "message": {"content": harness_task(task)}}]
         rows[0]["sessionId"] = f"workflow-session-{identity}"
-        launch_command = None
-        for call in self.calls:
-            for stage in call.get("workflow_stages", []):
-                if (
-                    stage.get("role") != "launcher"
-                    or subject._launch_attempt(task, stage["prompt"]) != 1
-                ):
-                    continue
-                from tools.delegated_routing import stage_record
-
-                if stage_record(Path(call["record"]), "launcher").exists():
-                    break
-                try:
-                    brief_text = Path(stage["brief"]).read_text(encoding="utf-8")
-                except (KeyError, OSError):
-                    brief_text = ""
-                for line in brief_text.splitlines():
-                    try:
-                        argv = shlex.split(line.strip())
-                    except ValueError:
-                        continue
-                    if (
-                        len(argv) >= 5
-                        and Path(argv[-4]).name == "workflow_codex.py"
-                        and argv[-3] == "launch"
-                        and argv[-2] == "--spec"
-                    ):
-                        launch_command = line.strip()
-                        break
-                break
-        if launch_command is not None:
-            tool_id = f"launch-{identity}"
-            rows.extend(
-                [
-                    {
-                        "type": "assistant",
-                        "message": {
-                            "content": [
-                                {
-                                    "type": "tool_use",
-                                    "name": "Bash",
-                                    "id": tool_id,
-                                    "input": {"command": launch_command},
-                                }
-                            ],
-                            "stop_reason": "tool_use",
-                        },
-                    },
-                    {
-                        "type": "user",
-                        "message": {
-                            "content": [
-                                {
-                                    "type": "tool_result",
-                                    "tool_use_id": tool_id,
-                                    "content": wrapper_result + "\n",
-                                    "is_error": False,
-                                }
-                            ]
-                        },
-                    },
-                ]
-            )
         rows.extend(
             [
                 {
@@ -3375,13 +3301,9 @@ class NativeRecordRetentionTests(GitFixture):
                         "content": [
                             {
                                 "type": "text",
-                                "text": (
-                                    launcher_return
-                                    if launcher_return is not None
-                                    else launcher_receipt(["delivered.txt"])
-                                    if launch_command is not None
-                                    else self.writer_report(task)
-                                ),
+                                "text": returned
+                                if returned is not None
+                                else self.writer_report(task),
                             }
                         ],
                         "stop_reason": "end_turn",
@@ -3398,84 +3320,6 @@ class NativeRecordRetentionTests(GitFixture):
 
     def result_event(self, identity: str) -> str:
         return json.dumps({"type": "result", "agentId": identity})
-
-    def test_retain_reads_a_died_wrapper_receipt_when_the_launcher_return_is_prose(
-        self,
-    ) -> None:
-        from tools import claude_models, workflow_codex
-
-        call = self.calls[0]
-        agent = subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0]
-        prefix = self.run_dir / "codex-A"
-        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
-        spec = {
-            "prefix": str(prefix),
-            "stdin": str(prefix) + ".brief.txt",
-            "brief_source": str(prefix) + ".generated.txt",
-            "interpreter": sys.executable,
-            "model": "gpt-6-luna",
-            "effort": "max",
-            "worktree": str(self.run_dir / "worktrees" / "A"),
-            "base": self.base,
-            "guide": str(self.root / GUIDE_PATH),
-        }
-        spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        stages = workflow_codex.stages(
-            agent=agent,
-            spec=spec,
-            spec_path=spec_path,
-            model_evidence=claude_models.capture(self.claude_catalogue),
-            toolkit=ROOT,
-            include_launcher=True,
-        )
-        call["workflow_executor"] = str(spec_path)
-        call["workflow_stages"] = stages
-        self.calls = [call]
-        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
-
-        source, _raw, _meta = self.transcript(
-            "launcher",
-            stages[0]["prompt"],
-            wrapper_result="wrapper started",
-            launcher_return="wrapper returned without a receipt",
-        )
-        (self.workflow / "journal.jsonl").write_text(
-            self.result_event("launcher") + "\n", encoding="utf-8"
-        )
-        receipt = (
-            "CODEX-EXIT=1\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
-            'CODEX-USAGE={"type":"turn.completed","usage":{}}\n'
-            "CODEX-DELIVERY=[]\nWRAPPER-EXIT=1\n"
-            "CODEX-FINAL-BEGIN\nexecutor stopped\nCODEX-FINAL-END\n"
-        )
-        Path(str(prefix) + ".out").write_text(receipt, encoding="utf-8")
-        Path(str(prefix) + ".done").write_text(
-            hashlib.sha256(receipt.encode()).hexdigest() + "\n", encoding="utf-8"
-        )
-
-        result = subject.retain_workflow_records(self.run_dir, self.workflow)
-
-        from tools.delegated_routing import stage_record
-
-        launcher_record = stage_record(Path(call["record"]), "launcher")
-        self.assertEqual(source.read_bytes(), launcher_record.read_bytes())
-        self.assertEqual(
-            [
-                {
-                    "owner": f"Agent 1/{stage['role']}",
-                    "reason": "DELEGATED_EXECUTOR_FAILED",
-                }
-                for stage in stages[1:]
-            ],
-            result["not_run"],
-        )
-
-        Path(str(prefix) + ".out").unlink()
-        Path(str(prefix) + ".done").unlink()
-        with self.assertRaisesRegex(
-            subject.WaveDriverError, "has no parsable receipt or wrapper return"
-        ):
-            subject.retain_workflow_records(self.run_dir, self.workflow)
 
     def test_retain_copies_each_workflow_transcript_to_its_declared_record_by_brief_digest(
         self,
@@ -3589,7 +3433,7 @@ class NativeRecordRetentionTests(GitFixture):
             self.transcript(
                 f"worker-{index}",
                 prompt,
-                launcher_return=returned,
+                returned=returned,
             )
             events.append(self.result_event(f"worker-{index}"))
         (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
@@ -3601,7 +3445,7 @@ class NativeRecordRetentionTests(GitFixture):
         first_source, first_raw, _meta = self.transcript(
             "worker-0",
             self.calls[0]["arguments"]["prompt"],
-            launcher_return="The jobs are still running.",
+            returned="The jobs are still running.",
         )
         first_source = first_source.resolve()
         events = [self.result_event("worker-0")]
@@ -3774,219 +3618,6 @@ class NativeRecordRetentionTests(GitFixture):
         declaration.write_text(json.dumps(launch))
         result = self._retain_with_first_reply("The jobs are still running.")
         self.assertEqual(2, len(result["retained"]))
-
-    def test_retain_keeps_the_launcher_and_records_later_stages_not_run_after_no_delivery(
-        self,
-    ) -> None:
-        from tests.test_workflow_codex import LAUNCHER_RETURN
-        from tools import claude_models, workflow_codex
-        from tools.delegated_routing import LAUNCHER_ROLE, stage_record
-
-        call = self.calls[0]
-        prefix = self.run_dir / "codex-A"
-        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
-        spec = {
-            "prefix": str(prefix),
-            "stdin": str(prefix) + ".brief.txt",
-            "brief_source": str(prefix) + ".generated.txt",
-            "interpreter": sys.executable,
-            "model": "gpt-6-luna",
-            "effort": "max",
-            "worktree": str(self.run_dir / "worktrees" / "A"),
-            "base": self.base,
-            "guide": str(self.root / GUIDE_PATH),
-        }
-        # The run keeps its spec, as `prepare` does; `stage_due` reads a reattach there.
-        spec_path.write_text(json.dumps(spec))
-        stages = workflow_codex.stages(
-            agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
-            spec=spec,
-            spec_path=spec_path,
-            model_evidence=claude_models.capture(self.claude_catalogue),
-            toolkit=ROOT,
-            include_launcher=True,
-        )
-        call["workflow_executor"] = str(spec_path)
-        call["workflow_stages"] = stages
-        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
-
-        launcher = stages[0]
-        launcher_source = self.workflow / "agent-launcher.jsonl"
-        launcher_meta = launcher_source.with_suffix(".meta.json")
-        _second_source, second_raw, second_meta = self.transcript(
-            "writer-2", self.calls[1]["arguments"]["prompt"]
-        )
-        events = ['{"type":"result","agentId":"launcher"}']
-        events.append(self.result_event("writer-2"))
-
-        def write_launcher_return(returned: str) -> bytes:
-            launch_command = next(
-                line.strip()
-                for line in Path(launcher["brief"]).read_text().splitlines()
-                if "workflow_codex.py" in line
-                and len(shlex.split(line.strip())) >= 5
-                and Path(shlex.split(line.strip())[-4]).name == "workflow_codex.py"
-                and shlex.split(line.strip())[-3] == "launch"
-                and shlex.split(line.strip())[-2] == "--spec"
-            )
-            raw = (
-                json.dumps(
-                    {
-                        "type": "user",
-                        "message": {"content": harness_task(launcher["prompt"])},
-                    }
-                )
-                + "\n"
-                + json.dumps(
-                    {
-                        "type": "assistant",
-                        "message": {
-                            "content": [
-                                {
-                                    "type": "tool_use",
-                                    "name": "Bash",
-                                    "id": "launch-wrapper",
-                                    "input": {"command": launch_command},
-                                }
-                            ],
-                            "stop_reason": "tool_use",
-                        },
-                    }
-                )
-                + "\n"
-                + json.dumps(
-                    {
-                        "type": "user",
-                        "message": {
-                            "content": [
-                                {
-                                    "type": "tool_result",
-                                    "tool_use_id": "launch-wrapper",
-                                    "content": "wrapper started\n",
-                                    "is_error": False,
-                                }
-                            ]
-                        },
-                    }
-                )
-                + "\n"
-                + json.dumps(
-                    {
-                        "type": "assistant",
-                        "message": {
-                            "content": [{"type": "text", "text": returned}],
-                            "stop_reason": "end_turn",
-                        },
-                    }
-                )
-                + "\n"
-            ).encode()
-            launcher_source.write_bytes(raw)
-            launcher_meta.write_text(json.dumps({"worktreePath": "/fixture/launcher"}))
-            return raw
-
-        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
-        target = stage_record(Path(call["record"]), LAUNCHER_ROLE)
-        returned_delivery = write_launcher_return(LAUNCHER_RETURN)
-        with self.assertRaisesRegex(
-            subject.WaveDriverError, "Agent 1/integrator.*found 0"
-        ):
-            subject.retain_workflow_records(self.run_dir, self.workflow)
-        self.assertFalse(target.exists())
-        self.assertFalse(Path(self.calls[1]["record"]).exists())
-        self.assertEqual(returned_delivery, launcher_source.read_bytes())
-
-        no_delivery = LAUNCHER_RETURN.replace(
-            'CODEX-DELIVERY=["delivered.txt"]', "CODEX-DELIVERY=[]"
-        )
-        returned_no_delivery = write_launcher_return(no_delivery)
-        orphaned_stage = self.workflow / "agent-orphan.jsonl"
-        orphaned_stage.write_text(
-            json.dumps(
-                {
-                    "type": "user",
-                    "message": {"content": harness_task(stages[1]["prompt"])},
-                }
-            )
-            + "\n"
-        )
-        with self.assertRaisesRegex(
-            subject.WaveDriverError, "integrator has a transcript after its launcher"
-        ):
-            subject.retain_workflow_records(self.run_dir, self.workflow)
-        self.assertFalse(target.exists())
-        self.assertFalse(Path(self.calls[1]["record"]).exists())
-        orphaned_stage.unlink()
-
-        result = subject.retain_workflow_records(self.run_dir, self.workflow)
-
-        self.assertEqual(target.read_bytes(), returned_no_delivery)
-        self.assertEqual(
-            target.with_suffix(".meta.json").read_bytes(), launcher_meta.read_bytes()
-        )
-        self.assertEqual(Path(self.calls[1]["record"]).read_bytes(), second_raw)
-        self.assertEqual(
-            Path(self.calls[1]["record"]).with_suffix(".meta.json").read_bytes(),
-            second_meta,
-        )
-        not_run = [
-            {"owner": "Agent 1/integrator", "reason": "DELEGATED_NO_DELIVERY"},
-            {"owner": "Agent 1/fix", "reason": "DELEGATED_NO_DELIVERY"},
-        ]
-        self.assertEqual(not_run, result["not_run"])
-
-        # A launcher turn that ended without CODEX-EXIT is reattached, and the
-        # pipeline decides on that last attempt's return (`render_workflow`).
-        for record in (target, Path(self.calls[1]["record"])):
-            record.unlink()
-            record.with_suffix(".meta.json").unlink()
-        returned_early = write_launcher_return("I will keep waiting")
-        reattach = self.workflow / "agent-reattach.jsonl"
-        lead = (
-            f"Reattach 2 of {workflow_codex.LAUNCHER_REATTACH_ATTEMPTS}: the previous "
-            "launcher turn ended without CODEX-EXIT; follow the same brief, whose "
-            "markers forbid a second launch.\n"
-        )
-        reattach.write_text(
-            json.dumps(
-                {
-                    "type": "user",
-                    "message": {
-                        "content": harness_task(
-                            lead + stage_task(launcher["prompt"], "I will keep waiting")
-                        )
-                    },
-                }
-            )
-            + "\n"
-            + json.dumps(
-                {
-                    "type": "assistant",
-                    "message": {
-                        "content": [{"type": "text", "text": no_delivery}],
-                        "stop_reason": "end_turn",
-                    },
-                }
-            )
-            + "\n"
-        )
-        reattach.with_suffix(".meta.json").write_text("{}")
-        (self.workflow / "journal.jsonl").write_text(
-            "\n".join([*events, self.result_event("reattach")]) + "\n"
-        )
-
-        result = subject.retain_workflow_records(self.run_dir, self.workflow)
-
-        self.assertEqual(
-            [
-                ("Agent 1/launcher", "agent-launcher.jsonl"),
-                ("Agent 1/launcher attempt 2", "agent-reattach.jsonl"),
-                ("Agent 2/writer", "agent-writer-2.jsonl"),
-            ],
-            [(row["owner"], Path(row["source"]).name) for row in result["retained"]],
-        )
-        self.assertEqual(target.read_bytes(), returned_early)
-        self.assertEqual(not_run, result["not_run"])
 
     def test_retain_matches_the_first_user_record_that_carries_the_generated_prompt(
         self,
@@ -4184,68 +3815,8 @@ class NativeRecordRetentionTests(GitFixture):
             [Path(call["record"]).exists() for call in self.calls],
         )
 
-    def test_retain_writes_the_delegated_launcher_to_its_stage_record_path(
-        self,
-    ) -> None:
-        from tools import claude_models, workflow_codex
-        from tools.delegated_routing import LAUNCHER_ROLE, stage_record
-
-        call = self.calls[0]
-        prefix = self.run_dir / "codex-A"
-        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
-        spec = {
-            "prefix": str(prefix),
-            "stdin": str(prefix) + ".brief.txt",
-            "brief_source": str(prefix) + ".generated.txt",
-            "interpreter": sys.executable,
-            "model": "gpt-6-luna",
-            "effort": "max",
-            "worktree": str(self.run_dir / "worktrees" / "A"),
-            "base": self.base,
-            "guide": str(self.root / GUIDE_PATH),
-        }
-        # The prompts production renders, never a hand-written look-alike.
-        stages = workflow_codex.stages(
-            agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
-            spec=spec,
-            spec_path=spec_path,
-            model_evidence=claude_models.capture(self.claude_catalogue),
-            toolkit=ROOT,
-            include_launcher=True,
-        )
-        call["workflow_executor"] = str(spec_path)
-        call["workflow_stages"] = stages
-        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
-        events = []
-        retained: dict[str, tuple[bytes, bytes]] = {}
-        previous = ""
-        for index, stage in enumerate(stages, start=1):
-            identity = f"stage-{index}"
-            task = (
-                stage_task(stage["prompt"], previous) if previous else stage["prompt"]
-            )
-            _source, raw, meta = self.transcript(identity, task)
-            retained[stage["role"]] = (raw, meta)
-            previous = f"{stage['role']} returned\n\nwith a blank line"
-            events.append(self.result_event(identity))
-        second = self.calls[1]
-        self.transcript("writer-2", second["arguments"]["prompt"])
-        events.append(self.result_event("writer-2"))
-        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
-
-        subject.retain_workflow_records(self.run_dir, self.workflow)
-
-        self.assertEqual([LAUNCHER_ROLE, "integrator", "fix"], list(retained))
-        for role, (raw, meta) in retained.items():
-            target = stage_record(Path(call["record"]), role)
-            self.assertEqual(
-                (raw, meta),
-                (target.read_bytes(), target.with_suffix(".meta.json").read_bytes()),
-                role,
-            )
-
     def delegated_run_without_fix(self, integrator_return: str) -> dict[str, Any]:
-        """A delegated run whose launcher and integrator ran and whose fix stage did not."""
+        """A delegated run with a published receipt and integrator transcript."""
 
         from tools import claude_models, workflow_codex
         from tools.delegated_routing import stage_return
@@ -4254,6 +3825,8 @@ class NativeRecordRetentionTests(GitFixture):
         prefix = self.run_dir / "codex-A"
         spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
         spec = {
+            "runner": "direct",
+            "cards": ["IMPL-1"],
             "prefix": str(prefix),
             "stdin": str(prefix) + ".brief.txt",
             "brief_source": str(prefix) + ".generated.txt",
@@ -4265,48 +3838,40 @@ class NativeRecordRetentionTests(GitFixture):
             "guide": str(self.root / GUIDE_PATH),
         }
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        data = (
+            b'CODEX-EXIT=0\nWRAPPER-EXIT=0\nCODEX-DELIVERY=["a.txt"]\n'
+            b"CODEX-FINAL-BEGIN\nIMPL-1: OK\nTerminal state: complete\nCODEX-FINAL-END\n"
+        )
+        Path(str(prefix) + ".out").write_bytes(data)
+        Path(str(prefix) + ".done").write_text(hashlib.sha256(data).hexdigest())
         stages = workflow_codex.stages(
             agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
             spec=spec,
             spec_path=spec_path,
             model_evidence=claude_models.capture(self.claude_catalogue),
             toolkit=ROOT,
-            include_launcher=True,
         )
         call["workflow_executor"] = str(spec_path)
         call["workflow_stages"] = stages
         Path(self.launch["calls"]).write_text(json.dumps(self.calls))
-        events = []
-        previous = ""
-        for index, stage in enumerate(stages, start=1):
-            if stage["role"] == "fix":
-                continue
-            identity = f"stage-{index}"
-            task = (
-                stage_task(stage["prompt"], previous) if previous else stage["prompt"]
-            )
-            self.transcript(identity, task)
-            previous = f"{stage['role']} returned\n\nwith a blank line"
-            events.append(self.result_event(identity))
+        self.transcript("stage-1", stages[0]["prompt"], returned=integrator_return)
         self.transcript("writer-2", self.calls[1]["arguments"]["prompt"])
-        events.append(self.result_event("writer-2"))
+        events = [self.result_event(identity) for identity in ("stage-1", "writer-2")]
         (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
         stage_return(str(spec_path), "integrator").write_text(
             integrator_return, encoding="utf-8"
         )
         return call
 
-    def test_an_integrator_resume_uses_the_kept_launcher_and_replaces_its_stage_record(
+    def test_an_integrator_resume_replaces_its_stage_record_and_keeps_the_writer(
         self,
     ) -> None:
         from tools.delegated_routing import stage_record
 
         call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
         subject.retain_workflow_records(self.run_dir, self.workflow)
-        launcher = stage_record(Path(call["record"]), "launcher")
         integrator = stage_record(Path(call["record"]), "integrator")
         writer = Path(self.calls[1]["record"])
-        launcher_before = launcher.read_bytes()
         integrator_before = integrator.read_bytes()
         writer_before = writer.read_bytes()
 
@@ -4319,7 +3884,7 @@ class NativeRecordRetentionTests(GitFixture):
         )
         _source, resumed_bytes, _meta = self.transcript(
             "integrator-resume",
-            stage_task(integrator_prompt, "launcher returned"),
+            integrator_prompt,
             workflow_dir=resumed,
         )
         (resumed / "journal.jsonl").write_text(
@@ -4331,12 +3896,11 @@ class NativeRecordRetentionTests(GitFixture):
         history = Path(call["record"]).with_name(
             f"{Path(call['record']).stem}.integrator.attempt-1.jsonl"
         )
-        self.assertEqual(launcher_before, launcher.read_bytes())
         self.assertEqual(writer_before, writer.read_bytes())
         self.assertEqual(resumed_bytes, integrator.read_bytes())
         self.assertEqual(integrator_before, history.read_bytes())
         self.assertEqual(
-            {"Agent 1/launcher", "Agent 1/integrator", "Agent 2/writer"},
+            {"Agent 1/integrator", "Agent 2/writer"},
             {
                 row["owner"]
                 for row in result["retained"]
@@ -4344,107 +3908,68 @@ class NativeRecordRetentionTests(GitFixture):
             },
         )
 
-    def test_a_launcher_resume_reads_both_workflow_dirs_and_keeps_its_starting_record(
-        self,
-    ) -> None:
-        from tools.delegated_routing import stage_record
-
-        call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
-        subject.retain_workflow_records(self.run_dir, self.workflow)
-        launcher = stage_record(Path(call["record"]), "launcher")
-        launcher_before = launcher.read_bytes()
-
-        resumed = self.directory / "workflow-launcher-resume"
-        resumed.mkdir()
-        launcher_prompt = call["workflow_stages"][0]["prompt"]
-        _source, resumed_bytes, _meta = self.transcript(
-            "launcher-resume",
-            launcher_prompt,
-            workflow_dir=resumed,
-            wrapper_result="wrapper already started or complete",
-            launcher_return=launcher_receipt(["delivered.txt"]),
-        )
-        (resumed / "journal.jsonl").write_text(
-            self.result_event("launcher-resume") + "\n"
-        )
-
-        result = subject.retain_workflow_records(self.run_dir, [self.workflow, resumed])
-
-        attempt_two = Path(call["record"]).with_name(
-            f"{Path(call['record']).stem}.launcher.attempt-2.jsonl"
-        )
-        self.assertEqual(launcher_before, launcher.read_bytes())
-        self.assertEqual(resumed_bytes, attempt_two.read_bytes())
-        self.assertLessEqual(
-            {"Agent 1/launcher", "Agent 1/launcher attempt 2"},
-            {row["owner"] for row in result["retained"]},
-        )
-
-    def same_directory_launcher_resume(
+    def same_directory_integrator_resume(
         self, *, restarted_after_result: bool
     ) -> tuple[dict[str, Any], bytes]:
         call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
-        launcher_prompt = call["workflow_stages"][0]["prompt"]
+        integrator_prompt = call["workflow_stages"][0]["prompt"]
         _source, resumed_bytes, _meta = self.transcript(
-            "launcher-resume",
-            launcher_prompt,
-            wrapper_result="wrapper already started or complete",
-            launcher_return=launcher_receipt(["delivered.txt"]),
+            "integrator-resume",
+            integrator_prompt,
+            returned="re-measured again\nREMEASUREMENT=PASS",
         )
 
         def row(kind: str, identity: str, key: str) -> str:
             return json.dumps({"type": kind, "key": key, "agentId": identity})
 
-        first = [row("started", "stage-1", "v2:launcher")]
-        restart = [row("started", "launcher-resume", "v2:launcher")]
-        first_end = [row("result", "stage-1", "v2:launcher")]
+        first = [row("started", "stage-1", "v2:integrator")]
+        restart = [row("started", "integrator-resume", "v2:integrator")]
+        first_end = [row("result", "stage-1", "v2:integrator")]
         events = [
             *first,
             *(first_end if restarted_after_result else restart),
             *(restart if restarted_after_result else first_end),
-            row("result", "launcher-resume", "v2:launcher"),
-            row("started", "stage-2", "v2:integrator"),
-            row("result", "stage-2", "v2:integrator"),
+            row("result", "integrator-resume", "v2:integrator"),
             self.result_event("writer-2"),
         ]
         (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
         return call, resumed_bytes
 
-    def test_a_launcher_restarted_in_its_own_workflow_dir_is_its_next_attempt(
+    def test_an_integrator_restarted_in_its_own_workflow_dir_is_its_next_attempt(
         self,
     ) -> None:
         from tools.delegated_routing import stage_record
 
-        call, resumed_bytes = self.same_directory_launcher_resume(
+        call, resumed_bytes = self.same_directory_integrator_resume(
             restarted_after_result=True
         )
         starting = (self.workflow / "agent-stage-1.jsonl").read_bytes()
         result = subject.retain_workflow_records(self.run_dir, self.workflow)
         record = Path(call["record"])
-        attempt_two = record.with_name(f"{record.stem}.launcher.attempt-2.jsonl")
+        history = record.with_name(f"{record.stem}.integrator.attempt-1.jsonl")
         self.assertEqual(
             (starting, resumed_bytes),
             (
-                stage_record(record, "launcher").read_bytes(),
-                attempt_two.read_bytes(),
+                history.read_bytes(),
+                stage_record(record, "integrator").read_bytes(),
             ),
         )
         self.assertLessEqual(
-            {"Agent 1/launcher", "Agent 1/launcher attempt 2"},
+            {"Agent 1/integrator", "Agent 1/integrator attempt 1"},
             {row["owner"] for row in result["retained"]},
         )
 
-    def test_a_launcher_started_twice_while_running_still_refuses(self) -> None:
-        call, _resumed = self.same_directory_launcher_resume(
+    def test_an_integrator_started_twice_while_running_still_refuses(self) -> None:
+        call, _resumed = self.same_directory_integrator_resume(
             restarted_after_result=False
         )
         with self.assertRaisesRegex(
-            subject.WaveDriverError, "launcher needs .* found 2"
+            subject.WaveDriverError, "integrator needs .* found 2"
         ):
             subject.retain_workflow_records(self.run_dir, self.workflow)
         self.assertFalse(
             Path(call["record"])
-            .with_name(f"{Path(call['record']).stem}.launcher.jsonl")
+            .with_name(f"{Path(call['record']).stem}.integrator.jsonl")
             .exists()
         )
 
@@ -4632,567 +4157,6 @@ class WorkflowTranscriptCompleteTests(unittest.TestCase):
                 [{"type": "attachment"}, {"type": "system"}]
             )
         )
-
-
-class LauncherEndRetentionTests(unittest.TestCase):
-    """IV-01: `retain` reads every end the generated pipeline makes at its launcher.
-
-    Agent 1 is a delegated pipeline whose launcher relayed a complete return, and
-    Agent 2 a native writer whose transcript completed.
-    """
-
-    NOT_COMPLETED = (
-        "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\nCODEX-FINAL-BEGIN\n"
-        "wrapper process 7 ended without publishing codex-A.done\nCODEX-FINAL-END\n"
-    )
-    #: Every return the generated pipeline ends at its launcher on, with that end.
-    ENDS = (
-        (
-            launcher_receipt(["a.txt"], exit_code="1", wrapper="1"),
-            "DELEGATED_EXECUTOR_FAILED",
-        ),
-        (NOT_COMPLETED, "DELEGATED_EXECUTOR_FAILED"),
-        (launcher_receipt(["a.txt"], wrapper="1"), "DELEGATED_EXECUTOR_FAILED"),
-        (launcher_receipt([]).replace("\n", "\r\n"), "DELEGATED_NO_DELIVERY"),
-    )
-    #: A wrapper receipt `workflow_codex.py rebind` repairs: the executor delivered
-    #: and only its rollout binding failed, so the pipeline ended at its launcher.
-    BINDING_FAILURE = (
-        "CODEX-EXIT=0\nCODEX-MODEL=unavailable\nCODEX-EFFORT=unavailable\n"
-        'CODEX-USAGE={"type": "turn.completed", "usage": {}}\n'
-        'CODEX-DELIVERY=["a.txt"]\nWRAPPER-EXIT=1\nCODEX-FINAL-BEGIN\nfinished\n'
-        "ValueError: CODEX_RUNTIME_DISCONNECTED: app-server closed stdout\n"
-        "CODEX-FINAL-END\n"
-    )
-    #: The same receipt as `rebind` republishes it, its rollout bound.
-    REBOUND = (
-        "CODEX-EXIT=0\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
-        'CODEX-USAGE={"type": "turn.completed", "usage": {}}\n'
-        'CODEX-DELIVERY=["a.txt"]\nWRAPPER-EXIT=0\nCODEX-FINAL-BEGIN\nfinished\n'
-        "CODEX-FINAL-END\n"
-    )
-
-    def setUp(self) -> None:
-        from tools.workflow_codex import STAGE_ROLES
-
-        self.roles = STAGE_ROLES
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.directory = Path(scratch.name)
-
-    @staticmethod
-    def relayed(receipt: str) -> str:
-        """A published *receipt* as `workflow_codex.py wait` prints it, digest first."""
-
-        return f"CODEX-OUT-SHA256={hashlib.sha256(receipt.encode()).hexdigest()}\n{receipt}"
-
-    def publish(
-        self, run: SimpleNamespace, receipt: str, done: str | None = None
-    ) -> None:
-        """The run's wrapper `.out` holding *receipt*, and `.done` binding *done*."""
-
-        prefix = str(run.spec).removesuffix(".launch.json")
-        Path(prefix + ".out").write_text(receipt)
-        Path(prefix + ".done").write_text(
-            hashlib.sha256((receipt if done is None else done).encode()).hexdigest()
-            + "\n"
-        )
-
-    def run_with(
-        self, *returned: str, started: tuple[str, ...] = (), trailing: bool = False
-    ) -> SimpleNamespace:
-        """A fresh run whose launcher relayed each of *returned* in turn.
-
-        Every return after the first is a reattach, as `render_workflow` starts
-        one. Each `<role>[-n]` in *started*, and Agent 2's writer, left one
-        completed transcript; with *trailing*, each transcript ends with the
-        `prompt_snapshot` attachment row the harness appends after a reply.
-        """
-
-        from tools.workflow_codex import LAUNCHER_REATTACH_ATTEMPTS
-
-        case = self.directory / f"case-{len(list(self.directory.iterdir()))}"
-        run, workflow = case / "run", case / "workflow"
-        (run / "records").mkdir(parents=True)
-        workflow.mkdir()
-        spec = run / "codex-A.launch.json"
-        spec.write_text("{}")
-        prompts = {
-            role: f"Read {role}.md. Verify SHA-256 "
-            f"{hashlib.sha256(role.encode()).hexdigest()}; stop on mismatch."
-            for role in (*self.roles, "writer")
-        }
-        record = run / "records" / "executor.jsonl"
-        writer = run / "records" / "writer.jsonl"
-        (run / subject.LAUNCH_INPUT_NAME).write_text("{}")
-        (run / subject.CALLS_NAME).write_text(
-            json.dumps(
-                [
-                    {
-                        "agent": "Agent 1",
-                        "record": str(record),
-                        "workflow_executor": str(spec),
-                        "workflow_stages": [
-                            {"role": role, "prompt": prompts[role]}
-                            for role in self.roles
-                        ],
-                    },
-                    {
-                        "agent": "Agent 2",
-                        "record": str(writer),
-                        "arguments": {"prompt": prompts["writer"]},
-                    },
-                ]
-            )
-        )
-        sources: dict[str, Path] = {}
-
-        def transcript(identity: str, task: str, text: str) -> None:
-            path = workflow / f"agent-{identity}.jsonl"
-            path.write_text(
-                json.dumps({"type": "user", "message": {"content": harness_task(task)}})
-                + "\n"
-                + json.dumps(
-                    {
-                        "type": "assistant",
-                        "message": {
-                            "content": [{"type": "text", "text": text}],
-                            "stop_reason": "end_turn",
-                        },
-                    }
-                )
-                + "\n"
-                + (
-                    json.dumps(
-                        {
-                            "type": "attachment",
-                            "attachment": {"type": "prompt_snapshot"},
-                        }
-                    )
-                    + "\n"
-                    if trailing
-                    else ""
-                )
-            )
-            path.with_suffix(".meta.json").write_text(
-                json.dumps({"worktreePath": f"/fixture/{identity}"})
-            )
-            sources[identity] = path
-
-        previous = ""
-        for attempt, text in enumerate(returned, start=1):
-            if previous:
-                task = (
-                    f"Reattach {attempt} of {LAUNCHER_REATTACH_ATTEMPTS}: the previous "
-                    "launcher turn ended without CODEX-EXIT; follow the same brief, "
-                    "whose markers forbid a second launch.\n"
-                    + stage_task(prompts["launcher"], previous)
-                )
-            else:
-                task = prompts["launcher"]
-            transcript(f"launcher-{attempt}", task, text)
-            previous = text
-        for identity in started:
-            role = identity.partition("-")[0]
-            transcript(identity, stage_task(prompts[role], previous), "returned")
-        transcript("writer", prompts["writer"], "done")
-        (workflow / "journal.jsonl").write_text(
-            "".join(
-                json.dumps({"type": "result", "agentId": identity}) + "\n"
-                for identity in sources
-            )
-        )
-        return SimpleNamespace(
-            run=run, workflow=workflow, spec=spec, record=record, writer=writer
-        )
-
-    def retain(self, run: SimpleNamespace) -> tuple[int, str, str]:
-        return drive(
-            "retain",
-            run.run.name,
-            "--records-root",
-            str(run.run.parent),
-            "--workflow-dir",
-            str(run.workflow),
-        )
-
-    def written(self, run: SimpleNamespace) -> list[str]:
-        return sorted(path.name for path in (run.run / "records").iterdir())
-
-    def assert_stage_due_reads_alike(
-        self, run: SimpleNamespace, result: dict[str, Any]
-    ) -> None:
-        """`not_run` and `owed` are what `stage_due` reads over the record kept."""
-
-        from tools.delegated_routing import stage_due
-
-        due = {
-            role: stage_due(run.record, str(run.spec), role) for role in self.roles[1:]
-        }
-        self.assertEqual(
-            (
-                [f"Agent 1/{role}" for role, reason in due.items() if reason is None],
-                [
-                    {"owner": f"Agent 1/{role}", "reason": reason}
-                    for role, reason in due.items()
-                    if reason is not None
-                ],
-            ),
-            ([row["owner"] for row in result["not_run"]], result.get("owed")),
-        )
-
-    def test_a_trailing_prompt_snapshot_row_reads_like_the_reply_it_follows(
-        self,
-    ) -> None:
-        # The harness appends an `attachment` row of type `prompt_snapshot` after
-        # each agent's final reply. Retain reads the launcher's end from the reply
-        # before it, and `stage_due` reads the kept launcher record alike.
-        for returned, end in self.ENDS:
-            with self.subTest(returned=returned):
-                run = self.run_with(returned, trailing=True)
-                code, out, err = self.retain(run)
-                self.assertEqual((0, ""), (code, err))
-                result = json.loads(out)
-                self.assertEqual(
-                    ["Agent 1/launcher", "Agent 2/writer"],
-                    [row["owner"] for row in result["retained"]],
-                )
-                self.assertEqual(
-                    [
-                        {"owner": f"Agent 1/{role}", "reason": end}
-                        for role in self.roles[1:]
-                    ],
-                    result["not_run"],
-                )
-                self.assert_stage_due_reads_alike(run, result)
-
-    def test_every_end_at_the_launcher_keeps_both_records_and_lists_its_stages(
-        self,
-    ) -> None:
-        from tools.delegated_routing import LAUNCHER_ROLE, stage_due, stage_record
-
-        for returned, end in self.ENDS:
-            with self.subTest(returned=returned):
-                run = self.run_with(returned)
-                code, out, err = self.retain(run)
-                self.assertEqual((0, ""), (code, err))
-                result = json.loads(out)
-                self.assertEqual(
-                    ["Agent 1/launcher", "Agent 2/writer"],
-                    [row["owner"] for row in result["retained"]],
-                )
-                self.assertEqual(
-                    [
-                        {"owner": f"Agent 1/{role}", "reason": end}
-                        for role in self.roles[1:]
-                    ],
-                    result["not_run"],
-                )
-                self.assertEqual(
-                    [
-                        "executor.launcher.jsonl",
-                        "executor.launcher.meta.json",
-                        "writer.jsonl",
-                        "writer.meta.json",
-                    ],
-                    self.written(run),
-                )
-                for target, source in (
-                    (stage_record(run.record, LAUNCHER_ROLE), "launcher-1"),
-                    (run.writer, "writer"),
-                ):
-                    origin = run.workflow / f"agent-{source}.jsonl"
-                    self.assertEqual(
-                        (
-                            origin.read_bytes(),
-                            origin.with_suffix(".meta.json").read_bytes(),
-                        ),
-                        (
-                            target.read_bytes(),
-                            target.with_suffix(".meta.json").read_bytes(),
-                        ),
-                    )
-                # Over the record `retain` wrote, with no resume rendered, the
-                # stages `stage_due` reads as never run are those it lists.
-                self.assertEqual(
-                    [row["owner"] for row in result["not_run"]],
-                    [
-                        f"Agent 1/{role}"
-                        for role in self.roles[1:]
-                        if stage_due(run.record, str(run.spec), role) is None
-                    ],
-                )
-
-    def test_a_later_stage_with_a_transcript_after_such_an_end_is_refused(
-        self,
-    ) -> None:
-        for returned, end in self.ENDS:
-            for role in self.roles[1:]:
-                with self.subTest(returned=returned, role=role):
-                    run = self.run_with(returned, started=(role,))
-                    self.assertEqual(
-                        (
-                            2,
-                            "",
-                            "wave driver: "
-                            + tailed(
-                                f"WAVE_DRIVER_RETAIN: Agent 1/{role} has a "
-                                f"transcript after its launcher returned {end}"
-                            )
-                            + "\n",
-                        ),
-                        self.retain(run),
-                    )
-                    self.assertEqual([], self.written(run))
-
-    def test_a_delivering_or_incomplete_return_still_needs_every_later_stage(
-        self,
-    ) -> None:
-        brief = hashlib.sha256(b"integrator").hexdigest()
-        delivered = launcher_receipt(["a.txt"])
-        for returned, started, found in (
-            (delivered, (), 0),
-            (delivered, ("integrator-1", "integrator-2"), 2),
-        ):
-            with self.subTest(returned=returned, started=started):
-                run = self.run_with(returned, started=started)
-                self.assertEqual(
-                    (
-                        2,
-                        "",
-                        "wave driver: "
-                        + tailed(
-                            "WAVE_DRIVER_RETAIN: Agent 1/integrator needs exactly "
-                            f"one completed transcript for brief {brief}; "
-                            f"found {found}",
-                            None if found else stage_resume_route(run.spec),
-                        )
-                        + "\n",
-                    ),
-                    self.retain(run),
-                )
-                self.assertEqual([], self.written(run))
-
-        run = self.run_with(launcher_receipt([]).replace("CODEX-EXIT=0\n", ""))
-        self.assertEqual(
-            (
-                2,
-                "",
-                "wave driver: "
-                + tailed(
-                    "WAVE_DRIVER_RETAIN: Agent 1 launcher has no parsable receipt "
-                    "or wrapper return"
-                )
-                + "\n",
-            ),
-            self.retain(run),
-        )
-        self.assertEqual([], self.written(run))
-
-    def test_a_reattached_launcher_is_decided_by_its_last_attempt(self) -> None:
-        from tools.delegated_routing import stage_due
-
-        run = self.run_with("I will keep waiting", self.NOT_COMPLETED)
-        code, out, err = self.retain(run)
-        self.assertEqual((0, ""), (code, err))
-        result = json.loads(out)
-        self.assertEqual(
-            [
-                ("Agent 1/launcher", "agent-launcher-1.jsonl"),
-                ("Agent 1/launcher attempt 2", "agent-launcher-2.jsonl"),
-                ("Agent 2/writer", "agent-writer.jsonl"),
-            ],
-            [(row["owner"], Path(row["source"]).name) for row in result["retained"]],
-        )
-        self.assertEqual(
-            [
-                {"owner": f"Agent 1/{role}", "reason": "DELEGATED_EXECUTOR_FAILED"}
-                for role in self.roles[1:]
-            ],
-            result["not_run"],
-        )
-        self.assertEqual(
-            dict.fromkeys(self.roles[1:]),
-            {
-                role: stage_due(run.record, str(run.spec), role)
-                for role in self.roles[1:]
-            },
-        )
-
-    def test_two_launcher_transcripts_of_one_brief_are_refused_after_an_end(
-        self,
-    ) -> None:
-        # A copied first attempt is an ambiguous launcher match; a copied deciding
-        # attempt decides no end, so the later stages are still owed.
-        for copied, owner, found in (
-            ("launcher-1", "launcher", 2),
-            ("launcher-2", "integrator", 0),
-        ):
-            with self.subTest(copied=copied):
-                run = self.run_with("I will keep waiting", self.NOT_COMPLETED)
-                for suffix in (".jsonl", ".meta.json"):
-                    shutil.copyfile(
-                        run.workflow / f"agent-{copied}{suffix}",
-                        run.workflow / f"agent-{copied}-copy{suffix}",
-                    )
-                with (run.workflow / "journal.jsonl").open("a") as journal:
-                    journal.write(
-                        json.dumps({"type": "result", "agentId": f"{copied}-copy"})
-                        + "\n"
-                    )
-                self.assertEqual(
-                    (
-                        2,
-                        "",
-                        "wave driver: "
-                        + (
-                            tailed(
-                                f"WAVE_DRIVER_RETAIN: Agent 1/{owner} needs exactly "
-                                "one completed transcript for brief "
-                                f"{hashlib.sha256(owner.encode()).hexdigest()}; "
-                                f"found {found}",
-                                None if found else stage_resume_route(run.spec),
-                            )
-                            if copied == "launcher-1"
-                            else tailed(
-                                "WAVE_DRIVER_RETAIN: Agent 1 launcher has no parsable "
-                                "receipt or wrapper return"
-                            )
-                        )
-                        + "\n",
-                    ),
-                    self.retain(run),
-                )
-                self.assertEqual([], self.written(run))
-
-    def test_a_rebind_owes_the_stages_a_reattached_launcher_ended_without(
-        self,
-    ) -> None:
-        # The reattach relayed the binding failure as `wait` printed it, which
-        # ended the pipeline; `rebind` then republishes the receipt delivering.
-        # The fix stage runs only after a failed re-measurement, so a rebound
-        # delivery owes the integrator alone and records the fix stage not run.
-        owed = [
-            {
-                "owner": "Agent 1/integrator",
-                "reason": "the launcher return in codex-A.out did not end the "
-                "pipeline with DELEGATED_NO_DELIVERY, so the stage was due through fix",
-            }
-        ]
-        failed = [
-            {"owner": f"Agent 1/{role}", "reason": "DELEGATED_EXECUTOR_FAILED"}
-            for role in self.roles[1:]
-        ]
-        for published, not_run, due in (
-            (self.BINDING_FAILURE, failed, []),
-            (self.REBOUND, failed[1:], owed),
-        ):
-            with self.subTest(published=published):
-                run = self.run_with(
-                    "I will keep waiting", self.relayed(self.BINDING_FAILURE)
-                )
-                self.publish(run, published)
-                code, out, err = self.retain(run)
-                self.assertEqual((0, ""), (code, err))
-                result = json.loads(out)
-                self.assertEqual(
-                    (not_run, due), (result["not_run"], result.get("owed"))
-                )
-                self.assertEqual(
-                    [
-                        "executor.launcher.attempt-2.jsonl",
-                        "executor.launcher.attempt-2.meta.json",
-                        "executor.launcher.jsonl",
-                        "executor.launcher.meta.json",
-                        "writer.jsonl",
-                        "writer.meta.json",
-                    ],
-                    self.written(run),
-                )
-                self.assert_stage_due_reads_alike(run, result)
-
-    def test_a_rendered_resume_owes_the_stages_it_runs_through(self) -> None:
-        # After `rebind`, `workflow_codex.py resume --from-role integrator
-        # --through-role integrator` renders this script beside the run.
-        for returned, reason in (
-            (
-                (self.relayed(self.BINDING_FAILURE),),
-                "the launcher return in executor.launcher.jsonl ended the pipeline "
-                "with DELEGATED_EXECUTOR_FAILED, but a resume of its run was "
-                "rendered through integrator, so the stage was due",
-            ),
-            (
-                ("I will keep waiting", self.relayed(self.BINDING_FAILURE)),
-                "the launcher return in codex-A.out did not end the pipeline with "
-                "DELEGATED_NO_DELIVERY, so the stage was due through integrator",
-            ),
-        ):
-            with self.subTest(attempts=len(returned)):
-                run = self.run_with(*returned)
-                self.publish(run, self.REBOUND)
-                (
-                    run.run / "codex-A.resume-integrator-through-integrator.workflow.js"
-                ).write_text("// resumed\n")
-                code, out, err = self.retain(run)
-                self.assertEqual((0, ""), (code, err))
-                result = json.loads(out)
-                self.assertEqual(
-                    (
-                        [
-                            {
-                                "owner": "Agent 1/fix",
-                                "reason": "DELEGATED_EXECUTOR_FAILED",
-                            }
-                        ],
-                        [{"owner": "Agent 1/integrator", "reason": reason}],
-                    ),
-                    (result["not_run"], result.get("owed")),
-                )
-                # A reattaching launcher transcript is kept beside the starting one.
-                reattached = (
-                    [
-                        "executor.launcher.attempt-2.jsonl",
-                        "executor.launcher.attempt-2.meta.json",
-                    ]
-                    if len(returned) == 2
-                    else []
-                )
-                self.assertEqual(
-                    sorted(
-                        [
-                            *reattached,
-                            "executor.launcher.jsonl",
-                            "executor.launcher.meta.json",
-                            "writer.jsonl",
-                            "writer.meta.json",
-                        ]
-                    ),
-                    self.written(run),
-                )
-                self.assert_stage_due_reads_alike(run, result)
-
-    def test_a_stage_nothing_shows_was_due_is_refused_and_nothing_is_written(
-        self,
-    ) -> None:
-        # `rebind` replaced `.out` and has not yet replaced the `.done` binding it.
-        run = self.run_with("I will keep waiting", self.relayed(self.BINDING_FAILURE))
-        self.publish(run, self.REBOUND, done=self.BINDING_FAILURE)
-        self.assertEqual(
-            (
-                2,
-                "",
-                "wave driver: "
-                + tailed(
-                    "WAVE_DRIVER_RETAIN: Agent 1/integrator has no transcript, and "
-                    "nothing shows whether it was due after its launcher returned "
-                    "DELEGATED_EXECUTOR_FAILED: the wrapper receipt codex-A.out is "
-                    "unreadable: DELEGATED_RETURN_INCOMPLETE: completion digest differs"
-                )
-                + "\n",
-            ),
-            self.retain(run),
-        )
-        self.assertEqual([], self.written(run))
 
 
 class RenderedGuideHeadingsTests(unittest.TestCase):
@@ -6806,7 +5770,7 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         foreign = self.cut(self.outside / "wf_foreign")
         calls_path = self.records_root / "run-1" / "calls.json"
         calls = json.loads(calls_path.read_text())
-        calls[0]["workflow_stages"] = [{"role": "launcher"}, {"role": "integrator"}]
+        calls[0]["workflow_stages"] = [{"role": "integrator"}, {"role": "fix"}]
         calls_path.write_text(json.dumps(calls))
         record = Path(calls[0]["record"])
         for retained, harness in (
@@ -6910,7 +5874,7 @@ class DirectRunnerRetentionTests(unittest.TestCase):
             )
         }
         call["workflow_executor"] = str(spec_path)
-        call["workflow_stages"] = [stages[role] for role in roles]
+        call["workflow_stages"] = [stages.get(role, {"role": role}) for role in roles]
         Path(fixture.launch["calls"]).write_text(json.dumps(fixture.calls))
         receipt = (
             f"CODEX-EXIT={exit_code}\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
@@ -6963,7 +5927,7 @@ class DirectRunnerRetentionTests(unittest.TestCase):
             (True, False),
             (
                 stage_record(record, "integrator").is_file(),
-                stage_record(record, "launcher").exists(),
+                record.with_name(f"{record.stem}.launcher.jsonl").exists(),
             ),
         )
 
@@ -7016,10 +5980,81 @@ class DirectRunnerRetentionTests(unittest.TestCase):
         fixture, _call = self.direct_run(roles=("fix", "integrator"))
         with self.assertRaisesRegex(
             subject.WaveDriverError,
-            "delegated call Agent 1 starts with neither a launcher stage nor exactly "
-            "the direct stages",
+            "delegated call Agent 1 requires stages",
         ):
             self.retain(fixture)
+
+    def test_retired_stage_or_implicit_runner_refuses_retention(self):
+        for roles in (("launcher", "integrator", "fix"), ("integrator", "fix")):
+            with self.subTest(roles=roles):
+                fixture, call = self.direct_run(roles=roles)
+                if "launcher" not in roles:
+                    spec = Path(call["workflow_executor"])
+                    spec.write_text("{}")
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError, "DELEGATED_LAUNCHER_REMOVED"
+                ):
+                    self.retain(fixture)
+                self.assertFalse(
+                    Path(call["record"]).with_suffix(".integrator.jsonl").exists()
+                )
+
+    def test_a_later_stage_with_a_transcript_after_a_terminal_receipt_is_refused(self):
+        for receipt, reason in (
+            ({"delivery": "[]"}, "DELEGATED_NO_DELIVERY"),
+            ({"exit_code": "1"}, "DELEGATED_EXECUTOR_FAILED"),
+        ):
+            with self.subTest(reason=reason):
+                fixture, _ = self.direct_run(**receipt)
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    f"transcript after its executor returned {reason}",
+                ):
+                    self.retain(fixture)
+
+    def test_a_rendered_resume_owes_the_stages_it_runs_through(self):
+        fixture, call = self.direct_run(exit_code="1", ran=())
+        spec = Path(call["workflow_executor"])
+        prefix = spec.name.removesuffix(".launch.json")
+        (
+            spec.parent / f"{prefix}.resume-integrator-through-integrator.workflow.js"
+        ).touch()
+        result = self.retain(fixture)
+        self.assertEqual(
+            [row["owner"] for row in result["owed"]], ["Agent 1/integrator"]
+        )
+        self.assertEqual([row["owner"] for row in result["not_run"]], ["Agent 1/fix"])
+
+    def test_an_unreadable_fix_prerequisite_refuses_without_writing(self):
+        fixture, call = self.direct_run()
+        (fixture.run_dir / "codex-A.integrator-return.txt").write_bytes(b"\xff")
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "saved integrator return .* is unreadable"
+        ):
+            self.retain(fixture)
+        self.assertFalse(Path(call["record"]).with_suffix(".integrator.jsonl").exists())
+
+    def test_every_terminal_receipt_lists_its_stages_as_not_run(self):
+        for exit_code, wrapper in (("NOT-COMPLETED", "NOT-COMPLETED"), ("0", "1")):
+            with self.subTest(exit=exit_code, wrapper=wrapper):
+                fixture, _ = self.direct_run(ran=(), exit_code=exit_code)
+                out = fixture.run_dir / "codex-A.out"
+                data = out.read_bytes().replace(
+                    f"WRAPPER-EXIT={exit_code}".encode(),
+                    f"WRAPPER-EXIT={wrapper}".encode(),
+                )
+                out.write_bytes(data)
+                out.with_suffix(".done").write_text(hashlib.sha256(data).hexdigest())
+                self.assertEqual(
+                    self.retain(fixture)["not_run"],
+                    [
+                        {
+                            "owner": f"Agent 1/{role}",
+                            "reason": "DELEGATED_EXECUTOR_FAILED",
+                        }
+                        for role in ("integrator", "fix")
+                    ],
+                )
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation

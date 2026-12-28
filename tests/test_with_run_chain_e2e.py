@@ -102,9 +102,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         return scope
 
     def _delegated_delivery(self, run_id: str) -> tuple[str, Path, str, str]:
-        launcher_prompt, _returned, _stage_model, _stage_effort = (
-            self._delegated_measure_only_return(run_id)
-        )
+        self._delegated_measure_only_receipt(run_id)
         launch = json.loads(
             (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
         )
@@ -174,14 +172,6 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         Path(str(prefix) + ".out").write_text(output, encoding="utf-8")
         digest = hashlib.sha256(output.encode()).hexdigest()
         Path(str(prefix) + ".done").write_text(digest + "\n", encoding="utf-8")
-        returned = (
-            f"CODEX-OUT-SHA256={digest}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-            f"CODEX-DELIVERY={delivery}\n"
-            f"CODEX-FINAL-BEGIN\n{body}\nCODEX-FINAL-END\n"
-        )
-        Path(str(prefix) + ".launcher-return.txt").write_text(
-            returned, encoding="utf-8"
-        )
         table_command = f"cd {shlex.quote(str(worktree))} && {command}"
         Path(str(prefix) + ".integration.md").write_text(
             "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
@@ -202,19 +192,8 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
         )
         stages = call["workflow_stages"]
-        launcher = next(stage for stage in stages if stage["role"] == "launcher")
         integration = next(stage for stage in stages if stage["role"] == "integrator")
-        launcher_dir = self.directory / "workflow-delegated-launcher"
         integrator_dir = self.directory / "workflow-delegated-integrator"
-        self._workflow_transcript(
-            launcher_prompt,
-            launcher_dir,
-            "with-run-launcher",
-            assistant_text=returned,
-            model=launcher["model"],
-            effort=launcher["effort"],
-            session_id="00000000-0000-4000-8000-000000000001",
-        )
         self._workflow_transcript(
             integration["prompt"],
             integrator_dir,
@@ -222,6 +201,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             assistant_text="fixture integrator\nREMEASUREMENT=PASS",
             model=integration["model"],
             effort=integration["effort"],
+            session_id="00000000-0000-4000-8000-000000000001",
         )
 
         valid = Path(str(prefix) + ".integration.md")
@@ -280,7 +260,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         integrity.record_corpus_check(
             spec, command=shlex.split(command), commit=commit, cwd=str(worktree)
         )
-        return commit, launcher_dir, command, digest
+        return commit, integrator_dir, command, digest
 
     def _recovered_writer(
         self, path: str, expected_base: str
@@ -517,7 +497,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         )
         delegated_id, native_id = f"{path}-delegated", f"{path}-native"
         self._prepare_delegated(delegated_id)
-        delegated_commit, launcher_dir, _command, _digest = self._delegated_delivery(
+        delegated_commit, integrator_dir, _command, _digest = self._delegated_delivery(
             delegated_id
         )
         delegated_launch = json.loads(
@@ -607,9 +587,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             "--with-run",
             delegated_id,
             "--workflow-dir",
-            str(launcher_dir),
-            "--workflow-dir",
-            str(self.directory / "workflow-delegated-integrator"),
+            str(integrator_dir),
             "--workflow-dir",
             str(writer_dir),
         )

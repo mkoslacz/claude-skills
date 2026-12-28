@@ -126,10 +126,6 @@ CLASSIFIED: dict[str, str] = {
         "Serializes the writer call's base, brief, test scope and optional "
         "decisions input; dispatch names launch metadata."
     ),
-    "tools/wave_driver.py:_launch_attempt": (
-        "Numbers a matching Workflow task or reattachment within a transcript; "
-        "this is a launch ordinal."
-    ),
     "tools/wave_driver.py:evidence_only_admission": (
         "Reads the previously declared attempt_context launch-admitted flag for "
         "an evidence-only repair."

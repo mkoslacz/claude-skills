@@ -21,6 +21,7 @@ from tools.launch_preconditions import (
     model_at_or_above,
     resolve_judgment_route,
 )
+from tools.refusal_route import LAUNCHER_REMOVED
 
 
 class RoutingRefusal(ValueError):
@@ -117,40 +118,48 @@ def decision(guide: Path, reference: str) -> dict[str, str]:
     return row
 
 
-#: The Claude Workflow stage that starts a delegated executor; its own record is
-#: the dispatching session's proof for a top-level Codex thread.
-LAUNCHER_ROLE = "launcher"
-
-
 def stage_record(record: Path, role: str) -> Path:
     """A delegated stage's own Workflow record, kept beside the executor *record*.
 
     It sits in the same records directory as `<record stem>.<role>.jsonl`.
     """
+    if role == "launcher":
+        raise ValueError(LAUNCHER_REMOVED)
     return record.with_name(f"{record.stem}.{role}.jsonl")
 
 
-def stage_return(run: object, role: str) -> Path:
-    """Where a delegated *role* stage saves its complete return in its pipeline's run.
-
-    *run* is the `<prefix>.launch.json` a declaration names as `workflow_executor`;
-    the stage saves `<prefix>.<role>-return.txt` beside it, the return
-    `workflow_codex.py resume` reads. A run that is not kept raises.
-    """
-    from tools.workflow_codex import completion_prefix
+def _pipeline_spec(run: object) -> dict[str, Any]:
+    from tools.workflow_codex import completion_prefix, require_direct_runner
 
     if not isinstance(run, str) or not Path(run).is_file():
         raise ValueError(f"no pipeline run is kept at {run}")
-    return Path(f"{completion_prefix(Path(run))}.{role}-return.txt")
+    path = Path(run)
+    completion_prefix(path)
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"the executor input {path.name} is unreadable") from error
+    if not isinstance(spec, dict):
+        raise ValueError(f"the executor input {path.name} is unreadable")
+    require_direct_runner(spec)
+    return spec
 
 
-#: Where JavaScript's multiline `^` and `$` match and its `.` stops: the lines
-#: `workflow_codex.render_workflow` reads a launcher return's header by.
+def stage_return(run: object, role: str) -> Path:
+    """Where a delegated stage saves its complete return for resume and retention."""
+    from tools.workflow_codex import completion_prefix
+
+    if role == "launcher":
+        raise ValueError(LAUNCHER_REMOVED)
+    _pipeline_spec(run)
+    return Path(f"{completion_prefix(Path(str(run)))}.{role}-return.txt")
+
+
 _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 
 
-def _launcher_header(returned: str) -> dict[str, list[str]]:
-    """Each `KEY=value` line of a launcher return's header, read as the pipeline does."""
+def _receipt_header(returned: str) -> dict[str, list[str]]:
+    """Each `KEY=value` line in the published receipt header."""
     header: dict[str, list[str]] = {}
     head = returned.split("CODEX-FINAL-BEGIN\n", 1)[0]
     for line in _JS_LINE_TERMINATOR.split(head):
@@ -160,21 +169,10 @@ def _launcher_header(returned: str) -> dict[str, list[str]]:
     return header
 
 
-def _launcher_all_measure_only(returned: str, spec_path: str) -> bool:
-    """Whether the pipeline ran past an empty delivery because every card is measure-only.
-
-    `workflow_codex.render_workflow` returns `DELEGATED_NO_DELIVERY` on an empty
-    `CODEX-DELIVERY` list only when the relayed final block does not mark every
-    expected card `OK — measure-only` in a complete report; otherwise its later
-    stages run. *spec_path* is the run's executor spec, whose `cards` it reads.
-    """
+def _receipt_all_measure_only(returned: str, cards: object) -> bool:
+    """Whether an empty receipt reports only completed measure-only cards."""
     from tools import workflow_codex
 
-    try:
-        spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    cards = spec.get("cards") if isinstance(spec, Mapping) else None
     if not isinstance(cards, list) or not cards:
         return False
     lines = [line.rstrip(" \t") for line in _JS_LINE_TERMINATOR.split(returned)]
@@ -189,17 +187,9 @@ def _launcher_all_measure_only(returned: str, spec_path: str) -> bool:
     )
 
 
-def _launcher_end(header: Mapping[str, list[str]], source: str) -> str | None:
-    """The code the generated pipeline ended at its launcher with, else ``None``.
-
-    `workflow_codex.render_workflow` checks a launcher return's *header*, in this
-    order: a `CODEX-EXIT` other than `0` (`NOT-COMPLETED` included), or no
-    `WRAPPER-EXIT=0` line, ends the pipeline with `DELEGATED_EXECUTOR_FAILED`,
-    and an empty `CODEX-DELIVERY` list with `DELEGATED_NO_DELIVERY`; a non-empty
-    list runs the later stages. A return it throws `DELEGATED_RETURN_INCOMPLETE`
-    on, read from *source*, raises ``ValueError``.
-    """
-    incomplete = f"the launcher return in {source} is incomplete"
+def _receipt_end(header: Mapping[str, list[str]], source: str) -> str | None:
+    """The terminal code of a published receipt, or None when stages may run."""
+    incomplete = f"the direct receipt {source} is incomplete"
     exits = [value for value in header.get("CODEX-EXIT", []) if value]
     if len(exits) != 1:
         raise ValueError(f"{incomplete}: it holds {len(exits)} CODEX-EXIT lines")
@@ -227,36 +217,6 @@ def _launcher_end(header: Mapping[str, list[str]], source: str) -> str | None:
     return None if delivery else "DELEGATED_NO_DELIVERY"
 
 
-def _reattached_return(run: object) -> tuple[str, str] | None:
-    """Read the launched wrapper's deciding return, or the saved launcher return.
-
-    The launcher transcript can end without a parsable receipt after its wrapper
-    died. In that case `.out` and `.done` preserve the executor result for
-    `workflow_codex._published`; a saved launcher return is only available when
-    the wrapper has no published files.
-    """
-    from tools.workflow_codex import _published, completion_prefix
-
-    prefix = completion_prefix(Path(str(run)))
-    out = Path(prefix + ".out")
-    if not out.exists() and not Path(prefix + ".done").exists():
-        saved = stage_return(run, LAUNCHER_ROLE)
-        if not saved.is_file():
-            return None
-        try:
-            return saved.name, saved.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as error:
-            raise ValueError(
-                f"the saved launcher return {saved.name} is unreadable"
-            ) from error
-    try:
-        return out.name, _published(prefix)
-    except (OSError, ValueError) as error:
-        raise ValueError(
-            f"the wrapper receipt {out.name} is unreadable: {error}"
-        ) from error
-
-
 def remeasured(run: object) -> tuple[str | None, list[dict[str, Any]] | None]:
     """The integrator's saved `REMEASUREMENT=` value (`FAIL` wins) and table rows, or ``None``."""
     from tools import workflow_codex as wc
@@ -282,24 +242,11 @@ def remeasured(run: object) -> tuple[str | None, list[dict[str, Any]] | None]:
     ] if table.is_file() else None
 
 
-def direct_run(run: object) -> bool:
-    """Whether the spec at *run* declares `"runner": "direct"`; an unreadable one does not."""
-    try:
-        spec = json.loads(Path(str(run)).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(spec, Mapping) and spec.get("runner") == "direct"
-
-
 def direct_end(run: object) -> tuple[str, str | None]:
-    """A direct run's receipt name and the code it ended the pipeline with, else ``None``.
-
-    The `.out` its `.done` binds is read as a launcher return is (:func:`_launcher_end`);
-    an empty delivery whose report marks every card measure-only ends nothing. A missing
-    or unreadable receipt raises ``ValueError``.
-    """
+    """The digest-bound receipt's name and terminal code, if any."""
     from tools.workflow_codex import _published, completion_prefix
 
+    spec = _pipeline_spec(run)
     prefix = completion_prefix(Path(str(run)))
     source = Path(prefix + ".out").name
     try:
@@ -308,90 +255,43 @@ def direct_end(run: object) -> tuple[str, str | None]:
         raise ValueError(
             f"the direct receipt {source} is unreadable: {error}"
         ) from error
-    ended = _launcher_end(_launcher_header(returned), source)
-    if ended == "DELEGATED_NO_DELIVERY" and _launcher_all_measure_only(
-        returned, str(run)
+    ended = _receipt_end(_receipt_header(returned), source)
+    if ended == "DELEGATED_NO_DELIVERY" and _receipt_all_measure_only(
+        returned, spec.get("cards")
     ):
         ended = None
     return source, ended
 
 
-def stage_due(record: Path, run: object, role: str) -> str | None:
-    """Why the delegated pipeline owed its *role* stage, or ``None`` if it never ran it.
-
-    The launcher return that ended the generated pipeline decides
-    (:func:`_launcher_end`). The launcher stage's record beside the executor
-    *record* holds its first attempt; one without a `CODEX-EXIT` line was
-    reattached, and a later attempt's return decided (:func:`_reattached_return`).
-    `DELEGATED_NO_DELIVERY` owes no later stage. A delivering return owes every
-    later stage up to the run's `--through-role`: the furthest stage a
-    `workflow_codex.py resume` of *run* was rendered through, else the last. A
-    pipeline ended otherwise owes only the stages such a resume was rendered
-    through, as after `rebind`. The `fix` stage is owed when the retained executor
-    result declares a blocked terminal state, when the integrator's saved return
-    carries the `REMEASUREMENT=FAIL` line, or when a failed card lacks
-    `workflow_codex.cleared` clearance (:func:`remeasured`). A run whose spec declares
-    `"runner": "direct"` has no launcher: its published receipt decides
-    (:func:`direct_end`). A return that cannot be read raises ``ValueError``.
-    """
-    from tools.wave_driver import (
-        _jsonl_rows,
-        _workflow_final_text,
-        _workflow_transcript_complete,
-    )
+def stage_due(run: object, role: str) -> str | None:
+    """Why the published receipt and any resume owe *role*, or None."""
     from tools.workflow_codex import (
         STAGE_ROLES,
         _executor_result,
-        cleared,
-        final_block_lines,
         _published,
+        cleared,
         completion_prefix,
     )
 
+    if role == "launcher":
+        raise ValueError(LAUNCHER_REMOVED)
     if role not in STAGE_ROLES:
         raise ValueError(f"{role} is no delegated pipeline stage")
-    if direct_run(run):
-        if role == LAUNCHER_ROLE:
-            raise ValueError(f"{role} is no stage of a direct run")
-        source, ended = direct_end(run)
-        returned = ""
-    else:
-        launcher = stage_record(record, LAUNCHER_ROLE)
-        if not launcher.is_file():
-            raise ValueError(f"the launcher record {launcher.name} is absent")
-        try:
-            rows = _jsonl_rows(launcher)
-        except ValueError as error:
-            raise ValueError(
-                f"the launcher record {launcher.name} is unreadable"
-            ) from error
-        if not _workflow_transcript_complete(rows):
-            raise ValueError(
-                f"the launcher record {launcher.name} holds no completed return"
-            )
-        source = launcher.name
-        returned = _workflow_final_text(rows)
-        header = _launcher_header(returned)
-        if not any(header.get("CODEX-EXIT", [])):
-            reattached = _reattached_return(run)
-            if reattached is None:
-                return None
-            source, returned = reattached
-            header = _launcher_header(returned)
-        ended = _launcher_end(header, source)
+    source, ended = direct_end(run)
     if ended == "DELEGATED_NO_DELIVERY":
         return None
-    if not isinstance(run, str) or not Path(run).is_file():
-        raise ValueError(f"no pipeline run is kept at {run}")
+    path = Path(str(run))
+    prefix = completion_prefix(path)
     resumed = re.compile(
-        rf"{re.escape(Path(completion_prefix(Path(run))).name)}"
-        r"\.resume-[a-z]+-through-([a-z]+)\.workflow\.js"
+        rf"{re.escape(Path(prefix).name)}"
+        r"\.resume-(?:integrator|fix)-through-([a-z]+)\.workflow\.js"
     )
     through = max(
         (
             match.group(1)
-            for path in Path(run).parent.iterdir()
-            if (match := resumed.fullmatch(path.name)) and match.group(1) in STAGE_ROLES
+            for script in path.parent.iterdir()
+            if (match := resumed.fullmatch(script.name))
+            and match.group(1) in STAGE_ROLES
         ),
         key=STAGE_ROLES.index,
         default=None if ended else STAGE_ROLES[-1],
@@ -402,44 +302,19 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
         failed: list[str] = []
         blocked = False
         if ended is None:
+            cards = _pipeline_spec(run).get("cards", [])
             try:
-                executor_spec = json.loads(Path(run).read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError) as error:
+                executed = _published(prefix)
+            except (OSError, ValueError) as error:
                 raise ValueError(
-                    f"the executor input {Path(run).name} is unreadable"
+                    f"the executor output {Path(prefix).name}.out is unreadable: {error}"
                 ) from error
-            cards = (
-                executor_spec.get("cards", [])
-                if isinstance(executor_spec, dict)
-                else []
+            failed, terminal_state = _executor_result(
+                executed,
+                cards if isinstance(cards, list) else [],
+                require_complete=isinstance(cards, list) and bool(cards),
             )
-            # The wrapper's digest-bound output is the executor record. A launcher's
-            # relay may trail it: a reattached launcher saves `wait`'s `WAIT-RC=` line.
-            prefix = completion_prefix(Path(run))
-            if Path(prefix + ".out").exists():
-                try:
-                    executed = _published(prefix)
-                except (OSError, ValueError) as error:
-                    raise ValueError(
-                        f"the executor output {Path(prefix).name}.out is unreadable: {error}"
-                    ) from error
-            else:
-                # Without the wrapper's output beside the run the relay is the only
-                # copy: use the same final-block framing as the generated pipeline.
-                report = final_block_lines(
-                    returned,
-                    cards if isinstance(cards, list) else [],
-                    require_complete=isinstance(cards, list) and bool(cards),
-                )
-                blocked = report is None or report[1] == "blocked"
-                failed = [c for c, s in (report or ({},))[0].items() if s == "FAILED"]
-            if Path(prefix + ".out").exists():
-                failed, terminal_state = _executor_result(
-                    executed,
-                    cards if isinstance(cards, list) else [],
-                    require_complete=isinstance(cards, list) and bool(cards),
-                )
-                blocked = terminal_state == "blocked"
+            blocked = terminal_state == "blocked"
         state, table = remeasured(run)
         if (
             not blocked
@@ -449,11 +324,11 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
             return None
     if ended:
         return (
-            f"the launcher return in {source} ended the pipeline with {ended}, but a "
+            f"the direct receipt {source} ended the pipeline with {ended}, but a "
             f"resume of its run was rendered through {through}, so the stage was due"
         )
     return (
-        f"the launcher return in {source} did not end the pipeline with "
+        f"the direct receipt {source} did not end the pipeline with "
         f"DELEGATED_NO_DELIVERY, so the stage was due through {through}"
     )
 
@@ -627,11 +502,9 @@ def executor_choice_proof(
 
     Invocation identity comes from dispatch input, never from the row or package,
     and *record*, the launch's native record once it exists, decides the session
-    whatever invocation the dispatch passes. A cross-runtime record naming no
-    session (a top-level Codex thread) is read through its launcher stage's own
-    record, or a direct run's through its integrator's; one whose session cannot be
-    read is refused, never bound by the invocation string. Legacy calls without a host declaration retain their
-    native-runtime semantics.
+    whatever invocation the dispatch passes. The integrator's retained record
+    proves the Claude session of a direct delegated run. Legacy calls without
+    a host declaration retain their native-runtime semantics.
     """
     from tools.round_evidence import registered_runtime
 
@@ -662,16 +535,20 @@ def executor_choice_proof(
             "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
         )
     stages = call.get("workflow_stages")
-    if (
-        record is not None
-        and cross_runtime
-        and isinstance(stages, list)
-        and all(
-            not isinstance(stage, Mapping) or stage.get("role") != LAUNCHER_ROLE
-            for stage in stages
-        )
+    if isinstance(stages, list) and any(
+        isinstance(stage, Mapping) and stage.get("role") == "launcher"
+        for stage in stages
     ):
-        # A direct run has no launcher: its integrator ran in the dispatching session.
+        raise RoutingRefusal(LAUNCHER_REMOVED)
+    if record is not None and cross_runtime:
+        try:
+            _pipeline_spec(call.get("workflow_executor"))
+        except ValueError as error:
+            if str(error) == LAUNCHER_REMOVED:
+                raise RoutingRefusal(LAUNCHER_REMOVED) from error
+            raise RoutingRefusal(
+                f"EXECUTOR_SESSION_UNREADABLE: {record.name}'s run is unreadable: {error}"
+            ) from error
         integrator = stage_record(record, "integrator")
         launched = None
         if integrator.is_file():
@@ -683,7 +560,7 @@ def executor_choice_proof(
                 )
         else:
             try:
-                due = stage_due(record, call.get("workflow_executor"), "integrator")
+                due = stage_due(call.get("workflow_executor"), "integrator")
             except ValueError as error:
                 raise RoutingRefusal(
                     f"EXECUTOR_SESSION_UNREADABLE: {record.name}'s run cannot show "
@@ -694,18 +571,6 @@ def executor_choice_proof(
                     f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
                     f"integrator record {integrator.name} is absent"
                 )
-    elif record is not None and cross_runtime:
-        launcher = stage_record(record, LAUNCHER_ROLE)
-        if not launcher.is_file():
-            raise RoutingRefusal(
-                f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
-                f"launcher record {launcher.name} is absent"
-            )
-        launched = launch_session(launcher)
-        if launched is None:
-            raise RoutingRefusal(
-                f"EXECUTOR_SESSION_UNREADABLE: launcher record {launcher.name} names no session"
-            )
     else:
         launched = launch_session(record) if record is not None else None
     if (
