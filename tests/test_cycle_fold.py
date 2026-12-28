@@ -2739,6 +2739,7 @@ class ResumeOutputTests(unittest.TestCase):
             ("none open. Question: may the code go? Answer: yes. It goes.", False),
             ("none open. Question: may it go? Answer: yes. And its tests?", True),
             ("Answered in part. Ship now? Answer: pending.", True),
+            ("Answered in part. Ship now? Answer: `pending`.", True),
         ):
             with self.subTest(field=field):
                 cycle = Package(
@@ -2764,13 +2765,18 @@ class ResumeOutputTests(unittest.TestCase):
             ("which one?", "the first", f"`{C}`", True),
             ("The held question", "the first", f"`{C}`", True),
             (f"`{C}`: which one?", "the first", f"`{B}`, `{C}`", True),
+            (f"`{B}`, `{C}`: which one?", "the first", "both", True),
             # A row about another card, or about all of them, answers no question.
             (f"Shall `{B}` do what `{C}` does?", "yes", f"`{B}`", False),
             ("May the writers use a cheaper model?", "yes", f"`{B}`, `{C}`", False),
             (f"`{C}`: which one?", "Defer until a format is chosen", f"`{C}`", False),
             (f"`{C}`: which one?", '"no — not now"; keep it parked', "none", False),
             (f"`{C}`: which one?", '"D1-A": no — defer', "none", False),
-            (f"`{C}`: which one?", "Deferred rendering", "that card", True),
+            (f"`{C}`: which one?", "Deferred pending an approval", "that card", False),
+            # The plan's own words answer every card they cover; other words only the
+            # one card they are about.
+            ("which one?", "PDF", f"`{B}`, `{C}`", True),
+            (f"May `{C}` run beside `{B}`?", "yes", f"`{B}`, `{C}`", False),
             # A bare ID is a card of the one guide the register names; words alone tie
             # a row of a register that names this guide.
             (f"IMPL-3: which of the two? (`{GUIDE}`)", "B", "the capture", True),
@@ -2814,8 +2820,24 @@ class ResumeOutputTests(unittest.TestCase):
         # An attempt admitted before the answer keeps the cards it was admitted with.
         self.assertIsNone(
             cycle_fold.attempt_admission(
-                cycle.state(), GUIDE, str(cycle.head), frozenset({A}), admitted=True
+                cycle.state(),
+                GUIDE,
+                str(cycle.head),
+                frozenset({A}),
+                admitted=frozenset({A}),
             ).reason
+        )
+        self.assertIn(
+            "must equal the repair selection",
+            str(
+                cycle_fold.attempt_admission(
+                    cycle.state(),
+                    GUIDE,
+                    str(cycle.head),
+                    frozenset({A}),
+                    admitted=frozenset({A, B}),
+                ).reason
+            ),
         )
         whole = round_evidence.repair_preflight(*inputs, [A, B])
         self.assertTrue(whole["launch_admitted"], whole["reason"])

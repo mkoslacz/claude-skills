@@ -3415,19 +3415,17 @@ class Admission(NamedTuple):
 
 
 # An approved row may record that the operator puts the question off, after the letter of
-# the choice; "Deferred rendering" is an answer, "Deferred until Friday" is none.
+# the choice. In doubt the card waits: `WAITING` says what answers it.
 PUT_OFF = re.compile(
-    r"(?:D\d+-[A-Z]\W+)?(?:no\b\W*)?(?:"
-    r"(?:defer|postpone)(?:red|d)?\b(?=\W*$|\s*[.,;:(—–-]|\s+(?:until|till|to|for|it|this|the)\b)"
-    r"|undecided\b|pending\b|(?:later|wait)\b(?=\W*$|\s*[.,;:(—–-]|\s+(?:until|till|for)\b)"
-    r"|not (?:yet|now)\b)",
+    r"(?:D\d+-[A-Z]\W+)?(?:no\b\W*)?"
+    r"(?:defer|postpone|(?:undecided|pending|tbd|later|wait|not (?:yet|now))\b)",
     re.IGNORECASE,
 )
 # A plan says so where the card grammar wants the field beside a narrowing. A question
 # mark asks, unless the field goes on with the recorded "Answer:".
 NOTHING_ASKED = re.compile(
     r"(?:none\b(?!\s+of\b)|(?:already\s+)?(?:answered|resolved)\b)"
-    rf"(?:.*\bAnswer:(?!\s*{PUT_OFF.pattern}))?[^?]*$",
+    rf"(?:.*\bAnswer:(?!\W*(?:{PUT_OFF.pattern})))?[^?]*$",
     re.IGNORECASE,
 )
 BARE_CARD = re.compile(r"(?<![#\w-])IMPL-\d+\b")
@@ -3516,24 +3514,25 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
                 }
                 for cell in (1, 3)
             )
-            rows.append(
-                (" ".join(row[1].split()) if guides & plans else "", asked, scope)
-            )
+            rows.append((" ".join(row[1].split()), asked, scope, bool(guides & plans)))
 
-    def answers(row: tuple[str, set[Any], set[Any]], card: str, question: str) -> bool:
-        """The row asks about this card, and its scope, where it names cards of this
-        guide, holds it. Words alone tie only a row that names no card, in a register
-        that names the guide."""
-        text, asked, scope = row
+    def answers(
+        row: tuple[str, set[Any], set[Any], bool], card: str, words: str
+    ) -> bool:
+        """The row asks this plan's question, or about this card alone, and its scope,
+        where it names cards, holds the card."""
+        text, asked, scope, register = row
         name = key(card)
-        here = {item for item in scope if item[0] in plans}
-        about = (
-            name in asked
-            or scope == {name}
-            or not (asked or scope)
-            and " ".join(question.split()) in text
+        if scope and name not in scope:
+            return False
+        ours = name in asked | scope or not asked | scope and register
+        return (
+            ours
+            and " ".join(words.split()) in text
+            or asked == {name}
+            or not asked
+            and scope == {name}
         )
-        return about and (not here or name in here)
 
     return {
         card: question
@@ -3548,17 +3547,17 @@ def attempt_scope(
     *,
     wave: bool,
     parked: frozenset[str] = frozenset(),
-    admitted: bool = False,
+    admitted: frozenset[str] | None = None,
 ) -> tuple[frozenset[str], str | None]:
     available = state.attempt_selection - parked
     # A card with a question may join late; one an attempt already took may not leave,
-    # unless its answer came after this attempt was ``admitted``.
+    # unless its answer came after this attempt was ``admitted`` without it.
     taken = {
         card
         for item in state.chain.segments[-1].rounds
         for report in item.reports
         for card in report.record.results
-        if not admitted
+        if admitted is None or card in admitted
     }
     required = (available & state.writer_cards) - (state.decision_cards.keys() - taken)
     if state.begun:
@@ -3612,7 +3611,7 @@ def attempt_admission(
     wave: bool = False,
     parked: frozenset[str] = frozenset(),
     continuing: frozenset[str] | None = None,
-    admitted: bool = False,
+    admitted: frozenset[str] | None = None,
 ) -> Admission:
     """Admit an exact attempt or one wave of it, from the same state as resume."""
     selected, reason = attempt_scope(
