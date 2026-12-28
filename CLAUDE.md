@@ -77,7 +77,7 @@ there is no newer one by construction — so the two-argument contract's "reusin
 implementation report … is an operator gate" clause does not bite here; both the `…-1108` and
 `…-0805` re-measurements did exactly that.
 
-A target-IV replan is admitted by one direct-only rule in `references/review-cycle-phase-contract.py`:
+A target-IV replan is admitted by the direct-only rule in `tools/cycle_fold.py`:
 the dirty verification head is the only guide root and the cards source its open target IVs; a guide
 that cites an IV together with another finding is refused. There is no generic ancestry list,
 artifact discovery, or second lifecycle state store. An open historical reader-adjudication IV
@@ -511,8 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `docs/current-state-history.md`; `CHANGELOG.md` records every release.
 - A repair verification closes a prior **card-bound** `IV-nn` directly when every card it names is
   freshly `verified` in that same report: list it under `## Resolved prior IVs`
-  (`| Finding | Cards | Evidence |`) instead of `## Carried target IVs`, never in both. The phase
-  oracle (`VerificationEvidence.resolved_target_ivs`), `finding_guard.py` (`open`/`closed`) and
+  (`| Finding | Cards | Evidence |`) instead of `## Carried target IVs`, never in both. `finding_guard.py` (`open`/`closed`) and
   `round_close.py resume` read the one table; a silent drop, a holistic IV and an unverified bound
   card still refuse, so no record-only replan round is spent (16.12.78).
 - A staged-gate reader test belongs to `staged-artifact` (or `corpus-sweep`) only if its outcome
@@ -582,8 +581,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - `resume` reads every committed closing outcome itself. `launch-outcome` asks the same reader
   which source is due. A committed report's wrong value is printed as a contradiction (exit 1) and
   what is missing as `owed` (exit 0). An open effect still forbids success even with budget left.
-- Observation admission now validates target retention before writing, through the same oracle
-  rule as resume; post-bootstrap findings must come from committed lifecycle bytes. Both paths
+- Observation admission now validates target retention before writing, using the same committed cycle state as resume; post-bootstrap findings must come from committed lifecycle bytes. Both paths
   accept counted, source-backed zero and refuse malformed or absent-source reads.
 - Two heavy gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
   of `N` `flock` slots (`light` 1, `medium` 2, `heavy` all). A repository's gate and
@@ -603,15 +601,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `final-integration`. See the
   [repair record](docs/diagnostics/20260929-1500-writer-environment-checks-and-host-gate-lock.md).
 - A held target IV that a committed operator decision closed before the terminal leaves at the
-  first observation, verification or replan guide that omits it. `resume_machine` hands the phase
-  contract a typed `TargetIVDecisionClosure` only for a decision row the canonical reader admitted,
-  read from a lifecycle corpus identical to HEAD, whose report held its bytes at the commit that
-  first wrote that artifact. That commit is read from history
-  (`git log --follow -M100% --diff-merges=first-parent`), never from blame; a shallow clone, a
-  move with an edit and an entry hidden from `git status` refuse. Any other omission still
-  refuses. The IV stays in the lineage, a later stale carry neither reopens it nor excuses a
-  downgrade, and no card is verified or round refunded. A writer check reads an environment refusal
-  only from an error record's structure:
+  first observation, verification or replan guide that omits it. The cycle reader reads
+  the decision from committed evidence. A stale carry leaves the closed IV in the lineage
+  without verifying a card or refunding a round. A writer check reads an environment refusal only from an error record's structure:
   - a traceback's final `[Errno 1] … operation not permitted` record, or pytest's first `E` line;
   - Node's own print of an error Node raised (stackless or a core first frame) — uncaught (after
     the caret, ended by `Node.js v…`), a `node --test` failing-tests entry (`test at …` + `✖`), or
@@ -829,14 +821,8 @@ guard.
 - Managed mutation probes use one detached, exact-SHA Git worktree per typed owner, not clones:
   registry/lock evidence drives conservative stale recovery and read-only audit, while foreign
   roots and legacy temporary paths remain untouched.
-- The invocation-interface gate is **open** and its bootstrap scaffolding is retired. Its own
-  written condition — `merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and `#IMPL-03`
-  independently `verified`, plus `tests.test_review_cycle_phase_contract` green — was met on
-  2026-08-08 and went unnoticed for four days while five files still named the closed arm as active.
-  A gate that retires itself is only retired when someone runs its condition; check one before
-  arguing about what it enforces. `/start-impl {guide} {repair IDs} {verify report}` and
-  `/impl-verify {guide} {impl report}` are the invocations, and `plan_*_invocation` emits no prelude
-  when the gate is open — the path is an argument a validator reads, not a line a caller prints.
+- Use `/start-impl {guide} {repair IDs} {verify report}` for a selective repair and
+  `/impl-verify {guide} {impl report}` for verification.
 - `finding_guard.py open` prints `Emitted` and `Severity` columns plus an oldest/newest line.
   Severity is read from each table's **own header** (an `OP-nn` table heads it `Sev` at index 1, an
   `IV-nn` table `Severity` at index 2) and carried verbatim, never ordered. The date comes from the

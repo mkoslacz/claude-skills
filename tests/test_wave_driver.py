@@ -2582,8 +2582,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         for value in ("docs/audits/operator-decisions-b.md", [""], [1], {"a": "b"}):
             with (
                 self.subTest(value=value),
-                patch.object(round_close, "replay_chain") as replay,
-                patch.object(round_close, "resume_machine") as resumed,
+                patch.object(round_close, "cycle_state") as state,
             ):
                 request = self.directory / "malformed-budget.json"
                 request.write_text(
@@ -2610,8 +2609,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                     "INNER_REDISPATCH: budget_amendments must be a list of non-empty strings",
                     err,
                 )
-                replay.assert_not_called()
-                resumed.assert_not_called()
+                state.assert_not_called()
                 self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
                 self.assertEqual(ledger, (self.root / "execution.md").read_bytes())
                 self.assertFalse((self.records_root / "run-malformed").exists())

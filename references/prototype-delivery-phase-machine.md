@@ -4,7 +4,8 @@ For a live delivery, run `round_close.py resume` with the exact guide, verificat
 live ledger. Its `phase`, `repair_selection`, `open_target_ivs`, `outcome_pending`,
 `effect_pending`, `spent_rounds`, `round_bound`, `owed`, `contradictions` and
 `next_action` come from the committed documents. Use the named launch's admission. Record the
-observation with `observe` and keep gate/measurement evidence in the reports. For Goal's two
+observation with `observe`. Its `commit_command` includes the ledger, retained snapshot and
+any paired closing stage row. Keep gate and measurement evidence in the reports. For Goal's two
 exits read `references/goal-loop.md`. A pre-verification stop uses the five-line handover in
 `references/review-cycle-scheduling.md`.
 
@@ -65,13 +66,10 @@ delivery_round: {n}/{N}
 `O(n)` is printed as a bounded stand-in — one SHA-256 digest over the canonically ordered
 (sorted) open refs, plus its cardinality — while `left(n)` and `entered(n)` stay full
 literal enumerations: the reconstruction needs the deltas and the round's own work bounds
-them. The oracle's stored `O(n-1)` minus the
-printed `left(n)` plus the printed `entered(n)` re-derives `O(n)` exactly, and the printed digest
-is the one `IterationSnapshot.derive` computes from that set; no caller supplies it.
-`round_close.py resume` checks each ledger row's digest against its retained snapshot. Cardinality
-alone never satisfies the check, because two distinct same-size sets carry different
-digests. The machine still carries the full open set forward as the next `O(n-1)`. Only the
-printed field is bounded, and no cache, registry, sidecar, or second state store holds the digest.
+them. The stored `O(n-1)` minus the printed `left(n)` plus the printed `entered(n)` re-derives
+`O(n)` exactly. `round_close.py resume` checks each ledger row's printed digest against its
+retained snapshot. Cardinality alone never satisfies the check, because two distinct same-size sets
+carry different digests.
 
 `O(n)`, `left(n)`, and `entered(n)` are always global. The target subset and repair selection may
 be narrow; global sets, regression, quality gates and consistency audit may not. Account for
@@ -81,19 +79,7 @@ current run as blocked. A later snapshot may add a freshly evidenced target but 
 still-open target from the preceding projection and every IV emitted by the current dirty verification
 unless an admitted `## Finding decisions` row committed no later than the first ledger row,
 verification or guide omitting it closed it (the IV stays closed, verifies no card, refunds no
-round); it may not erase an active
-OP/IV/EFF by shrinking `target_subset`. Every supplied snapshot is an exact
-`IterationSnapshot`; each public ledger
-boundary validates and copies its integer and frozen-set fields before any repeated read, gate, counter,
-or pointer mutation. Attribute-compatible or stateful objects therefore cannot change `O(n)` after its
-delta was checked. The canonical copy is checked against the oracle's stored preceding `O(n-1)`: caller-
-supplied `left(n)` and `entered(n)` must equal the two set differences below. The only pre-declared scope
-exception is `full`'s exact fresh code re-audit: its `CR-nn` rows enter through `accept_full_reaudit`,
-never through ordinary repair or `record_iteration`.
-
-The machine constructor likewise accepts only an exact `PhasePointers` value and rebuilds it before
-storing open-set, severity, or round-bound evidence; every later pointer transition preserves that
-captured plan value, so a caller cannot alter those fields after admission.
+round). The target subset therefore keeps every active OP/IV/EFF in the cycle.
 
 ## Delivery-round boundary
 
@@ -129,89 +115,9 @@ report commit may land between that writer's terminal record and the protected v
 
 ## Conformance phases
 
-For the phase labels in retained reports, the prior transition table reads as follows.
-
-| Current phase | Required evidence | Legal next phase |
-|---|---|---|
-| `implement` | pre-start admission for the exact target cards starts one round; its matching implementation report accepts the pending attempt | `verify` |
-| `verify dirty` | cumulatively dirty cards: admit the exact same-guide repair, retaining every open target IV; only after no target card is cumulatively dirty, admit its IV guide from the current head | `verify` or `implement` |
-| `verify` | a fresh report bound to that implementation report and the chain head | `verify clean` or `verify dirty` |
-| `verify clean` | every target card cumulatively verified, no target IV open, global checks complete | `outcome` |
-| `outcome` | every ordered root measurement and then every emitted effect batch | `success` or `effect plan` |
-| `effect plan` | a guide rooted only in the first queued branch head; admission resets the branch chain, then its `/start-impl` starts the next round | `implement` |
-| drained `outcome` in `full` | fresh `/redo-code-review`; exact report ledger, and a new guide when target CRs remain | `success` or `implement` through `accept_full_reaudit` |
-| any nonterminal phase | bound, stall, recurrence, scope, or operator gate | `blocked` |
-
-`VERIFY_DIRTY -> OUTCOME` is always illegal: `OUTCOME` is the closing phase. Re-running verification without a newer exact
-implementation report is always illegal. A report for another guide, a stale order, a missing
-previous chain head, or a non-target card fails closed.
-
-### Full-pipeline closing re-audit
-
-These rules describe older full-pipeline evidence. For live delivery read `resume` after closing outcome.
-
-Construct the initial oracle with `requires_closing_reaudit=True`. When outcomes drain, leave it in
-`outcome`; `declare_success` must fail until the fresh closing re-audit is accepted. Run
-`/redo-code-review` in a no-history agent and record every exact `CR-nn` from its report in the next
-global ledger observation. The report must be the next immutable `code-review-report-vN` after the
-opening/previous accepted audit. The initial full oracle stores one exact `SeverityFloor` from the
-cycle package. For every fresh `CR-nn`, pass one exact typed `FreshCRSeverity` row with its
-normalised `critical`, `medium`, or `low` classification. The rows must cover the report's CR refs
-exactly once; the oracle, never the caller, derives the target subset as all rows at or above that
-stored floor. The supplied snapshot must name that derived set exactly.
-
-- With no target CR, call `accept_full_reaudit` without a guide. It records the exact closing report
-  and transitions to `success`; that branch still requires an explicit classified row for every
-  below-floor CR, which remains visible as global legacy.
-- With target CRs, first run `/impl-guide {exact fresh code-review report} {floor}{PROFILE}`.
-  For this invocation, `{PROFILE}` is the empty suffix when Start profile is `default` and exactly
-  ` --runtime-profile promoted` when Start profile is `promoted`; resolve it before the planner
-  runs. The placeholder never reaches the planner, whose input stays runtime- and vendor-neutral.
-  Its Handoff source set must be exactly that fresh report. Pass its exact cards and complete
-  card-source mapping to `accept_full_reaudit`. Also pass one `PriorOpenRefAccounting` subject row for
-  every CR in the oracle's stored preceding `O(n-1)`, including unrelated prior CRs. The oracle joins
-  those typed rows to the fresh entering-ref accounting and derives every required same-subject pair;
-  `PriorOpenRecurrenceLink` must cover that derived pair set exactly. Subject identity is NFC-normalized
-  with all Unicode whitespace collapsed, so presentation-only spacing cannot evade a pair. Every public
-  boundary requires exact typed row values and rebuilds their canonical copies; attribute-compatible
-  objects are rejected before pointers or ledger state can mutate. Each pair must occur together in at
-  least one card-source row, every card must retain a fresh target, and no other legacy ref may enter.
-  Omitted, extra, duplicate, non-open, subject-mismatched, or legacy-only recurrence evidence fails
-  before the observation is consumed. A validated same-subject pair is itself a recurrence terminator:
-  its snapshot is committed and the run blocks rather than starting another guide/implementation
-  attempt. Otherwise, the oracle validates all non-terminal guide evidence atomically before consuming
-  the ledger observation, then replaces the root/current/closure guide and returns to `implement` while
-  preserving the cycle-wide `delivery_round`, ledger iteration, stall streak, and recurrence accounting.
-  After that delivery's outcomes drain, another fresh re-audit checkpoint is required.
-
-Only exact CR refs belonging to that one fresh report receive this declared scope exception. A
-simultaneous outside ref still stops at the scope gate; a missing report row, partially planned target
-set, missing/duplicate/malformed severity evidence, reused old guide, skipped immutable report version,
-or nested delivery-round accounting fails closed.
-Legal recurrence and stall observations are committed before their immutable blocked handovers are
-frozen; rejected non-terminal evidence leaves the report, snapshot, counters, and pointers reusable
-for one corrected atomic retry.
-
-When a verification emits a target `IV-nn`, record its exact entering-ref accounting in `O(n)`.
-Cumulatively dirty cards take precedence: admit their exact same-guide repair and carry every open
-target IV through the new verification (`references/review-lifecycle.md`, Card verification). Only
-after no target card is cumulatively dirty, admit the required IV guide rooted in the current
-verification head; an older IV is projected there by its original exact ref in Carried target IVs,
-never re-emitted. `TargetIVReplanEvidence.carried_target_ivs` binds that projection. Admission
-replaces the guide, target cards and local verification chain, but spends no round until
-`begin_implementation_attempt` admits that guide's `/start-impl`. Open IVs then block further
-same-guide implementation; the ordering never drops their required replan. Explicit holistic IVs follow the same path:
-empty card binding, exact original ref, still open even when all cards verify (see
-`review-lifecycle.md`). Each `IV-nn` row carries one typed `VerificationIVSeverity` with its
-normalised `critical`, `medium`, or `low` classification; the oracle, never the caller, derives the
-target IVs as all rows at or above the stored `SeverityFloor`, plus every IV naming a card the same
-verification downgrades. A below-floor IV remains visible as global legacy: it owes no replan or
-carry and keeps its classification when carried. `observe` never writes it into a target subset;
-a committed row that names one (G-250) turns it into target work.
-
-A target-IV guide is admitted by one direct-only rule: its sole source is the current dirty head,
-and its cards source only the open target IVs, plus each open historical adjudication IV through
-`HistoricalTargetIVProvenance`. A guide that cites an IV together with another finding is refused.
+Retained reports use `implement`, `verify dirty`, `verify`, `verify clean`, `outcome`,
+`effect plan`, `blocked`, and `success`. Some full-pipeline ledgers also record fresh
+`CR-nn` targets from a closing code re-audit with their original report and severity.
 
 ### Adjudicated measurement repair on the current guide
 
@@ -232,206 +138,28 @@ never closes a finding: a corrected OP-54 work census with `recalc=exit4` is sti
 all product acceptance and the ordinary target-IV carry rule continue to apply. Existing inherited
 corrections retain their already-verified route. Neither route edits an immutable guide or report.
 
-## Cumulative closure and selective repair
-
-Fold the verification chain in order. `not checked` is an abstention: it changes neither the latest
-measured outcome nor cumulative closure. `verified` remains cumulative closure even if a later report
-abstains. A later `partial`, `failed`, or `blocked` observation cannot erase that optimistic Markdown
-union; it must carry a target `IV-nn` naming the downgraded card, and that open IV blocks closing outcome.
-
-After a dirty pass, select exactly:
-
-1. target cards whose latest non-abstaining measurement is `partial`, `failed`, or `blocked`; plus
-2. previously measured target cards whose declared file scope actually changed.
-
-Nothing else may enter the implementation attempt. The following verification measures that
-attempted set plus its declared re-measured set (`VerificationEvidence.remeasured_cards`: previously
-verified target cards whose declared file scope changed since their verified measurement), records
-each measured outcome truthfully, and writes `not checked` for every other card. A measured downgrade
-of a verified card keeps its cumulative `verified` and carries its target `IV-nn`. The full
-regression suite, complete quality-gate block, and holistic consistency audit remain global; none
-may be scoped to the selected cards.
-
-Canonical closure example:
-
-```text
-verify-1: A=verified, B=partial
-implement-2: B
-verify-2: A=not checked, B=verified
-cumulative: A=verified, B=verified
-```
-
-This chain may enter closing outcome only when `verify-2` names `implement-2`, names `verify-1` as its
-previous head, records all three global checks as complete, and the current target-IV set is empty.
-`implement-1 → verify-1` is round 1 and `implement-2 → verify-2` is round 2: a dirty repair never
-shares the earlier attempt's delivery-round budget.
-
-## Target lineage and open-set ledger
-
-Derive target lineage to a fixed point from exact Markdown links:
-
-1. seed it with the declared target source findings;
-2. add every guide card whose exact `Source:` intersects that set; and
-3. add an `IV-nn` only when its naming cell names one of those cards.
-
-Everything else stays legacy integrity evidence. For open-set ledger observation `n` (not a delivery
-round):
-
-```text
-left(n) = O(n-1) - O(n)
-entered(n) = O(n) - O(n-1)
-```
-
-Print the exact identities in all four sets; counts never replace them. A legacy ref already present
-in `O(n-1)` remains visible and outside target planning. A newly entered legacy ref fires the scope
-gate before carding and ends the run as `blocked` unless the operator explicitly changes scope.
-
-From O(1) on `round_close.py observe` computes its row from the state
-(`tools/cycle_fold.py`) and the preceding snapshot: round, phase, `left`, `entered`, and as target
-subset every open target of the cycle. It writes `success` only over a complete state (otherwise
-`none`, with what is owed printed) and `stall` once quiet rows reach the stall window. A wrong
-`--iter` is refused; a value that differs is not used; round cost, gate, progress and a stop made
-by hand are written as typed. A contradiction writes nothing; no row follows a stall in force
-while work is owed. Every launch check reads the same stall. O(0) keeps the first guide's
-source checks.
-
-Observe and resume share one counted `finding_guard.py open` reader. A successful
-`open findings: 0 / N` with `N > 0` and a consistent empty table is a confirmed zero; a command
-failure, malformed summary/table, inconsistent row count or absent source findings refuses.
-Deleting the only source report is not a closure. Actual independently verified closure may move
-the recorded set from sixteen refs to zero and continue through the ordinary outcome admission.
-
-## Projection and package-admission binding
-
-A merge is a presentation projection only. It preserves active native `OP-nn`, `IV-nn`, and
-`EFF-nn` refs (and every established review type), is never copied into `root_sources` or
-`effect_source`, and may be the initial `entry_projection`/`work_source` only. The guide records
-the ordered original report paths and exact target refs for `package-preflight`.
-
-Package admission likewise contributes its ordinary emitted `OP-nn` report, not the package. A
-combined guide can retain that OP report beside other original reports, but no package stable ID,
-projection row, or admission helper becomes an outcome source. `resume` reads the live queue.
-
-## Outcome queue
-
-For a combined-source delivery, the closing outcome covers every ordered original root separately
-in a fresh session, only after cumulative conformance is clean. Every closing admission supplies the exact closing
-verification-chain head; missing, stale, or different evidence is rejected, and all original roots
-use the same head. The entry projection and package are not measured. An achieved effect emits no
-row and never enters a queue. An outcome report that emits `EFF-nn` rows contributes one ordered
-effect branch.
-
-After every original root has been accounted for by a closing report, process effect branches one at a time. The dequeued
-outcome report becomes both `work_source` and `effect_source`; its plan, implementation, and selective
-verification target only its own emitted EFF refs. Its next outcome measures only that latest effect
-source after the branch has its own clean conformance chain. A newly emitted EFF report replaces only
-that branch in its original queue position and is processed before the next sibling; it cannot
-replace a root or sibling branch. An achieved measurement removes that branch without emitting
-anything. No later batch can restore an already achieved effect. Every emitted EFF supplies its own
-subject, prior-cycle count, and current-cycle cost before it enters the snapshot.
-
-The public read-only reconstruction is `round_close.py resume` with ordered repeated
-`--outcome <committed-report>` arguments. The reader derives effect refs and round costs from
-the committed reports. `references/continuous-mode.md` owns the input shape and
-historical-snapshot validation.
-A later EFF enters with the closing outcome that reports it, after the authentic historical
-observations; no caller-supplied empty open set and no synthetic observation replaces it. The state
-reads the committed outcomes before the EFF guide, then the branch's own implementation,
-verification and fresh outcome, in order.
-
-EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
-proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
-covers that exact batch. Invocation-interface cards remain a separately verified signature gate; they
-do not expand the EFF plan's target lineage. The proposed IV/EFF guide is a new canonical path, never
-the current or an earlier guide; evidence, card maps, checks, snapshots, and target-card sets are
-rebuilt at each public phase boundary before state changes.
-An effect branch may enter its own outcome when its target refs are closed even while later sibling
-branches remain queued; only terminal success requires the whole target-open set to be empty.
-
-## Invocation-interface gate
-
-Carry the exact `invocation_interface_cards` in every phase printout. The gate is open in the
-current chain: every named card is independently `verified` and the phase-contract test is green, so
-the three-argument repair and two-argument verification forms —
-`/start-impl {guide} {repair IDs} {exact verify report}` and
-`/impl-verify {guide} {exact impl report}` — are the active invocations. The bootstrap preludes they
-replaced printed a path the caller already held; the path is now an argument a validator reads.
-Documentation or passing tests without independent card verification never open a gate.
-
 ## Blocked ledger
 
 For a live stop, quote the reason and route from `resume`. Before verification, commit the
 five-line ledger in `references/review-cycle-scheduling.md` and bind it in the operator act.
 The following shape describes earlier saved handovers.
 
-The cycle-wide plan-selected bound `N` (default 5) is executable **implementation →
-fresh-verification attempts**, not guides, guide execution waves, workstreams, phases, outcomes, or
-`O(n)` observations. Initial implementation → verify is round 1; every dirty repair → fresh verify is
-another round. A target-IV or EFF guide itself does not consume one; its first implementation attempt
-does. The `N`th verify and its legitimate cumulative-clean outcome are allowed; only `/start-impl`
-attempt `N + 1` stops on the bound. Two consecutive open-set ledger observations with globally empty
-`left(n)`, subject recurrence,
-a scope or operator gate, a material unresolved decision, or any incomplete regression, quality-gate,
-or consistency-audit result immediately ends the current run as `blocked`. Once a stop fires, do not
-implement, verify, measure outcome, or declare success.
-
-The executable oracle returns one frozen `BlockedHandover`; write it as one new immutable,
-minute-stamped ledger artifact. It contains the complete mandatory phase
-printout above, stop reason and triggering evidence, unresolved target refs and queues, every failed
-global gate, exact latest evidence paths, and one concrete next action or operator question. A binary
-Goal evaluator may stop after seeing this handover; that evaluator result does not convert `blocked`
-into success.
-
-## Terminal states
-
-Round bound, two-observation global stall, subject recurrence, scope, material-decision, operator, and
-global-check gates are terminal `blocked` states with the immutable handover above. They are not
-successful exhaustion. Once any fires, no later `declare_success` call is legal. Success requires a
-clean cumulative chain, an empty target OP/IV/EFF set, all global checks, every original root outcome,
-and a fully drained effect queue whose latest measurement on every branch emits no further EFF.
-Unrelated legacy refs may remain in global `O(n)`; they are reported, not adopted and not a success
-condition. `round_close.py resume` reconciles only the cycle's own refs, lists any other open ref as
-`open_outside_cycle`, and reports `cycle_complete` at a clean chain plus drained, achieved outcomes.
-
-When an operator transfers unfinished work to another cycle, name the destination and copy the
-exact dirty cards and open target refs from `resume` into the committed decision and stop handover.
-Keep that handover with the live register. The stopped cycle keeps its reason and spent rounds.
+The retained handover includes the phase snapshot, stop reason, triggering evidence, unresolved
+target refs and queues, failed global checks, exact evidence paths, and the next action or operator
+question. The terminal state is `BLOCKED`.
 
 ## Frozen v1 terminal attestation
 
 This section describes retained evidence. Read a committed attestation with `durable_projection.py`
 and the exact artifact path and commit. For a live run only `resume` supplies the Goal verdict.
 
-A live cycle ends at `cycle_complete` or a stop reported by `resume`. Previously, the optional
-attestation ran at the operator's request. The full historical terminal artifact remains authoritative.
-After the oracle reached `success` or `blocked`, the protected phase owner wrote exactly one new
-immutable terminal ledger. A SUCCESS
-ledger contains the complete phase snapshot, exact report inventory, routing/admission receipt, all
-BC and global-gate rows, target proof, and four-dimension cost evidence. A BLOCKED ledger is the
-complete `BlockedHandover` plus the same retained evidence. The owner checked the staged role and
-committed the ledger, then digest-read it and every report before constructing
-`TerminalAttestationEvidence`. No terminal compact output or marker for that terminator, and no
-evaluator verdict, preceded those steps.
-
-`DeliveryPhaseMachine.mint_terminal_attestation` was the only mint. Its frozen v1 payload binds the
-protected final owner and admission HEAD/Goal, ledger and exact phase-report SHA-256 inventory,
-canonical BC inventory/results, canonical global gates, and exact target/open-target proof. It
-rejects a nonterminal phase, missing/extra report, red SUCCESS row, open SUCCESS target, stale Goal
-or admission HEAD, weak owner, and a BLOCKED proof differing from the frozen handover. Repeating the
-call with identical evidence deterministically returns the same marker; it authorizes neither a
-second ledger nor another lifecycle artifact. The machine stores no attestation registry or cache.
+A SUCCESS ledger contains the complete phase snapshot, exact report inventory, routing/admission
+receipt, BC and global-check rows, target proof, and four-dimension cost evidence. A BLOCKED
+ledger contains the blocked handover and the same retained evidence. The frozen v1 payload binds
+the protected final owner and admission HEAD/Goal, SHA-256 digests of the ledger and phase reports,
+BC inventory and results, global checks, and the target and open-target sets.
 
 In v1, `target_refs` is the immutable cycle-wide union of every admitted OP/IV/EFF/CR identity,
-including the original roots; an IV/EFF/full replan may change the active guide but never replaces
-that lineage. `target_open_refs` is the exact terminal open snapshot within the union. The terminal
-ledger and compact `target_refs_and_counts` derive total/open/closed counts from those two values, so
-a branch-local replan cannot make an original root disappear from closure evidence.
-
-Only after that mint could the reply carry the eight-field compact projection and exact marker. The
-former driver retained the sealed in-memory `TerminalAttestation` just long enough to call
-`terminal_goal_handoff(expected, observed_marker, required_state)`, which first calls
-`match_terminal_attestation`; it then discarded the object. Only a successful call emitted the
-reserved `review-cycle-terminal-goal-handoff/v1:<state>:<digest>` line into the transcript. Agents
-never authored that line, and a raw or well-shaped fabricated marker could not satisfy Goal. The
-former evaluator exact-matched only this driver-emitted line. BLOCKED could end the binary loop
-only as BLOCKED. This was process-local handoff, not a registry, cache, sidecar, or lifecycle artifact.
+including the original roots. `target_open_refs` is the exact terminal open snapshot within the union.
+The terminal ledger and compact `target_refs_and_counts` derive total/open/closed counts from
+those two values.

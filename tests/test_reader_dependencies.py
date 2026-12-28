@@ -6,7 +6,6 @@ The package is `tests.test_reader_adjudications`'s: a few lines per document.
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
 
 from tools import reader_dependencies as subject, report_preflight, round_evidence
 from tools.reader_adjudications import read_reader_adjudications
@@ -18,23 +17,9 @@ from tests.test_reader_adjudications import (
     package_artifact,
     package_texts,
 )
-from tests.test_review_cycle_phase_contract import (
-    CONTRACT,
-    CARD_A,
-    CARD_B,
-    CARDS,
-    GUIDE,
-    SOURCE_OP_01,
-    IMPL_1,
-    IMPL_2,
-    VERIFY_1,
-    VERIFY_2,
-    machine,
-    implementation,
-    verification,
-    admit_and_accept_implementation,
-)
 
+
+from tests.test_review_cycle_phase_contract import CONTRACT
 
 PACKAGE_REPORT = REPORT
 SUPPLEMENT = "docs/impl-guides/reader-dependency-20260104-0100.md"
@@ -281,101 +266,6 @@ class PreservedReaderDependencyTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 subject.checked_dependencies(invalid, corrections)
-
-
-class VerifiedOwnerTransitionTests(unittest.TestCase):
-    def subject(self):
-        state = machine()
-        admit_and_accept_implementation(state, implementation(IMPL_1, 1, CARDS))
-        state.accept_verification(
-            verification(
-                report=VERIFY_1,
-                implementation_report=IMPL_1,
-                implementation_order=1,
-                previous=None,
-                outcomes={CARD_A: "verified", CARD_B: "partial"},
-                target_ivs={f"{VERIFY_1}#IV-04": frozenset({CARD_A})},
-            )
-        )
-        return state
-
-    def correction(self, **changes):
-        return CONTRACT.RepairMeasurementCorrection(
-            **(
-                {
-                    "supplement": SUPPLEMENT,
-                    "source": SOURCE_OP_01,
-                    "card": CARD_A,
-                    "adjudication": f"{VERIFY_1}#IV-04",
-                    "reader_scope": "`acceptance/probes/reader.py::measure`",
-                    "adopted_reading": "Wait for the write's effect; retain at_target and every conjunct.",
-                    "dependency_card": CARD_B,
-                    "dependency_source": SOURCE_OP_01,
-                    "dependency_evidence": "Independent verifier measured the correction as prerequisite.",
-                }
-                | changes
-            )
-        )
-
-    def test_verified_owner_keeps_status_and_affected_behaviors_need_independent_check(
-        self,
-    ):
-        state = self.subject()
-        state.begin_implementation_attempt(
-            guide=GUIDE,
-            attempted_cards=frozenset({CARD_B}),
-            measurement_corrections=(self.correction(),),
-        )
-        self.assertEqual(
-            state.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
-        )
-        state.accept_implementation(
-            implementation(IMPL_2, 2, frozenset({CARD_B}), feedback=VERIFY_1)
-        )
-        check = verification(
-            report=VERIFY_2,
-            implementation_report=IMPL_2,
-            implementation_order=2,
-            previous=VERIFY_1,
-            outcomes={CARD_A: "not checked", CARD_B: "partial"},
-            target_ivs={f"{VERIFY_1}#IV-04": frozenset({CARD_A})},
-        )
-        check = replace(
-            check, measurement_corrections_checked=frozenset({f"{VERIFY_1}#IV-04"})
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "affected reader dependencies"
-        ):
-            state.accept_verification(check)
-        state.accept_verification(
-            replace(
-                check, measurement_dependencies_checked=frozenset({f"{VERIFY_1}#IV-04"})
-            )
-        )
-        self.assertEqual(
-            state.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
-        )
-        self.assertEqual(state.required_implementation_cards(), frozenset({CARD_B}))
-        self.assertIn(f"{VERIFY_1}#IV-04", state.open_target_ivs)
-
-    def test_unjustified_dependency_and_missing_evidence_refuse_before_spending(self):
-        for change in (
-            {"dependency_card": CARD_A},
-            {"dependency_source": "docs/audits/foreign.md#OP-17"},
-            {"dependency_evidence": None},
-        ):
-            state = self.subject()
-            with (
-                self.subTest(change=change),
-                self.assertRaises(CONTRACT.ContractViolation),
-            ):
-                state.begin_implementation_attempt(
-                    guide=GUIDE,
-                    attempted_cards=frozenset({CARD_B}),
-                    measurement_corrections=(self.correction(**change),),
-                )
-            self.assertEqual(state.pointers.delivery_round, 1)
-            self.assertIsNone(state.pointers.pending_implementation_attempt)
 
 
 if __name__ == "__main__":

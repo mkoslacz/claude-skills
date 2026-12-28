@@ -15,7 +15,7 @@ import json
 
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
-from tools import codex_wave, inner_redispatch, round_close, round_evidence
+from tools import codex_wave, inner_redispatch, round_evidence
 from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
 
 
@@ -29,18 +29,12 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
         self.assertEqual(
             ("verify dirty", [dirty]), (resumed["phase"], resumed["dirty"])
         )
-        old, previous = round_close.resume_machine(
-            root=self.root,
-            guide=self.guide,
-            verification=head,
-            ledger=self.root / self.ledger,
-        )
-        expected = sorted(old.required_implementation_cards())
+        expected = [dirty]
         answer = self.oracle(self.guide, head, "IMPL-1")
         self.assertEqual(0, answer.returncode, answer.stderr)
         admitted = json.loads(answer.stdout)
         self.assertEqual(
-            (True, expected, head, previous["next_attempt"], None),
+            (True, expected, head, 2, None),
             (
                 admitted["launch_admitted"],
                 admitted["attempted_cards"],
@@ -64,7 +58,7 @@ class VerifiedCardRepairCell(cells.AdmissionParityFixture):
             ),
         )
         # Stop at the writer-capture boundary after the real close admits the
-        # saved scope, using the same inputs already compared with resume_machine.
+        # saved scope, using the same expected card.
         revision = base.git(self.root, "rev-parse", "HEAD")
         close = self.tool(
             "codex_wave.py",

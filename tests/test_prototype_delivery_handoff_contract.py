@@ -17,7 +17,6 @@ ADMISSION = ROOT / "references" / "prototype-implementation-package.md"
 INTAKE = ROOT / "references" / "operator-intake-research.md"
 MERGE_SKILL = ROOT / "merge-reviews" / "SKILL.md"
 CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
-PHASE_MACHINE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 
 PACKAGE_ADMISSION_FIXTURE = r"""
 {
@@ -843,13 +842,12 @@ class ActiveMergeProjectionContractTests(unittest.TestCase):
     ) -> None:
         package = ADMISSION.read_text(encoding="utf-8")
         cycle = CYCLE_SKILL.read_text(encoding="utf-8")
-        phase = PHASE_MACHINE.read_text(encoding="utf-8")
-        route = " ".join((package, cycle, phase)).replace("\n", " ")
+        route = " ".join(f"{package} {cycle}".split())
         for required in (
             "one clean common verification-chain head",
             "one fresh outcome measurement per original report",
             "replaces only its own queued branch",
-            "`resume` reads the live queue",
+            "Read the due branch and global gates with `round_close.py resume`.",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, route)

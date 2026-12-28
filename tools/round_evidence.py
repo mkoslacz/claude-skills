@@ -3315,8 +3315,8 @@ def repair_preflight(
         act=global_gate_resumption,
     )
     selected = None if cards is None else _attempt_refs(root, guide, cards)
+    _, goal_text = round_close._committed_text(root, package["Goal doc"])
     for path in (
-        package["Goal doc"],
         package["Parent cycle"],
         *budget_amendments,
         *outcomes,
@@ -3327,9 +3327,7 @@ def repair_preflight(
         round_close._require_committed_lifecycle_corpus(
             root, boundary="repair-preflight"
         )
-    for path in round_close.source_field(
-        round_close._committed_text(root, package["Goal doc"])[1], "Source reports"
-    ):
+    for path in round_close.source_field(goal_text, "Source reports"):
         round_close._committed_text(root, path)
     for path in state.budget_amendments:
         round_close._committed_text(root, path)

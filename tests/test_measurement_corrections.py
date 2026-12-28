@@ -760,46 +760,6 @@ class VerificationDraftMeasurementCheckTests(unittest.TestCase):
             )
             check.assert_called_once()
 
-    def test_preflight_and_resume_read_the_measurement_check_alike(self) -> None:
-        import ast
-        import inspect
-        import textwrap
-
-        resume = "\n".join(
-            (
-                inspect.getsource(round_close.resume_machine),
-                inspect.getsource(round_close._guide_segments),
-            )
-        )
-        verification_errors = inspect.getsource(
-            round_close.verification_measurement_errors
-        )
-        accept_verification = inspect.getsource(
-            round_close._phase_contract().DeliveryPhaseMachine._accept_verification
-        )
-        draft_errors = inspect.getsource(report_preflight.draft_errors)
-
-        def calls(source: str) -> set[str]:
-            tree = ast.parse(textwrap.dedent(source))
-            return {
-                node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, (ast.Attribute, ast.Name))
-            }
-
-        self.assertIn("measurement_check_violation", calls(accept_verification))
-        self.assertIn("measurement_check_violation", calls(verification_errors))
-        resume_readers = {
-            "_attempt_report",
-            "attempt_measurement_corrections",
-            "_measurement_corrections_checked",
-            "checked_dependencies",
-        }
-        self.assertTrue(resume_readers <= calls(resume))
-        self.assertTrue(resume_readers <= calls(verification_errors))
-        self.assertIn("verification_measurement_errors", calls(draft_errors))
-
 
 class VerificationMeasurementErrorEarlyExitTests(unittest.TestCase):
     def setUp(self) -> None:

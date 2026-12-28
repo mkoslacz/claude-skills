@@ -191,6 +191,10 @@ class PublicObservationClosureTests(unittest.TestCase):
         original_source = (self.root / self.source).read_bytes()
         initial = self.observe(0)
         self.assertEqual(
+            "16d3b4b9aa9e57f8a073e2ce4b1cd9b67956d19a0d7170f83e46a52a1e69354e",
+            initial["digest"],
+        )
+        self.assertEqual(
             (16, sorted(self.refs)), (initial["cardinality"], initial["refs"])
         )
         # The cycle opens with this row; the fixture's placeholder was never one.
@@ -293,12 +297,6 @@ class PublicObservationClosureTests(unittest.TestCase):
                 "--ledger",
                 str(self.ledger),
             )
-            machine, _ = subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=self.verification,
-                ledger=self.ledger,
-            )
         self.assertEqual(
             ("verify clean", None, 0, 1, 1, [], []),
             (
@@ -313,8 +311,10 @@ class PublicObservationClosureTests(unittest.TestCase):
         )
         self.assertEqual(sorted(self.cards), resumed["verified"])
         self.assertEqual(original_source, (self.root / self.source).read_bytes())
-        machine.enter_outcome()
-        self.assertEqual("outcome", str(machine.phase))
+        self.assertEqual([identity(self.source)], resumed["outcome_pending"])
+        self.assertIn(
+            f"/outcome-review {self.source} {self.verification}", resumed["next_action"]
+        )
 
 
 if __name__ == "__main__":

@@ -2536,10 +2536,8 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
     - `tools/report_preflight.py::unadmitted_writer_errors` — history when
       `root` places `artifact_path` active at HEAD, otherwise strict new: the
       `unadmitted-writer` deviation is owed only for an attempted card.
-    - `tools/round_close.py::resume_machine` — committed history: resume reads
-      committed blobs only, and re-measured cards are derived against this set.
-    - `tools/round_close.py::replay_stopped` — committed history: a pre-verify
-      stop's committed implementation report is replayed as a spent round.
+    - `tools/cycle_fold.py` — committed history: attempts and their verification
+      read the committed report's attempted set.
     - `tools/wave_driver.py::launch_verify` — committed history: the protected
       verifier's judgment tier is read from the committed report's attempted set.
     - `tools/protected_codex.py::__init__` — committed history: the protected

@@ -9022,21 +9022,6 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("WORKFLOW_LAUNCH_INSTANT_REQUIRED", workflow)
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_terminal_claude_pair_uses_newest_in_family_evidence(self) -> None:
-        terminal = (ROOT / "references/prototype-delivery-phase-machine.md").read_text(
-            encoding="utf-8"
-        )
-        for clause in (
-            "newest-in-family",
-            "`~/.claude/cache/model-catalog`",
-            "`claude_probes`",
-            "`CLAUDE_MODEL_EVIDENCE_REQUIRED`",
-        ):
-            with self.subTest(clause=clause):
-                self.assertIn(clause, terminal)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
     def test_round_delivery_contract_clauses_are_independently_load_bearing(
         self,
     ) -> None:

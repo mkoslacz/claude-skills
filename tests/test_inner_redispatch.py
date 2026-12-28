@@ -3767,7 +3767,7 @@ class BudgetAmendmentsRequestTests(RedispatchFixture):
         for value in self.MALFORMED:
             with (
                 self.subTest(value=value),
-                patch.object(round_close, "replay_chain") as replay,
+                patch.object(round_close, "cycle_state") as state,
             ):
                 with self.assertRaises(budget.InnerRedispatchError) as refusal:
                     self.admit(self.request(budget_amendments=value))
@@ -3782,7 +3782,7 @@ class BudgetAmendmentsRequestTests(RedispatchFixture):
                         agents=("Agent 1",),
                     )
                 self.assertTrue(str(reserved.exception).startswith(self.MESSAGE))
-                replay.assert_not_called()
+                state.assert_not_called()
         self.assertEqual(before, self.ledger.read_text())
 
     def test_another_unknown_field_is_still_an_inexact_request(self) -> None:

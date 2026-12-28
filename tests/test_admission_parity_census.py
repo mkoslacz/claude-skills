@@ -8,7 +8,7 @@ subcommand added to one of these tools fails this census until it is
 classified, and a `parity` entry names test cases that drive the point and the
 oracle on one input. The classes:
 
-- ``oracle``: the point is the phase oracle, or calls `resume_machine`, a
+- ``oracle``: the point is the phase oracle, or reads `cycle_state`, a
   phase-contract transition, or a predicate the oracle also reads;
 - ``parity``: the point decides whether a round starts and is pinned by
   parity cells against the oracle's own admission of that step;
@@ -91,7 +91,7 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
     ),
     ("tools/round_close.py", "ledger-init"): ("oracle", "observe, replay"),
     ("tools/round_close.py", "stage-row"): ("none", "a stage-table row"),
-    ("tools/round_close.py", "observe"): ("oracle", "resume_machine"),
+    ("tools/round_close.py", "observe"): ("oracle", "cycle_state"),
     ("tools/round_close.py", "progress"): ("none", "read-only display"),
     ("tools/round_close.py", "retain"): ("none", "evidence retention"),
     ("tools/round_close.py", "resume"): (
@@ -102,7 +102,7 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
         "oracle",
         "measurement_supplement_correction",
     ),
-    ("tools/round_close.py", "replay"): ("oracle", "DeliveryPhaseMachine"),
+    ("tools/round_close.py", "replay"): ("oracle", "admit_package_attempt"),
     ("tools/round_evidence.py", ""): ("none", "a subcommand is required"),
     ("tools/round_evidence.py", "declare"): ("parity", VERIFIED + EFFECT),
     ("tools/round_evidence.py", "bind-native"): ("none", "evidence capture"),

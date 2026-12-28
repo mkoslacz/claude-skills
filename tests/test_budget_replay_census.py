@@ -7,28 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CLASS_HISTORY_SEEDS = (
-    {
-        "commit": "6d283044292625596d32db881f31dc3f924d122b",
-        "paths": (
-            "tools/inner_redispatch.py",
-            "tools/round_close.py",
-            "tools/round_evidence.py",
-            "tools/wave_driver.py",
-        ),
-        "sites": (
-            "tools/inner_redispatch.py:1610",
-            "tools/round_close.py:6184",
-            "tools/round_evidence.py:3495",
-            "tools/round_evidence.py:3544",
-            "tools/wave_driver.py:9175",
-        ),
-    },
-)
-
-# A chain replay: every call of these three names must carry the operator's
-# budget approvals, or a raised bound is refused where `resume` accepts it.
-REPLAYS = frozenset({"resume_machine", "replay_chain", "repair_preflight"})
+# Every repair preflight caller forwards budget approvals explicitly.
 APPENDED_CALL = "repair_preflight(root, guide, verification, ledger, None, [])"
 
 
@@ -42,7 +21,8 @@ def class_history_sites(root: Path) -> list[str]:
                 f"{relative}:{node.lineno}"
                 for node in ast.walk(tree)
                 if isinstance(node, ast.Call)
-                and getattr(node.func, "attr", getattr(node.func, "id", "")) in REPLAYS
+                and getattr(node.func, "attr", getattr(node.func, "id", ""))
+                == "repair_preflight"
                 and "budget_amendments" not in {key.arg for key in node.keywords}
             )
     return sorted(sites)
@@ -60,48 +40,40 @@ class BudgetReplayCensusTests(unittest.TestCase):
     def test_sweep_finds_no_replay_without_budget_approvals(self) -> None:
         self.assertEqual([], class_history_sites(ROOT))
 
-    def test_census_reports_its_historical_sites(self) -> None:
-        for seed in CLASS_HISTORY_SEEDS:
-            with (
-                self.subTest(commit=seed["commit"]),
-                tempfile.TemporaryDirectory() as temporary,
-            ):
-                root = Path(temporary)
-                for path in seed["paths"]:
-                    historical = subprocess.run(
-                        ["git", "show", f"{seed['commit']}:{path}"],
-                        cwd=ROOT,
-                        capture_output=True,
-                        check=True,
-                    ).stdout
-                    target = root / path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(historical)
-                self.assertEqual(list(seed["sites"]), class_history_sites(root))
+    def test_census_reports_its_historical_repair_preflight_site(self) -> None:
+        source = subprocess.check_output(
+            [
+                "git",
+                "show",
+                "6d283044292625596d32db881f31dc3f924d122b:tools/round_evidence.py",
+            ],
+            cwd=ROOT,
+            text=True,
+        )
+        self.assertEqual(["tools/sample.py:3544"], sites_of(source))
 
     def test_every_supported_shape_is_reported_without_and_not_with_the_keyword(
         self,
     ) -> None:
-        for callee in REPLAYS:
-            for qualified in (callee, f"module.{callee}"):
-                with self.subTest(callee=qualified):
-                    self.assertEqual(
-                        ["tools/sample.py:1"], sites_of(f"{qualified}(root, guide)\n")
-                    )
-                    self.assertEqual(
-                        [],
-                        sites_of(
-                            f"{qualified}(root, guide, budget_amendments=approvals)\n"
-                        ),
-                    )
+        for qualified in ("repair_preflight", "module.repair_preflight"):
+            with self.subTest(callee=qualified):
+                self.assertEqual(
+                    ["tools/sample.py:1"], sites_of(f"{qualified}(root, guide)\n")
+                )
+                self.assertEqual(
+                    [],
+                    sites_of(
+                        f"{qualified}(root, guide, budget_amendments=approvals)\n"
+                    ),
+                )
 
     def test_approvals_hidden_in_kwargs_are_reported(self) -> None:
         self.assertEqual(
-            ["tools/sample.py:1"], sites_of("resume_machine(root, **options)\n")
+            ["tools/sample.py:1"], sites_of("repair_preflight(root, **options)\n")
         )
 
     def test_a_call_to_another_name_is_not_a_replay(self) -> None:
-        self.assertEqual([], sites_of("chain_closing_evidence(root, guide)\n"))
+        self.assertEqual([], sites_of("cycle_state(root, guide)\n"))
 
     def test_an_appended_replay_is_reported_at_its_line(self) -> None:
         live = (ROOT / "tools" / "round_evidence.py").read_text(encoding="utf-8")

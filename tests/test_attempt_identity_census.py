@@ -52,10 +52,6 @@ CLASSIFIED: dict[str, str] = {
         "Checks authored-report attempted-card scope inside the reference guard; "
         "it is a validation input to the owner-facing readers."
     ),
-    "references/review-cycle-phase-contract.py:begin_implementation_attempt": (
-        "Applies the phase oracle's round and card admission before an "
-        "implementation attempt starts."
-    ),
     "references/review-cycle-phase-contract.py:admit_package_attempt": (
         "Admits a package's first attempt by its cards and spent rounds."
     ),
@@ -109,10 +105,6 @@ CLASSIFIED: dict[str, str] = {
         "Refuses a verification head the chain reader shows another verification "
         "following, not an implementation attempt."
     ),
-    "tools/round_close.py:_attempt_successors": (
-        "Builds report-supersession edges and delegates each same-attempt "
-        "comparison to _same_attempt."
-    ),
     "tools/round_close.py:_named_attempts": (
         "Extracts implementation-report references from Source and report "
         "fields; the minute-stamped paths identify artifacts."
@@ -121,7 +113,7 @@ CLASSIFIED: dict[str, str] = {
         "Builds the phase oracle's selected guide-card refs using the guide's spelling."
     ),
     "tools/round_evidence.py:_oracle_dispatch_reading": (
-        "Reads resume_machine's phase-oracle admission for a proposed dispatch."
+        "Reads the cycle reader's admission for a proposed dispatch."
     ),
     "tools/round_evidence.py:oracle_attempt_errors": (
         "Checks a declared card set against the phase oracle's admission and "

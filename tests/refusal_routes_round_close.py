@@ -20,20 +20,4 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "verification_measurement_errors before the publication commit "
         "(pragmatic v75 CR-01)",
     ),
-    ("resume_machine", "resume: target-IV replan {segment.physical}"): (
-        "mirrored",
-        "the staged guide gate asks the cycle reader to check the replan's "
-        "source and card scope before its commit "
-        "(pragmatic v102 CR-01)",
-    ),
-    ("_resume_observations", "resume: O({number}) target or deltas contradict"): (
-        "mirrored",
-        "observe computes a row's targets, left and entered from the state and the "
-        "preceding snapshot, so no typed set is written",
-    ),
-    ("resume_machine.replay_observations", "{error}"): (
-        "mirrored",
-        "observe takes the target subset from the state, so a committed row that "
-        "omits a held target was written past it (pragmatic v165 CR-02)",
-    ),
 }

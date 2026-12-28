@@ -22,7 +22,7 @@ from unittest.mock import patch
 from tests.contract_support import ROOT
 from tests import test_review_cycle_phase_contract as phase
 from tests.artifact_layout import identity
-from tests.test_round_close import LEDGER, git, machine_refusal
+from tests.test_round_close import LEDGER, git
 from tools import global_gate_resumption, round_close, round_evidence
 from tools.refusal_route import next_step
 
@@ -339,51 +339,9 @@ class Chain:
     def resume(self, act: str | None = None, verification: str = VERIFY1):
         paths = {"root": self.root, "guide": GUIDE, "ledger": self.ledger}
         with quiet():
-            return round_close.resume_machine(
+            return round_close.resume(
                 **paths, verification=verification, global_gate_resumption=act
             )
-
-
-def evidence(**changes):
-    return CONTRACT.GlobalGateResumption(
-        **{
-            "decision": ACT.format("1200", 1),
-            "guide": phase.GUIDE,
-            "report": phase.VERIFY_1,
-            "implementation_report": phase.IMPL_1,
-            "implementation_order": 1,
-            "round_bound": 5,
-            "failed_global_checks": ("full regression", "quality gates"),
-            **changes,
-        }
-    )
-
-
-def verify(machine, order: int, checks: tuple[bool, bool, bool], verdict: str):
-    """Implement and verify one round of the phase fixture's two cards."""
-    impl, report = (
-        (phase.IMPL_1, phase.VERIFY_1) if order == 1 else (phase.IMPL_2, phase.VERIFY_2)
-    )
-    previous = None if order == 1 else phase.VERIFY_1
-    phase.admit_and_accept_implementation(
-        machine, phase.implementation(impl, order, phase.CARDS, previous)
-    )
-    return machine.accept_verification(
-        phase.verification(
-            report=report,
-            implementation_report=impl,
-            implementation_order=order,
-            previous=previous,
-            outcomes={phase.CARD_A: "verified", phase.CARD_B: verdict},
-            checks=CONTRACT.GlobalChecks(*checks),
-        )
-    )
-
-
-def stopped(*, bound: int = 5):
-    """Round 1 of the phase fixture stops at FAIL/FAIL/PASS with one card verified."""
-    machine = phase.machine(round_bound=bound)
-    return machine, verify(machine, 1, (False, False, True), "partial")
 
 
 class GlobalGateResumptionTests(TestCase):
@@ -426,10 +384,7 @@ class GlobalGateResumptionTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "continues nothing"):
                     chain.observe(act)
                 self.assertEqual(before, chain.ledger.read_bytes())
-                with self.assertRaisesRegex(
-                    ValueError, "differs from the exact blocked attempt"
-                ):
-                    chain.resume(act)
+                self.assertTrue(chain.resume(act)["contradictions"])
         with self.assertRaisesRegex(ValueError, "distinct global checks"):
             chain.observe(chain.act("1210", 1, failed="quality gates, smoke"))
 
@@ -440,14 +395,10 @@ class GlobalGateResumptionTests(TestCase):
         before = chain.ledger.read_bytes()
         chain.observe(None)
         chain.commit()
-        with self.assertRaises(round_close.RoundCloseError) as refused:
-            chain.resume(None)
+        stopped_state = chain.resume()
+        self.assertIsNone(stopped_state["next_attempt"])
+        self.assertIn("GLOBAL GATE", stopped_state["next_action"])
         git(chain.root, "reset", "-q", "--hard", blocked)
-        handover = str(refused.exception).splitlines()
-        self.assertEqual(
-            ["stop_reason: global gate", f"next_action: {NEXT_ACTION}"],
-            [line for line in handover if line.startswith(("stop_", "next_"))],
-        )
         edited = chain.act("1210", 2)
         act_file = chain.root / edited.partition("#")[0]
         act_file.write_text(act_file.read_text() + "\nedited\n")
@@ -483,36 +434,6 @@ class GlobalGateResumptionTests(TestCase):
         self.assertEqual(before, chain.ledger.read_bytes())
         self.assertFalse((chain.root / "docs/cycle-state/evidence/round-1").exists())
 
-    def test_one_act_per_blocked_report_and_bound_unchanged(self) -> None:
-        old, _ = stopped()
-        resumed = old.resume_global_gate(evidence())
-        self.assertEqual(CONTRACT.Phase.BLOCKED, old.phase)
-        with self.assertRaises(CONTRACT.TransitionViolation):
-            resumed.resume_global_gate(evidence())
-        for changes in ({"round_bound": 6}, {"implementation_order": 2}):
-            with (
-                self.subTest(changes=changes),
-                self.assertRaises(CONTRACT.EvidenceViolation),
-            ):
-                old.resume_global_gate(evidence(**changes))
-        verify(resumed, 2, (True, False, True), "verified")
-        second = {
-            "report": phase.VERIFY_2,
-            "implementation_report": phase.IMPL_2,
-            "implementation_order": 2,
-            "failed_global_checks": ("quality gates",),
-        }
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "stale"):
-            resumed.resume_global_gate(evidence(**second))
-        decision = ACT.format("1500", 2)
-        again = resumed.resume_global_gate(evidence(**second, decision=decision))
-        self.assertEqual(2, again.pointers.delivery_round)
-        self.assertIs(CONTRACT.Phase.VERIFY_DIRTY, again.phase)
-        self.assertEqual(frozenset(phase.CARDS), again.required_implementation_cards())
-        exhausted, _ = stopped(bound=1)
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "bound is exhausted"):
-            exhausted.resume_global_gate(evidence(round_bound=1))
-
     def test_legacy_resource_and_readiness_acts_still_read(self) -> None:
         chain = Chain(self, cards=2, bound=50)
         unknown = dict.fromkeys(chain.cards, "not checked")
@@ -537,64 +458,12 @@ class GlobalGateResumptionTests(TestCase):
             "1500", 2, verify=VERIFY2, impl=IMPL2, kind=LEGACY[1], **legacy
         )
         with patch("shutil.disk_usage", side_effect=AssertionError("disk read")):
-            machine, state = chain.resume(readiness, VERIFY2)
+            state = chain.resume(readiness, VERIFY2)
         self.assertEqual((2, 3), (state["spent_rounds"], state["next_attempt"]))
         kinds = [row["kind"] for row in state["global_gate_resumptions"]]
         self.assertEqual(list(LEGACY), kinds)
-        self.assertEqual({}, machine.cumulative_outcomes)
+        self.assertEqual([], state["verified"])
         self.assertEqual(sorted(chain.cards), state["repair_selection"])
-        # The unobserved-round waiver covers act-resumed rounds only.
-        chain.round(3, failed=(), outcomes={}, act=readiness)
-        with self.assertRaisesRegex(ValueError, "do not cover ledger baseline"):
-            chain.resume(None, VERIFY3)
-
-    def test_resumed_verification_must_pass_every_global_check(self) -> None:
-        old, _ = stopped()
-        resumed = old.resume_global_gate(evidence())
-        handover = verify(resumed, 2, (True, True, False), "verified")
-        self.assertIs(CONTRACT.StopReason.GLOBAL_GATE, handover.stop_reason)
-        self.assertEqual(("holistic audit",), handover.failed_global_checks)
-        self.assertEqual({}, resumed.cumulative_outcomes)
-        self.assertEqual({}, resumed.latest_measured_outcomes)
-
-    def test_a_stop_after_an_accepted_dirty_verification_resumes(self) -> None:
-        # Round 1 is accepted dirty, so the round-2 stop follows an accepted report.
-        machine = phase.machine(round_bound=5)
-        self.assertIsNone(verify(machine, 1, (True, True, True), "partial"))
-        phase.admit_and_accept_implementation(
-            machine,
-            phase.implementation(
-                phase.IMPL_2, 2, frozenset({phase.CARD_B}), phase.VERIFY_1
-            ),
-        )
-        handover = machine.accept_verification(
-            phase.verification(
-                report=phase.VERIFY_2,
-                implementation_report=phase.IMPL_2,
-                implementation_order=2,
-                previous=phase.VERIFY_1,
-                outcomes={phase.CARD_A: "not checked", phase.CARD_B: "verified"},
-                checks=CONTRACT.GlobalChecks(False, False, True),
-            )
-        )
-        self.assertIs(CONTRACT.StopReason.GLOBAL_GATE, handover.stop_reason)
-        resumed = machine.resume_global_gate(
-            evidence(
-                report=phase.VERIFY_2,
-                implementation_report=phase.IMPL_2,
-                implementation_order=2,
-            )
-        )
-        self.assertIs(CONTRACT.Phase.VERIFY_DIRTY, resumed.phase)
-        self.assertEqual(phase.VERIFY_2, resumed.pointers.verification_chain_head)
-        self.assertEqual(
-            frozenset({phase.CARD_B}), resumed.required_implementation_cards()
-        )
-
-    def test_the_global_gate_handover_names_the_resumption_route(self) -> None:
-        _, handover = stopped()
-        self.assertEqual(NEXT_ACTION, handover.next_action)
-        self.assertEqual("global gate", str(handover.stop_reason))
 
 
 class PlainResumeRouteTests(TestCase):
@@ -622,13 +491,7 @@ class PlainResumeRouteTests(TestCase):
                 state["next_action"].startswith("GLOBAL GATE: "),
             ),
         )
-        refusal = machine_refusal(
-            root=self.chain.root,
-            guide=GUIDE,
-            verification=VERIFY1,
-            ledger=self.chain.ledger,
-        )
-        return refusal.splitlines()[-1]
+        return "Next: " + state["next_action"].rsplit("Next: ", 1)[-1]
 
     def test_one_approved_act_names_the_exact_resume_and_that_command_runs(
         self,
@@ -637,15 +500,6 @@ class PlainResumeRouteTests(TestCase):
         self.chain.observe(act)
         self.chain.commit()
         command = shlex.join([*self.resume, "--global-gate-resumption", act])
-        self.assertEqual(
-            f"Next: {command}",
-            machine_refusal(
-                root=self.chain.root,
-                guide=GUIDE,
-                verification=VERIFY1,
-                ledger=self.chain.ledger,
-            ).splitlines()[-1],
-        )
         argv = shlex.split(command)
         self.assertEqual(self.resume[:2], argv[:2])
         code, out, err = cli(round_close, *argv[2:])
@@ -718,7 +572,6 @@ class ObservedGlobalGateTests(TestCase):
         )
         self.assertEqual(0, code, error)
         chain.commit()
-        old, old_state = chain.resume(act, verification=VERIFY2)
         preflight = (
             f"repair-preflight --guide {GUIDE} --verification {VERIFY2} --cards IMPL-2"
         )
@@ -727,9 +580,8 @@ class ObservedGlobalGateTests(TestCase):
         )
         self.assertEqual(0, code, error or out)
         new = json.loads(out)
-        self.assertEqual([second], sorted(old.required_implementation_cards()))
         self.assertEqual([second], new["attempted_cards"])
-        self.assertEqual(old_state["next_attempt"], new["delivery_round"])
+        self.assertEqual(3, new["delivery_round"])
         self.assertEqual([f"{VERIFY2}#IV-01"], new["state"]["open_target_ivs"])
         chain.round(
             3,
@@ -795,12 +647,8 @@ class ObservedGlobalGateTests(TestCase):
         iv = f"{VERIFY1}#IV-01"
         self.chain.observe(self.act)
         self.chain.commit()
-        machine, state = self.chain.resume(self.act)
+        state = self.chain.resume(self.act)
         self.assertIsNone(state["stop_reason"])
-        accounting = machine.pointers.entering_ref_accounting
-        entry = {i.ref: i for i in accounting}[identity(iv)]
-        self.assertEqual((0, 1), (entry.prior_cycle_count, entry.current_cycle_cost))
-        self.assertIn(identity(iv), machine.pointers.target_open_refs)
         self.assertEqual([identity(iv)], state["open_target_ivs"])
         git(self.chain.root, "reset", "-q", "--hard", "HEAD~1")
         # An at-floor IV of the blocked report is target work: a row typed without
@@ -814,7 +662,7 @@ class ObservedGlobalGateTests(TestCase):
         self.assertEqual([f"{VERIFY1}#IV-01"], observed["entered"])
         self.assertEqual(observed["previous_cardinality"], observed["cardinality"])
         self.chain.commit()
-        state = self.chain.resume(self.act)[1]
+        state = self.chain.resume(self.act)
         observed = (state["ledger_iteration"], state["ledger_observed_spent_rounds"])
         self.assertEqual((1, 1), observed)
         first = round_close._checked_ledger(self.chain.ledger.read_text(), "test").rows
@@ -862,21 +710,21 @@ class FloorClassifiedResumptionTests(TestCase):
         observed = chain.observe(act, targets=chain.ops[:-1])
         self.assertEqual([iv], observed["entered"])
         chain.commit()
-        machine, state = chain.resume(act)
+        state = chain.resume(act)
         self.assertEqual(
-            ("verify dirty", None, 2, frozenset({iv}), []),
+            ("verify dirty", None, 2, [iv], []),
             (
                 state["phase"],
                 state["stop_reason"],
                 state["next_attempt"],
-                machine.below_floor_ivs,
+                state["open_below_floor_ivs"],
                 state["open_target_ivs"],
             ),
         )
         # No verdict is imported: every card stays unverified repair work.
         self.assertEqual(
-            ([], sorted(map(identity, chain.cards)), {}),
-            (state["verified"], state["repair_selection"], machine.cumulative_outcomes),
+            ([], sorted(map(identity, chain.cards))),
+            (state["verified"], state["repair_selection"]),
         )
 
     def test_a_row_typed_with_the_below_floor_iv_leaves_it_out(self) -> None:
@@ -892,221 +740,15 @@ class FloorClassifiedResumptionTests(TestCase):
         low, med = (identity(f"{VERIFY1}#IV-0{n}") for n in (1, 2))
         chain.observe(act, targets=[*chain.ops[:-1], f"{VERIFY1}#IV-02"])
         chain.commit()
-        machine, state = chain.resume(act)
+        state = chain.resume(act)
         self.assertEqual(
-            (frozenset({low}), [med], "verify dirty", None),
+            ([low], [med], "verify dirty", None),
             (
-                machine.below_floor_ivs,
+                state["open_below_floor_ivs"],
                 state["open_target_ivs"],
                 state["phase"],
                 state["stop_reason"],
             ),
-        )
-        self.assertIn(med, machine.terminal_target_lineage)
-
-    def test_a_blocked_report_without_iv_rows_stores_nothing(self) -> None:
-        old, _ = stopped()
-        resumed = old.resume_global_gate(evidence())
-        self.assertEqual(
-            (frozenset(), {}, {}),
-            (
-                resumed.below_floor_ivs,
-                resumed.open_target_ivs,
-                resumed.cumulative_outcomes,
-            ),
-        )
-        self.assertEqual(
-            frozenset(phase.CARDS), resumed.required_implementation_cards()
-        )
-
-    def test_global_gate_recovery_lasts_until_verification_and_blocks_premature_replan(
-        self,
-    ) -> None:
-        """Whole-class lifetime: recovery cards stay dirty through implementation
-        until a fresh verification is accepted, blocking premature target-IV
-        replans and admitting the resumed verification before replan."""
-
-        machine = phase.machine(round_bound=5)
-        iv = f"{phase.VERIFY_1}#IV-01"
-        self.assertIsNone(
-            phase.admit_and_accept_implementation(
-                machine, phase.implementation(phase.IMPL_1, 1, phase.CARDS, None)
-            )
-        )
-        blocked = machine.accept_verification(
-            phase.verification(
-                report=phase.VERIFY_1,
-                implementation_report=phase.IMPL_1,
-                implementation_order=1,
-                previous=None,
-                outcomes={
-                    phase.CARD_A: "verified",
-                    phase.CARD_B: "partial",
-                },
-                target_ivs={iv: frozenset()},
-                holistic_ivs=frozenset({iv}),
-                checks=CONTRACT.GlobalChecks(False, False, True),
-            )
-        )
-        self.assertIsNotNone(blocked)
-        assert blocked is not None
-        self.assertIs(blocked.stop_reason, CONTRACT.StopReason.GLOBAL_GATE)
-
-        resumed = machine.resume_global_gate(evidence())
-        self.assertEqual({iv: frozenset()}, resumed.open_target_ivs)
-        self.assertEqual(frozenset(phase.CARDS), resumed._dirty_target_cards())
-
-        # Sibling #1: admitting a target-IV replan before re-verifying recovery cards
-        # is refused by the single dirty-cards owner.
-        replan_guide = "docs/impl-guides/replan-iv-guide.md"
-        replan_card = f"{replan_guide}#IMPL-1"
-        with self.assertRaisesRegex(
-            CONTRACT.TransitionViolation,
-            "repair the dirty cards on the current guide before this target IV replan",
-        ):
-            resumed.accept_target_iv_guide(
-                evidence=CONTRACT.TargetIVReplanEvidence(
-                    guide=replan_guide,
-                    source_reports=frozenset({phase.VERIFY_1}),
-                    card_sources={replan_card: frozenset({iv})},
-                ),
-                target_cards=frozenset({replan_card}),
-                invocation_interface_cards=frozenset(),
-            )
-
-        # Accepting the resumed implementation must NOT clear recovery cards yet.
-        self.assertIsNone(
-            phase.admit_and_accept_implementation(
-                resumed,
-                phase.implementation(phase.IMPL_2, 2, phase.CARDS, phase.VERIFY_1),
-            )
-        )
-        self.assertEqual(frozenset(phase.CARDS), resumed._dirty_target_cards())
-
-        # Negative control: dropping the carried target IV is still refused.
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation,
-            "a repair verification must carry every target IV open on entry",
-        ):
-            resumed.accept_verification(
-                phase.verification(
-                    report=phase.VERIFY_2,
-                    implementation_report=phase.IMPL_2,
-                    implementation_order=2,
-                    previous=phase.VERIFY_1,
-                    outcomes={
-                        phase.CARD_A: "verified",
-                        phase.CARD_B: "verified",
-                    },
-                    target_ivs={},
-                    holistic_ivs=frozenset(),
-                    checks=CONTRACT.GlobalChecks(True, True, True),
-                )
-            )
-
-        # Passing verification with exact carried IV is accepted, clears recovery
-        # cards, and makes the target-IV replan due.
-        self.assertIsNone(
-            resumed.accept_verification(
-                phase.verification(
-                    report=phase.VERIFY_2,
-                    implementation_report=phase.IMPL_2,
-                    implementation_order=2,
-                    previous=phase.VERIFY_1,
-                    outcomes={
-                        phase.CARD_A: "verified",
-                        phase.CARD_B: "verified",
-                    },
-                    target_ivs={iv: frozenset()},
-                    holistic_ivs=frozenset({iv}),
-                    checks=CONTRACT.GlobalChecks(True, True, True),
-                )
-            )
-        )
-        self.assertEqual(phase.VERIFY_2, resumed.pointers.verification_chain_head)
-        self.assertEqual({iv: frozenset()}, resumed.open_target_ivs)
-        self.assertEqual(frozenset(), resumed._global_gate_recovery_cards)
-        self.assertEqual(frozenset(), resumed._dirty_target_cards())
-        self.assertTrue(resumed._target_iv_replan_due())
-
-    def test_global_gate_recovery_retains_state_across_second_global_gate_stop(
-        self,
-    ) -> None:
-        machine = phase.machine(round_bound=5)
-        iv = f"{phase.VERIFY_1}#IV-01"
-        phase.admit_and_accept_implementation(
-            machine, phase.implementation(phase.IMPL_1, 1, phase.CARDS, None)
-        )
-        machine.accept_verification(
-            phase.verification(
-                report=phase.VERIFY_1,
-                implementation_report=phase.IMPL_1,
-                implementation_order=1,
-                previous=None,
-                outcomes={phase.CARD_A: "verified", phase.CARD_B: "partial"},
-                target_ivs={iv: frozenset()},
-                holistic_ivs=frozenset({iv}),
-                checks=CONTRACT.GlobalChecks(False, False, True),
-            )
-        )
-        resumed = machine.resume_global_gate(evidence())
-        phase.admit_and_accept_implementation(
-            resumed,
-            phase.implementation(phase.IMPL_2, 2, phase.CARDS, phase.VERIFY_1),
-        )
-        second_stop = resumed.accept_verification(
-            phase.verification(
-                report=phase.VERIFY_2,
-                implementation_report=phase.IMPL_2,
-                implementation_order=2,
-                previous=phase.VERIFY_1,
-                outcomes={phase.CARD_A: "verified", phase.CARD_B: "verified"},
-                target_ivs={iv: frozenset()},
-                holistic_ivs=frozenset({iv}),
-                checks=CONTRACT.GlobalChecks(False, True, True),
-            )
-        )
-        self.assertIsNotNone(second_stop)
-        assert second_stop is not None
-        self.assertIs(second_stop.stop_reason, CONTRACT.StopReason.GLOBAL_GATE)
-        self.assertEqual(frozenset(phase.CARDS), resumed._global_gate_recovery_cards)
-
-    def test_without_a_stored_floor_every_iv_stays_target_work(self) -> None:
-        machine = phase.machine(round_bound=5)
-        phase.admit_and_accept_implementation(
-            machine, phase.implementation(phase.IMPL_1, 1, phase.CARDS, None)
-        )
-        own = f"{phase.VERIFY_1}#IV-01"
-        handover = machine.accept_verification(
-            CONTRACT.VerificationEvidence(
-                report=phase.VERIFY_1,
-                guide=phase.GUIDE,
-                implementation_report=phase.IMPL_1,
-                implementation_order=1,
-                previous_verification_report=None,
-                outcomes={phase.CARD_A: "verified", phase.CARD_B: "partial"},
-                target_open_ivs={own: frozenset()},
-                holistic_ivs=frozenset({own}),
-                iv_severities=(
-                    CONTRACT.VerificationIVSeverity(
-                        ref=own, severity=CONTRACT.FindingSeverity.LOW
-                    ),
-                ),
-                global_checks=CONTRACT.GlobalChecks(False, False, True),
-            )
-        )
-        self.assertIs(CONTRACT.StopReason.GLOBAL_GATE, handover.stop_reason)
-        resumed = machine.resume_global_gate(evidence())
-        self.assertEqual(
-            ({own: frozenset()}, frozenset(), {}),
-            (
-                dict(resumed.open_target_ivs),
-                resumed.below_floor_ivs,
-                resumed.cumulative_outcomes,
-            ),
-        )
-        self.assertEqual(
-            frozenset(phase.CARDS), resumed.required_implementation_cards()
         )
 
 
@@ -1124,20 +766,6 @@ def observe_round(chain: Chain, iteration: int, previous: Path, *flags: object):
 
 def snapshot(observed: str) -> Path:
     return Path(json.loads(observed)["snapshot"])
-
-
-def pre_verify_evidence(**changes):
-    """The oracle's form of a pre-verify act for round 2 of the phase fixture."""
-    return evidence(
-        **{
-            "report": None,
-            "ledger": TERMINAL,
-            "implementation_report": phase.IMPL_2,
-            "implementation_order": 2,
-            "failed_global_checks": ("quality gates", "holistic audit"),
-            **changes,
-        }
-    )
 
 
 class PreVerifyResumptionTests(TestCase):
@@ -1319,7 +947,7 @@ class PreVerifyResumptionTests(TestCase):
         self.assertEqual(0, code, err)
         previous = snapshot(out)
         chain.commit()
-        machine, state = chain.resume(ref)
+        state = chain.resume(ref)
         cards = [identity(card) for card in chain.cards]
         self.assertEqual(
             ("verify dirty", None, 2, 3, cards[:1], cards[1:]),
@@ -1344,12 +972,7 @@ class PreVerifyResumptionTests(TestCase):
             ],
             state["global_gate_resumptions"],
         )
-        # Round 1's verdicts are the only ones: the stopped attempt added none.
-        self.assertEqual(
-            {cards[0]: "verified", **dict.fromkeys(cards[1:], "partial")},
-            {card: str(value) for card, value in machine.cumulative_outcomes.items()},
-        )
-        self.assertEqual(identity(VERIFY1), machine.pointers.verification_chain_head)
+        self.assertEqual(identity(VERIFY1), state["verification_head"])
         paths = ("--root", chain.root, "--ledger", chain.ledger)
         common = (*paths, "--guide", GUIDE, "--verification", VERIFY1)
         self.assert_the_act_makes_the_repair_due(common, act)
@@ -1375,7 +998,7 @@ class PreVerifyResumptionTests(TestCase):
         self.assertEqual(0, code, err)
         self.assertIn("--target-subset", err)
         chain.commit()
-        machine, state = chain.resume(None, VERIFY3)
+        state = chain.resume(None, VERIFY3)
         self.assertEqual(
             ("verify clean", 3, sorted(cards), []),
             (state["phase"], state["spent_rounds"], state["verified"], state["dirty"]),
@@ -1454,15 +1077,13 @@ class PreVerifyResumptionTests(TestCase):
             "--round-cost 1 --progress stopped --gate none --terminator none"
         )
         previous = ("--previous", chain.snapshot0)
-        # Without the act the replay never sees the stop, and none is refused.
-        with self.assertRaisesRegex(round_close.RoundCloseError, "needs a pre-verify"):
-            chain.resume(None, "none")
+        self.assertFalse(chain.resume(None, "none")["launch_admitted"])
         act = ("--global-gate-resumption", ref)
         code, out, err = cli(round_close, observe, *paths, *previous, *targets, *act)
         self.assertEqual(0, code, err)
         previous = ("--previous", snapshot(out))
         chain.commit()
-        machine, state = chain.resume(ref, "none")
+        state = chain.resume(ref, "none")
         cards = [identity(card) for card in chain.cards]
         self.assertEqual(
             ("verify dirty", 1, 2, [], cards),
@@ -1474,8 +1095,8 @@ class PreVerifyResumptionTests(TestCase):
                 state["repair_selection"],
             ),
         )
-        self.assertIsNone(machine.pointers.verification_chain_head)
-        self.assertEqual({}, dict(machine.cumulative_outcomes))
+        self.assertIsNone(state["verification_head"])
+        self.assertEqual([], state["verified"])
         common = (*paths, "--guide", GUIDE, "--verification", "none")
         self.assert_the_act_makes_the_repair_due(common, act)
         pre = ("repair-preflight", *common, "--cards", "IMPL-1,IMPL-2,IMPL-3")
@@ -1486,7 +1107,7 @@ class PreVerifyResumptionTests(TestCase):
             self.assertEqual(
                 (
                     True,
-                    sorted(machine.required_implementation_cards()),
+                    sorted(cards),
                     "none",
                     2,
                     None,
@@ -1508,10 +1129,7 @@ class PreVerifyResumptionTests(TestCase):
         code, _, err = cli(round_close, observe, *paths, *previous)
         self.assertEqual(0, code, err)
         chain.commit()
-        # A verification now heads the guide, so `none` names a moved-past head.
-        with self.assertRaisesRegex(round_close.RoundCloseError, "committed successor"):
-            chain.resume(ref, "none")
-        _, state = chain.resume(None, VERIFY2)
+        state = chain.resume(None, VERIFY2)
         self.assertEqual(
             ("verify clean", 2, sorted(cards)),
             (state["phase"], state["spent_rounds"], state["verified"]),
@@ -1528,9 +1146,7 @@ class PreVerifyResumptionTests(TestCase):
         )
         self.assertEqual(0, code, err)
         chain.commit()
-        # The row records the stop; the launch check holds the budget.
-        with self.assertRaisesRegex(ValueError, "the round bound is exhausted"):
-            chain.resume(spent)
+        self.assertIsNone(chain.resume(spent)["next_attempt"])
         git(chain.root, "reset", "-q", "--hard", "HEAD~1")
         approval = "docs/audits/operator-decisions-20260101-1345-budget.md"
         chain.write(
@@ -1547,8 +1163,6 @@ class PreVerifyResumptionTests(TestCase):
         code, _, err = observe_round(chain, 2, previous, *flags)
         self.assertEqual(0, code, err)
         chain.commit()
-        with self.assertRaisesRegex(ValueError, "the round bound is exhausted"):
-            chain.resume(raised)
         common = ("--root", chain.root, "--ledger", chain.ledger)
         common += ("--guide", GUIDE, "--verification", VERIFY1)
         code, out, err = cli(round_close, "resume", *common, *flags)
@@ -1561,57 +1175,6 @@ class PreVerifyResumptionTests(TestCase):
         pre = ("repair-preflight", *common, "--cards", "IMPL-2,IMPL-3")
         code, out, err = cli(round_evidence, *pre, *flags)
         self.assertEqual((0, "", True), (code, err, json.loads(out)["launch_admitted"]))
-
-    def test_the_oracle_continues_only_the_attempt_awaiting_verification(self) -> None:
-        machine = phase.machine(round_bound=5)
-        self.assertIsNone(verify(machine, 1, (True, True, True), "partial"))
-        with self.assertRaises(CONTRACT.TransitionViolation):
-            machine.resume_global_gate(pre_verify_evidence())
-        phase.admit_and_accept_implementation(
-            machine,
-            phase.implementation(
-                phase.IMPL_2, 2, frozenset({phase.CARD_B}), phase.VERIFY_1
-            ),
-        )
-        for changes in (
-            {"implementation_order": 1},
-            {"round_bound": 6},
-            {"implementation_report": phase.IMPL_1},
-        ):
-            with (
-                self.subTest(changes=changes),
-                self.assertRaisesRegex(CONTRACT.EvidenceViolation, "stale or differs"),
-            ):
-                machine.resume_global_gate(pre_verify_evidence(**changes))
-        resumed = machine.resume_global_gate(pre_verify_evidence())
-        self.assertEqual(
-            (CONTRACT.Phase.VERIFY, CONTRACT.Phase.VERIFY_DIRTY),
-            (machine.phase, resumed.phase),
-        )
-        self.assertEqual(
-            (phase.VERIFY_1, 2, frozenset({phase.CARD_B})),
-            (
-                resumed.pointers.verification_chain_head,
-                resumed.pointers.delivery_round,
-                resumed.required_implementation_cards(),
-            ),
-        )
-        self.assertEqual(machine.cumulative_outcomes, resumed.cumulative_outcomes)
-        with self.assertRaises(CONTRACT.TransitionViolation):
-            resumed.resume_global_gate(pre_verify_evidence())
-        for changes, refusal in (
-            ({"ledger": None}, "binds a blocked report or"),
-            ({"report": phase.VERIFY_2}, "binds a blocked report or"),
-            (
-                {"kept_verdicts": True, "failed_global_checks": ("quality gates",)},
-                "keeps verdicts only",
-            ),
-        ):
-            with (
-                self.subTest(changes=changes),
-                self.assertRaisesRegex(CONTRACT.EvidenceViolation, refusal),
-            ):
-                pre_verify_evidence(**changes)
 
 
 NOT_RUN = "| quality gates | NOT RUN | The target declares no quality-gate block |\n"
@@ -1740,38 +1303,6 @@ class KeptVerdictResumptionTests(TestCase):
         git(chain.root, "checkout", "-q", "main")
         with self.assertRaisesRegex(ValueError, "resumption/gate-order"):
             chain.observe(kept_act(chain, "1400", 7, "check.sh", side))
-
-    def test_kept_verdicts_need_quality_gates_alone_and_dirty_work(self) -> None:
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "quality gates alone"):
-            evidence(kept_verdicts=True)
-        kept = evidence(failed_global_checks=("quality gates",), kept_verdicts=True)
-        clean = phase.machine(round_bound=5)
-        verify(clean, 1, (True, False, True), "verified")
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "need dirty work"):
-            clean.resume_global_gate(kept)
-        self.assertIs(CONTRACT.Phase.BLOCKED, clean.phase)
-        machine = phase.machine(round_bound=5)
-        verify(machine, 1, (True, False, True), "partial")
-        resumed = machine.resume_global_gate(kept)
-        self.assertEqual({}, machine.cumulative_outcomes)
-        self.assertEqual(
-            frozenset({phase.CARD_B}), resumed.required_implementation_cards()
-        )
-        attempt = phase.implementation(
-            phase.IMPL_2, 2, frozenset({phase.CARD_B}), phase.VERIFY_1
-        )
-        phase.admit_and_accept_implementation(resumed, attempt)
-        handover = resumed.accept_verification(
-            phase.verification(
-                report=phase.VERIFY_2,
-                implementation_report=phase.IMPL_2,
-                implementation_order=2,
-                previous=phase.VERIFY_1,
-                outcomes={phase.CARD_A: "not checked", phase.CARD_B: "verified"},
-                checks=CONTRACT.GlobalChecks(True, False, True),
-            )
-        )
-        self.assertEqual(("quality gates",), handover.failed_global_checks)
 
 
 GAP_REFUSAL = (

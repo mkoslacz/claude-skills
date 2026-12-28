@@ -2787,16 +2787,8 @@ class State:
     gaps: tuple[str, ...]
     notes: tuple[str, ...]
     limitations: tuple[str, ...]
-
-    @cached_property
-    def decision_cards(self) -> dict[str, str]:
-        return decision_cards(self.cycle.facts, self.guide)
-
-    @cached_property
-    def awaiting_decision(self) -> dict[str, str]:
-        return awaiting_decision(
-            self.cycle.facts, unfinished_questions(self.cycle, self.cards, self.guide)
-        )
+    decision_cards: dict[str, str]
+    awaiting_decision: dict[str, str]
 
     @property
     def chain(self) -> Chain:
@@ -3441,11 +3433,13 @@ def decision_cards(facts: Facts, guide: Document) -> dict[str, str]:
     }
 
 
-def unfinished_questions(cycle: Cycle, cards: Cards, guide: Document) -> dict[str, str]:
+def unfinished_questions(
+    cycle: Cycle, cards: Cards, guide: Document, questions: Mapping[str, str]
+) -> dict[str, str]:
     """Keep waiting work open without reopening an accepted verdict or decision."""
     return {
         card: question
-        for card, question in decision_cards(cycle.facts, guide).items()
+        for card, question in questions.items()
         if card not in cards.verified
         and not cycle.closed_by_decision(card, guide.record.cards[card])
     }
@@ -4055,11 +4049,21 @@ def fold(
         stop = None
     if stop == "round bound" and amendments and spent < bound:
         stop = None
+    current_guide = links.segments[-1].guide
+    current_questions = decision_cards(facts, current_guide)
     waiting = {
         card: question
         for guide in links.guides.values()
         for card, question in awaiting_decision(
-            facts, unfinished_questions(cycle, cards, guide)
+            facts,
+            unfinished_questions(
+                cycle,
+                cards,
+                guide,
+                current_questions
+                if guide.ref == current_guide.ref
+                else decision_cards(facts, guide),
+            ),
         ).items()
     }
     owed += [
@@ -4090,6 +4094,10 @@ def fold(
         gaps=(*gaps, *links.unproven, *unsaid, *crossed, *unretained(facts, ledger)),
         notes=tuple(notes),
         limitations=limitations,
+        decision_cards=current_questions,
+        awaiting_decision={
+            card: waiting[card] for card in current_questions if card in waiting
+        },
     )
 
 

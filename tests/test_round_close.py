@@ -23,8 +23,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from collections.abc import Callable
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -140,24 +139,6 @@ def head_successor(root: Path, report: str, successor: str) -> None:
         "for the same delivery round and the same attempted card subset. It corrects "
         "only its previous verification-chain head.\n"
     )
-
-
-def machine_refusal(*, admitted: bool = False, **arguments: Any) -> str:
-    """What the phase machine, which every launch still asks, refuses here.
-
-    `resume` prints the state of such a history and names no launch. A fixture whose
-    reports carry a real admission passes ``admitted``.
-    """
-    with (
-        nullcontext()
-        if admitted
-        else patch.object(subject, "validate_record_bytes", return_value=[])
-    ):
-        try:
-            subject.resume_machine(**arguments)
-        except ValueError as error:
-            return f"round close blocked: {error}"
-    raise AssertionError("the phase machine reads this history")
 
 
 def refuses(case: unittest.TestCase, *argv: str) -> str:
@@ -1474,50 +1455,6 @@ class RoundCloseObserveTests(GitFixture):
             "none",
         )
         self.assertIn("observe/open", error)
-
-
-class OpenSetDigestAgreementTests(unittest.TestCase):
-    """The ledger's digest and the phase machine's are one value, not two claims."""
-
-    def test_phase_observation_collapses_aliases_before_delta_and_digest(self) -> None:
-        contract = subject._phase_contract()
-        bare = identity("docs/audits/source.md#OP-01")
-        physical = bare.replace("docs/", "docs/plumbrule/", 1)
-        snapshot = contract.IterationSnapshot.derive(
-            iteration=1,
-            previous_open=frozenset({physical}),
-            current_open=frozenset({bare, physical}),
-            target_subset=frozenset({physical}),
-        )
-        self.assertEqual(frozenset({bare}), snapshot.open_set)
-        self.assertEqual(frozenset({bare}), snapshot.target_subset)
-        self.assertFalse(snapshot.left | snapshot.entered)
-        self.assertEqual(subject.open_set_digest([bare]), snapshot.open_set_digest)
-        self.assertIn("|1;", snapshot.render())
-        contract._normalise_iteration_snapshot(snapshot, boundary="test")
-
-    def test_the_digest_matches_the_phase_machine_s_own_open_set_digest(self) -> None:
-        spec = importlib.util.spec_from_file_location(
-            "round_close_phase_contract_probe",
-            ROOT / "references" / "review-cycle-phase-contract.py",
-        )
-        assert spec is not None and spec.loader is not None
-        contract = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = contract
-        spec.loader.exec_module(contract)
-        refs = frozenset(
-            {
-                identity("docs/audits/b.md#OP-02"),
-                identity("docs/audits/a.md#OP-01"),
-                identity("docs/impl-guides/g-verify-report-1.md#IV-01"),
-            }
-        )
-        self.assertEqual(
-            contract._open_set_digest(refs),
-            subject.open_set_digest(refs),
-            "an O(n) digest written to the ledger must be the one the machine "
-            "recomputes, or the two registers disagree about the same open set",
-        )
 
 
 class RoundCloseStageRowTests(unittest.TestCase):
@@ -2873,72 +2810,43 @@ class RoundCloseReplayTests(unittest.TestCase):
         )
         self.assertEqual("0", result["previous_observation"][0])
 
-    def test_package_commands_match_the_machine_without_starting_it(self) -> None:
-        contract = subject._phase_contract()
+    def test_package_commands_admit_the_next_round_with_only_carried_cost(self) -> None:
         for spent in (0, 3, 50):
             with self.subTest(spent=spent):
                 if spent:
                     self.prepare_committed_resume(spent=spent, bound=50)
-                facts = subject._package_facts(self.facts)
-                pointers, context = subject._package_bootstrap(contract, facts)
-                if spent:
-                    from dataclasses import replace
-
-                    pointers = replace(
-                        pointers,
-                        current_guide=subject.canonical_ref(pointers.current_guide),
-                    )
-                    context = replace(context, entry_guide=pointers.current_guide)
-                cards = frozenset(facts["target_cards"])
-                findings = frozenset(facts["target_findings"])
-                machine = contract.DeliveryPhaseMachine(
-                    pointers=pointers,
-                    target_cards=cards,
-                    target_findings=findings,
-                    terminal_context=context,
+                result = self.replay()
+                identity_result = succeeds(
+                    self, "package-preflight", "--facts", str(self.facts)
                 )
-                machine._install_delivery_round(spent)
-                blocked = machine.begin_implementation_attempt(
-                    guide=pointers.current_guide, attempted_cards=cards
-                )
-                attempt = machine.pointers.pending_implementation_attempt
-                expected = (
-                    None
-                    if attempt is None
-                    else {
-                        "guide": attempt.guide,
-                        "delivery_round": attempt.delivery_round,
-                        "round_bound": attempt.round_bound,
-                        "attempted_cards": sorted(attempt.attempted_cards),
-                    }
-                )
-                with patch.object(
-                    contract, "DeliveryPhaseMachine", side_effect=AssertionError
-                ):
-                    result = self.replay()
-                    identity = succeeds(
-                        self, "package-preflight", "--facts", str(self.facts)
-                    )
-                    if blocked is None:
-                        draft = self.preflight()
-                        self.assertEqual(
-                            {**result, "schema": "package-preflight-v1"}, draft
-                        )
-                self.assertEqual("package-identity-preflight-v1", identity["schema"])
                 self.assertEqual(
-                    (
-                        str(machine.phase),
-                        expected,
-                        None if blocked is None else blocked.render(),
-                        None,
-                    ),
-                    (
-                        result["phase"],
-                        result["admission"],
-                        result["blocked"],
-                        result["inherited_verification_head"],
-                    ),
+                    "package-identity-preflight-v1", identity_result["schema"]
                 )
+                self.assertIsNone(result["inherited_verification_head"])
+                if spent == 50:
+                    self.assertIsNone(result["admission"])
+                    self.assertEqual("blocked", result["phase"])
+                    self.assertEqual(
+                        "stop_reason: round bound", result["blocked"].splitlines()[1]
+                    )
+                    self.assertEqual(
+                        "delivery_round: 50/50", result["blocked"].splitlines()[-1]
+                    )
+                else:
+                    self.assertEqual("implement", result["phase"])
+                    self.assertIsNone(result["blocked"])
+                    self.assertEqual(
+                        {
+                            "guide": self.GUIDE_REF,
+                            "delivery_round": spent + 1,
+                            "round_bound": 50,
+                            "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],
+                        },
+                        result["admission"],
+                    )
+                    self.assertEqual(
+                        {**result, "schema": "package-preflight-v1"}, self.preflight()
+                    )
 
     def test_both_package_readers_refuse_cost_over_the_bound(self) -> None:
         self.prepare_committed_resume(spent=51, bound=50)
@@ -4090,155 +3998,6 @@ Independent walk found the remaining product gap recorded below.
         git(self.root, "add", "--all")
         git(self.root, "commit", "-qm", "fixture update")
 
-    def resume(self) -> tuple[Any, dict[str, Any]]:
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            return subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=self.verification,
-                ledger=self.ledger,
-            )
-
-    def test_an_unadmitted_recovery_spends_no_delivery_round_and_closes_verified(
-        self,
-    ) -> None:
-        recovered = _unadmitted_resume_history(self, recovered=True)
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            _machine, recovered_result = subject.resume_machine(
-                root=recovered["root"],
-                guide=recovered["guide"],
-                verification=recovered["verification"],
-                ledger=recovered["ledger"],
-            )
-        card_ref = identity(f"{recovered['guide']}#IMPL-1")
-        self.assertEqual(
-            (1, 1, 2),
-            (
-                recovered_result["spent_rounds"],
-                recovered_result["completed_current_rounds"],
-                recovered_result["next_attempt"],
-            ),
-        )
-        self.assertIn(card_ref, recovered_result["verified"])
-        self.assertNotIn(card_ref, recovered_result["dirty"])
-        self.assertEqual(
-            ["IMPL-1"],
-            [row["card"] for row in recovered_result["unadmitted_writer"]],
-        )
-
-        ordinary = _unadmitted_resume_history(self, recovered=False)
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            _machine, ordinary_result = subject.resume_machine(
-                root=ordinary["root"],
-                guide=ordinary["guide"],
-                verification=ordinary["verification"],
-                ledger=ordinary["ledger"],
-            )
-        self.assertEqual(
-            tuple(
-                recovered_result[key]
-                for key in (
-                    "spent_rounds",
-                    "completed_current_rounds",
-                    "verified",
-                    "next_attempt",
-                )
-            ),
-            tuple(
-                ordinary_result[key]
-                for key in (
-                    "spent_rounds",
-                    "completed_current_rounds",
-                    "verified",
-                    "next_attempt",
-                )
-            ),
-        )
-        self.assertEqual([], ordinary_result["unadmitted_writer"])
-
-        partial = _unadmitted_resume_history(self, recovered=True, outcome="partial")
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            _machine, partial_result = subject.resume_machine(
-                root=partial["root"],
-                guide=partial["guide"],
-                verification=partial["verification"],
-                ledger=partial["ledger"],
-            )
-        partial_ref = identity(f"{partial['guide']}#IMPL-1")
-        self.assertEqual(1, partial_result["spent_rounds"])
-        self.assertEqual([partial_ref], partial_result["dirty"])
-        self.assertEqual([partial_ref], partial_result["repair_selection"])
-        self.assertEqual(
-            f"/start-impl {partial['guide']} IMPL-1 {partial['verification']}",
-            partial_result["repair_invocation"],
-        )
-
-    def test_a_spent_bound_at_resume_names_the_budget_amendment(self) -> None:
-        """`_guide_segments` keeps committed history inside the bound, so the
-        attempt's own admission spends it here, through the real BOUND stop."""
-
-        machine_class = subject._phase_contract().DeliveryPhaseMachine
-        begin = machine_class.begin_implementation_attempt
-
-        def at_bound(machine: Any, **attempt: Any) -> Any:
-            machine._round_bound = machine._spent_delivery_round
-            return begin(machine, **attempt)
-
-        with (
-            patch.object(machine_class, "begin_implementation_attempt", at_bound),
-            self.assertRaises(subject.RoundCloseError) as refused,
-        ):
-            self.resume()
-        lines = str(refused.exception).splitlines()
-        command = shlex.join(
-            [
-                *("python3", str(ROUND_CLOSE_TOOL), "resume"),
-                *("--root", str(self.root.resolve()), "--guide", self.guide),
-                *("--verification", self.verification, "--ledger", str(self.ledger)),
-            ]
-        )
-        self.assertEqual(
-            (
-                "stop_reason: round bound",
-                "Next: " + subject.NEXT_BUDGET_AMENDMENT.format(command=command),
-            ),
-            (lines[1], lines[-1]),
-        )
-
-    def test_holistic_iv_resume_keeps_dirty_selection_and_spent_rounds(self) -> None:
-        report = self.root / self.verification
-        report.write_text(
-            report.read_text().replace(
-                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n| IV-01 | IMPL-2 | medium | rejected measurement |",
-                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
-                "|---|---|---|---|---|---|---|\n"
-                "| IV-01 | Regression | medium | holistic | tests/ | excessive cost | fix cost |",
-            )
-        )
-        self.commit(first=True)
-        machine, result = self.resume()
-        ref = identity(f"{self.verification}#IV-01")
-        self.assertEqual(machine.open_target_ivs, {ref: frozenset()})
-        self.assertEqual(result["open_target_ivs"], [ref])
-        self.assertEqual(result["dirty"], [identity(f"{self.guide}#IMPL-2")])
-        self.assertEqual(result["verified"], [identity(f"{self.guide}#IMPL-1")])
-        self.assertEqual((result["spent_rounds"], result["next_attempt"]), (4, 5))
-        self.assertEqual(result["phase"], "verify dirty")
-        from tools import round_evidence
-
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            repaired = round_evidence.repair_preflight(
-                self.root.resolve(),
-                self.guide,
-                self.verification,
-                self.ledger,
-                None,
-                ["IMPL-2"],
-            )
-        self.assertTrue(repaired["launch_admitted"])
-        self.assertEqual(repaired["state"]["spent_rounds"], 4)
-        self.assertEqual(repaired["state"]["open_target_ivs"], [ref])
-
     def test_a_padded_history_admits_its_repair_by_either_card_spelling(
         self,
     ) -> None:
@@ -4275,175 +4034,6 @@ Independent walk found the remaining product gap recorded below.
                     (repaired["launch_admitted"], repaired["attempted_cards"]),
                 )
 
-    def test_ordinary_iv_with_nonexistent_card_still_refuses_resume(self) -> None:
-        report = self.root / self.verification
-        report.write_text(
-            report.read_text().replace("| IV-01 | IMPL-2 |", "| IV-01 | IMPL-999 |")
-        )
-        self.commit()
-        with self.assertRaisesRegex(Exception, "non-target cards"):
-            self.resume()
-
-    def test_completed_round_restores_outcomes_head_cost_and_exact_next_selection(
-        self,
-    ) -> None:
-        machine, result = self.resume()
-        self.assertEqual(self.verification, result["verification_head"])
-        self.assertEqual([f"{self.guide_ref}#IMPL-1"], result["verified"])
-        self.assertEqual([f"{self.guide_ref}#IMPL-2"], result["dirty"])
-        self.assertEqual([f"{self.verification_ref}#IV-01"], result["open_target_ivs"])
-        self.assertEqual(
-            (3, 1, 4, 50, 5),
-            tuple(
-                result[k]
-                for k in (
-                    "historical_rounds",
-                    "completed_current_rounds",
-                    "spent_rounds",
-                    "round_bound",
-                    "next_attempt",
-                )
-            ),
-        )
-        self.assertFalse(result["launch_admitted"])
-        contract = subject._phase_contract()
-        self.assertEqual(1, result["ledger_iteration"])
-        self.assertEqual(
-            frozenset(
-                {
-                    f"{self.verification_ref}#IV-01",
-                    f"{identity(self.fixture.SOURCE)}#OP-02",
-                }
-            ),
-            machine.pointers.global_open_set,
-        )
-        next_observation = contract.IterationSnapshot.derive(
-            iteration=2,
-            previous_open=machine.pointers.global_open_set,
-            current_open=machine.pointers.global_open_set,
-            target_subset=machine.pointers.target_subset,
-        )
-        # Without a re-measured regression, routing and admission coincide.
-        self.assertEqual(result["dirty"], result["repair_selection"])
-        self.assertEqual(
-            f"/start-impl {self.guide} IMPL-2 {self.verification}",
-            result["repair_invocation"],
-        )
-        self.assertIsNone(machine.record_iteration(next_observation))
-        self.assertIsNone(
-            machine.begin_implementation_attempt(
-                guide=self.guide_ref,
-                attempted_cards=frozenset(result["repair_selection"]),
-            )
-        )
-        self.assertEqual(
-            5, machine.pointers.pending_implementation_attempt.delivery_round
-        )
-        self.assertEqual(
-            self.verification_ref,
-            machine.pointers.pending_implementation_attempt.verification_feedback,
-        )
-
-    def test_a_mixed_regression_publishes_admission_beside_the_routing_set(
-        self,
-    ) -> None:
-        paths = build_mixed_regression_history(self)
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            machine, result = subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=paths["v5"],
-                ledger=self.ledger,
-            )
-        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
-        self.assertEqual("verify dirty", result["phase"])
-        self.assertIsNone(result["stop_reason"])
-        # Routing is the cumulative union, in which IMPL-1 stays verified ...
-        self.assertEqual([first], result["verified"])
-        self.assertEqual([second], result["dirty"])
-        # ... while admission selects the latest measured rows, and is published.
-        self.assertEqual([first, second], result["repair_selection"])
-        self.assertEqual(
-            f"/start-impl {self.guide} IMPL-1,IMPL-2 {paths['v5']}",
-            result["repair_invocation"],
-        )
-        self.assertEqual(
-            frozenset(result["repair_selection"]),
-            machine.required_implementation_cards(),
-        )
-        # Differential: the guard's report-side selection is the contract's, and
-        # its rule accepts exactly the published invocation.
-        guard = report_preflight._guard()
-        text = (self.root / paths["v5"]).read_text()
-        committed = guard._verified_card_refs(
-            artifact
-            for artifact in guard.analyze(self.root).artifacts
-            if artifact.path != paths["v5"]
-        )
-
-        def refusals(command: str) -> list[str]:
-            report, _ = guard._artifact_from_text(
-                paths["v5"], text.replace("- Next: `none`", f"- Next: `{command}`")
-            )
-            return guard.repair_invocation_refusals(report, committed)
-
-        report, _ = guard._artifact_from_text(paths["v5"], text)
-        self.assertEqual(
-            machine.required_implementation_cards(),
-            {
-                card
-                for card, outcome in report.verifications.items()
-                if outcome in guard.TERMINAL_OUTCOMES
-            },
-        )
-        self.assertEqual([], refusals(result["repair_invocation"]))
-        self.assertEqual(
-            [
-                f"{paths['v5']}: `/start-impl` repair in Handoff Next names "
-                "{IMPL-2}, but the admitted same-guide repair is exactly this "
-                "report's partial/failed/blocked rows {IMPL-1, IMPL-2} (phase "
-                "contract required_implementation_cards); missing IMPL-1"
-            ],
-            refusals(f"/start-impl {self.guide} IMPL-2 {paths['v5']}"),
-        )
-        # The replayed ledger pointer, and so every handover rendering it,
-        # follows admission rather than routing.
-        self.assertEqual(frozenset({first, second}), machine.pointers.repair_cards)
-        self.assertEqual(
-            [f"repair_cards: [{first}, {second}]"],
-            [
-                line
-                for line in machine.pointers.render().splitlines()
-                if line.startswith("repair_cards:")
-            ],
-        )
-        # IV carry is untouched: the regression row and the carried IV stay open.
-        self.assertEqual(
-            [
-                f"{identity(paths['v4'])}#IV-01",
-                f"{identity(paths['v5'])}#IV-02",
-            ],
-            result["open_target_ivs"],
-        )
-        with self.assertRaises(Exception) as refused:
-            machine.begin_implementation_attempt(
-                guide=self.guide_ref, attempted_cards=frozenset(result["dirty"])
-            )
-        self.assertEqual(
-            (
-                "ScopeViolation",
-                "implementation attempt must equal the repair selection; "
-                f"expected {[first, second]}, got {[second]}",
-            ),
-            (type(refused.exception).__name__, str(refused.exception)),
-        )
-        self.assertIsNone(
-            machine.begin_implementation_attempt(
-                guide=self.guide_ref,
-                attempted_cards=frozenset(result["repair_selection"]),
-            )
-        )
-
     def test_bootstrap_refuses_completed_current_reports_instead_of_forgetting_them(
         self,
     ) -> None:
@@ -4459,117 +4049,6 @@ Independent walk found the remaining product gap recorded below.
         )
         self.assertIn("cost-only bootstrap", error)
         self.assertIn("use resume", error)
-
-    def test_resume_refuses_uncommitted_report_and_wrong_current_cost(self) -> None:
-        check = self.root / self.verification
-        check.write_text(check.read_text() + "\nchanged\n")
-        with self.assertRaisesRegex(subject.RoundCloseError, "uncommitted changes"):
-            self.resume()
-        self.commit()
-        self.ledger.write_text(
-            self.ledger.read_text().replace("| 1 | 4 |", "| 1 | 5 |")
-        )
-        self.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "do not cover ledger"):
-            self.resume()
-
-    def test_resume_refuses_pending_budget_and_parent_bound_drift(self) -> None:
-        goal = self.root / "docs/impl-guides/first-guide-goal.md"
-        # The package region is the header, Summary and Verification moment only.
-        goal.write_text("**Budget state:** pending\n" + goal.read_text())
-        self.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "budget is not approved"):
-            self.resume()
-        goal.write_text(
-            goal.read_text().replace(
-                "**Budget state:** pending", "**Budget state:** approved"
-            )
-        )
-        parent = "docs/impl-guides/cycle.md"
-        for path in (self.root / "docs/impl-guides").glob("*.md"):
-            path.write_text(
-                path.read_text().replace(
-                    "**Parent cycle:** `none — standalone goal`",
-                    f"**Parent cycle:** `{parent}`",
-                )
-            )
-        parent_text = "\n".join(
-            line for line in goal.read_text().splitlines() if line.startswith("**")
-        )
-        (self.root / parent).write_text(
-            parent_text.replace("**Round bound:** 50", "**Round bound:** 51")
-        )
-        self.ledger.write_text(
-            self.ledger.read_text().replace(
-                "**Cycle plan:** `none — standalone goal`",
-                f"**Cycle plan:** `{parent}`",
-            )
-        )
-        self.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "Round bound differs"):
-            self.resume()
-
-    def test_resume_refuses_a_parent_stall_window_that_differs_from_the_goal(
-        self,
-    ) -> None:
-        goal = self.root / "docs/impl-guides/first-guide-goal.md"
-        goal.write_text(
-            goal.read_text().replace(
-                "**Round bound:** 50",
-                "**Round bound:** 50\n**Stall window:** 4",
-            )
-        )
-        parent = "docs/impl-guides/cycle.md"
-        for path in (self.root / "docs/impl-guides").glob("*.md"):
-            path.write_text(
-                path.read_text().replace(
-                    "**Parent cycle:** `none — standalone goal`",
-                    f"**Parent cycle:** `{parent}`",
-                )
-            )
-        parent_text = "\n".join(
-            line
-            for line in goal.read_text().splitlines()
-            if line.startswith("**") and not line.startswith("**Stall window:")
-        )
-        (self.root / parent).write_text(parent_text)
-        self.ledger.write_text(
-            self.ledger.read_text().replace(
-                "**Cycle plan:** `none — standalone goal`",
-                f"**Cycle plan:** `{parent}`",
-            )
-        )
-        self.commit()
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "^resume: parent cycle Stall window differs from Goal; Next: none at ",
-        ):
-            self.resume()
-
-    def test_resume_accepts_default_stall_window_when_goal_omits_it(self) -> None:
-        goal = self.root / "docs/impl-guides/first-guide-goal.md"
-        parent = "docs/impl-guides/cycle.md"
-        for path in (self.root / "docs/impl-guides").glob("*.md"):
-            path.write_text(
-                path.read_text().replace(
-                    "**Parent cycle:** `none — standalone goal`",
-                    f"**Parent cycle:** `{parent}`",
-                )
-            )
-        parent_lines = [
-            line for line in goal.read_text().splitlines() if line.startswith("**")
-        ]
-        parent_lines.append("**Stall window:** 2")
-        (self.root / parent).write_text("\n".join(parent_lines) + "\n")
-        self.ledger.write_text(
-            self.ledger.read_text().replace(
-                "**Cycle plan:** `none — standalone goal`",
-                f"**Cycle plan:** `{parent}`",
-            )
-        )
-        self.commit()
-        _, result = self.resume()
-        self.assertEqual(result["stall_window"], 2)
 
     def test_tokenless_implementation_report_is_classified_and_discovered(self) -> None:
         tokenless = (
@@ -4606,56 +4085,6 @@ Independent walk found the remaining product gap recorded below.
         )
         self.assertIn(tokenless, found)
         self.assertNotIn(self.guide, found)
-
-    def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
-        text = self.ledger.read_text()
-        lines = [
-            line.replace(f"`{self.guide_ref}`", "`docs/impl-guides/successor.md`")
-            if line.startswith("| 1 |")
-            else line
-            for line in text.splitlines()
-        ]
-        self.ledger.write_text("\n".join(lines) + "\n")
-        self.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "Current guide differs"):
-            self.resume()
-
-    def test_historical_report_bound_may_be_lower_but_never_exceed_current_budget(
-        self,
-    ) -> None:
-        path = self.root / self.verification
-        original = path.read_text()
-        path.write_text(original.replace("4 of 50", "4 of 4"))
-        self.commit()
-        self.assertEqual(self.resume()[1]["round_bound"], 50)
-        for invalid in ("4 of 3", "4 of 51"):
-            path.write_text(original.replace("4 of 50", invalid))
-            self.commit()
-            with (
-                self.subTest(invalid=invalid),
-                self.assertRaisesRegex(subject.RoundCloseError, "recorded bound"),
-            ):
-                self.resume()
-
-    def test_resume_requires_actual_protected_admission_not_report_prose(self) -> None:
-        with self.assertRaisesRegex(subject.RoundCloseError, "resume:"):
-            subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=self.verification,
-                ledger=self.ledger,
-            )
-        check = self.root / self.verification
-        check.write_text(
-            check.read_text().replace(
-                "## Protected independent admission", "## Claimed independent admission"
-            )
-        )
-        self.commit()
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, "missing protected independent admission"
-        ):
-            self.resume()
 
     def test_measurement_verification_receipt_refuses_missing_or_ambiguous_evidence(
         self,
@@ -4787,114 +4216,6 @@ Independent walk found the remaining product gap recorded below.
         self.commit()
         return verify5
 
-    def test_a_round_that_parked_a_card_resumes_and_the_card_stays_dirty(
-        self,
-    ) -> None:
-        # OP-27: `repair-preflight --parked` admitted round 5 without IMPL-2, and
-        # every later resume, repair preflight and terminal replayed that attempt
-        # without its parked card and raised ScopeViolation.
-        from tools import round_evidence
-
-        refs = self.two_dirty_cards()
-        self.park_impl2()
-        self.commit(first=True)
-        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            admitted = round_evidence.repair_preflight(
-                self.root.resolve(),
-                self.guide,
-                self.verification,
-                self.ledger,
-                None,
-                ["IMPL-1"],
-                parked=[f"{self.PARKING_REGISTER}#D-02"],
-            )
-        self.assertEqual(
-            (True, [first], [second]),
-            (
-                admitted["launch_admitted"],
-                admitted["attempted_cards"],
-                admitted["parked_cards"],
-            ),
-        )
-        verify5 = self.round_five(refs, ["IMPL-1"])
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            machine, result = subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=verify5,
-                ledger=self.ledger,
-            )
-        self.assertEqual(
-            ("verify dirty", None, [first], [second], [second], 5, 6),
-            tuple(
-                result[key]
-                for key in (
-                    "phase",
-                    "stop_reason",
-                    "verified",
-                    "dirty",
-                    "repair_selection",
-                    "spent_rounds",
-                    "next_attempt",
-                )
-            ),
-        )
-        # Parking left the selection only: IMPL-2 is still a dirty target card,
-        # so the phase cannot reach SUCCESS while it is parked.
-        self.assertEqual(
-            (True, True),
-            (second in machine.target_cards, second in machine._dirty_target_cards()),
-        )
-        # The round after the parked one is admitted again.
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            repaired = round_evidence.repair_preflight(
-                self.root.resolve(),
-                self.guide,
-                verify5,
-                self.ledger,
-                None,
-                ["IMPL-2"],
-            )
-        self.assertEqual(
-            (True, [second], 5),
-            (
-                repaired["launch_admitted"],
-                repaired["attempted_cards"],
-                repaired["state"]["spent_rounds"],
-            ),
-        )
-
-    def test_an_omission_no_entry_parked_when_its_report_was_added_still_refuses(
-        self,
-    ) -> None:
-        # The entry must already be committed when the attempt's report is added:
-        # parking it afterwards cannot admit an attempt that omitted the card.
-        refs = self.two_dirty_cards()
-        self.commit()
-        verify5 = self.round_five(refs, ["IMPL-1"])
-        self.park_impl2()
-        self.commit()
-        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
-        with (
-            patch.object(subject, "validate_record_bytes", return_value=[]),
-            self.assertRaises(Exception) as refused,
-        ):
-            subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=verify5,
-                ledger=self.ledger,
-            )
-        self.assertEqual(
-            (
-                "ScopeViolation",
-                "implementation attempt must equal the repair selection; "
-                f"expected {[first, second]}, got {[first]}",
-            ),
-            (type(refused.exception).__name__, str(refused.exception)),
-        )
-
     def test_an_evidence_only_admission_is_bound_into_the_attempt_context(
         self,
     ) -> None:
@@ -5015,6 +4336,118 @@ Independent walk found the remaining product gap recorded below.
                         {"attempt_context": str(contexts[1])}
                     )
                 )
+
+    def test_holistic_iv_resume_keeps_dirty_selection_and_spent_rounds(self) -> None:
+        report = self.root / self.verification
+        report.write_text(
+            report.read_text().replace(
+                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n| IV-01 | IMPL-2 | medium | rejected measurement |",
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | Regression | medium | holistic | tests/ | excessive cost | fix cost |",
+            )
+        )
+        self.commit(first=True)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            result = subject.resume(
+                root=self.root,
+                guide=self.guide,
+                verification=self.verification,
+                ledger=self.ledger,
+            )
+        ref = identity(f"{self.verification}#IV-01")
+        self.assertEqual(result["open_target_ivs"], [ref])
+        self.assertEqual(result["dirty"], [identity(f"{self.guide}#IMPL-2")])
+        self.assertEqual(result["verified"], [identity(f"{self.guide}#IMPL-1")])
+        self.assertEqual((result["spent_rounds"], result["next_attempt"]), (4, 5))
+        self.assertEqual(result["phase"], "verify dirty")
+        from tools import round_evidence
+
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            repaired = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.guide,
+                self.verification,
+                self.ledger,
+                None,
+                ["IMPL-2"],
+            )
+        self.assertTrue(repaired["launch_admitted"])
+        self.assertEqual(repaired["state"]["spent_rounds"], 4)
+        self.assertEqual(repaired["state"]["open_target_ivs"], [ref])
+
+    def test_a_round_that_parked_a_card_resumes_and_the_card_stays_dirty(
+        self,
+    ) -> None:
+        # OP-27: `repair-preflight --parked` admitted round 5 without IMPL-2, and
+        # every later resume, repair preflight and terminal replayed that attempt
+        # without its parked card and raised ScopeViolation.
+        from tools import round_evidence
+
+        refs = self.two_dirty_cards()
+        self.park_impl2()
+        self.commit(first=True)
+        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            admitted = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.guide,
+                self.verification,
+                self.ledger,
+                None,
+                ["IMPL-1"],
+                parked=[f"{self.PARKING_REGISTER}#D-02"],
+            )
+        self.assertEqual(
+            (True, [first], [second]),
+            (
+                admitted["launch_admitted"],
+                admitted["attempted_cards"],
+                admitted["parked_cards"],
+            ),
+        )
+        verify5 = self.round_five(refs, ["IMPL-1"])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            result = subject.resume(
+                root=self.root,
+                guide=self.guide,
+                verification=verify5,
+                ledger=self.ledger,
+            )
+        self.assertEqual(
+            ("verify dirty", None, [first], [second], [second], 5, 6),
+            tuple(
+                result[key]
+                for key in (
+                    "phase",
+                    "stop_reason",
+                    "verified",
+                    "dirty",
+                    "repair_selection",
+                    "spent_rounds",
+                    "next_attempt",
+                )
+            ),
+        )
+        self.assertFalse(result["cycle_complete"])
+        # The round after the parked one is admitted again.
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            repaired = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.guide,
+                verify5,
+                self.ledger,
+                None,
+                ["IMPL-2"],
+            )
+        self.assertEqual(
+            (True, [second], 5),
+            (
+                repaired["launch_admitted"],
+                repaired["attempted_cards"],
+                repaired["state"]["spent_rounds"],
+            ),
+        )
 
 
 ADMISSION_BLOCK = """## Protected independent admission
@@ -5639,251 +5072,6 @@ def decision_report(ref: str, commit: str, *, word: str = "landed") -> str:
 """
 
 
-class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
-    """Committed implementation reports are history: resume selects their Card results.
-
-    The attempted-card field became a contract after reports had been committed
-    with other shapes of it. Resume reads committed blobs only, so each round's
-    attempted selection is that report's Card results — never a malformed
-    declaration turned into an empty or partial selection, and never a scrape of
-    IDs out of prose — and a verification's re-measured cards stay apart from it.
-    """
-
-    def helper(self) -> RoundCloseResumeTests:
-        helper = RoundCloseResumeTests()
-        helper.setUp()
-        self.addCleanup(helper.doCleanups)
-        return helper
-
-    @staticmethod
-    def with_summary(helper: RoundCloseResumeTests, path: str, summary: str) -> None:
-        report = helper.root / path
-        report.write_text(
-            report.read_text().replace(
-                "\n## Card results", f"\n## Summary\n{summary}\n\n## Card results", 1
-            )
-        )
-        helper.commit()
-
-    @staticmethod
-    def selections(
-        run: Callable[[], tuple[Any, dict[str, Any]]],
-    ) -> tuple[Any, dict[str, Any], list[tuple[frozenset[str], frozenset[str]]]]:
-        """Run a resume, recording each round's (attempted, re-measured) pair."""
-        calls: list[tuple[frozenset[str], frozenset[str]]] = []
-        original = subject._remeasured_cards
-
-        def spy(check: Any, attempted: frozenset[str]) -> frozenset[str]:
-            remeasured = original(check, attempted)
-            calls.append((attempted, remeasured))
-            return remeasured
-
-        with (
-            patch.object(subject, "_remeasured_cards", side_effect=spy),
-            patch.object(subject, "validate_record_bytes", return_value=[]),
-        ):
-            machine, result = run()
-        return machine, result, calls
-
-    def test_committed_bare_ids_resume_with_the_card_results_selection(self) -> None:
-        helper = self.helper()
-        self.with_summary(
-            helper,
-            helper.impl,
-            "- **Invocation mode:** initial/full\n"
-            "- **Attempted card subset:** `IMPL-1`, `IMPL-2`",
-        )
-        guide = helper.guide
-        guide_ref = identity(guide)
-        _machine, result, calls = self.selections(
-            lambda: subject.resume_machine(
-                root=helper.root,
-                guide=guide,
-                verification=helper.verification,
-                ledger=helper.ledger,
-            )
-        )
-        self.assertEqual(
-            [(frozenset({f"{guide_ref}#IMPL-1", f"{guide_ref}#IMPL-2"}), frozenset())],
-            calls,
-        )
-        self.assertEqual([f"{guide_ref}#IMPL-1"], result["verified"])
-        self.assertEqual([f"{guide_ref}#IMPL-2"], result["dirty"])
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            code, out, err = drive(
-                "resume",
-                "--root",
-                str(helper.root),
-                "--guide",
-                guide,
-                "--verification",
-                helper.verification,
-                "--ledger",
-                str(helper.ledger),
-            )
-        self.assertEqual(0, code, err)
-        self.assertEqual(result["verified"], json.loads(out)["verified"])
-
-    def three_card_helper(self) -> RoundCloseResumeTests:
-        """The setUp history with IMPL-3 beside IMPL-1 on OP-01, attempted and verified.
-
-        A second card on an already-planned finding leaves every ledger open set
-        as it was, so only the card inventory grows — which an ellipsis between
-        two full refs needs to leave a card out.
-        """
-        helper = self.helper()
-        guide, source = helper.guide, helper.fixture.SOURCE
-        guide_ref = identity(guide)
-        old = helper.impl.replace("1000", "0950")
-        second = f"| `{guide_ref}#IMPL-2` | implemented | remaining product gap |"
-        implementation_edits = (
-            (second, f"{second}\n| `{guide_ref}#IMPL-3` | implemented | second card |"),
-            (
-                f"`{guide_ref}#IMPL-2`\n- State",
-                f"`{guide_ref}#IMPL-2`, `{guide_ref}#IMPL-3`\n- State",
-            ),
-        )
-        edits: dict[str, tuple[tuple[str, str], ...]] = {
-            guide: (
-                (
-                    "\n## Handoff",
-                    f"\n### IMPL-3: Also preserved\n\n**Source:** `{identity(source)}#OP-01`\n"
-                    "\n## Handoff",
-                ),
-            ),
-            helper.impl: implementation_edits,
-            old: implementation_edits,
-            helper.verification: (
-                (
-                    f"| `{guide_ref}#IMPL-2` | partial | independent remaining product gap |",
-                    f"| `{guide_ref}#IMPL-2` | partial | independent remaining product gap |\n"
-                    f"| `{guide_ref}#IMPL-3` | verified | independent second reading |",
-                ),
-                (
-                    f"`{guide_ref}#IMPL-2`, IV-01",
-                    f"`{guide_ref}#IMPL-2`, `{guide_ref}#IMPL-3`, IV-01",
-                ),
-            ),
-        }
-        for path, replacements in edits.items():
-            artifact = helper.root / path
-            text = artifact.read_text()
-            for before, after in replacements:
-                self.assertEqual(1, text.count(before), (path, before))
-                text = text.replace(before, after)
-            artifact.write_text(text)
-        helper.commit()
-        return helper
-
-    def resume_selection(
-        self, helper: RoundCloseResumeTests, summary: str
-    ) -> tuple[dict[str, Any], list[tuple[frozenset[str], frozenset[str]]]]:
-        self.with_summary(helper, helper.impl, summary)
-        _machine, result, calls = self.selections(
-            lambda: subject.resume_machine(
-                root=helper.root,
-                guide=helper.guide,
-                verification=helper.verification,
-                ledger=helper.ledger,
-            )
-        )
-        return result, calls
-
-    def test_a_committed_incomplete_exact_subset_resumes_with_card_results(
-        self,
-    ) -> None:
-        """A non-empty declared set that omits a Card results row selects nothing less.
-
-        `attempted_card_subset or results` survives every empty parse and fails
-        here: the field names IMPL-1 of the two cards the report ran.
-        """
-        helper = self.helper()
-        guide = helper.guide
-        guide_ref = identity(guide)
-        result, calls = self.resume_selection(
-            helper,
-            "- **Invocation mode:** initial/full\n"
-            f"- **Attempted card subset:** `{guide_ref}#IMPL-1`",
-        )
-        self.assertEqual(
-            [(frozenset({f"{guide_ref}#IMPL-1", f"{guide_ref}#IMPL-2"}), frozenset())],
-            calls,
-        )
-        self.assertEqual([f"{guide_ref}#IMPL-1"], result["verified"])
-        self.assertEqual([f"{guide_ref}#IMPL-2"], result["dirty"])
-
-    def test_a_committed_full_ref_ellipsis_resumes_with_card_results(self) -> None:
-        """Two full refs around U+2026 declare their endpoints, never the range."""
-        helper = self.three_card_helper()
-        guide = helper.guide
-        guide_ref = identity(guide)
-        result, calls = self.resume_selection(
-            helper,
-            "- **Invocation mode:** initial/full\n"
-            f"- **Attempted card subset:** `{guide_ref}#IMPL-1` … `{guide_ref}#IMPL-3`",
-        )
-        self.assertEqual(
-            [
-                (
-                    frozenset(f"{guide_ref}#IMPL-{n}" for n in (1, 2, 3)),
-                    frozenset(),
-                )
-            ],
-            calls,
-        )
-        self.assertEqual(
-            [f"{guide_ref}#IMPL-1", f"{guide_ref}#IMPL-3"], result["verified"]
-        )
-        self.assertEqual([f"{guide_ref}#IMPL-2"], result["dirty"])
-
-    def test_a_committed_repair_keeps_re_measured_cards_apart_from_attempted(
-        self,
-    ) -> None:
-        summaries = {
-            "absent field": "- **Invocation mode:** repair",
-            # A scrape of this prose would select IMPL-1 too and lose it as a
-            # re-measurement; the report attempted exactly its one Card results row.
-            "bare id plus prose": "- **Invocation mode:** repair\n"
-            "- **Attempted card subset:** `IMPL-2` only. `IMPL-1` is unchanged since\n"
-            "  round 4 and was re-measured, not re-run.",
-        }
-        contract = subject._phase_contract()
-        for name, summary in summaries.items():
-            with self.subTest(shape=name):
-                helper = self.helper()
-                paths = build_replan_history(
-                    helper, remeasured=True, with_replan_guide=False
-                )
-                self.with_summary(helper, paths["i5"], summary)
-                g0 = paths["g0"]
-                machine, result, calls = self.selections(
-                    lambda h=helper, p=paths: subject.resume_machine(
-                        root=h.root,
-                        guide=p["g0"],
-                        verification=p["v5"],
-                        ledger=h.ledger,
-                    )
-                )
-                self.assertEqual(
-                    (
-                        frozenset({f"{identity(g0)}#IMPL-2"}),
-                        frozenset({f"{identity(g0)}#IMPL-1"}),
-                    ),
-                    calls[-1],
-                )
-                self.assertIs(
-                    contract.CardOutcome.PARTIAL,
-                    machine.latest_measured_outcomes[f"{identity(g0)}#IMPL-1"],
-                )
-                self.assertEqual(
-                    [
-                        f"{identity(paths['v4'])}#IV-01",
-                        f"{identity(paths['v5'])}#IV-02",
-                    ],
-                    result["open_target_ivs"],
-                )
-
-
 class PreflightCommittedAttemptedHistoryTests(GitFixture):
     """`preflight` runs before every verifier launch, re-measurement passes included.
 
@@ -6194,7 +5382,7 @@ class RoundCloseProgressTests(GitFixture):
             rendered["unadmitted_writer"],
         )
         with patch.object(subject, "validate_record_bytes", return_value=[]):
-            _machine, summary = subject.resume_machine(
+            summary = subject.resume(
                 root=recovered["root"],
                 guide=recovered["guide"],
                 verification=recovered["verification"],
@@ -6227,7 +5415,7 @@ class RoundCloseProgressTests(GitFixture):
         self.assertNotIn("**Unadmitted writer:**", ordinary_progress["display"])
         self.assertEqual([], ordinary_progress["unadmitted_writer"])
         with patch.object(subject, "validate_record_bytes", return_value=[]):
-            _machine, ordinary_summary = subject.resume_machine(
+            ordinary_summary = subject.resume(
                 root=ordinary["root"],
                 guide=ordinary["guide"],
                 verification=ordinary["verification"],
@@ -7317,15 +6505,6 @@ class ReplanSourceCountTests(unittest.TestCase):
         self.addCleanup(helper.doCleanups)
         self.helper, self.root = helper, helper.root
 
-    def resume(self, guide: str, verification: str) -> tuple[Any, dict[str, Any]]:
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            return subject.resume_machine(
-                root=self.root,
-                guide=guide,
-                verification=verification,
-                ledger=self.helper.ledger,
-            )
-
     def with_sources(self, guide: str, *sources: str) -> None:
         """Rewrite the replan guide's header `Source` to list exactly ``sources``."""
         path = self.root / guide
@@ -7344,39 +6523,6 @@ class ReplanSourceCountTests(unittest.TestCase):
             f"closing outcome report; {next_step(route)}"
         )
 
-    def test_two_sources_name_the_requirement_and_the_replan_route(self) -> None:
-        paths = build_replan_history(self.helper, through_round_six=False)
-        g1, v5 = paths["g1"], identity(paths["v5"])
-        self.assertEqual("implement", self.resume(g1, paths["v5"])[1]["phase"])
-        self.with_sources(g1, identity(paths["g0"]), v5)
-        self.helper.commit()
-        with self.assertRaises(subject.RoundCloseError) as raised:
-            self.resume(g1, paths["v5"])
-        expected = self.refusal(2, v5).format(guide=identity(g1))
-        self.assertEqual(expected, str(raised.exception))
-        self.assertEqual(f"/impl-guide {v5} medium", untail(raised.exception)[1])
-
-    def test_a_count_other_than_one_never_falls_back_to_the_generic_refusal(
-        self,
-    ) -> None:
-        paths = build_replan_history(self.helper, through_round_six=False)
-        g1 = paths["g1"]
-        placeholder = "<verification or closing outcome report>"
-        for listed, sources in (
-            (0, ()),
-            (2, (identity(paths["v4"]), identity(paths["v5"]))),
-            (2, (identity(paths["g0"]), identity(paths["i5"]))),
-        ):
-            with self.subTest(sources=sources):
-                self.with_sources(g1, *sources)
-                self.helper.commit()
-                with self.assertRaises(subject.RoundCloseError) as raised:
-                    self.resume(g1, paths["v5"])
-                self.assertEqual(
-                    self.refusal(listed, placeholder).format(guide=identity(g1)),
-                    str(raised.exception),
-                )
-
     def test_the_staged_guide_gate_reads_the_same_refusal(self) -> None:
         paths = build_replan_history(self.helper, through_round_six=False)
         g1, v5 = paths["g1"], identity(paths["v5"])
@@ -7389,7 +6535,12 @@ class ReplanSourceCountTests(unittest.TestCase):
         self.assertEqual([self.refusal(2, v5).format(guide=identity(g1))], staged)
 
     def test_a_first_guide_with_two_sources_resumes_as_at_base(self) -> None:
-        base = self.helper.resume()[1]
+        base = subject.resume(
+            root=self.helper.root,
+            guide=self.helper.guide,
+            verification=self.helper.verification,
+            ledger=self.helper.ledger,
+        )
         path = self.root / self.helper.guide
         path.write_text(
             path.read_text().replace(
@@ -7398,7 +6549,12 @@ class ReplanSourceCountTests(unittest.TestCase):
             )
         )
         self.helper.commit()
-        again = self.helper.resume()[1]
+        again = subject.resume(
+            root=self.helper.root,
+            guide=self.helper.guide,
+            verification=self.helper.verification,
+            ledger=self.helper.ledger,
+        )
         for key in ("phase", "spent_rounds", "next_attempt", "dirty", "verified"):
             self.assertEqual(base[key], again[key], key)
 
@@ -8376,38 +7532,17 @@ class LedgerInitTests(GitFixture):
             (json.loads(out)["staged"], earlier.read_bytes()),
         )
 
-    def test_ledger_init_opens_the_first_round_without_starting_the_machine(
-        self,
-    ) -> None:
-        contract = subject._phase_contract()
-        facts = subject._package_facts(self.facts)
-        pointers, context = subject._package_bootstrap(contract, facts)
-        machine = contract.DeliveryPhaseMachine(
-            pointers=pointers,
-            terminal_context=context,
-            target_cards=frozenset(facts["target_cards"]),
-            target_findings=frozenset(facts["target_findings"]),
-        )
-        self.assertIsNone(
-            machine.begin_implementation_attempt(
-                guide=pointers.current_guide,
-                attempted_cards=frozenset(facts["attempted_cards"]),
-            )
-        )
-        attempt = machine.pointers.pending_implementation_attempt
-        assert attempt is not None
-        with patch.object(contract, "DeliveryPhaseMachine", side_effect=AssertionError):
-            code, out, err = self.init()
+    def test_ledger_init_opens_the_first_round(self) -> None:
+        code, out, err = self.init()
         self.assertEqual((0, ""), (code, err))
         result = json.loads(out)
         self.assertEqual(0, result["observation"]["delivery_round"])
-        self.assertIsNone(attempt.verification_feedback)
         self.assertEqual(
             {
-                "guide": attempt.guide,
-                "delivery_round": attempt.delivery_round,
-                "round_bound": attempt.round_bound,
-                "attempted_cards": sorted(attempt.attempted_cards),
+                "guide": self.GUIDE_REF,
+                "delivery_round": 1,
+                "round_bound": 2,
+                "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],
             },
             result["admission"],
         )

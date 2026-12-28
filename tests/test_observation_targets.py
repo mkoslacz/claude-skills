@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 from tests import test_round_close as fixture
 from tests.artifact_layout import identity
-from tools import cycle_fold
 from tools import round_close as subject
 from tools.refusal_route import next_step
 
@@ -192,26 +191,6 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             (before, retained), (self.helper.ledger.read_bytes(), self.retained())
         )
 
-    def test_recorded_deltas_are_named_in_the_contradiction_refusal(self) -> None:
-        rows = cycle_fold.read_ledger(self.helper.ledger.read_text()).rows
-        opened = frozenset({self.op, self.iv})
-        closed = f"{self.helper.fixture.SOURCE}#OP-01"
-        row = rows[-1] | {
-            "Iter": str(len(rows)),
-            "O(n) digest + cardinality": f"`{subject.open_set_digest(opened)}` · 2",
-            "exact target subset": f"`{self.iv}`",
-            "exact left(n)": f"`{self.op}`",
-            "exact entered(n)": f"`{closed}`",
-        }
-        with self.assertRaises(subject.RoundCloseError) as refused:
-            subject._resume_observations([*rows, row], opened)
-        self.assertEqual(
-            f"resume: O({len(rows)}) target or deltas contradict the recorded set; "
-            f"outside the set: ['{closed}']; left but still held: ['{self.op}']; "
-            f"observe computes this --target-subset from the state; {next_step()}",
-            str(refused.exception),
-        )
-
     def test_initial_observation_cannot_bootstrap_already_closed_guide_sources(
         self,
     ) -> None:
@@ -245,65 +224,6 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                 self.assertEqual(before, ledger.read_bytes())
                 self.assertEqual(retained, self.retained())
 
-    def test_a_committed_row_with_missing_targets_holds_the_next_launch(
-        self,
-    ) -> None:
-        fixture.succeeds(self, *self.arguments(self.op, self.iv, phase="verify dirty"))
-        row = self.row()
-        edited = [*row[:6], "**empty**", *row[7:]]
-        ledger = self.helper.ledger
-        ledger.write_text(
-            ledger.read_text().replace(
-                "| " + " | ".join(row) + " |", "| " + " | ".join(edited) + " |"
-            )
-        )
-        self.helper.commit()
-        self.assertEqual(
-            "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])}; {next_step()}",
-            self.launch_refusal(),
-        )
-
-    def launch_refusal(self) -> str:
-        """What the machine a launch asks says to this helper's history."""
-        return fixture.machine_refusal(
-            root=self.root,
-            guide=self.helper.guide,
-            verification=self.helper.verification,
-            ledger=self.helper.ledger,
-        )
-
-    def test_a_legacy_observation_correction_block_changes_nothing(
-        self,
-    ) -> None:
-        ledger = self.helper.ledger
-        ledger.write_text(
-            ledger.read_text()
-            + '\n## Observation metadata correction\n\n```json\n{"iteration": 1}\n```\n'
-        )
-        self.helper.commit()
-        before = ledger.read_bytes()
-        code, out, error = fixture.drive(
-            "resume",
-            "--root",
-            str(self.root),
-            "--guide",
-            self.helper.guide,
-            "--verification",
-            self.helper.verification,
-            "--ledger",
-            str(ledger),
-        )
-        self.assertEqual((0, ""), (code, error))
-        self.assertTrue(json.loads(out)["repair_invocation"].startswith("/start-impl "))
-        self.assertEqual(
-            f"round close blocked: resume: {ledger} carries a "
-            "`## Observation metadata correction` block, which this toolkit no "
-            f"longer replays; {next_step()}",
-            self.launch_refusal(),
-        )
-        self.assertEqual(before, ledger.read_bytes())
-
     def test_malformed_and_duplicate_target_arguments_refuse_before_any_write(
         self,
     ) -> None:
@@ -335,7 +255,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             ),
         )
         self.helper.commit()
-        _, resumed = self.helper.resume()
+        resumed = self.resumed()
         self.assertEqual(
             (4, 2, [self.iv]),
             (
@@ -366,13 +286,16 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         result = fixture.succeeds(self, *self.arguments(self.op, self.iv))
         self.assertEqual(3, result["cardinality"])
         self.helper.commit()
-        machine, _ = self.helper.resume()
+        resumed = self.resumed()
         self.assertEqual(
-            frozenset({self.op, self.iv}), machine.pointers.target_open_refs
+            ([self.iv], [legacy], 3),
+            (
+                resumed["open_target_ivs"],
+                resumed["open_outside_cycle"],
+                resumed["open_set_cardinality"],
+            ),
         )
-        self.assertEqual(
-            frozenset({self.op, self.iv, legacy}), machine.pointers.global_open_set
-        )
+        self.assertEqual(subject._ref_cell(sorted({self.op, self.iv})), self.row()[6])
 
     def test_an_attempt_without_a_verification_runs_the_next_round(self) -> None:
         impl = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
@@ -457,13 +380,13 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             (result["left"], result["entered"], result["delivery_round"]),
         )
         self.helper.commit()
-        machine, resumed = self.helper.resume()
+        resumed = self.resumed()
         self.assertEqual(
-            (4, [], frozenset({self.op})),
+            (4, [], subject._ref_cell([self.op])),
             (
                 resumed["spent_rounds"],
                 resumed["open_target_ivs"],
-                machine.pointers.target_open_refs,
+                self.row()[6],
             ),
         )
 
@@ -485,6 +408,45 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                     refused = self.refused_without_mutation()
                 self.assertIn(said, refused)
                 self.assertIn("the next row is O(2)", refused)
+
+    def test_a_legacy_observation_correction_block_changes_nothing(
+        self,
+    ) -> None:
+        ledger = self.helper.ledger
+        ledger.write_text(
+            ledger.read_text()
+            + '\n## Observation metadata correction\n\n```json\n{"iteration": 1}\n```\n'
+        )
+        self.helper.commit()
+        before = ledger.read_bytes()
+        code, out, error = fixture.drive(
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.helper.guide,
+            "--verification",
+            self.helper.verification,
+            "--ledger",
+            str(ledger),
+        )
+        self.assertEqual((0, ""), (code, error))
+        self.assertTrue(json.loads(out)["repair_invocation"].startswith("/start-impl "))
+        self.assertEqual(before, ledger.read_bytes())
+
+    def resumed(self) -> dict:
+        return fixture.succeeds(
+            self,
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.helper.guide,
+            "--verification",
+            self.helper.verification,
+            "--ledger",
+            str(self.helper.ledger),
+        )
 
 
 if __name__ == "__main__":

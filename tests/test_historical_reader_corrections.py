@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 from tests import test_measurement_corrections as fixtures
-from tests import test_review_cycle_phase_contract as phase
 from tests.test_finding_guard import (
     GUARD,
     GUIDE,
@@ -184,101 +182,6 @@ class HistoricalReaderCorrectionTests(unittest.TestCase):
         self.commit()
         with self.assertRaises(evidence.RoundEvidenceError):
             self.rows()
-
-
-class HistoricalReaderTransitionTests(unittest.TestCase):
-    def state(self):
-        state = phase.machine()
-        phase.admit_and_accept_implementation(
-            state, phase.implementation(phase.IMPL_1, 1, phase.CARDS)
-        )
-        state.accept_verification(
-            phase.verification(
-                report=phase.VERIFY_1,
-                implementation_report=phase.IMPL_1,
-                implementation_order=1,
-                previous=None,
-                outcomes={phase.CARD_A: "verified", phase.CARD_B: "partial"},
-            )
-        )
-        return state
-
-    def correction(self, state, **changes):
-        context = state.terminal_package_context
-        return phase.CONTRACT.RepairMeasurementCorrection(
-            **(
-                {
-                    "supplement": "docs/impl-guides/historical-20260923-1200.md",
-                    "source": f"{phase.SOURCE}#OP-16",
-                    "card": "docs/impl-guides/original.md#IMPL-16",
-                    "adjudication": "docs/impl-guides/original-verify-report-20260923-1100.md#IV-01",
-                    "reader_scope": "`acceptance/probes/op_16.py::measure`",
-                    "adopted_reading": "Wait within unchanged 60 s intake contract; retain all acceptance.",
-                    "verification_head": phase.VERIFY_1,
-                    "historical_closure": "docs/impl-guides/original-verify-report-20260920-1000.md",
-                    "execution_owner": "Agent 1",
-                    "goal_doc": context.goal_doc,
-                    "goal_sha256": context.goal_sha256,
-                }
-                | changes
-            )
-        )
-
-    def test_history_is_preserved_and_fresh_check_is_required(self):
-        state = self.state()
-        correction = self.correction(state)
-        before = dict(state.cumulative_outcomes)
-        state.begin_implementation_attempt(
-            guide=phase.GUIDE,
-            attempted_cards=frozenset({phase.CARD_B}),
-            measurement_corrections=(correction,),
-        )
-        self.assertEqual(dict(state.cumulative_outcomes), before)
-        state.accept_implementation(
-            phase.implementation(
-                phase.IMPL_2, 2, frozenset({phase.CARD_B}), feedback=phase.VERIFY_1
-            )
-        )
-        check = phase.verification(
-            report=phase.VERIFY_2,
-            implementation_report=phase.IMPL_2,
-            implementation_order=2,
-            previous=phase.VERIFY_1,
-            outcomes={phase.CARD_A: "not checked", phase.CARD_B: "partial"},
-        )
-        with self.assertRaisesRegex(
-            phase.CONTRACT.EvidenceViolation, "measurement corrections"
-        ):
-            state.accept_verification(check)
-        state.accept_verification(
-            replace(
-                check,
-                measurement_corrections_checked=frozenset({correction.adjudication}),
-            )
-        )
-        self.assertEqual(
-            state.cumulative_outcomes[phase.CARD_A], phase.CONTRACT.CardOutcome.VERIFIED
-        )
-        self.assertNotIn(correction.source, state.target_findings)
-        self.assertEqual(state.pointers.delivery_round, 2)
-
-    def test_changed_goal_foreign_source_or_fake_current_owner_card_refuses(self):
-        for change in (
-            {"goal_sha256": "0" * 64},
-            {"source": "docs/audits/foreign.md#OP-16"},
-            {"card": phase.CARD_A},
-        ):
-            state = self.state()
-            with (
-                self.subTest(change=change),
-                self.assertRaises(phase.CONTRACT.ScopeViolation),
-            ):
-                state.begin_implementation_attempt(
-                    guide=phase.GUIDE,
-                    attempted_cards=frozenset({phase.CARD_B}),
-                    measurement_corrections=(self.correction(state, **change),),
-                )
-            self.assertEqual(state.pointers.delivery_round, 1)
 
 
 class HistoricalAdjudicationClosureTests(_FindingGuardSupport, unittest.TestCase):

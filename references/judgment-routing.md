@@ -22,7 +22,7 @@ children. Resolve every child by task class and pass explicit model and effort w
 newer model's availability alone proves no judgment capability; preserve the calibrated floor
 until it is deliberately updated.
 
-Coordination dispatches skills, checks paths and phase-machine results, waits, transports exact
+Coordination dispatches skills, checks paths and cycle readings, waits, transports exact
 evidence, and commits approved bytes. Planning, scope/DoD interpretation, semantic review,
 mutation design, synthesis, gate interpretation and final verdicts belong to a judgment owner in
 the same runtime family. The main session may own a non-planning judgment action only when its observed model

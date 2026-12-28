@@ -2,9 +2,7 @@
 
 import base64
 import copy
-import ast
 import hashlib
-import inspect
 import json
 import os
 import subprocess
@@ -484,40 +482,6 @@ class ImplementationReadinessPackageTests(unittest.TestCase):
 
 
 class ImplementationReadinessReaderParityTests(unittest.TestCase):
-    def test_preflight_names_the_resume_report_readers(self) -> None:
-        from tools import round_close
-
-        resume = "\n".join(
-            (
-                inspect.getsource(round_close.resume_machine),
-                inspect.getsource(round_close._guide_segments),
-            )
-        )
-        readiness = inspect.getsource(subject.implementation_readiness_errors)
-        resume_readers = {
-            "_resume_package_tuple",
-            "attempt_measurement_corrections",
-            "effective_attempted_cards",
-        }
-
-        def calls(source: str) -> set[str]:
-            tree = ast.parse(source)
-            return {
-                node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, (ast.Attribute, ast.Name))
-            }
-
-        for reader in resume_readers:
-            with self.subTest(reader=reader):
-                self.assertIn(reader, calls(resume))
-                self.assertIn(reader, calls(readiness))
-        readiness_calls = calls(readiness)
-        self.assertTrue(
-            {"chain_head_errors", "wave_gate_status_errors"} <= readiness_calls
-        )
-
     def test_reader_adjudication_for_an_attempted_card_requires_explicit_supplement(
         self,
     ) -> None:

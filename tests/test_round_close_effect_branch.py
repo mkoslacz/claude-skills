@@ -18,10 +18,8 @@ from pathlib import Path
 from tests.artifact_layout import identity
 from tests.test_round_close import (
     LEDGER,
-    budget_decision,
     drive,
     git,
-    machine_refusal,
 )
 from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 from tools import round_close as subject
@@ -31,7 +29,6 @@ from tools.refusal_route import next_step
 
 
 #: The `Next:` tail of a refused `resume --outcome` replay.
-OUTCOME_NEXT = "; " + next_step(subject.NEXT_RESUME_OUTCOME)
 NONE_NEXT = f"; {next_step()}"
 _ARTIFACT_PATH_TEXT = re.compile(
     r"(?<![\w/])docs/(?:plumbrule/)?(?:audits|impl-guides)/[^\s`'\"<>),;]+"
@@ -562,29 +559,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
         self.add_effect_verification(source_reports=source_reports)
         self.add_effect_outcome()
 
-    def launch(
-        self,
-        *,
-        guide: str | None = None,
-        verification: str | None = None,
-        outcomes=None,
-    ) -> tuple[int, str, str]:
-        """What the machine a launch asks says to `cli`'s own options.
-
-        Its refusals stand until W2; `said` gives the state `resume` prints beside.
-        """
-        verified = (self.root / self.effect_verification).exists()
-        refusal = machine_refusal(
-            admitted=True,
-            root=self.root,
-            guide=guide or self.effect_guide,
-            verification=verification
-            or (self.effect_verification if verified else self.verification),
-            ledger=self.ledger,
-            outcomes=self.all_outcomes if outcomes is None else outcomes,
-        )
-        return 1, "", f"{refusal}\n"
-
     def cli(
         self,
         *,
@@ -759,25 +733,6 @@ class EffectBranchResumeTests(unittest.TestCase):
             fixture.historical_rows,
         )
 
-    def test_reemitted_effect_counts_the_completed_branch_round_without_accounting(
-        self,
-    ):
-        fixture = self.fixture
-        fixture.add_effect_guide()
-        fixture.add_effect_attempt()
-        fixture.add_effect_verification()
-        fixture.add_effect_outcome(classification="not read")
-        machine, _ = subject.resume_machine(
-            root=fixture.root,
-            guide=fixture.effect_guide,
-            verification=fixture.effect_verification,
-            ledger=fixture.ledger,
-            outcomes=fixture.all_outcomes,
-        )
-        (entry,) = machine.pointers.entering_ref_accounting
-        self.assertEqual(f"{fixture.effect_outcome}#EFF-01", entry.ref)
-        self.assertEqual((1, 2), (entry.prior_cycle_count, entry.current_cycle_cost))
-
     def test_preflight_prices_attempt_two_without_mutating_durable_history(
         self,
     ) -> None:
@@ -863,42 +818,6 @@ class EffectBranchResumeTests(unittest.TestCase):
             ),
         )
 
-    def test_effect_repair_context_is_admitted_after_its_report_commit(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        fixture = EffectBranchFixture(Path(temporary.name), round_bound=3)
-        fixture.add_effect_guide()
-        fixture.add_effect_attempt()
-        fixture.add_effect_verification(clean=False, observe=False)
-
-        pending_report = "docs/impl-guides/effect-impl-report-20260101-1520.md"
-        fixture.add_effect_attempt(
-            feedback=fixture.effect_verification,
-            delivery=3,
-            report_path=pending_report,
-        )
-        pending_attempt = round_evidence.attempt_identity.report_identity(
-            (identity(fixture.effect_guide), identity(fixture.effect_verification)),
-            None,
-            [f"{identity(fixture.effect_guide)}#IMPL-8"],
-        )
-        _, guide_text = subject._committed_text(fixture.root, fixture.effect_guide)
-        package = subject._resume_package_tuple(guide_text)
-        segments = subject._guide_segments(
-            fixture.root,
-            guide=fixture.effect_guide,
-            verification=fixture.effect_verification,
-            pending_attempt=pending_attempt,
-            package=package,
-            bound=fixture.round_bound,
-        )
-        self.assertEqual(
-            ((identity(fixture.effect_verification), identity(fixture.effect_impl)),),
-            tuple(
-                (identity(link[0]), identity(link[2])) for link in segments[-1].links
-            ),
-        )
-
     def test_pending_attempt_context_refuses_other_feedback_and_card_sets(self) -> None:
         fixture = self.fixture
         fixture.write(
@@ -947,24 +866,6 @@ class EffectBranchResumeTests(unittest.TestCase):
             "invalid attempt context: attempt context differs from dispatch; "
             + next_step(round_evidence.ROUTE_REPAIR_PREFLIGHT),
             str(feedback_refusal.exception),
-        )
-
-    def test_no_context_resume_keeps_the_committed_first_attempt_refusal(self) -> None:
-        fixture = self.fixture
-        fixture.add_effect_guide()
-        fixture.add_effect_attempt()
-        self.assertEqual((0, False, [identity(fixture.effect)], 0), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual(
-            (
-                1,
-                "",
-                "round close blocked: resume: the replanned guide's first attempt "
-                f"{identity(fixture.effect_impl)} is committed; reuse evidence with round_gaps "
-                "and merge_collections in tools/round_evidence.py, then resume from its verification "
-                f"once that is committed; {next_step(subject.NEXT_IMPL_VERIFY)}\n",
-            ),
-            (status, out, identity_text(err)),
         )
 
     def test_pending_attempt_context_selects_only_the_unsuperseded_report(self) -> None:
@@ -1030,7 +931,7 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         self.assertEqual(2, state.spent)
 
-    def test_missing_or_reordered_original_outcomes_cannot_admit_effect(self) -> None:
+    def test_outcome_arguments_do_not_reorder_the_committed_effect(self) -> None:
         fixture = self.fixture
         fixture.add_effect_guide()
         for outcomes in (
@@ -1046,12 +947,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (0, False, [identity(fixture.effect)], 0),
                     fixture.said(outcomes=outcomes),
                 )
-                status, out, err = fixture.launch(outcomes=outcomes)
-                self.assertEqual((status, out), (1, ""))
-                # A root left out stays queued; the machine refuses before the branch.
-                self.assertRegex(
-                    err, r"^round close blocked: .*(outcome|next queued branch)"
-                )
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
 
     def test_admission_requires_original_roots_before_guide_publication(self) -> None:
@@ -1060,11 +955,6 @@ class EffectBranchResumeTests(unittest.TestCase):
             fixture.add_effect_guide()
             fixture.add_root_outcome(6)
             self.assertEqual((0, False, [identity(fixture.effect)], 0), fixture.said())
-            status, out, err = fixture.launch()
-            self.assertEqual((status, out), (1, ""))
-            self.assertRegex(
-                err, r"^round close blocked: .*closing outcomes/effect guide"
-            )
 
     def test_effect_replan_waits_for_all_original_root_outcomes(self) -> None:
         for below_floor in (False, True):
@@ -1296,24 +1186,11 @@ class EffectBranchResumeTests(unittest.TestCase):
                         ),
                     )
                     if not target_iv:
-                        legacy_machine, replay = subject.replay_chain(
-                            fixture.root,
-                            guide=guide,
-                            verification=closing_head,
-                            ledger=fixture.ledger,
-                        )
                         self.assertEqual(
+                            (closing_head, [identity(path) for path in outcomes]),
                             (
-                                result["attempted_cards"],
                                 result["inputs"]["verification"],
-                                result["state"]["next_attempt"],
                                 result["state"]["replayed_outcomes"],
-                            ),
-                            (
-                                sorted(legacy_machine.target_cards),
-                                replay["guide_chain"][-1]["source_verification"],
-                                replay["next_attempt"],
-                                replay["replayed_outcomes"],
                             ),
                         )
                 implementation = guide.replace("-guide-", "-report-")
@@ -1441,19 +1318,15 @@ class EffectBranchResumeTests(unittest.TestCase):
                     ),
                 )
                 return
-            machine, legacy = subject.replay_chain(
-                fixture.root,
-                guide=next_guide,
-                verification=verification,
-                ledger=fixture.ledger,
-                outcomes=outcomes,
-            )
+            status, out, err = fixture.cli(guide=next_guide, verification=verification)
+            self.assertEqual(0, status, err)
+            state = json.loads(out)
             self.assertEqual(
                 (True, delivery, []),
                 (
-                    machine.outcomes.empty,
-                    legacy["spent_rounds"],
-                    legacy["effect_pending"],
+                    state["cycle_complete"],
+                    state["spent_rounds"],
+                    state["effect_pending"],
                 ),
             )
 
@@ -1613,14 +1486,7 @@ class EffectBranchResumeTests(unittest.TestCase):
         fixture = self.fixture
         fixture.complete_effect_branch()
         self.assertEqual((0, True, [], 0), fixture.said(accounting=False))
-        machine, state = subject.resume_machine(
-            root=fixture.root,
-            guide=fixture.effect_guide,
-            verification=fixture.effect_verification,
-            ledger=fixture.ledger,
-            outcomes=fixture.all_outcomes,
-        )
-        self.assertTrue(machine.outcomes.empty)
+        state = json.loads(fixture.cli(accounting=False)[1])
         self.assertEqual((2, []), (state["spent_rounds"], state["effect_pending"]))
 
     def test_goal_debt_at_an_effect_head_keeps_the_effect_source_due(self) -> None:
@@ -1674,14 +1540,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         fixture.commit("reuse earlier root outcome owner")
         self.assertEqual((1, False, [], 1), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual((status, out), (1, ""))
-        self.assertEqual(
-            err,
-            "round close blocked: resume/outcome: outcome needs a fresh independent owner"
-            + NONE_NEXT
-            + "\n",
-        )
 
     def test_cross_branch_verifier_owner_reuse_refuses(self) -> None:
         fixture = self.fixture
@@ -1692,14 +1550,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         fixture.commit("reuse earlier verification owner")
         self.assertEqual((1, False, [], 1), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual((status, out), (1, ""))
-        self.assertEqual(
-            err,
-            "round close blocked: resume: effect verification needs a fresh independent owner"
-            + NONE_NEXT
-            + "\n",
-        )
 
     def test_public_observe_accepts_authentic_effect_attempt_history(self) -> None:
         fixture = self.fixture
@@ -1756,7 +1606,7 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((status, err), (0, ""))
         self.assertEqual(json.loads(out)["spent_rounds"], 2)
 
-    def test_duplicate_outcome_and_omitted_committed_effect_segment_refuse(
+    def test_duplicate_outcome_and_old_head_name_do_not_hide_the_effect(
         self,
     ) -> None:
         fixture = self.fixture
@@ -1765,39 +1615,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             (0, False, [identity(fixture.effect)], 0),
             fixture.said(outcomes=[*fixture.root_outcomes, fixture.outcome]),
         )
-        status, out, err = fixture.launch(
-            outcomes=[*fixture.root_outcomes, fixture.outcome]
-        )
-        self.assertEqual(
-            (status, out, err),
-            (
-                1,
-                "",
-                "round close blocked: resume/outcome: duplicate outcome report"
-                + OUTCOME_NEXT
-                + "\n",
-            ),
-        )
         self.assertEqual(
             (0, False, [identity(fixture.effect)], 0),
             fixture.said(guide=fixture.guide, verification=fixture.verification),
-        )
-        status, out, err = fixture.launch(
-            guide=fixture.guide, verification=fixture.verification
-        )
-        self.assertEqual(
-            (status, out, identity_text(err)),
-            (
-                1,
-                "",
-                f"round close blocked: resume: {identity(fixture.outcome)} already starts the replan guide {identity(fixture.effect_guide)}; resume from that guide; "
-                + next_step(
-                    subject.NEXT_RESUME.replace(
-                        "<guide>", identity(fixture.effect_guide)
-                    )
-                )
-                + "\n",
-            ),
         )
 
     def test_same_source_guide_forks_refuse_even_without_timestamp_name(self) -> None:
@@ -1814,22 +1634,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (1, False, [identity(fixture.effect)], 1),
                     fixture.said(),
                 )
-                status, out, err = fixture.launch()
-                self.assertEqual(
-                    (status, out, identity_text(err)),
-                    (
-                        1,
-                        "",
-                        "round close blocked: resume: the chain has more than one end: "
-                        + ", ".join(
-                            sorted([identity(path), identity(fixture.effect_guide)])
-                        )
-                        + NONE_NEXT
-                        + "\n",
-                    ),
-                )
-                (fixture.root / path).unlink()
-                fixture.commit("remove isolated negative fixture fork")
 
     def test_effect_source_package_and_card_mapping_must_match(self) -> None:
         fixture = self.fixture
@@ -1869,10 +1673,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (changed, False, [identity(fixture.effect)], changed),
                     fixture.said(),
                 )
-                status, out, err = fixture.launch()
-                self.assertEqual(
-                    (status, out, identity_text(err)), (1, "", identity_text(expected))
-                )
                 path.write_text(original)
                 fixture.commit("restore isolated negative fixture guide")
 
@@ -1884,17 +1684,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         (fixture.root / fixture.effect_impl).unlink()
         fixture.commit("remove the purported effect implementation")
         self.assertEqual((1, False, [], 1), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual(
-            (status, out, identity_text(err)),
-            (
-                1,
-                "",
-                f"round close blocked: artifact path {identity(fixture.effect_impl)!r} resolves to 0 files"
-                + NONE_NEXT
-                + "\n",
-            ),
-        )
 
     def test_attempt_three_cannot_extend_the_two_attempt_package(self) -> None:
         fixture = self.fixture
@@ -1926,17 +1715,6 @@ class EffectBranchResumeTests(unittest.TestCase):
             (0, False, [identity(fixture.effect)], 0),
             fixture.said(verification=verification),
         )
-        status, out, err = fixture.launch(verification=verification)
-        self.assertEqual(
-            (status, out, err),
-            (
-                1,
-                "",
-                "round close blocked: resume: verification needs a Delivery round within its recorded bound and the current package bound"
-                + NONE_NEXT
-                + "\n",
-            ),
-        )
 
     def test_effect_outcome_cannot_precede_actual_verification_or_observation(
         self,
@@ -1962,17 +1740,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                         "observe completed attempt after already-published outcome"
                     )
                 self.assertEqual((0, True, [], 0), fixture.said())
-                status, out, err = fixture.launch()
-                self.assertEqual(
-                    (status, out, err),
-                    (
-                        1,
-                        "",
-                        "round close blocked: resume/outcome: report precedes its observation or prior outcome"
-                        + NONE_NEXT
-                        + "\n",
-                    ),
-                )
 
     def test_unsuperseded_effect_implementation_is_not_silently_omitted(self) -> None:
         fixture = self.fixture
@@ -1981,17 +1748,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         fixture.write(extra, fixture.implementation_text(fixture.effect_guide, 2, (8,)))
         fixture.commit("publish competing unsuperseded effect implementation")
         self.assertEqual((0, True, [], 0), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual(
-            (status, out, identity_text(err)),
-            (
-                1,
-                "",
-                f"round close blocked: resume: effect chain omits an unsuperseded implementation report: {identity(extra)}"
-                + NONE_NEXT
-                + "\n",
-            ),
-        )
 
     def test_parallel_effect_verification_is_not_silently_omitted(self) -> None:
         fixture = self.fixture
@@ -2005,18 +1761,6 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         fixture.commit("publish independently owned parallel effect verification")
         self.assertEqual((1, False, [identity(fixture.effect)], 1), fixture.said())
-        status, out, err = fixture.launch()
-        self.assertEqual(
-            (status, out, identity_text(err)),
-            (
-                1,
-                "",
-                "round close blocked: resume: the chain has more than one end: "
-                f"{identity(fixture.effect_verification)}, {identity(extra)}"
-                + NONE_NEXT
-                + "\n",
-            ),
-        )
 
     def test_explicit_same_attempt_effect_successor_keeps_cost_two(self) -> None:
         fixture = self.fixture
@@ -2064,9 +1808,6 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (2, [], [identity(path) for path in fixture.all_outcomes]),
                 )
 
-    def machine_reads(self, fixture: EffectBranchFixture, **arguments) -> None:
-        subject.resume_machine(root=fixture.root, ledger=fixture.ledger, **arguments)
-
     def test_a_committed_effect_report_source_reports_is_not_judged(self) -> None:
         for label, declared in (
             ("an unrelated report", (EffectBranchFixture.root_outcomes[0],)),
@@ -2079,22 +1820,10 @@ class EffectBranchResumeTests(unittest.TestCase):
                 fixture = EffectBranchFixture(Path(directory))
                 fixture.complete_effect_branch(source_reports=declared)
                 self.assertEqual((0, True, [], 0), fixture.said())
-                self.machine_reads(
-                    fixture,
-                    guide=fixture.effect_guide,
-                    verification=fixture.effect_verification,
-                    outcomes=fixture.all_outcomes,
-                )
 
     def test_a_first_guide_report_naming_an_effect_source_is_not_judged(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = FirstGuideEffectSourceFixture(Path(directory))
-            self.machine_reads(
-                fixture,
-                guide=fixture.guide,
-                verification=fixture.verification,
-                outcomes=fixture.all_outcomes,
-            )
             fixture.add_effect_guide()
             self.assertEqual((0, False, [identity(fixture.effect)], 0), fixture.said())
 
@@ -2181,80 +1910,6 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         self.assertEqual(1, len(errors), errors)
         return errors[0].split("; Next:")[0]
 
-    def test_the_committed_outcomes_admit_the_staged_replan(
-        self,
-    ) -> None:
-        guide = self.replan()
-        fixture = self.fixture
-        self.assertEqual([], self.errors(guide))
-        self.assertEqual(
-            fixture.root_outcomes,
-            subject.chain_closing_evidence(
-                fixture.root,
-                guide=guide,
-                verification=fixture.effect_verification,
-                draft_guide=(guide, (fixture.root / guide).read_text()),
-            ),
-        )
-
-    def test_an_amended_effect_chain_replays_under_its_approval(self) -> None:
-        root = self.fixture.root / "in-cycle"
-        root.mkdir()
-        fixture = self.fixture = InCycleEffectBranchFixture(root, round_bound=3)
-        self.retain()
-        guide = self.replan()
-        for path in (fixture.goal, fixture.parent):
-            text = (fixture.root / path).read_text(encoding="utf-8")
-            fixture.write(
-                path, text.replace("**Round bound:** 3", "**Round bound:** 1")
-            )
-        approval = "docs/audits/operator-decisions-budget.md"
-        fixture.write(
-            approval,
-            budget_decision(3, fixture.parent)
-            .replace("docs/impl-guides/first-guide-goal.md", fixture.goal)
-            .replace("docs/impl-guides/first-guide.md", fixture.guide),
-        )
-        git(fixture.root, "add", fixture.goal, fixture.parent, approval)
-        git(
-            fixture.root,
-            *("commit", "--quiet", "--message", "amend the bound"),
-            *("--", fixture.goal, fixture.parent, approval),
-        )
-        refused = self.errors(guide)
-        self.assertEqual(1, len(refused), refused)
-        self.assertEqual(
-            [],
-            subject.prospective_replan_errors(
-                fixture.root,
-                guide,
-                ledger=fixture.ledger,
-                budget_amendments=[approval],
-            ),
-        )
-        # The closing outcomes are read at the approved bound, not the raw field.
-        git(fixture.root, "commit", "--quiet", "--message", "target-IV replan guide")
-        arguments = {"guide": guide, "verification": fixture.effect_verification}
-        self.assertEqual(
-            (),
-            subject.chain_closing_evidence(fixture.root, **arguments),
-        )
-        outcomes = subject.chain_closing_evidence(
-            fixture.root, **arguments, budget_amendments=[approval]
-        )
-        self.assertEqual(fixture.root_outcomes, outcomes)
-
-    def test_the_outcomes_are_handed_over_in_original_root_order(self) -> None:
-        self.retain()
-        self.replan(commit=True)
-        fixture = self.fixture
-        outcomes = subject.chain_closing_evidence(
-            fixture.root,
-            guide=TARGET_IV_GUIDE,
-            verification=fixture.effect_verification,
-        )
-        self.assertEqual(fixture.root_outcomes, outcomes)
-
     def test_target_iv_draft_refuses_mixed_sources_and_an_older_head(self) -> None:
         guide = self.replan()
         fixture = self.fixture
@@ -2308,16 +1963,6 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
                 "target IV replan requires closing outcomes for all original roots before continuing an effect"
             ],
             self.errors(guide),
-        )
-
-    def test_a_chain_without_an_effect_replan_hands_over_nothing(self) -> None:
-        fixture = self.fixture
-        self.retain()
-        self.assertEqual(
-            (),
-            subject.chain_closing_evidence(
-                fixture.root, guide=fixture.guide, verification=fixture.verification
-            ),
         )
 
     def test_untracked_staged_and_committed_accounting_do_not_change_admission(self):

@@ -1,9 +1,4 @@
-"""One state of a cycle: every rule once, and the state against what still reads beside it.
-
-Each rule test states one smallest history that is complete and the same history with
-one fact turned. `SameStateTests` holds the fold to the phase machine, which every
-launch asks until W2, and `progress` to `resume`.
-"""
+"""Cycle rules and public readings over committed histories."""
 
 from __future__ import annotations
 
@@ -1128,50 +1123,21 @@ SAME = (
 
 
 class SameStateTests(unittest.TestCase):
-    """The fold, the phase machine and `progress` over the same histories."""
+    """The reader and progress over the same committed histories."""
 
     @classmethod
     def setUpClass(cls) -> None:
         owner = type("Owner", (), {"addCleanup": staticmethod(cls.addClassCleanup)})
         cls.histories = shapes(owner)
 
-    def test_the_fold_says_what_the_machine_says_where_both_read(self) -> None:
-        accepted = set()
-        for name, history in self.histories.items():
+    def test_committed_histories_keep_their_recorded_state(self) -> None:
+        fixture = Path(__file__).with_name("fixtures") / "cycle-fold-parity.json"
+        expected = json.loads(fixture.read_text(encoding="utf-8"))
+        for name, values in expected.items():
+            history = self.histories[name]
             with self.subTest(history=name), history.patched():
-                state = history.state()
-                source = state.head or state.chain.segments[-1].source
-                try:
-                    _, machine = subject.resume_machine(
-                        root=history.root,
-                        guide=state.guide.path,
-                        verification=source.path if source else "none",
-                        ledger=history.ledger,
-                        outcomes=[outcome.path for outcome in state.closing],
-                    )
-                except (subject.RoundCloseError, ValueError):
-                    continue
-                accepted.add(name)
-                mine = state.summary()
-                self.assertEqual(
-                    {key: machine[key] for key in SAME},
-                    {key: mine[key] for key in SAME},
-                )
-        self.assertLessEqual(
-            {
-                "nothing missing",
-                "dirty card",
-                "repair",
-                "re-measurement",
-                "raised budget",
-                "target-IV replan",
-                "reader adjudication of this package",
-                "reader adjudication of another package",
-                "EFF replan",
-                "resumption act",
-            },
-            accepted,
-        )
+                summary = history.state().summary()
+                self.assertEqual(values, [summary[key] for key in SAME])
 
     def test_decisions_release_only_cards_whose_every_source_is_decided(self) -> None:
         for word in ("discharged", "landed", "rejected"):
@@ -1190,19 +1156,24 @@ class SameStateTests(unittest.TestCase):
                     path.rename(path.with_name(f"operator-decisions-{decided}.md"))
                     cycle.commit(f"decide {ref}")
                     cycle.row(*((OP_3,) if decided == 1 else ()))
-                    _, old = cycle.resume()
                     status, new, err = cycle.resume_()
                     self.assertEqual(0, status, err)
-                    for key in (
-                        "dirty",
-                        "verified",
-                        "repair_selection",
-                        "phase",
-                        "spent_rounds",
-                    ):
-                        self.assertEqual(old[key], new[key], key)
+                    remaining = [identity(B)] if decided == 1 else []
                     self.assertEqual(
-                        [identity(B)] if decided == 1 else [], new["dirty"]
+                        (
+                            remaining,
+                            [identity(A)],
+                            remaining,
+                            "verify dirty" if remaining else "verify clean",
+                            1,
+                        ),
+                        (
+                            new["dirty"],
+                            new["verified"],
+                            new["repair_selection"],
+                            new["phase"],
+                            new["spent_rounds"],
+                        ),
                     )
 
     def test_discharge_leaves_an_unnamed_downgraded_card_in_the_repair(self) -> None:
@@ -1228,12 +1199,10 @@ class SameStateTests(unittest.TestCase):
         cycle.commit("discharge only the named residue")
         cycle.row(OP_3, iv)
 
-        _, old = cycle.resume()
         status, new, err = cycle.resume_()
         self.assertEqual(0, status, err)
         self.assertEqual([identity(fourth)], new["dirty"])
-        self.assertEqual([identity(C), identity(fourth)], old["repair_selection"])
-        self.assertEqual(old["repair_selection"], new["repair_selection"])
+        self.assertEqual([identity(C), identity(fourth)], new["repair_selection"])
 
     def test_a_low_historical_iv_needs_a_target_and_a_decision_closes_it(self) -> None:
         cycle = Package(self)
@@ -1248,11 +1217,14 @@ class SameStateTests(unittest.TestCase):
                 self.assertEqual(0, status, err)
                 self.assertEqual("verify clean", decided["phase"])
             cycle.row(*opened, targets=targets)
-            _, old = cycle.resume()
             status, new, err = cycle.resume_()
             self.assertEqual(0, status, err)
-            self.assertEqual(old["phase"], new["phase"])
-            self.assertEqual(old["open_historical_ivs"], new["open_historical_ivs"])
+            self.assertEqual(
+                "verify dirty" if targets else "verify clean", new["phase"]
+            )
+            self.assertEqual(
+                [identity(ref)] if targets else [], new["open_historical_ivs"]
+            )
 
     def test_a_carried_low_iv_keeps_its_class_without_a_downgrade(self) -> None:
         cycle = Package(self)
@@ -1266,12 +1238,17 @@ class SameStateTests(unittest.TestCase):
         )
         cycle.head = closures.VERIFY_2
         cycle.row(iv, targets=())
-        _, old = cycle.resume()
         status, new, err = cycle.resume_()
         self.assertEqual(0, status, err)
-        for key in ("phase", "open_below_floor_ivs", "open_target_ivs", "spent_rounds"):
-            self.assertEqual(old[key], new[key], key)
-        self.assertEqual([identity(iv)], new["open_below_floor_ivs"])
+        self.assertEqual(
+            ("verify clean", [identity(iv)], [], 1),
+            (
+                new["phase"],
+                new["open_below_floor_ivs"],
+                new["open_target_ivs"],
+                new["spent_rounds"],
+            ),
+        )
 
     def test_an_iv_a_later_verification_never_names_stays_open(self) -> None:
         for card, severity, shown in (
@@ -1310,9 +1287,6 @@ class SameStateTests(unittest.TestCase):
             parent, f"# Cycle plan\n\n{bind(parent, cycle.package)}**Round bound:** 3\n"
         )
         cycle.rework("ledger.md", "`none — standalone goal`", f"`{parent}`")
-        member = subject.cycle_membership(
-            cycle.root, frozenset({identity(SOURCE)}), parent, GOAL
-        )
         owns, outside = set(), set()
         for prefix, field, expected in (
             ("IV", f"**Parent cycle:** `{parent}`", True),
@@ -1329,8 +1303,6 @@ class SameStateTests(unittest.TestCase):
                 f"# Finding\n\n{field}\n\n## Findings\n\n{IV_HEADER}| {prefix}-01 | Gap | medium | holistic | x | y | z |\n\n"
                 + closures.handoff("operator", "reviewed", f"{prefix}-01"),
             )
-            if "```" not in field:
-                self.assertEqual(expected, member(ref))
             (owns if expected else outside).add(identity(ref))
         status, resumed, err = cycle.resume_()
         self.assertEqual(0, status, err)
@@ -1347,10 +1319,9 @@ class SameStateTests(unittest.TestCase):
         with patch.object(
             subject._phase_contract(), "GLOBAL_STALL_WINDOW", 3, create=True
         ):
-            _, old = cycle.resume()
             status, new, err = cycle.resume_()
         self.assertEqual(0, status, err)
-        self.assertEqual((3, 3), (old["stall_window"], new["stall_window"]))
+        self.assertEqual(3, new["stall_window"])
 
     def observed(self, history: History, guide: str) -> tuple[int, list[str], str]:
         """The next O(n) on a copy: its exit status, its row and its stderr."""
@@ -2511,22 +2482,23 @@ class LedgerReaderTests(unittest.TestCase):
             cycle.row(OP_2, OP_3)
         cycle.verify("not checked", "verified", "partial")
         cycle.row(OP_3)
-        ascending = cycle.resume()[1]
+        ascending = cycle.resume_()[1]
         self.assertEqual(
             (4, 2), (ascending["ledger_iteration"], ascending["spent_rounds"])
         )
         for order in ((0, 1, 4, 2, 3), (4, 3, 2, 1, 0)):
             with self.subTest(order=order):
                 cycle.reorder(*order)
-                self.assertEqual(ascending, cycle.resume()[1])
+                self.assertEqual(ascending, cycle.resume_()[1])
                 cycle.rework(
                     "ledger.md",
                     "\n".join(cycle.rows[n] for n in order),
                     "\n".join(cycle.rows),
                 )
         cycle.rework("ledger.md", cycle.rows[-1], f" {cycle.rows[-1]}")
-        with self.assertRaisesRegex(subject.RoundCloseError, "is no row of its table"):
-            cycle.resume()
+        status, report, _ = cycle.resume_()
+        self.assertEqual(1, status)
+        self.assertTrue(report["contradictions"])
 
 
 class UnreadableLineTests(unittest.TestCase):
@@ -2891,8 +2863,8 @@ class ResumeOutputTests(unittest.TestCase):
     def test_a_legacy_attempt_context_survives_its_own_report(self) -> None:
         cycle = waiting(self, row=True, card=False)
         head = str(cycle.head)
-        machine, old = cycle.resume()
-        cards = sorted(machine.required_implementation_cards())
+        cards = [identity(B)]
+        old = {"next_attempt": 2, "repair_selection": cards, "verification_head": head}
         arguments = (cycle.root, GUIDE, head, cycle.ledger, None, cards)
         current = round_evidence.repair_preflight(*arguments, recheck_readers=False)
         self.assertEqual(
@@ -3118,14 +3090,19 @@ class ResumeOutputTests(unittest.TestCase):
         *("launch_admitted", "owed", "contradictions", "gaps", "known_limitations"),
     }
 
-    def test_every_key_is_printed_with_the_type_the_machine_gives(self) -> None:
+    def test_resume_prints_the_cycle_state_used_by_goal(self) -> None:
         cycle = finished(self)
         _, state, _ = cycle.resume_()
         self.assertEqual(self.KEYS, state.keys())
-        _, machine = cycle.resume(outcomes=[OUTCOME])
         self.assertEqual(
-            {key: type(value) for key, value in machine.items()},
-            {key: type(state[key]) for key in machine},
+            ("outcome", None, 1, [identity(A), identity(B)], []),
+            (
+                state["phase"],
+                state["stop_reason"],
+                state["spent_rounds"],
+                state["verified"],
+                state["dirty"],
+            ),
         )
         # The exact text the Goal evaluator matches.
         _, out, _ = base.drive(*cycle.argv())
@@ -3334,7 +3311,6 @@ class ResumeOutputTests(unittest.TestCase):
                 "repair_preflight",
                 wraps=round_evidence.repair_preflight,
             ) as repair,
-            patch.object(subject, "replay_chain", wraps=subject.replay_chain) as replan,
             patch.object(
                 wave_driver,
                 "_validate_outcome_observation",
@@ -3343,7 +3319,7 @@ class ResumeOutputTests(unittest.TestCase):
         ):
             status, state, _ = cycle.resume_()
         self.assertEqual(int(bool(state["contradictions"])), status)
-        return repair.call_count + replan.call_count + outcome.call_count, state
+        return repair.call_count + outcome.call_count, state
 
     def test_the_first_roots_effect_does_not_hold_the_second_roots_outcome(
         self,
@@ -3669,14 +3645,12 @@ class ResumeOutputTests(unittest.TestCase):
         )
         carried = f"{feedback}#IV-01"
         cycle.row(OP_1, origin, carried, targets=(OP_1, carried))
-        old, summary = cycle.resume()
-        cards = sorted(old.required_implementation_cards())
-        self.assertEqual([identity(A)], cards)
+        cards = [identity(A)]
         admitted = round_evidence.repair_preflight(
             cycle.root, GUIDE, feedback, cycle.ledger, None, cards
         )
         self.assertEqual(
-            (True, summary["next_attempt"], cards),
+            (True, 3, cards),
             (
                 admitted["launch_admitted"],
                 admitted.get("delivery_round"),
@@ -4082,10 +4056,7 @@ class VerificationDraftTests(unittest.TestCase):
         cycle = self.launch_fixture(NothingUnsaidTests.failing)
         cycle.verify("failed", "failed")
         cycle.row(OP_1, OP_2)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, "stop_reason: global gate"
-        ):
-            cycle.resume()
+        self.assertTrue(cycle.state().gated)
         with self.assertRaisesRegex(wave_driver.WaveDriverError, "GLOBAL GATE"):
             self.launch(cycle)
         draft = cycle.text(closures.VERIFY_1).replace("`none`", f"`{cycle.head}`")
@@ -4103,9 +4074,9 @@ class VerificationDraftTests(unittest.TestCase):
             ivs=f"| IV-01 | Gap | medium | `{A}` | src/1.py | broken | repair |\n",
         )
         cycle.row(f"{head}#IV-01")
-        _, old = cycle.resume()
-        self.assertEqual([], old["dirty"])
-        self.assertEqual([f"{head}#IV-01"], old["open_target_ivs"])
+        current = cycle.resume_()[1]
+        self.assertEqual([], current["dirty"])
+        self.assertEqual([f"{head}#IV-01"], current["open_target_ivs"])
         self.assertIn("replan", cycle.state().next_step()[1])
         with self.assertRaisesRegex(wave_driver.WaveDriverError, "replanned guide"):
             self.launch(cycle)
@@ -4126,12 +4097,8 @@ class VerificationDraftTests(unittest.TestCase):
         cycle = self.launch_fixture()
         cycle.verify("verified", "partial")
         cycle.row(OP_2)
-        _, old = cycle.resume()
         state = cycle.state()
-        self.assertEqual(
-            (old["spent_rounds"], old["dirty"]),
-            (state.spent, sorted(state.cards.dirty)),
-        )
+        self.assertEqual((1, [identity(B)]), (state.spent, sorted(state.cards.dirty)))
         self.launch_until_model(cycle)
         draft = cycle.text(closures.VERIFY_1).replace("`none`", f"`{cycle.head}`")
         draft = draft.replace("verifier-1", "remeasurement").replace(
@@ -4291,10 +4258,8 @@ class VerificationDraftTests(unittest.TestCase):
                     # What the draft check admits, the launch check accepts.
                     cycle.head = self.SECOND
                     cycle.row(f"{closures.VERIFY_1}#IV-01")
-                    machine, _ = cycle.resume()
                     self.assertEqual(
-                        identity(self.SECOND),
-                        machine.pointers.verification_chain_head,
+                        identity(self.SECOND), cycle.resume_()[1]["verification_head"]
                     )
 
     def test_a_card_without_a_row_is_named_and_reads_not_checked(self) -> None:
@@ -4395,10 +4360,9 @@ class ComputedRowTests(unittest.TestCase):
         self.assertEqual(0, status, err)
         cycle.commit("O(3)")
         cycle.head = report
-        machine, state = cycle.resume()
+        state = cycle.resume_()[1]
         self.assertEqual(
-            (2, identity(report)),
-            (state["spent_rounds"], machine.pointers.verification_chain_head),
+            (2, identity(report)), (state["spent_rounds"], state["verification_head"])
         )
 
     def test_success_on_a_complete_cycle_reaches_the_paired_stage_table(self) -> None:

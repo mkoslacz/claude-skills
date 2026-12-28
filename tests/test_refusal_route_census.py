@@ -532,26 +532,15 @@ def prospective_rule_defects(
 #: Unswept sites per function at this census's base, `53ea87db`.
 BASE_UNSWEPT: dict[str, dict[str, int]] = {
     "tools/round_close.py": {
-        "_ClosingOutcomeReplay.__init__": 1,
-        "_ClosingOutcomeReplay.replay": 2,
-        "_ClosingOutcomeReplay.summary": 2,
         "_attempt_report": 4,
-        "_attempt_successors": 2,
-        "_card_closures": 1,
-        "_closed_after_stop": 1,
         "_committed_blob": 1,
         "_committed_blob.read": 1,
         "_committed_supersession": 2,
         "_committed_text": 1,
         "_continued_initial_attempt": 22,
-        "_decision_closures": 2,
-        "_entering_accounting": 4,
         "_first_write": 3,
         "_guide_links": 9,
-        "_guide_segments": 4,
         "_head_texts": 3,
-        "_historical_outcome_snapshots": 2,
-        "_historical_target_iv": 2,
         "_history": 1,
         "_is_ancestor": 1,
         "_last_row": 2,
@@ -566,28 +555,23 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "_package_tuple": 2,
         "_phase_contract": 1,
         "_read_step": 1,
-        "_refuse_effect_report_forks": 3,
         "_refuse_replan_forks": 2,
         "_refuse_successor_guide": 1,
         "_refuse_verification_successor": 1,
         "_register_rows": 2,
         "_replan_predecessor": 6,
-        "_replay_outcome_group": 20,
         "_require_capture_owner": 2,
         "_require_committed_lifecycle_corpus": 1,
         "_require_history_order": 2,
         "_require_sha": 1,
         "_require_stage_status": 1,
-        "_resume_observations": 5,
         "_resume_package_tuple": 2,
         "_row": 1,
         "_row_commit": 1,
         "_same_attempt": 3,
         "_source_correction": 1,
         "_suspended": 2,
-        "_target_iv_replan": 2,
         "_verification_global_checks": 1,
-        "_verification_iv_severities": 1,
         "_verification_ivs": 2,
         "_write_exclusive": 1,
         "append_row": 1,
@@ -615,9 +599,6 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "report": 5,
         "report_author": 9,
         "report_template": 2,
-        "resume_machine": 33,
-        "resume_machine.refuse_after_stop": 1,
-        "resume_machine.replay_observations": 2,
         "retain": 2,
         "run_step": 1,
         "stage_row": 3,
@@ -827,25 +808,9 @@ CONSUMER_HITS: dict[str, tuple[ConsumerHit, ...]] = {
             _review(75),
         ),
         ConsumerHit(
-            "resume_machine",
-            "resume: target-IV replan {segment.physical}",
-            _review(102),
-        ),
-        ConsumerHit("_resume_observations", "{refusal}", _review(123)),
-        ConsumerHit(
-            "resume_machine.refuse_after_stop",
-            "resume: {what} follows the terminal",
-            _review(123),
-        ),
-        ConsumerHit(
             "package_surfaces",
             "package: open target subset contains unplanned findings",
             _review(142),
-        ),
-        ConsumerHit(
-            "resume_machine",
-            "resume: target-IV replan {segment.physical}",
-            _review(153),
         ),
         ConsumerHit(
             "package_surfaces",
@@ -903,13 +868,12 @@ CONSUMER_HITS: dict[str, tuple[ConsumerHit, ...]] = {
     ),
 }
 
-#: The reports `IMPL-11` lists: `OP-07`'s refusals, eleven consumer reviews, and
-#: abdiag's cycle numbering, which `OP-03` records.
+#: The reports with a surviving consumer refusal site.
 LISTED_REPORTS = frozenset(
     {
         identity(f"{_SOURCE}#OP-07"),
         identity(f"{_SOURCE}#OP-03"),
-        *(_review(version) for version in (61, 75, 81, 102, 123, 138, 142, 144, 153)),
+        *(_review(version) for version in (61, 75, 81, 138, 142, 144, 153)),
         _review(162),
     }
 )

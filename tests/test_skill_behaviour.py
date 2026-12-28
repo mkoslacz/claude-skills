@@ -6417,13 +6417,10 @@ class PhaseOrderingInstructionsTests(unittest.TestCase):
     def test_active_drivers_and_generated_goal_prompt_retain_dirty_first_order(
         self,
     ) -> None:
-        # The executable sequence already runs in phase-contract's
-        # test_repair_before_replan_abandons_no_measured_dirty_card. These are the
-        # entry surfaces that contradicted that passing oracle in asystent-2.
+        # The cycle reader and launch admission enforce the same repair order.
         for name in (
             "review-cycle/SKILL.md",
             "references/goal-loop.md",
-            "references/prototype-delivery-phase-machine.md",
         ):
             with self.subTest(name=name):
                 text = re.sub(r"\s+", " ", read(ROOT / name)).lower()

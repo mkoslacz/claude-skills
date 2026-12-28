@@ -23,14 +23,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
-from tests.test_round_close import machine_refusal
 from tools import round_close as subject
-from tools.refusal_route import next_step
 
 CONTRACT = subject._phase_contract()
 
@@ -53,496 +50,6 @@ EFFECT_GUIDE = "docs/impl-guides/effect-guide.md"
 
 
 # --- the phase contract, driven directly ---------------------------------------
-
-
-def machine(cards: frozenset[str], findings: frozenset[str]) -> Any:
-    return CONTRACT.DeliveryPhaseMachine(
-        pointers=CONTRACT.PhasePointers(
-            entry_projection=None,
-            root_sources=(SOURCE,),
-            work_source=SOURCE,
-            effect_source=None,
-            closure_guide=GUIDE,
-            current_guide=GUIDE,
-            outcome_pending=(SOURCE,),
-            target_open_refs=findings,
-            global_open_set=findings,
-            target_subset=findings,
-            round_bound=5,
-        ),
-        target_cards=cards,
-        target_findings=findings,
-        terminal_context=CONTRACT.TerminalPackageContext(
-            goal_doc=GOAL,
-            goal_sha256="9" * 64,
-            first_guide=GUIDE,
-            parent_cycle="none — standalone goal",
-            entry_guide=GUIDE,
-            severity_floor=CONTRACT.SeverityFloor.MEDIUM,
-            start_profile="default",
-            business_criterion_ids=("BC-1",),
-        ),
-    )
-
-
-def attempt(
-    subject_: Any,
-    report: str,
-    order: int,
-    cards: frozenset[str],
-    feedback: str | None,
-) -> None:
-    subject_.begin_implementation_attempt(guide=GUIDE, attempted_cards=cards)
-    subject_.accept_implementation(
-        CONTRACT.ImplementationEvidence(
-            report=report,
-            guide=GUIDE,
-            order=order,
-            attempted_cards=cards,
-            feedback_verification=feedback,
-        )
-    )
-
-
-def verification(
-    report: str,
-    implementation: str,
-    order: int,
-    previous: str | None,
-    outcomes: dict[str, str],
-    checks: Any = CHECKS,
-) -> Any:
-    return CONTRACT.VerificationEvidence(
-        report=report,
-        guide=GUIDE,
-        implementation_report=implementation,
-        implementation_order=order,
-        previous_verification_report=previous,
-        outcomes=outcomes,
-        target_open_ivs={},
-        global_checks=checks,
-    )
-
-
-def observe(subject_: Any, opened: set[str], **closures: Any) -> Any:
-    """The next O(n), listing ``opened`` as both the global and the target set."""
-
-    return subject_.record_iteration(
-        CONTRACT.IterationSnapshot.derive(
-            iteration=subject_._last_ledger_iteration + 1,
-            previous_open=subject_.pointers.global_open_set,
-            current_open=frozenset(opened),
-            target_subset=frozenset(opened),
-        ),
-        **closures,
-    )
-
-
-def closure(card: str, *findings: str, **changes: Any) -> Any:
-    fields = {
-        "card": card,
-        "discharges": tuple((finding, DECISION) for finding in findings),
-        "observation_commit": COMMIT_1,
-        **changes,
-    }
-    return CONTRACT.DischargedCardClosure(**fields)
-
-
-def round_one(outcomes: dict[str, str]) -> Any:
-    """Round 1 over every card, then O(1) listing the findings of unverified cards."""
-
-    sources = {CARD_A: OP_1, CARD_B: OP_2, CARD_C: OP_3}
-    cards = frozenset(outcomes)
-    subject_ = machine(cards, frozenset(sources[card] for card in cards))
-    attempt(subject_, IMPL_1, 1, cards, None)
-    subject_.accept_verification(verification(VERIFY_1, IMPL_1, 1, None, outcomes))
-    observe(
-        subject_,
-        {sources[card] for card, outcome in outcomes.items() if outcome != "verified"},
-    )
-    return subject_
-
-
-def effect_plan(*refs: str) -> Any:
-    """A clean cycle whose just-finished root outcome queued one EFF batch."""
-
-    subject_ = round_one({CARD_A: "verified"})
-    subject_.enter_outcome()
-    subject_.begin_next_outcome(VERIFY_1)
-    subject_.finish_outcome(
-        outcome_report=SCOPED,
-        emitted_effect_refs=tuple(refs),
-        entering_ref_accounting=tuple(
-            CONTRACT.EnteringRefAccounting(
-                ref=ref,
-                subject=f"subject of {ref}",
-                prior_cycle_count=0,
-                current_cycle_cost=1,
-            )
-            for ref in refs
-        ),
-    )
-    return subject_
-
-
-def effect_decision(ref: str, **changes: Any) -> Any:
-    return CONTRACT.TargetIVDecisionClosure(
-        ref=ref,
-        decision_report=DECISION,
-        decision="landed",
-        omitting_commit=COMMIT_1,
-        **changes,
-    )
-
-
-class EffectDecisionClosureContractTests(unittest.TestCase):
-    def test_a_decision_closes_an_omitted_queued_effect_and_drains_the_phase(self):
-        subject_ = effect_plan(EFF_1)
-        self.assertIs(subject_.phase, CONTRACT.Phase.EFFECT_PLAN)
-        self.assertIsNone(
-            observe(subject_, set(), decision_closures=(effect_decision(EFF_1),))
-        )
-        self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
-        self.assertTrue(subject_.outcomes.empty)
-        self.assertEqual(subject_.pointers.effect_queue, ())
-        self.assertIsNone(subject_.pointers.current_effect_source)
-        self.assertIn(EFF_1, subject_.terminal_target_lineage)
-
-        without = effect_plan(EFF_1)
-        self.assertIsNone(observe(without, set()))
-        self.assertIs(without.phase, CONTRACT.Phase.EFFECT_PLAN)
-        self.assertEqual(without.outcomes.effect_pending[0].refs, (EFF_1,))
-
-    def test_closing_one_effect_keeps_the_remaining_batch_at_the_head(self):
-        subject_ = effect_plan(EFF_1, EFF_2)
-        self.assertIsNone(
-            observe(subject_, set(), decision_closures=(effect_decision(EFF_1),))
-        )
-        self.assertIs(subject_.phase, CONTRACT.Phase.EFFECT_PLAN)
-        self.assertEqual(len(subject_.outcomes.effect_pending), 1)
-        self.assertEqual(subject_.outcomes.effect_pending[0].refs, (EFF_2,))
-        self.assertEqual(subject_.pointers.effect_queue[0].refs, (EFF_2,))
-        self.assertEqual(subject_.pointers.effect_source, SCOPED)
-        self.assertEqual(subject_.pointers.current_effect_source, SCOPED)
-
-    def test_effect_closures_require_an_omitted_queued_ref_and_observation_boundary(
-        self,
-    ):
-        subject_ = effect_plan(EFF_1)
-        listed = CONTRACT.IterationSnapshot.derive(
-            iteration=subject_._last_ledger_iteration + 1,
-            previous_open=subject_.pointers.global_open_set,
-            current_open=frozenset({EFF_1}),
-            target_subset=frozenset({EFF_1}),
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "omits its target ref"):
-            subject_.record_iteration(
-                listed, decision_closures=(effect_decision(EFF_1),)
-            )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "not queued"):
-            observe(
-                subject_,
-                set(),
-                decision_closures=(effect_decision(f"{SCOPED}#EFF-09"),),
-            )
-
-        running = effect_plan(EFF_1)
-        running.outcomes.begin_next()
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "currently running outcome"
-        ):
-            running._check_decision_closures(
-                (effect_decision(EFF_1),), allow_effects=True
-            )
-
-        verification_evidence = verification(
-            VERIFY_2,
-            IMPL_2,
-            2,
-            VERIFY_1,
-            {CARD_A: "verified"},
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "held target IVs only"):
-            subject_.accept_verification(
-                verification_evidence,
-                decision_closures=(effect_decision(EFF_1),),
-            )
-
-        replan = CONTRACT.TargetIVReplanEvidence(
-            guide="docs/impl-guides/guide-20260101-1300.md",
-            source_reports=frozenset({SCOPED}),
-            card_sources={f"{GUIDE}#IMPL-9": frozenset({EFF_1})},
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "held target IVs only"):
-            subject_.accept_target_iv_guide(
-                evidence=replan,
-                target_cards=frozenset({f"{GUIDE}#IMPL-9"}),
-                invocation_interface_cards=frozenset(),
-                decision_closures=(effect_decision(EFF_1),),
-            )
-
-    def test_a_closed_effect_cannot_reenter_the_target_lineage(self):
-        subject_ = effect_plan(EFF_1)
-        self.assertIsNone(
-            observe(subject_, set(), decision_closures=(effect_decision(EFF_1),))
-        )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "cannot re-enter"):
-            observe(subject_, {EFF_1})
-
-
-class DischargedCardClosureContractTests(unittest.TestCase):
-    """A discharged-card closure is exact typed evidence the oracle validates."""
-
-    def assert_refused(
-        self, subject_: Any, call: Callable[[], object], message: str
-    ) -> None:
-        before = copy.deepcopy(subject_.__dict__)
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
-            call()
-        self.assertEqual(subject_.__dict__, before)
-
-    def test_a_closed_partial_card_leaves_dirty_and_the_chain_reaches_verify_clean(
-        self,
-    ) -> None:
-        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
-        self.assertEqual(
-            (subject_.phase, subject_._dirty_target_cards()),
-            (CONTRACT.Phase.VERIFY_DIRTY, frozenset({CARD_B})),
-        )
-        # The replay hands over the repair selection it read before the closure.
-        self.assertIsNone(
-            observe(
-                subject_,
-                set(),
-                repair_cards=frozenset({CARD_B}),
-                card_closures=(closure(CARD_B, OP_2),),
-            )
-        )
-        self.assertIs(subject_.phase, CONTRACT.Phase.VERIFY_CLEAN)
-        # The card keeps its recorded outcome: nothing is verified or refunded.
-        self.assertEqual(
-            subject_.cumulative_outcomes,
-            {
-                CARD_A: CONTRACT.CardOutcome.VERIFIED,
-                CARD_B: CONTRACT.CardOutcome.PARTIAL,
-            },
-        )
-        self.assertEqual(subject_._dirty_target_cards(), frozenset())
-        self.assertEqual(subject_.required_implementation_cards(), frozenset())
-        self.assertEqual(subject_.pointers.repair_cards, frozenset())
-        self.assertEqual(subject_._spent_delivery_round, 1)
-        self.assertTrue(DECISION in subject_.terminal_report_inventory)
-        subject_.enter_outcome()
-        self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
-
-    def test_without_the_closure_the_same_observation_leaves_the_chain_dirty(
-        self,
-    ) -> None:
-        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
-        self.assertIsNone(observe(subject_, set()))
-        self.assertEqual(
-            (subject_.phase, subject_._dirty_target_cards()),
-            (CONTRACT.Phase.VERIFY_DIRTY, frozenset({CARD_B})),
-        )
-        with self.assertRaisesRegex(
-            CONTRACT.TransitionViolation, "outcome requires a cumulative clean"
-        ):
-            subject_.enter_outcome()
-
-    def test_a_closure_naming_a_card_outside_the_target_cards_is_refused(self) -> None:
-        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
-        stranger = f"{GUIDE}#IMPL-9"
-        self.assert_refused(
-            subject_,
-            lambda: observe(subject_, set(), card_closures=(closure(stranger, OP_2),)),
-            f"must name a target card; not target: {stranger}",
-        )
-
-    def test_a_closure_the_observation_or_the_card_does_not_bear_out_is_refused(
-        self,
-    ) -> None:
-        subject_ = round_one({CARD_A: "verified", CARD_B: "partial", CARD_C: "partial"})
-        cases = (
-            # O(n) still lists the finding the decision closed.
-            ({OP_3}, (closure(CARD_C, OP_3),), f"still open: {OP_3}"),
-            # A verified card is closed by its verification, never by a decision.
-            (set(), (closure(CARD_A, OP_1),), "recorded partial or failed, once"),
-            (set(), (closure(CARD_B, f"{SOURCE}#OP-07"),), "only target findings"),
-            (
-                set(),
-                (closure(CARD_B, OP_2, discharges=((OP_2, SOURCE),)),),
-                "cannot also be",
-            ),
-            (set(), (closure(CARD_B, OP_2), closure(CARD_B, OP_2)), "at most once"),
-            (set(), [closure(CARD_B, OP_2)], "exact DischargedCardClosure"),
-        )
-        for opened, closures, message in cases:
-            with self.subTest(message=message):
-                self.assert_refused(
-                    subject_,
-                    lambda opened=opened, closures=closures: observe(
-                        subject_, opened, card_closures=closures
-                    ),
-                    message,
-                )
-        # One closure leaves the other partial card dirty; a second one for the
-        # already closed card is refused.
-        self.assertIsNone(
-            observe(subject_, {OP_3}, card_closures=(closure(CARD_B, OP_2),))
-        )
-        self.assertEqual(
-            (subject_.phase, subject_._dirty_target_cards()),
-            (CONTRACT.Phase.VERIFY_DIRTY, frozenset({CARD_C})),
-        )
-        self.assertEqual(subject_.required_implementation_cards(), frozenset({CARD_C}))
-        self.assert_refused(
-            subject_,
-            lambda: observe(subject_, {OP_3}, card_closures=(closure(CARD_B, OP_2),)),
-            "recorded partial or failed, once",
-        )
-
-    def test_a_failed_and_a_partial_card_close_together_and_blocked_is_refused(
-        self,
-    ) -> None:
-        """One decision forecloses two cards: each closes, neither is verified.
-
-        `failed` joins `partial` because a card whose substance an operator
-        decision forecloses fails its main DoD item while meeting the rest; a
-        `blocked` card could not run and may still converge, so it stays dirty.
-        """
-        subject_ = round_one({CARD_A: "verified", CARD_B: "failed", CARD_C: "partial"})
-        self.assertEqual(subject_._dirty_target_cards(), frozenset({CARD_B, CARD_C}))
-        self.assertIsNone(
-            observe(
-                subject_,
-                set(),
-                repair_cards=frozenset({CARD_B, CARD_C}),
-                card_closures=(closure(CARD_B, OP_2), closure(CARD_C, OP_3)),
-            )
-        )
-        self.assertIs(subject_.phase, CONTRACT.Phase.VERIFY_CLEAN)
-        self.assertEqual(
-            subject_.cumulative_outcomes,
-            {
-                CARD_A: CONTRACT.CardOutcome.VERIFIED,
-                CARD_B: CONTRACT.CardOutcome.FAILED,
-                CARD_C: CONTRACT.CardOutcome.PARTIAL,
-            },
-        )
-        self.assertEqual(subject_._spent_delivery_round, 1)
-        subject_.enter_outcome()
-        self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
-
-        blocked = round_one({CARD_A: "verified", CARD_B: "blocked"})
-        self.assert_refused(
-            blocked,
-            lambda: observe(blocked, set(), card_closures=(closure(CARD_B, OP_2),)),
-            "recorded partial or failed, once",
-        )
-
-    def test_the_closure_rows_are_exact(self) -> None:
-        cases = (
-            ({"observation_commit": "abc"}, "full lowercase commit"),
-            ({"discharges": ()}, "pairs each closed Source"),
-            ({"discharges": ((OP_2,),)}, "pairs each closed Source"),
-            (
-                {"discharges": (("docs/plumbrule/audits/source.md#OP-02", DECISION),)},
-                "canonical findings",
-            ),
-            ({"discharges": ((OP_2, "docs/impl-guides/decision.md"),)}, "docs/audits/"),
-            ({"discharges": ((OP_2, DECISION), (OP_2, DECISION))}, "each Source once"),
-            ({"card": OP_2}, "IMPL- identity"),
-        )
-        for changes, message in cases:
-            fields = {
-                "card": CARD_B,
-                "discharges": ((OP_2, DECISION),),
-                "observation_commit": COMMIT_1,
-                **changes,
-            }
-            with (
-                self.subTest(changes=changes),
-                self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
-            ):
-                CONTRACT.DischargedCardClosure(**fields)
-        self.assertEqual(
-            closure(CARD_B, OP_3, OP_2).discharges,
-            ((OP_2, DECISION), (OP_3, DECISION)),
-        )
-
-
-class DecisionCardClosureContractTests(unittest.TestCase):
-    """`docs/audits/pragmatic-review-report-v152.md#CR-01`: any admitted word closes a card.
-
-    A `landed` or `rejected` row closes planned work only once every planning
-    card ran and stopped short, `blocked` included, so its closure releases any
-    dirty card; `discharged` keeps its narrower residue rule.
-    """
-
-    def test_the_card_closure_vocabulary_is_the_decision_vocabulary(self) -> None:
-        guard = subject.report_preflight._guard()
-        self.assertEqual(
-            (
-                frozenset(CONTRACT.CARD_CLOSURE_OUTCOMES),
-                frozenset(guard.DECISION_WORDS),
-            ),
-            (CONTRACT.TARGET_IV_DECISION_WORDS, CONTRACT.TARGET_IV_DECISION_WORDS),
-        )
-
-    def test_a_landed_or_rejected_closure_releases_a_blocked_card(self) -> None:
-        for word in ("landed", "rejected"):
-            with self.subTest(word=word):
-                subject_ = round_one({CARD_A: "verified", CARD_B: "blocked"})
-                closed = closure(CARD_B, OP_2, decision=word)
-                self.assertIsNone(
-                    observe(
-                        subject_,
-                        set(),
-                        repair_cards=frozenset({CARD_B}),
-                        card_closures=(closed,),
-                    )
-                )
-                self.assertEqual(
-                    (
-                        subject_.phase,
-                        subject_._dirty_target_cards(),
-                        subject_.required_implementation_cards(),
-                        subject_.cumulative_outcomes[CARD_B],
-                        subject_._spent_delivery_round,
-                    ),
-                    (
-                        CONTRACT.Phase.VERIFY_CLEAN,
-                        frozenset(),
-                        frozenset(),
-                        CONTRACT.CardOutcome.BLOCKED,
-                        1,
-                    ),
-                )
-                subject_.enter_outcome()
-                self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
-
-    def test_every_existing_refusal_still_holds(self) -> None:
-        subject_ = round_one({CARD_A: "verified", CARD_B: "blocked", CARD_C: "partial"})
-        cases = (
-            # O(n) still lists the Source the decision closed.
-            ({OP_3}, closure(CARD_C, OP_3, decision="landed"), f"still open: {OP_3}"),
-            # `discharged` still closes only a card that ran and stopped short.
-            (set(), closure(CARD_B, OP_2), "recorded partial or failed, once"),
-            # A verified card is closed by its verification, never by a decision.
-            (
-                set(),
-                closure(CARD_A, OP_1, decision="rejected"),
-                "recorded partial or failed, once",
-            ),
-        )
-        for opened, closed, message in cases:
-            with self.subTest(message=message):
-                before = copy.deepcopy(subject_.__dict__)
-                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
-                    observe(subject_, opened, card_closures=(closed,))
-                self.assertEqual(subject_.__dict__, before)
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be one of"):
-            closure(CARD_B, OP_2, decision="deferred")
 
 
 # --- resume over a committed fixture cycle --------------------------------------
@@ -920,15 +427,6 @@ class Cycle:
             + handoff(finding.rpartition("#")[0], "decided", f"`{finding}`"),
         )
 
-    def resume(self, **options: Any) -> tuple[Any, dict[str, Any]]:
-        return subject.resume_machine(
-            root=self.root,
-            guide=GUIDE,
-            verification=self.head or "",
-            ledger=self.ledger,
-            **options,
-        )
-
     def cli(
         self,
         *,
@@ -1048,27 +546,6 @@ class EffectDecisionResumeTests(CycleTestCase):
         self.assertEqual([], closed["effect_pending"])
         self.assertEqual(pending["spent_rounds"], closed["spent_rounds"])
 
-    def test_resume_requires_the_decision_at_the_omitting_observations_first_write(
-        self,
-    ) -> None:
-        cycle, outcome, _, effect, _ = self.emitted_effect()
-        cycle.observe(3, 1, set())
-        cycle.commit("O(3) first omits EFF-01")
-        cycle.add_effect_decision(effect)
-        with self.assertRaisesRegex(subject.RoundCloseError, "was not committed by"):
-            cycle.resume(outcomes=[outcome])
-
-    def test_resume_refuses_an_uncommitted_effect_decision_report(self) -> None:
-        cycle, outcome, _, effect, _ = self.emitted_effect()
-        cycle.observe(3, 1, set())
-        cycle.commit("O(3) first omits EFF-01")
-        cycle.add_effect_decision(effect, commit=False)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/operator-decisions-20260101-1500.md",
-        ):
-            cycle.resume(outcomes=[outcome])
-
     def shipped(self, *argv: str) -> tuple[int, str]:
         """The shipped `round_close.py` CLI's exit status and stderr."""
 
@@ -1117,14 +594,6 @@ class EffectDecisionResumeTests(CycleTestCase):
         # EFF-01, and `resume --outcome` refused without naming the next step.
         cycle, outcome, accounting, effect, _ = self.emitted_effect()
         cycle.add_effect_decision(effect)
-        launch = machine_refusal(
-            admitted=True,
-            root=cycle.root,
-            guide=GUIDE,
-            verification=cycle.head,
-            ledger=cycle.ledger,
-            outcomes=[outcome],
-        )
         resumed, observed, resume = self.resume_then_observe(
             cycle, outcome, accounting, 3
         )
@@ -1132,10 +601,6 @@ class EffectDecisionResumeTests(CycleTestCase):
         cycle.commit("O(3) omits decided EFF-01")
         self.assertEqual(
             [
-                "round close blocked: resume/outcome: replay does not reconcile "
-                "the current canonical open set; the open set changed since O(2); "
-                "write O(3) with round_close.py observe first; "
-                + next_step(subject.NEXT_OBSERVE.replace("<n>", "3")),
                 (0, ""),
                 (
                     0,
@@ -1145,7 +610,7 @@ class EffectDecisionResumeTests(CycleTestCase):
                 ("outcome", None, True),
                 ("outcome", None, True),
             ],
-            [launch, resumed, observed, before, self.said(*resume)],
+            [resumed, observed, before, self.said(*resume)],
         )
 
     def test_quiet_rows_without_a_target_are_no_stall(self) -> None:
@@ -1160,14 +625,6 @@ class EffectDecisionResumeTests(CycleTestCase):
         # decision closes the effect (R5): observe writes the row from the state.
         self.assertEqual([(0, ""), 0], [resumed, observed[0]], observed[1])
         cycle.commit("O(4) after the decided effect")
-        machine, _ = subject.resume_machine(
-            root=cycle.root,
-            guide=GUIDE,
-            verification=cycle.head,
-            ledger=cycle.ledger,
-            outcomes=[outcome],
-        )
-        self.assertIsNone(machine.terminal_reason)
         self.assertEqual(("outcome", None, True), self.said(*resume))
         # Two more rows with neither a left cell nor a target end the ledger.
         for number in (5, 6):
@@ -1300,11 +757,6 @@ class SeveralMeasurementRowsResumeTests(CycleTestCase):
                     (not effects, effects),
                     (state["cycle_complete"], len(state["effect_pending"])),
                 )
-                with self.assertRaisesRegex(
-                    subject.RoundCloseError,
-                    "resume/outcome: duplicate measured finding",
-                ):
-                    cycle.resume(outcomes=[outcome])
 
 
 class DischargedCardResumeTests(CycleTestCase):
@@ -1361,10 +813,6 @@ class DischargedCardResumeTests(CycleTestCase):
         self.assertEqual(
             (after["spent_rounds"], after["next_attempt"], after["repair_invocation"]),
             (1, 2, None),
-        )
-        machine_, _ = cycle.resume()
-        self.assertIs(
-            machine_.cumulative_outcomes[CARD_B], CONTRACT.CardOutcome.PARTIAL
         )
 
         # The control arm: the same history at the commit before the decision.
@@ -1445,14 +893,6 @@ class DischargedCardResumeTests(CycleTestCase):
             },
         )
         self.assertEqual(after["spent_rounds"], 1)
-        machine_, _ = cycle.resume()
-        self.assertEqual(
-            (
-                machine_.cumulative_outcomes[CARD_B],
-                machine_.cumulative_outcomes[CARD_C],
-            ),
-            (CONTRACT.CardOutcome.FAILED, CONTRACT.CardOutcome.PARTIAL),
-        )
 
         git(cycle.root, "checkout", "--quiet", before)
         control = cycle.cli()
@@ -1492,49 +932,6 @@ class DischargedCardResumeTests(CycleTestCase):
             {"phase": "verify clean", "dirty": []},
         )
 
-    def test_an_uncommitted_discharge_is_refused_not_admitted(self) -> None:
-        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
-        cycle.discharge(OP_2, CARD_B)
-        # O(2) is committed and omits OP-02, which only the untracked decision closes.
-        cycle.observe(2, 1, set())
-        git(cycle.root, "add", "--", "ledger.md", subject.EVIDENCE_ROOT.as_posix())
-        git(cycle.root, "commit", "--quiet", "--message", "O(2) without its decision")
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "a discharged-card closure is read only from a lifecycle corpus "
-            f"identical to HEAD; uncommitted: {DECISION}",
-        ):
-            cycle.resume()
-
-    def test_a_shallow_clone_cannot_read_the_observation_first_write(self) -> None:
-        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
-        cycle.discharge(OP_2, CARD_B)
-        cycle.observe(2, 1, set())
-        cycle.commit("O(2) after the discharge")
-        shallow = cycle.root.parent / f"{cycle.root.name}-shallow"
-        self.addCleanup(shutil.rmtree, shallow, True)
-        subprocess.run(
-            [
-                "git",
-                "clone",
-                "--quiet",
-                "--depth",
-                "1",
-                cycle.root.as_uri(),
-                str(shallow),
-            ],
-            capture_output=True,
-            check=True,
-        )
-        cycle.root = shallow
-        cycle.ledger = shallow / "ledger.md"
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "a discharged-card closure reads first writes from the whole history; "
-            "this clone is shallow",
-        ):
-            cycle.resume()
-
 
 class DecisionCardResumeTests(CycleTestCase):
     """`docs/audits/pragmatic-review-report-v152.md#CR-01`, in every layout.
@@ -1568,16 +965,14 @@ class DecisionCardResumeTests(CycleTestCase):
                     cycle.observe(2, 1, set())
                     cycle.commit("O(2) after the decision")
                     after = cycle.cli()
-                    machine_, _ = cycle.resume()
                     self.assertEqual(
                         (
                             after["phase"],
                             after["dirty"],
                             after["repair_selection"],
                             after["spent_rounds"],
-                            machine_.cumulative_outcomes[CARD_A],
                         ),
-                        ("verify clean", [], [], 1, CONTRACT.CardOutcome.BLOCKED),
+                        ("verify clean", [], [], 1),
                     )
                     git(cycle.root, "checkout", "--quiet", before)
                     control = cycle.cli()
@@ -1674,16 +1069,6 @@ class DecisionCardResumeTests(CycleTestCase):
                     {key: cycle.cli()[key] for key in ("phase", "dirty")},
                     {"phase": "verify clean", "dirty": []},
                 )
-
-    def test_a_decision_on_live_planning_stays_refused_and_releases_nothing(
-        self,
-    ) -> None:
-        # IMPL-2 also plans OP-01 and never ran, so the planning is live.
-        cycle = self.blocked_round(Cycle, {CARD_A: (OP_1,), CARD_B: (OP_1,)})
-        cycle.decide(OP_1, "landed")
-        cycle.commit("a decision on live planning")
-        with self.assertRaisesRegex(subject.RoundCloseError, "conflicts with"):
-            cycle.resume()
 
 
 if __name__ == "__main__":  # pragma: no cover

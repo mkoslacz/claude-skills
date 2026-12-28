@@ -217,15 +217,6 @@ def normalized(text: str) -> str:
     return " ".join(text.split())
 
 
-def full_profile_binding_counts(text: str) -> dict[str, int]:
-    """Count each profile-to-suffix binding stated by a full-route surface."""
-    collapsed = normalized(text).casefold()
-    return {
-        name: sum(len(pattern.findall(collapsed)) for pattern in patterns)
-        for name, patterns in FULL_PROFILE_BINDINGS.items()
-    }
-
-
 def region(text: str, start: str, end: str) -> str:
     """Return a raw documented region whose example contains nested headings."""
     start_index = text.find(start)
@@ -658,28 +649,13 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_replans_keep_profile_and_legacy_reaudit_instructions(self) -> None:
+    def test_goal_replans_keep_profile_and_retained_reaudit_evidence(self) -> None:
         phase_reference = normalized(
-            section(
-                read(ROOT / "references" / "prototype-delivery-phase-machine.md"),
-                "### Full-pipeline closing re-audit",
-            )
+            read(ROOT / "references" / "prototype-delivery-phase-machine.md")
         )
-        self.assertIn("older full-pipeline evidence", phase_reference)
-        self.assertIn("requires_closing_reaudit=True", phase_reference)
-        self.assertIn("preserving the cycle-wide `delivery_round`", phase_reference)
         self.assertIn(
-            "/impl-guide {exact fresh code-review report} {floor}{PROFILE}",
+            "closing code re-audit with their original report and severity",
             phase_reference,
-        )
-        self.assertEqual(
-            full_profile_binding_counts(phase_reference),
-            {
-                "default_empty": 1,
-                "promoted_suffix": 1,
-                "default_suffix": 0,
-                "promoted_empty": 0,
-            },
         )
         goal = normalized(read(ROOT / "references/goal-loop.md"))
         self.assertIn(

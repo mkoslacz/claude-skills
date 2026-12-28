@@ -18,16 +18,12 @@ from __future__ import annotations
 
 import ast
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from tests import test_context_packet as packet_tests
 from tests import test_inner_redispatch as redispatch
-from tests import test_round_close as round_close_base
-from tests.test_round_close import build_replan_history
 from tests.test_wave_driver import LAUNCHABLE_GUIDE
 from tools import (
     context_packet,
@@ -1253,71 +1249,6 @@ class TargetIVReplanFirstPassTests(redispatch.RedispatchFixture):
                 guide.read_text(),
                 {"feedback": "initial", "record": "ledger.md"},
             ),
-        )
-
-
-class BareSourceReplanResumeTests(unittest.TestCase):
-    """`round_close.py resume` follows a target-IV replan whose Source is bare."""
-
-    def setUp(self) -> None:
-        helper = round_close_base.RoundCloseResumeTests()
-        helper.setUp()
-        self.addCleanup(helper.doCleanups)
-        self.helper, self.root = helper, helper.root
-
-    def bare(self, paths: dict[str, str]) -> None:
-        guide = self.root / paths["g1"]
-        guide.write_text(
-            guide.read_text().replace(
-                f"**Source:** `{paths['v5']}`", f"**Source:** {paths['v5']}", 1
-            )
-        )
-        subprocess.run(
-            ["git", "-C", str(self.root), "commit", "-qa", "--amend", "--no-edit"],
-            check=True,
-        )
-
-    def resume(self, guide: str, verification: str) -> dict[str, object]:
-        with patch.object(round_close, "validate_record_bytes", return_value=[]):
-            return round_close.resume_machine(
-                root=self.root,
-                guide=guide,
-                verification=verification,
-                ledger=self.helper.ledger,
-            )[1]
-
-    def test_resume_admits_a_bare_source_replans_first_attempt(self) -> None:
-        paths = build_replan_history(self.helper, through_round_six=False)
-        self.bare(paths)
-        result = self.resume(paths["g1"], paths["v5"])
-        self.assertEqual(
-            ("implement", 5, 6, 6),
-            tuple(
-                result[key]
-                for key in ("phase", "spent_rounds", "round_bound", "next_attempt")
-            ),
-        )
-
-    def test_a_bare_source_replan_still_retires_its_predecessor_head(self) -> None:
-        paths = build_replan_history(self.helper)
-        self.bare(paths)
-        with self.assertRaisesRegex(
-            round_close.RoundCloseError, "already starts the replan guide"
-        ):
-            self.resume(paths["g0"], paths["v5"])
-
-    def test_progress_reads_the_same_bare_source(self) -> None:
-        paths = build_replan_history(self.helper)
-        self.bare(paths)
-        self.assertEqual(
-            [paths["v5"]],
-            [
-                entry
-                for named in round_close._source_tuples(
-                    (self.root / paths["g1"]).read_text()
-                )
-                for entry in named[:1]
-            ][:1],
         )
 
 

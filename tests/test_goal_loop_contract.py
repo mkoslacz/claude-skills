@@ -1500,18 +1500,10 @@ def resume_projection_integration_defects(
     defects.extend(
         f"retained attestation contract omits {fragment}"
         for fragment in (
-            "wrote exactly one new immutable terminal ledger",
-            "committed the ledger, then digest-read it",
-            "No terminal compact output or marker for that terminator",
-            "DeliveryPhaseMachine.mint_terminal_attestation` was the only mint",
-            "`terminal_goal_handoff(expected, observed_marker, required_state)`",
-            "Only a successful call emitted the reserved",
-            "raw or well-shaped fabricated marker could not satisfy Goal",
-            "BLOCKED could end the binary loop only as BLOCKED",
-            "process-local handoff, not a registry, cache, sidecar, or lifecycle artifact",
+            "and the exact artifact path and commit",
+            "SHA-256 digests of the ledger and phase reports",
             "`target_refs` is the immutable cycle-wide union of every admitted OP/IV/EFF/CR identity",
             "`target_open_refs` is the exact terminal open snapshot within the union",
-            "attestation ran at the operator's request",
         )
         if fragment not in collapsed_terminal
     )
@@ -2143,8 +2135,8 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             ),
             (
                 "prototype",
-                "No terminal compact output or marker for that terminator",
-                "Terminal compact output may precede the ledger",
+                "SHA-256 digests of the ledger and phase reports",
+                "names of the ledger and phase reports",
             ),
             (
                 "review",
@@ -2313,110 +2305,3 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     ),
                     [],
                 )
-
-
-@gate_scope(WHOLE_TREE_SCOPE)
-class MechanicalTerminalAttestationTests(unittest.TestCase):
-    """The retained attestation, including target and digest integrity."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.goal = GOAL_LOOP_REFERENCE.read_text(encoding="utf-8")
-        cls.review = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
-        cls.prototype = PROTOTYPE_PHASE_REFERENCE.read_text(encoding="utf-8")
-
-    def test_goal_and_retained_attestation_require_committed_evidence(
-        self,
-    ) -> None:
-        self.assertEqual(
-            resume_projection_integration_defects(
-                self.goal, self.review, self.prototype
-            ),
-            [],
-        )
-        mutated = self.goal.replace(
-            "committed report or ledger reference",
-            "chat summary only",
-            1,
-        )
-        self.assertNotEqual(
-            resume_projection_integration_defects(mutated, self.review, self.prototype),
-            [],
-        )
-        branch_local = self.prototype.replace(
-            "`target_refs` is the immutable cycle-wide union",
-            "`target_refs` is the current branch-local set",
-            1,
-        )
-        self.assertNotEqual(
-            resume_projection_integration_defects(self.goal, self.review, branch_local),
-            [],
-        )
-
-    def test_success_marker_is_exact_and_nested_digest_tamper_reddens(self) -> None:
-        from tests import test_review_cycle_phase_contract as phase_tests
-
-        helper = phase_tests.TerminalAttestationContractTests()
-        subject = helper.successful_machine()
-        attestation = subject.mint_terminal_attestation(helper.evidence(subject))
-        contract = phase_tests.CONTRACT
-
-        self.assertTrue(
-            contract.match_terminal_attestation(attestation, attestation.marker)
-        )
-        matched_line = contract.terminal_goal_handoff(attestation, attestation.marker)
-        self.assertIsInstance(matched_line, str)
-        self.assertNotEqual(matched_line, attestation.marker)
-        self.assertIsNone(
-            contract.terminal_goal_handoff(
-                attestation, f"{attestation.marker}-fabricated"
-            )
-        )
-        self.assertFalse(
-            contract.match_terminal_attestation(
-                attestation, f"{attestation.marker}-fabricated"
-            )
-        )
-        marker = attestation.marker
-        object.__setattr__(attestation.evidence.reports[0], "sha256", "f" * 64)
-        self.assertFalse(contract.match_terminal_attestation(attestation, marker))
-
-    def test_red_success_evidence_rejects_and_blocked_never_matches_success(
-        self,
-    ) -> None:
-        from tests import test_review_cycle_phase_contract as phase_tests
-
-        helper = phase_tests.TerminalAttestationContractTests()
-        success = helper.successful_machine()
-        with self.assertRaises(phase_tests.CONTRACT.EvidenceViolation):
-            success.mint_terminal_attestation(
-                helper.evidence(success, criterion_passed=False)
-            )
-
-        blocked = phase_tests.machine()
-        blocked.stop(
-            phase_tests.CONTRACT.StopReason.OPERATOR_GATE,
-            triggering_evidence="operator decision is still required",
-            next_action="obtain the operator decision",
-        )
-        blocked.admit_terminal_owner(helper.protected_owner(blocked))
-        attestation = blocked.mint_terminal_attestation(
-            helper.evidence(
-                blocked,
-                report_paths=(phase_tests.SOURCE,),
-                criterion_passed=False,
-                gate_results=(False, False, False),
-            )
-        )
-        self.assertFalse(
-            phase_tests.CONTRACT.match_terminal_attestation(
-                attestation, attestation.marker
-            )
-        )
-        self.assertTrue(
-            phase_tests.CONTRACT.match_terminal_attestation(
-                attestation,
-                attestation.marker,
-                required_state=phase_tests.CONTRACT.Phase.BLOCKED,
-            )
-        )

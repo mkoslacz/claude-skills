@@ -17,10 +17,9 @@ from typing import Any
 from unittest.mock import patch
 
 from tests import test_round_close as base
-from tests.test_round_close import build_replan_history, drive, machine_refusal
+from tests.test_round_close import build_replan_history, drive
 from tools import cycle_fold, report_preflight
 from tools import round_close as subject
-from tools.refusal_route import next_step
 
 
 class SourceReportsCorrectionTests(unittest.TestCase):
@@ -66,39 +65,16 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         restated = report_preflight._guard().restate_source_reports(text, report, value)
         (helper.root / successor).write_text(restated)
 
-    def machine_reads(
-        self, helper: Any, paths: dict[str, str], verification: str
-    ) -> None:
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            subject.resume_machine(
-                root=helper.root,
-                guide=paths["g1"],
-                verification=verification,
-                ledger=helper.ledger,
-            )
-
-    def launch(self, helper: Any, paths: dict[str, str], verification: str) -> str:
-        """What the machine a launch asks refuses at *verification*."""
-        refusal = machine_refusal(
-            root=helper.root,
-            guide=paths["g1"],
-            verification=verification,
-            ledger=helper.ledger,
-        )
-        return f"{refusal}\n"
-
     def test_a_committed_correction_keeps_the_original_attempt(self) -> None:
         helper, paths = self.fixture()
         v4, v5, v6 = paths["v4"], paths["v5"], paths["v6"]
         correction = v6.replace("20260101-1600", "20260101-1601")
         self.declare(helper, v6, (v5, f"{v4}#IV-01", f"{v5}#IV-02"))
         # A committed `Source reports` is not judged: a launch reads it as it is.
-        self.machine_reads(helper, paths, v6)
         self.restate(helper, v6, correction, f"`{v5}`")
         helper.commit()
         resumed = self.public(helper, paths, v6)
         from_correction = self.public(helper, paths, correction)
-        self.machine_reads(helper, paths, correction)
         guard = report_preflight._guard()
         chain = cycle_fold.guide_chain(cycle_fold.read(helper.root), paths["g1"])
         # The control: the same history whose round-6 report named the value itself.
@@ -143,7 +119,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                     f"{correction}: supersedes `{v6}` but is not its restatement "
                     "with only `Source reports` corrected"
                 ],
-                f"round close blocked: resume: {fork}; {next_step()}\n",
+                f"the chain has more than one end: {v6}, {correction}",
                 1,
             ),
             (
@@ -152,7 +128,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                     for error in guard.analyze(helper.root).errors
                     if "restatement" in error
                 ],
-                self.launch(helper, paths, v6),
+                fork,
                 status,
             ),
         )

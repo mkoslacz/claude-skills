@@ -26,9 +26,7 @@ import sys
 
 from tests import test_delivery_flow_e2e as base
 from tests import test_source_reports_admission_e2e as admission
-from tests.test_round_close import machine_refusal
-from tools.refusal_route import next_step
-from tools import report_preflight, round_close
+from tools import report_preflight
 
 #: The verifier fixture's origin clause, which no report before 16.12.59 carried.
 ORIGIN_CLAUSE = "First found by: review — verifier. "
@@ -90,19 +88,6 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
             "--ledger",
             str(self.root / self.ledger),
             "--verification",
-        )
-        # The launch check judges no committed `Source reports`: only the row the
-        # ledger does not hold yet stops it.
-        self.assertEqual(
-            "round close blocked: resume: ledger Current guide differs from requested "
-            f"guide; {next_step(round_close.NEXT_RESUME)}",
-            machine_refusal(
-                admitted=True,
-                root=self.root,
-                guide=state["replan"],
-                verification=report,
-                ledger=self.root / self.ledger,
-            ),
         )
         # `resume` reads the committed report as it stands and asks for its row.
         read = self.tool("round_close.py", *resume, report)

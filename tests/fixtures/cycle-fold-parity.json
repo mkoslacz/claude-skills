@@ -1,0 +1,404 @@
+{
+  "nothing missing": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "attempt names a wrong feedback report": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "two more rows after everything closed": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "stop in the newest row": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "stop answered by a later row": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "dirty card": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1"
+    ],
+    [
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "writer commits: all present": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "writer commits: head does not exist": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "repair": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    2,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1230.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1230.md",
+        "rounds": [
+          1,
+          2
+        ]
+      }
+    ]
+  ],
+  "re-measurement": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1230.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1230.md",
+        "rounds": [
+          1,
+          1
+        ]
+      }
+    ]
+  ],
+  "raised budget": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [],
+    [],
+    1,
+    5,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "reader adjudication of this package": [
+    [
+      "docs/impl-guides/guide.md#IMPL-1",
+      "docs/impl-guides/guide.md#IMPL-2"
+    ],
+    [],
+    [],
+    [
+      "docs/audits/reader-adjudication-20260101-1700.md#IV-01"
+    ],
+    [],
+    1,
+    3,
+    "docs/impl-guides/guide-verify-report-20260101-1130.md",
+    [
+      {
+        "guide": "docs/impl-guides/guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/guide-verify-report-20260101-1130.md",
+        "rounds": [
+          1
+        ]
+      }
+    ]
+  ],
+  "target-IV replan": [
+    [
+      "docs/impl-guides/replan-impl-guide-20260101-1400.md#IMPL-3"
+    ],
+    [
+      "docs/impl-guides/replan-impl-guide-20260101-1400.md#IMPL-4"
+    ],
+    [],
+    [],
+    [],
+    6,
+    6,
+    "docs/impl-guides/replan-impl-guide-20260101-1400-verify-report-20260101-1600.md",
+    [
+      {
+        "guide": "docs/impl-guides/first-guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/first-guide-verify-report-20260101-1300.md",
+        "rounds": [
+          4,
+          5
+        ]
+      },
+      {
+        "guide": "docs/impl-guides/replan-impl-guide-20260101-1400.md",
+        "source_verification": "docs/impl-guides/first-guide-verify-report-20260101-1300.md",
+        "head": "docs/impl-guides/replan-impl-guide-20260101-1400-verify-report-20260101-1600.md",
+        "rounds": [
+          6
+        ]
+      }
+    ]
+  ],
+  "reader adjudication of another package": [
+    [
+      "docs/impl-guides/first-guide.md#IMPL-1",
+      "docs/impl-guides/first-guide.md#IMPL-2"
+    ],
+    [],
+    [
+      "docs/impl-guides/first-guide-verify-report-20260101-1100.md#IV-01",
+      "docs/impl-guides/first-guide-verify-report-20260101-1300.md#IV-02"
+    ],
+    [
+      "docs/audits/historical-reader-adjudication-fixture-20260101-1130.md#IV-01"
+    ],
+    [],
+    5,
+    6,
+    "docs/impl-guides/first-guide-verify-report-20260101-1300.md",
+    [
+      {
+        "guide": "docs/impl-guides/first-guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/first-guide-verify-report-20260101-1300.md",
+        "rounds": [
+          4,
+          5
+        ]
+      }
+    ]
+  ],
+  "EFF replan": [
+    [
+      "docs/impl-guides/effect-impl-guide-20260101-1400.md#IMPL-8"
+    ],
+    [],
+    [],
+    [],
+    [],
+    2,
+    2,
+    "docs/impl-guides/effect-verify-report-20260101-1600.md",
+    [
+      {
+        "guide": "docs/impl-guides/first-guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/first-guide-verify-report-20260101-1100.md",
+        "rounds": [
+          1
+        ]
+      },
+      {
+        "guide": "docs/impl-guides/effect-impl-guide-20260101-1400.md",
+        "source_verification": "docs/impl-guides/first-guide-verify-report-20260101-1100.md",
+        "source_outcome": "docs/audits/outcome-review-root-6-verify-report-20260101-1206.md",
+        "head": "docs/impl-guides/effect-verify-report-20260101-1600.md",
+        "rounds": [
+          2
+        ]
+      }
+    ]
+  ],
+  "resumption act": [
+    [
+      "docs/impl-guides/dix-guide.md#IMPL-1",
+      "docs/impl-guides/dix-guide.md#IMPL-2",
+      "docs/impl-guides/dix-guide.md#IMPL-3",
+      "docs/impl-guides/dix-guide.md#IMPL-4",
+      "docs/impl-guides/dix-guide.md#IMPL-5",
+      "docs/impl-guides/dix-guide.md#IMPL-6",
+      "docs/impl-guides/dix-guide.md#IMPL-7",
+      "docs/impl-guides/dix-guide.md#IMPL-8"
+    ],
+    [],
+    [],
+    [],
+    [],
+    2,
+    5,
+    "docs/impl-guides/dix-guide-verify-report-20260101-1400.md",
+    [
+      {
+        "guide": "docs/impl-guides/dix-guide.md",
+        "source_verification": null,
+        "head": "docs/impl-guides/dix-guide-verify-report-20260101-1400.md",
+        "rounds": [
+          1,
+          2
+        ]
+      }
+    ]
+  ]
+}

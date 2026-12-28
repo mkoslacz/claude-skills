@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import round_close, round_evidence, wave_driver
@@ -98,35 +97,21 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         wave_driver._git(fixture.root, "checkout", "--quiet", "--detach", head)
         return observation
 
-    def test_effect_pending_refs_and_resume_summary_share_the_replayed_queue(self):
+    def test_resume_names_the_effect_waiting_for_its_replan(self):
         from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 
         with tempfile.TemporaryDirectory() as directory:
             fixture = OutcomeResumeFixture(Path(directory))
-            machine, summary = fixture.resume()
-            refs = round_close.effect_pending_refs(machine)
-            self.assertEqual({fixture.effect}, refs)
+            status, out, err = fixture.cli()
+            self.assertEqual(0, status, err)
             self.assertEqual(
-                refs,
-                {ref for item in summary["effect_pending"] for ref in item["refs"]},
+                {fixture.effect},
+                {
+                    ref
+                    for item in json.loads(out)["effect_pending"]
+                    for ref in item["refs"]
+                },
             )
-            replay_args = {
-                "root": fixture.root,
-                "guide": fixture.guide,
-                "verification": fixture.verification,
-                "ledger": fixture.ledger,
-                "outcomes": [fixture.outcome],
-            }
-            with patch.object(round_close, "open_refs", return_value=()):
-                with self.assertRaisesRegex(
-                    round_close.RoundCloseError,
-                    "replay does not reconcile the current canonical open set",
-                ):
-                    round_close.resume_machine(**replay_args)
-                effect_only, _ = round_close.resume_machine(
-                    **replay_args, _effect_pending_only=True
-                )
-            self.assertEqual(refs, round_close.effect_pending_refs(effect_only))
 
     def test_writer_head_survives_a_reservation_committed_after_its_base(self):
         fixture = self.launch_fixture()
@@ -677,7 +662,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         )
         self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
 
-    def test_verified_effect_uses_the_same_head_as_the_old_outcome_queue(self):
+    def test_verified_effect_requires_the_exact_closing_head(self):
         from tests.test_round_close_effect_branch import EffectBranchFixture
 
         with tempfile.TemporaryDirectory() as directory:
@@ -686,24 +671,11 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             fixture.add_effect_attempt()
             fixture.add_effect_verification()
             head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
-            old, replay = round_close.resume_machine(
-                root=fixture.root,
-                guide=fixture.effect_guide,
-                verification=fixture.effect_verification,
-                ledger=fixture.ledger,
-                outcomes=fixture.root_outcomes,
-            )
             state = round_close.cycle_state(
                 fixture.root,
                 fixture.effect_guide,
                 ledger=fixture.ledger,
             )
-            old.enter_outcome()
-            with self.assertRaisesRegex(
-                round_close._phase_contract().EvidenceViolation,
-                "bind the exact current verification-chain head",
-            ):
-                old.begin_next_outcome(fixture.verification)
             with self.assertRaisesRegex(
                 wave_driver.WaveDriverError,
                 re.escape(f"{fixture.outcome} at {fixture.effect_verification} is due"),
@@ -716,14 +688,14 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                     verification=fixture.verification,
                     source=fixture.outcome,
                 )
-            source = old.begin_next_outcome(fixture.effect_verification)
+            source = fixture.outcome
             due_source, due_head = state.due_outcome
             self.assertEqual(
                 (source, fixture.effect_verification),
                 (due_source, due_head.path),
             )
             self.assertEqual(
-                (set(replay["verified"]), replay["spent_rounds"]),
+                ({f"{fixture.effect_guide}#IMPL-8"}, 2),
                 (set(state.summary()["verified"]), state.spent),
             )
             self.assertEqual("effect", state.next_step()[0])
@@ -757,18 +729,12 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
             encoding="utf-8",
         )
-        machine = SimpleNamespace(
-            outcomes=SimpleNamespace(
-                effect_pending=[SimpleNamespace(refs=(effect_ref,))]
-            )
+        code, _result, err = fixture.launch_outcome(
+            "--ledger",
+            str(fixture.ledger),
+            "--outcome-accounting",
+            str(accounting_path),
         )
-        with patch.object(round_close, "resume_machine", return_value=(machine, {})):
-            code, _result, err = fixture.launch_outcome(
-                "--ledger",
-                str(fixture.ledger),
-                "--outcome-accounting",
-                str(accounting_path),
-            )
 
         self.assertEqual(2, code)
         self.assertIn(
@@ -788,24 +754,12 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
             encoding="utf-8",
         )
-        machine = SimpleNamespace(
-            outcomes=SimpleNamespace(
-                effect_pending=[
-                    SimpleNamespace(
-                        refs=(
-                            "docs/audits/outcome-review-source-20260101-1300.md#EFF-01",
-                        )
-                    )
-                ]
-            )
+        code, _result, err = fixture.launch_outcome(
+            "--ledger",
+            str(fixture.ledger),
+            "--outcome-accounting",
+            str(accounting_path),
         )
-        with patch.object(round_close, "resume_machine", return_value=(machine, {})):
-            code, _result, err = fixture.launch_outcome(
-                "--ledger",
-                str(fixture.ledger),
-                "--outcome-accounting",
-                str(accounting_path),
-            )
 
         self.assertEqual(2, code)
         self.assertIn(

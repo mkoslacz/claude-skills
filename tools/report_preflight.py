@@ -2271,9 +2271,7 @@ def implementation_readiness_errors(
     try:
         _guide_path, guide_text = round_close._committed_text(root, sources[0])
         guide_region = round_close._metadata_region(guide_text)
-        # A standalone guide declares no Goal package, and resume never reads
-        # one (only `resume_machine` reads a chain's packages); a
-        # guide declaring any identity field is held to the whole tuple.
+        # A guide declaring any package identity field is held to the whole tuple.
         if any(
             round_close._metadata_field(guide_region, field) is not None
             for field in round_close.PACKAGE_IDENTITY

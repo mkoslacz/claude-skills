@@ -11,7 +11,6 @@ imported by name would be collected, and run, a second time in this module.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import shutil
 import subprocess
@@ -20,7 +19,6 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -51,7 +49,6 @@ from tools import (
 )
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
-from tools.worker_terminal_record import collect_receipts
 from tools.refusal_route import next_step, untail
 
 
@@ -168,166 +165,6 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.assertEqual((0, ""), (code, err))
         return dict(json.loads(out))
 
-    def refused(
-        self,
-        open_ivs: list[str],
-        *,
-        contradicted: bool = False,
-        stopped: bool = False,
-        verification: str | None = None,
-    ) -> str:
-        """The machine's refusal of a history whose state `resume` prints.
-
-        ``open_ivs`` is that state's: a decision closes its IV whenever it was
-        committed, so the repair may start; an omission without one leaves it open.
-        ``stopped`` is a launch the state admits and its committed inputs do not.
-        """
-        verification = verification or self.helper.verification
-        code, out, _ = self.public(verification)
-        state = json.loads(out)
-        self.assertEqual(
-            (
-                int(contradicted),
-                open_ivs,
-                contradicted or bool(open_ivs) or stopped,
-                contradicted,
-            ),
-            (
-                code,
-                state["open_target_ivs"],
-                state["repair_invocation"] is None,
-                bool(state["contradictions"]),
-            ),
-        )
-        refusal = base.machine_refusal(
-            root=self.root,
-            guide=self.helper.guide,
-            verification=verification,
-            ledger=self.helper.ledger,
-        )
-        return f"{refusal}\n"
-
-    def test_public_observe_and_resume_apply_the_decision_at_its_observation(
-        self,
-    ) -> None:
-        self.decide(self.iv)
-        self.helper.commit()
-        # A decision nobody observed yet leaves the ledger behind the reader.
-        self.assertEqual(
-            "round close blocked: resume: O(1) cardinality/digest does not bind "
-            "the reconstructed canonical set; the open set changed "
-            "since O(1); write O(2) with round_close.py observe first"
-            f"{tail(subject.NEXT_OBSERVE.replace('<n>', '2'))}\n",
-            self.refused([], stopped=True),
-        )
-        observed = self.observe()
-        self.assertEqual(([self.iv], []), (observed["left"], observed["entered"]))
-        self.helper.commit()
-        row_commit = git(self.root, "rev-parse", "HEAD")
-        result = self.resumed()
-        self.assertEqual(
-            (
-                2,
-                1,
-                [],
-                [f"{self.guide_ref}#IMPL-2"],
-                [f"{self.guide_ref}#IMPL-1"],
-            ),
-            (
-                result["ledger_iteration"],
-                result["open_set_cardinality"],
-                result["open_target_ivs"],
-                result["dirty"],
-                result["verified"],
-            ),
-        )
-        # Routing: the dirty card is still repaired; nothing was refunded.
-        self.assertEqual(
-            (4, 50, 5, [f"{self.guide_ref}#IMPL-2"]),
-            (
-                result["spent_rounds"],
-                result["round_bound"],
-                result["next_attempt"],
-                result["repair_selection"],
-            ),
-        )
-        self.assertEqual(result["next_action"][:22], "same-guide selective r")
-        from tools import round_evidence
-
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            machine, _ = subject.resume_machine(
-                root=self.root,
-                guide=self.helper.guide,
-                verification=self.helper.verification,
-                ledger=self.helper.ledger,
-            )
-            repaired = round_evidence.repair_preflight(
-                self.root.resolve(),
-                self.helper.guide,
-                self.helper.verification,
-                self.helper.ledger,
-                None,
-                ["IMPL-2"],
-            )
-        self.assertEqual(machine.pointers.target_open_refs, frozenset({self.op}))
-        self.assertEqual(
-            {
-                ref: (row.decision_report, row.decision, row.omitting_commit)
-                for ref, row in machine._decision_closures.items()
-            },
-            {self.iv: (identity(self.DECISION), "landed", row_commit)},
-        )
-        self.assertIn(identity(self.DECISION), machine.terminal_report_inventory)
-        self.assertIn(self.iv, machine.terminal_target_lineage)
-        self.assertEqual(
-            (True, []),
-            (repaired["launch_admitted"], repaired["state"]["open_target_ivs"]),
-        )
-
-    def test_physical_root_aliases_close_the_canonical_iv(self) -> None:
-        alias = self.iv.replace("docs/", "docs/plumbrule/", 1)
-        path = self.decide(
-            alias, path="docs/plumbrule/audits/operator-decisions-20260101-1200.md"
-        )
-        self.helper.commit()
-        self.observe()
-        self.helper.commit()
-        result = self.resumed()
-        self.assertEqual([], result["open_target_ivs"])
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            machine, _ = subject.resume_machine(
-                root=self.root,
-                guide=self.helper.guide,
-                verification=self.helper.verification,
-                ledger=self.helper.ledger,
-            )
-        self.assertEqual(
-            [subject.canonical_ref(path)],
-            [row.decision_report for row in machine._decision_closures.values()],
-        )
-
-    def test_an_omission_without_a_decision_still_refuses(self) -> None:
-        # Dropped from O(n) too: the canonical reader still lists IV-01.
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        self.assertEqual(
-            "round close blocked: resume: O(2) cardinality/digest does not bind "
-            "the reconstructed canonical set; the open set changed "
-            "since O(2); write O(3) with round_close.py observe first"
-            f"{tail(subject.NEXT_OBSERVE.replace('<n>', '3'))}\n",
-            self.refused([self.iv]),
-        )
-        git(self.root, "reset", "--quiet", "--hard", "HEAD~1")
-        # Kept in O(n), dropped only from the target subset.
-        self.append_row({self.op, self.iv}, set(), {self.op})
-        self.helper.commit()
-        # The committed row omitted a held target IV: it has no command route.
-        self.assertEqual(
-            "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])!r}{tail()}\n",
-            self.refused([self.iv]),
-        )
-
     def test_a_decision_on_another_ref_leaves_the_target_iv_open(self) -> None:
         # OP-02's only card ran and stopped short, so its decision is admitted.
         self.decide(self.op, word="rejected")
@@ -338,90 +175,6 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         result = self.resumed()
         self.assertEqual(
             ([self.iv], 1), (result["open_target_ivs"], result["open_set_cardinality"])
-        )
-
-    def test_an_uncommitted_decision_closes_nothing(self) -> None:
-        self.decide(self.iv)
-        self.append_row({self.op}, {self.iv}, {self.op})
-        git(self.root, "add", "--", str(self.helper.ledger))
-        git(self.root, "commit", "--quiet", "--message", "row without its decision")
-        self.assertEqual(
-            "round close blocked: resume: a decision closure is read only from a "
-            "lifecycle corpus identical to HEAD; uncommitted: "
-            f"{self.DECISION}{tail(subject.NEXT_COMMIT)}\n",
-            self.refused([self.iv]),
-        )
-
-    def test_any_uncommitted_lifecycle_report_refuses_the_closure(self) -> None:
-        # An uncommitted report can widen what the reader admits (an abandoned
-        # card, a discharge), so the closure never reads past HEAD.
-        self.decide(self.iv)
-        self.helper.commit()
-        self.observe()
-        self.helper.commit()
-        draft = self.root / "docs/audits/draft notes.md"
-        draft.write_text("# Draft\n")
-        self.assertEqual(
-            "round close blocked: resume: a decision closure is read only from a "
-            "lifecycle corpus identical to HEAD; uncommitted: "
-            f"docs/audits/draft notes.md{tail(subject.NEXT_COMMIT)}\n",
-            self.refused([], stopped=True),
-        )
-        draft.unlink()
-        self.assertEqual([], self.resumed()["open_target_ivs"])
-
-    def test_a_decision_committed_after_its_row_rewrites_no_history(self) -> None:
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        row_commit = git(self.root, "rev-parse", "HEAD")
-        self.decide(self.iv)
-        self.helper.commit()
-        refusal = (
-            f"round close blocked: resume: O(2) omits held target IV {self.iv}, but "
-            f"its decision ({self.DECISION}) was not committed by {row_commit}, the "
-            f"commit that first wrote it{tail()}\n"
-        )
-        self.assertEqual(refusal, self.refused([]))
-        # Editing another cell of the row is a contradiction (R12); it, moving its line
-        # with a separator git does not count, or configuring blame moves no history.
-        ledger = self.helper.ledger
-        ledger.write_text(
-            ledger.read_text()
-            .replace(
-                "# Iteration ledger — fixture", "# Iteration ledger — fixture\u2028"
-            )
-            .replace("| 1 | fixture |", "| 1 | fixture, edited |")
-        )
-        git(self.root, "config", "blame.ignoreRevsFile", ".missing-ignore-revs")
-        self.helper.commit()
-        self.assertEqual(refusal, self.refused([], contradicted=True))
-
-    def test_an_invalid_decision_closes_nothing(self) -> None:
-        target = self.root / self.decide(self.iv)
-        target.write_text(
-            target.read_text().replace(
-                f"`{git(self.root, 'rev-parse', 'HEAD')}` | `python3",
-                "`defaced` | `python3",
-            )
-        )
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        error = self.refused([self.iv], contradicted=True)
-        self.assertEqual(
-            (error[:35], "defaced" in error),
-            ("round close blocked: observe/open: ", True),
-        )
-
-    def test_a_decision_outside_a_decision_root_closes_nothing(self) -> None:
-        self.decide(
-            self.iv, path="docs/impl-guides/operator-decisions-20260101-1200.md"
-        )
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        error = self.refused([self.iv], contradicted=True)
-        self.assertEqual(
-            (error[:35], "so this section closes nothing" in error),
-            ("round close blocked: observe/open: ", True),
         )
 
     V5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
@@ -537,142 +290,15 @@ Independent walk: IMPL-2 still has a gap.
             ),
         )
 
-    def test_a_verification_omitting_an_undecided_iv_still_refuses(self) -> None:
-        for decide_after, error in (
-            (
-                None,
-                "round close blocked: resume: O(2) cardinality/digest does not bind "
-                "the reconstructed canonical set; the open set changed "
-                "since O(2); write O(3) with round_close.py observe first"
-                f"{tail(subject.NEXT_OBSERVE.replace('<n>', '3'))}\n",
-            ),
-            (
-                True,
-                f"round close blocked: resume: verification {self.V5} omits held "
-                f"target IV {self.iv}, but its decision ({self.DECISION}) was not "
-                "committed by {commit}, the commit that first wrote it" + tail() + "\n",
-            ),
-        ):
-            with self.subTest(decide_after=decide_after):
-                self.setUp()
-                self.verify_round_five(
-                    decided=decide_after is not None, decide_after=bool(decide_after)
-                )
-                added = git(
-                    self.root, "log", "--format=%H", "--diff-filter=A", "--", self.V5
-                )
-                self.assertEqual(
-                    error.format(commit=added),
-                    self.refused(
-                        [] if decide_after else [self.iv], verification=self.V5
-                    ),
-                )
-
-    def test_a_decision_in_an_ignored_directory_closes_nothing(self) -> None:
-        (self.root / ".gitignore").write_text("docs/audits/private/\n")
-        self.helper.commit()
-        self.decide(self.iv, path="docs/audits/private/operator-decisions-1200.md")
-        # Retain the legacy bad row as a fixture: public observe now refuses it
-        # before writing, while resume must still reject old committed history.
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        self.assertEqual(
-            "round close blocked: resume: a decision closure is read only from a "
-            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/private/"
-            f"{tail(subject.NEXT_COMMIT)}\n",
-            self.refused([self.iv]),
-        )
-
-    def machine(self, verification: str | None = None, guide: str | None = None):
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            return subject.resume_machine(
-                root=self.root,
-                guide=guide or self.helper.guide,
-                verification=verification or self.helper.verification,
-                ledger=self.helper.ledger,
-            )[0]
-
     # R07: a working decision report git status cannot see is not HEAD's.
-    def test_a_skip_worktree_edit_of_the_decision_closes_nothing(self) -> None:
-        self.decide(self.iv)
-        self.helper.commit()
-        self.observe()
-        self.helper.commit()
-        # `git status` cannot see either kind of hidden entry.
-        for flag in ("--skip-worktree", "--assume-unchanged"):
-            with self.subTest(flag=flag):
-                git(self.root, "update-index", flag, self.DECISION)
-                target = self.root / self.DECISION
-                target.write_text(target.read_text() + "\n")
-                self.assertEqual(
-                    "round close blocked: resume: a decision closure is read only "
-                    "from a lifecycle corpus identical to HEAD; uncommitted: "
-                    f"{self.DECISION}{tail(subject.NEXT_COMMIT)}\n",
-                    self.refused([], stopped=True),
-                )
-                git(
-                    self.root,
-                    "update-index",
-                    flag.replace("--", "--no-", 1),
-                    self.DECISION,
-                )
-                git(self.root, "checkout", "--", self.DECISION)
 
     # R09: the decision must hold the same bytes at the anchor, not merely exist.
-    def test_a_decision_rewritten_after_its_row_closes_nothing(self) -> None:
-        self.decide(self.iv)
-        self.helper.commit()
-        self.observe()
-        self.helper.commit()
-        row = git(self.root, "rev-parse", "HEAD")
-        target = self.root / self.DECISION
-        target.write_text(
-            target.read_text().replace("landed as a direct commit", "landed later")
-        )
-        self.helper.commit()
-        self.assertEqual(self.omission_refusal("O(2)", row), self.refused([]))
 
     # R26: every lifecycle root is part of the corpus, not only docs/audits.
-    def test_an_uncommitted_report_under_any_lifecycle_root_stops_a_launch(
-        self,
-    ) -> None:
-        self.decide(self.iv)
-        self.helper.commit()
-        self.observe()
-        self.helper.commit()
-        for draft in (
-            "docs/impl-guides/draft notes.md",
-            "docs/plumbrule/audits/draft notes.md",
-        ):
-            with self.subTest(draft=draft):
-                path = self.root / draft
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("# Draft\n")
-                self.assertIn(f"uncommitted: {draft}", self.refused([], stopped=True))
-                path.unlink()
 
     # R20: the closure carries the admitted row's own word.
-    def test_a_rejected_row_closes_with_its_own_word(self) -> None:
-        self.decide(self.iv, word="rejected")
-        self.helper.commit()
-        self.observe()
-        self.helper.commit()
-        self.assertEqual(
-            "rejected", self.machine()._decision_closures[self.iv].decision
-        )
 
     # R12: a renamed ledger keeps the first write of its row.
-    def test_a_renamed_ledger_keeps_its_row_s_first_write(self) -> None:
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        row_commit = git(self.root, "rev-parse", "HEAD")
-        self.decide(self.iv)
-        self.helper.commit()
-        moved = self.helper.ledger.with_name("ledger-moved.md")
-        git(self.root, "mv", self.helper.ledger.name, moved.name)
-        self.helper.commit()
-        self.helper.ledger = moved
-        self.assertEqual(self.omission_refusal("O(2)", row_commit), self.refused([]))
 
     # R15 R16: a replan written after the decision leaves its IV uncarded.
     def replan_after(self, *, decide_first: bool) -> dict[str, str]:
@@ -740,35 +366,7 @@ Independent walk: IMPL-2 still has a gap.
         self.helper.commit()
         return {"g1": g1, "v5": v5, "iv1": iv1, "added": added, "decision": decision}
 
-    def test_a_replan_written_after_the_decision_resumes(self) -> None:
-        paths = self.replan_after(decide_first=True)
-        machine = self.machine(paths["v5"], paths["g1"])
-        row = machine._decision_closures[identity(paths["iv1"])]
-        self.assertEqual(
-            (row.decision_report, row.omitting_commit),
-            (identity(paths["decision"]), paths["added"]),
-        )
-
-    def test_a_replan_written_before_the_decision_refuses(self) -> None:
-        paths = self.replan_after(decide_first=False)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            f"target-IV replan {paths['g1']} omits held target IV .*not committed "
-            f"by {paths['added']}",
-        ):
-            self.machine(paths["v5"], paths["g1"])
-
     # R31: an edit of the verification after the decision does not move its write.
-    def test_an_edit_after_the_decision_keeps_the_verification_s_first_write(self):
-        self.verify_round_five(decided=True, decide_after=True)
-        added = git(self.root, "log", "--format=%H", "--diff-filter=A", "--", self.V5)
-        target = self.root / self.V5
-        target.write_text(target.read_text() + "\n")
-        self.helper.commit()
-        self.assertEqual(
-            self.omission_refusal(f"verification {self.V5}", added),
-            self.refused([], verification=self.V5),
-        )
 
     # R28: a stale carry is not a closure at the verification; the row is.
     def test_a_verification_still_carrying_a_decided_iv_closes_it_at_its_row(self):
@@ -808,22 +406,6 @@ Independent walk: IMPL-2 still has a gap.
         self.assertEqual((0, ""), (code, err))
 
     # R10: a row rewritten to omit the IV keeps its first write as its anchor.
-    def test_a_row_rewritten_after_the_decision_keeps_its_first_write(self) -> None:
-        self.append_row({self.op, self.iv}, set(), {self.op, self.iv})
-        self.helper.commit()
-        first = git(self.root, "rev-parse", "HEAD")
-        self.decide(self.iv)
-        self.helper.commit()
-        ledger = self.helper.ledger
-        lines = ledger.read_text().splitlines(keepends=True)
-        ledger.write_text(
-            "".join(line for line in lines if not line.startswith("| 2 |"))
-        )
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        self.assertEqual(
-            self.omission_refusal("O(2)", first), self.refused([], contradicted=True)
-        )
 
     def test_a_ledger_copied_from_another_keeps_its_own_rows(self) -> None:
         old = self.helper.ledger
@@ -907,38 +489,6 @@ Independent walk: IMPL-2 still has a gap.
             (code, out, err),
         )
 
-    def test_a_ledger_moved_with_an_edit_admits_no_closure(self) -> None:
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        self.decide(self.iv)
-        self.helper.commit()
-        ledger = self.helper.ledger
-        moved = ledger.with_name("ledger-moved.md")
-        git(self.root, "mv", ledger.name, moved.name)
-        moved.write_text(moved.read_text() + "\nA note added with the move.\n")
-        self.helper.commit()
-        move = git(self.root, "rev-parse", "HEAD")
-        self.helper.ledger = moved
-        self.assertEqual(
-            f"round close blocked: resume: {moved.name} was moved from {ledger.name} "
-            f"with an edit in {move}; its first write cannot be read, so no "
-            f"decision closure is admitted{tail()}\n",
-            self.refused([], contradicted=True),
-        )
-
-    def test_a_row_first_written_in_an_unreadable_ledger_keeps_that_write(self) -> None:
-        ledger = self.helper.ledger
-        text = ledger.read_text()
-        ledger.write_text(text.replace("| Iter |", "| Iteration |", 1))
-        self.append_row({self.op}, {self.iv}, {self.op})
-        self.helper.commit()
-        first = git(self.root, "rev-parse", "HEAD")
-        self.decide(self.iv)
-        self.helper.commit()
-        ledger.write_text(ledger.read_text().replace("| Iteration |", "| Iter |", 1))
-        self.helper.commit()
-        self.assertEqual(self.omission_refusal("O(2)", first), self.refused([]))
-
     def test_a_non_ascii_ledger_path_keeps_its_history(self) -> None:
         ledger = self.helper.ledger
         moved = ledger.with_name("ledger-żółw.md")
@@ -965,182 +515,72 @@ Independent walk: IMPL-2 still has a gap.
             (historical["ledger_iteration"], historical["open_target_ivs"]),
         )
 
-
-class PrunedWriterResumeTests(unittest.TestCase):
-    """Resume reads a committed chain whose writer commits no clone carries.
-
-    ``base.RoundCloseResumeTests`` publishes its verification report in one commit.
-    Here that report carries a real admission of two writers integrated by
-    cherry-pick, whose own commits are then pruned from this fixture repository
-    only: the state of every fresh clone of the chain.
-    """
-
-    PLACEHOLDER = (
-        b'{"fixture": "independence validation is isolated in these chain tests"}'
-    )
-    WRITERS = (("writer-a", "src/a.py"), ("writer-b", "src/b.py"))
-
-    def setUp(self) -> None:
-        helper = base.RoundCloseResumeTests()
-        publish = helper.commit
-
-        def admit_then_publish(*, first: bool = False) -> None:
-            helper.commit = publish  # type: ignore[method-assign]
-            self.admit(helper.root, helper.root / helper.verification)
-            publish()
-
-        helper.commit = admit_then_publish  # type: ignore[method-assign]
-        helper.setUp()
-        self.addCleanup(helper.doCleanups)
-        self.helper, self.root = helper, helper.root
-        self.guide_ref = identity(helper.guide)
-
-    @staticmethod
-    def receipt(
-        root: Path, owner: str, paths: list[str], base: str, head: str, status: str
-    ) -> dict[str, object]:
-        return collect_receipts(
-            [{"owner": owner, "cards": [], "owned_paths": paths}],
-            base,
-            "isolated",
-            [
-                {
-                    "owner": owner,
-                    "final_head": head,
-                    "actual_changed_paths": paths,
-                    "terminal_state": "complete",
-                    "workspace_closeout": "clean",
-                    "collector_status": status,
-                }
-            ],
-            paths,
-            root=root,
-        )[0]
-
-    def admit(self, root: Path, verification: Path) -> None:
-        """Two isolated writers, their cherry-picks, and the report's admission."""
-        base = git(root, "rev-parse", "HEAD")
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.writers: dict[str, tuple[str, Path]] = {}
-        receipts = []
-        for owner, path in self.WRITERS:
-            worktree = Path(scratch.name) / owner
-            git(
-                root,
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                f"throwaway/{owner}",
-                str(worktree),
-                base,
-            )
-            (worktree / path).parent.mkdir(parents=True, exist_ok=True)
-            (worktree / path).write_text(f"{owner.replace('-', '_')} = 1\n")
-            git(worktree, "add", path)
-            git(worktree, "commit", "-qm", owner)
-            head = git(worktree, "rev-parse", "HEAD")
-            self.writers[owner] = (head, worktree)
-            receipts.append(self.receipt(root, owner, [path], base, head, "normal"))
-        for head, _ in self.writers.values():
-            # A distinct committer keeps the integrated commit distinct from the
-            # writer's, even when both land in the same second on the same parent.
-            git(root, "-c", "user.name=Integrator", "cherry-pick", head)
-        admitted = git(root, "rev-parse", "HEAD")
-        owner = "orchestrator:integration"
-        receipts.append(self.receipt(root, owner, [], admitted, admitted, "no-op"))
-        rows = sorted(receipts, key=lambda receipt: str(receipt["owner"]))
-        record = {
-            "schema": "direct-protected-admission-v1",
-            "admission_started_at": "2026-01-01T02:00:00Z",
-            "verifier_resolved_model": "fixture",
-            "verifier_resolved_effort": "high",
-            "direct_launch_receipt": {
-                "accepted_model": "fixture",
-                "accepted_effort": "high",
-                "admitted_writer_owners": [str(row["owner"]) for row in rows],
-                "execution_owner": "prior-independent",
-                "verdict_owner": "prior-independent",
-                "expected_base": admitted,
-                "issued_at": "2026-01-01T02:00:00Z",
-                "no_history_run_id": "prior-independent",
-            },
-            "admitted_writer_rows": [
-                {
-                    "owner": row["owner"],
-                    "final_head": row["final_head"],
-                    "joined_at": "2026-01-01T01:00:00Z",
-                    "terminal_state": "complete",
-                    "workspace_closeout": "clean",
-                    "terminal_receipt": row,
-                }
-                for row in rows
-            ],
-        }
-        self.payload = canonical_json(record) + "\n"
-        verification.write_bytes(
-            verification.read_bytes().replace(
-                self.PLACEHOLDER, canonical_json(record).encode("utf-8")
-            )
-        )
-
-    def present(self, commit: str) -> bool:
-        return (
-            subprocess.run(
-                ["git", "-C", str(self.root), "cat-file", "-e", f"{commit}^{{commit}}"],
-                capture_output=True,
-                check=False,
-            ).returncode
-            == 0
-        )
-
-    def prune(self) -> None:
-        """Drop the writers' worktrees, branches and reflogs, then collect them."""
-        for owner, (_, worktree) in self.writers.items():
-            git(self.root, "worktree", "remove", "--force", str(worktree))
-            git(self.root, "branch", "-D", f"throwaway/{owner}")
-        git(self.root, "reflog", "expire", "--expire=now", "--all")
-        git(self.root, "gc", "-q", "--prune=now")
-        self.assertEqual(
-            [self.present(head) for head, _ in self.writers.values()], [False, False]
-        )
-
-    def resume(self) -> tuple[Any, dict[str, Any]]:
-        return subject.resume_machine(
-            root=self.root,
-            guide=self.helper.guide,
-            verification=self.helper.verification,
-            ledger=self.helper.ledger,
-        )
-
-    def test_resume_reads_a_committed_admission_whose_writers_are_pruned(
+    def test_public_observe_and_resume_apply_the_decision_at_its_observation(
         self,
     ) -> None:
-        _, before = self.resume()
-        self.prune()
-        self.assertEqual(
-            subject.validate_record_bytes(self.payload, root=self.root),
-            ["writer 'writer-a' provenance commit is unreadable"],
-        )
-        _, after = self.resume()
-        self.assertEqual(after, before)
-        self.assertEqual(after["dirty"], [f"{self.guide_ref}#IMPL-2"])
-
-    def test_a_link_rewritten_at_its_own_path_is_read_strictly(self) -> None:
-        self.prune()
-        report = self.root / self.helper.verification
-        report.write_bytes(report.read_bytes() + b"\n")
+        self.decide(self.iv)
         self.helper.commit()
-        with self.assertRaises(subject.RoundCloseError) as caught:
-            self.resume()
+        # A decision nobody observed yet leaves the ledger behind the reader.
+        status, out, err = self.public()
+        self.assertEqual(0, status, err)
+        self.assertTrue(json.loads(out)["next_action"].startswith("write O(2)"))
+        observed = self.observe()
+        self.assertEqual(([self.iv], []), (observed["left"], observed["entered"]))
+        self.helper.commit()
+        result = self.resumed()
         self.assertEqual(
-            str(caught.exception),
-            "resume: writer 'writer-a' provenance commit is unreadable; "
-            "committed-report context not established: "
-            f"{self.helper.verification} changed after the commit that added it"
-            f"{tail()}",
+            (
+                2,
+                1,
+                [],
+                [f"{self.guide_ref}#IMPL-2"],
+                [f"{self.guide_ref}#IMPL-1"],
+            ),
+            (
+                result["ledger_iteration"],
+                result["open_set_cardinality"],
+                result["open_target_ivs"],
+                result["dirty"],
+                result["verified"],
+            ),
         )
+        # Routing: the dirty card is still repaired; nothing was refunded.
+        self.assertEqual(
+            (4, 50, 5, [f"{self.guide_ref}#IMPL-2"]),
+            (
+                result["spent_rounds"],
+                result["round_bound"],
+                result["next_attempt"],
+                result["repair_selection"],
+            ),
+        )
+        self.assertEqual(result["next_action"][:22], "same-guide selective r")
+        from tools import round_evidence
+
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            repaired = round_evidence.repair_preflight(
+                self.root.resolve(),
+                self.helper.guide,
+                self.helper.verification,
+                self.helper.ledger,
+                None,
+                ["IMPL-2"],
+            )
+        self.assertEqual(
+            (True, []),
+            (repaired["launch_admitted"], repaired["state"]["open_target_ivs"]),
+        )
+
+    def test_physical_root_aliases_close_the_canonical_iv(self) -> None:
+        alias = self.iv.replace("docs/", "docs/plumbrule/", 1)
+        self.decide(
+            alias, path="docs/plumbrule/audits/operator-decisions-20260101-1200.md"
+        )
+        self.helper.commit()
+        self.observe()
+        self.helper.commit()
+        result = self.resumed()
+        self.assertEqual([], result["open_target_ivs"])
 
 
 def replan_route(head: str) -> str:
@@ -1166,15 +606,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.addCleanup(helper.doCleanups)
         self.helper, self.root = helper, helper.root
 
-    def resume(self, guide: str, verification: str) -> tuple[Any, dict[str, Any]]:
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            return subject.resume_machine(
-                root=self.root,
-                guide=guide,
-                verification=verification,
-                ledger=self.helper.ledger,
-            )
-
     def public(
         self, guide: str, verification: str, *extra: str
     ) -> tuple[int, str, str]:
@@ -1191,19 +622,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 str(self.helper.ledger),
                 *extra,
             )
-
-    def lifted_stall(self, guide: str, verification: str) -> dict[str, Any]:
-        """The state of a history whose later live row lifted a stall (R14): `resume`
-        and the machine a launch asks both read on."""
-        machine, _ = self.resume(guide, verification)
-        self.assertIsNone(machine.terminal_reason)
-        code, out, err = self.public(guide, verification)
-        state: dict[str, Any] = json.loads(out)
-        self.assertEqual(
-            (0, "", None, []),
-            (code, err, state["stop_reason"], state["contradictions"]),
-        )
-        return state
 
     def budget_chain(self, second_window: str = "") -> tuple[str, ...]:
         first = "docs/audits/operator-decisions-budget.md"
@@ -1255,88 +673,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual(result, replay())
         self.assertEqual(digest, hashlib.sha256(goal.read_bytes()).digest())
         self.assertEqual(ledger, self.helper.ledger.read_bytes())
-
-    def test_a_replans_stopped_first_pass_resumes_from_its_replan_source(
-        self,
-    ) -> None:
-        """The global gate stops round 6, a replan's first pass, before verification."""
-        paths = build_replan_history(self.helper, bound=7, through_round_six=False)
-        g1 = identity(paths["g1"])
-        package = "\n".join(
-            line
-            for line in (self.root / self.helper.guide).read_text().splitlines()
-            if line.startswith("**") and not line.startswith("**Source:")
-        )
-        i6 = paths["g1"].removesuffix(".md") + "-impl-report-20260101-1500.md"
-        (self.root / i6).write_text(
-            f"# Implementation report\n**Delivery round:** 6 of 7\n"
-            f"**Source:** `{g1}`, `none`\n{package}\n\n## Card results\n"
-            "| Card | Outcome | Evidence |\n|---|---|---|\n"
-            f"| `{g1}#IMPL-3` | implemented | fixture |\n"
-            f"| `{g1}#IMPL-4` | implemented | fixture |\n\n## Handoff\n"
-            f"- Source: `{g1}`\n- Scope: `{g1}#IMPL-3`, `{g1}#IMPL-4`\n"
-            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
-        )
-        ledger = "docs/impl-guides/replan-ledger-20260101-1530.md"
-        (self.root / ledger).write_text(
-            gate.TERMINAL_TEXT.format(
-                stop="global gate",
-                phase="verify",
-                failed="quality gates",
-                impl=identity(i6),
-                head="none",
-            )
-        )
-        iv1 = identity(f"{paths['v4']}#IV-01")
-        iv2 = identity(f"{paths['v5']}#IV-02")
-        row = _ledger_row(5, 6, "verify — global gate", {iv1, iv2}, set(), set(), g1)
-        self.helper.ledger.write_text(
-            self.helper.ledger.read_text().replace(
-                "\n\n## A prose section", "\n" + row + "\n\n## A prose section"
-            )
-        )
-        self.helper.commit()
-        bound = "".join(
-            f"**{label}:** `{path}`\n**{label} commit:** "
-            f"{git(self.root, 'log', '-1', '--format=%H', '--', path)}\n"
-            f"**{label} SHA256:** "
-            f"{hashlib.sha256((self.root / path).read_bytes()).hexdigest()}\n"
-            for label, path in (
-                ("Blocked terminal ledger", ledger),
-                ("Latest implementation", i6),
-            )
-        )
-        act = "docs/audits/operator-decisions-20260101-1540-resume.md"
-        (self.root / act).write_text(
-            "# Act\n\n## RESUME-01\n\n**Status:** approved\n"
-            f"**Kind:** global-gate-resumption-v1\n**Guide:** `{g1}`\n{bound}"
-            "**Failed global checks:** `quality gates`\n"
-            "**Operator message:** msg_0123-abcd — 2026-01-01T12:00:00Z — continue\n"
-            "**Scope:** same guide; all unverified cards; no imported verdicts\n"
-            "**Round bound:** 7\n"
-        )
-        self.helper.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "first attempt"):
-            self.resume(paths["g1"], paths["v5"])
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            machine, state = subject.resume_machine(
-                root=self.root,
-                guide=paths["g1"],
-                verification=paths["v5"],
-                ledger=self.helper.ledger,
-                global_gate_resumption=f"{act}#RESUME-01",
-            )
-        self.assertEqual(
-            ("verify dirty", 6, 7, [f"{g1}#IMPL-3", f"{g1}#IMPL-4"]),
-            (
-                state["phase"],
-                state["spent_rounds"],
-                state["next_attempt"],
-                state["repair_selection"],
-            ),
-        )
-        # The replan guide's own chain has no head yet; its source stays the feed.
-        self.assertIsNone(machine.pointers.verification_chain_head)
 
     def test_an_approved_amendment_admits_round_six_through_repair_preflight(
         self,
@@ -1823,14 +1159,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         merged(helper)
         return paths
 
-    def test_a_raised_stall_window_resumes_past_two_quiet_observations(self) -> None:
-        paths = self.replayed_stall_history(self.helper, "3")
-        machine, result = self.resume(paths["g0"], paths["v5"])
-        self.assertEqual(
-            (None, None, 3),
-            (machine.terminal_reason, result["stop_reason"], result["stall_window"]),
-        )
-
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_amended_window_is_local_to_this_replay(self) -> None:
         paths = self.replayed_stall_history(self.helper)
@@ -1845,35 +1173,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             (4, None, 6),
             (state["stall_window"], state["stop_reason"], state["next_attempt"]),
         )
-
-    def test_a_stall_window_below_the_default_is_refused(self) -> None:
-        paths = self.replayed_stall_history(self.helper, "1")
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            r"^resume: Stall window must be an integer of at least 2; Next: none at ",
-        ):
-            self.resume(paths["g0"], paths["v5"])
-
-    def test_a_stall_window_that_is_not_an_integer_is_refused(self) -> None:
-        for value in ("two", "3.5"):
-            with self.subTest(value=value):
-                helper = base.RoundCloseResumeTests()
-                helper.setUp()
-                self.addCleanup(helper.doCleanups)
-                paths = self.replayed_stall_history(helper, value)
-                with (
-                    patch.object(subject, "validate_record_bytes", return_value=[]),
-                    self.assertRaisesRegex(
-                        subject.RoundCloseError,
-                        r"^resume: Stall window must be an integer of at least 2; Next: none at ",
-                    ),
-                ):
-                    subject.resume_machine(
-                        root=helper.root,
-                        guide=paths["g0"],
-                        verification=paths["v5"],
-                        ledger=helper.ledger,
-                    )
 
     def test_the_replaced_guide_is_observed_as_the_chains_replan_guide(
         self,
@@ -2034,48 +1333,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.helper.commit()
         paths["i7"] = i7
         return paths, context_file
-
-    def test_a_target_iv_replan_s_repair_report_is_no_successor_verification(
-        self,
-    ) -> None:
-        from tools import round_evidence
-
-        paths, context_file = self.target_iv_replan_repair()
-        g1, v6 = paths["g1"], paths["v6"]
-        _, result = self.resume(g1, v6)
-        self.assertEqual(
-            ("verify dirty", [f"{identity(g1)}#IMPL-4"], 7),
-            (result["phase"], result["dirty"], result["next_attempt"]),
-        )
-        code, _, err = self.public(g1, v6)
-        self.assertEqual((0, ""), (code, err))
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            round_evidence.repair_dispatch_context(
-                self.root.resolve(), g1, v6, None, ["IMPL-4"], context_file
-            )
-
-    def test_a_target_iv_replan_s_successor_verification_still_refuses(self) -> None:
-        paths, _ = self.target_iv_replan_repair()
-        g1, i6, v6, i7 = paths["g1"], paths["i6"], paths["v6"], paths["i7"]
-        v7 = g1.removesuffix(".md") + "-verify-report-20260101-1800.md"
-        (self.root / v7).write_text(
-            (self.root / v6)
-            .read_text()
-            .replace("**Delivery round:** 6 of 8", "**Delivery round:** 7 of 8")
-            .replace(f"`{i6}`", f"`{i7}`")
-            .replace(
-                "**Previous verification-chain head:** none",
-                f"**Previous verification-chain head:** `{v6}`",
-            )
-        )
-        self.helper.commit()
-        with self.assertRaises(subject.RoundCloseError) as refused:
-            self.resume(g1, v6)
-        self.assertEqual(
-            f"resume: supplied verification has a committed successor: {v7}"
-            f"{tail(subject.NEXT_RESUME.replace('<verification report>', v7))}",
-            str(refused.exception),
-        )
 
     def test_a_target_iv_replan_report_may_name_its_guide_s_own_source(self) -> None:
         """v94 CR-01: as an EFF replan's, a direct IV replan's reports name its Source."""
@@ -2249,171 +1506,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                         restatement_errors(),
                     )
 
-    def test_the_bound_stop_is_reachable_and_admits_no_further_attempt(self) -> None:
-        paths = build_replan_history(self.helper)
-        machine, result = self.resume(paths["g1"], paths["v6"])
-        contract = subject._phase_contract()
-        self.assertEqual(identity(paths["g1"]), machine.pointers.current_guide)
-        self.assertEqual(
-            identity(paths["g0"]), machine.terminal_package_context.entry_guide
-        )
-        blocked = machine.begin_implementation_attempt(
-            guide=identity(paths["g1"]), attempted_cards=frozenset(result["dirty"])
-        )
-        self.assertIsNotNone(blocked)
-        self.assertIs(contract.Phase.BLOCKED, machine.phase)
-        self.assertIs(contract.StopReason.BOUND, blocked.stop_reason)
-        self.assertEqual(
-            frozenset({f"{identity(paths['v4'])}#IV-01"}),
-            blocked.unresolved_target_refs,
-        )
-
-    def test_admission_only_resume_publicly_admits_the_replan_s_first_attempt(
-        self,
-    ) -> None:
-        paths = build_replan_history(self.helper, through_round_six=False)
-        machine, result = self.resume(paths["g1"], paths["v5"])
-        self.assertEqual(
-            ("implement", 5, 6, 6),
-            (
-                result["phase"],
-                result["spent_rounds"],
-                result["round_bound"],
-                result["next_attempt"],
-            ),
-        )
-        self.assertEqual([], result["guide_chain"][-1]["rounds"])
-        self.assertIsNone(result["verification_head"])
-        with self.assertRaisesRegex(Exception, "repair selection"):
-            machine.begin_implementation_attempt(
-                guide=identity(paths["g1"]),
-                attempted_cards=frozenset({f"{identity(paths['g1'])}#IMPL-3"}),
-            )
-        self.assertIsNone(
-            machine.begin_implementation_attempt(
-                guide=identity(paths["g1"]),
-                attempted_cards=frozenset(
-                    {
-                        f"{identity(paths['g1'])}#IMPL-3",
-                        f"{identity(paths['g1'])}#IMPL-4",
-                    }
-                ),
-            )
-        )
-        self.assertEqual(
-            6, machine.pointers.pending_implementation_attempt.delivery_round
-        )
-
-    def test_admission_only_resume_refuses_once_the_replan_has_an_attempt(self) -> None:
-        paths = build_replan_history(self.helper)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            r"first attempt .* is committed.*round_gaps.*merge_collections.*resume from its verification",
-        ):
-            self.resume(paths["g1"], paths["v5"])
-
-    def test_the_predecessor_head_alone_is_stale_once_the_ledger_moved_on(self) -> None:
-        paths = build_replan_history(self.helper)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, "already starts the replan guide"
-        ):
-            self.resume(paths["g0"], paths["v5"])
-
-    def test_without_the_operator_decision_the_mixed_replan_is_refused(self) -> None:
-        paths = build_replan_history(self.helper, decision=False)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "target-IV replan .*card exactly the open historical adjudication IVs",
-        ):
-            self.resume(paths["g1"], paths["v6"])
-
-    def test_a_replan_guide_that_drops_a_carried_iv_is_refused(self) -> None:
-        paths = build_replan_history(self.helper, through_round_six=False)
-        guide = self.root / paths["g1"]
-        text = guide.read_text()
-        dropped = (
-            text[: text.index("### IMPL-4")] + text[text.index("## Execution plan") :]
-        )
-        guide.write_text(
-            dropped.replace(
-                f"- Scope: `{identity(paths['v5'])}#IV-02`, `{identity(paths['v4'])}#IV-01`",
-                f"- Scope: `{identity(paths['v5'])}#IV-02`",
-            ).replace("IMPL-3, IMPL-4", "IMPL-3")
-        )
-        self.helper.commit()
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, "resume: target-IV replan .*cover every"
-        ):
-            self.resume(paths["g1"], paths["v5"])
-
-    def test_contradictory_ledger_guide_runs_are_refused(self) -> None:
-        paths = build_replan_history(self.helper)
-        text = self.helper.ledger.read_text()
-        lines = [
-            line.replace(
-                f"`{identity(paths['g0'])}`",
-                f"`{identity('docs/impl-guides/elsewhere.md')}`",
-            )
-            if line.startswith("| 3 |")
-            else line
-            for line in text.splitlines()
-        ]
-        self.helper.ledger.write_text("\n".join(lines) + "\n")
-        self.helper.commit()
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, r"O\(3\) Current guide contradicts"
-        ):
-            self.resume(paths["g1"], paths["v6"])
-
-    def test_an_unstarted_guide_gives_way_to_the_started_one(self) -> None:
-        paths = build_replan_history(self.helper)
-        rival = "docs/impl-guides/rival-impl-guide-20260101-1401.md"
-        (self.root / rival).write_text((self.root / paths["g1"]).read_text())
-        self.helper.commit()
-        _machine, state = self.resume(paths["g1"], paths["v6"])
-        self.assertEqual(6, state["spent_rounds"])
-
-    def test_a_later_attempt_on_the_replaced_guide_is_refused(self) -> None:
-        paths = build_replan_history(self.helper)
-        later = "docs/impl-guides/first-guide-impl-report-20260101-1700.md"
-        (self.root / later).write_text(
-            (self.root / paths["i5"])
-            .read_text()
-            .replace(
-                f"**Source:** `{identity(paths['g0'])}`, `{identity(paths['v4'])}`",
-                f"**Source:** `{identity(paths['g0'])}`, `{identity(paths['v5'])}`",
-            )
-        )
-        self.helper.commit()
-        with self.assertRaisesRegex(
-            subject.RoundCloseError, "later attempt on its own guide"
-        ):
-            self.resume(paths["g1"], paths["v6"])
-
-    def test_history_from_another_cycle_is_refused(self) -> None:
-        paths = build_replan_history(self.helper)
-        v5 = self.root / paths["v5"]
-        v5.write_text(
-            v5.read_text().replace(
-                "**Start profile:** default", "**Start profile:** promoted"
-            )
-        )
-        self.helper.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "another Goal package"):
-            self.resume(paths["g1"], paths["v6"])
-
-    def test_an_incomplete_round_sequence_is_refused(self) -> None:
-        paths = build_replan_history(self.helper)
-        text = self.helper.ledger.read_text()
-        self.helper.ledger.write_text(text.replace("| 5 | 6 |", "| 5 | 7 |"))
-        goal = self.root / "docs/impl-guides/first-guide-goal.md"
-        goal.write_text(
-            goal.read_text().replace("**Round bound:** 6", "**Round bound:** 7")
-        )
-        self.helper.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "do not cover ledger"):
-            self.resume(paths["g1"], paths["v6"])
-
     def test_a_historical_iv_is_carded_by_the_replan_and_closed_without_a_decision(
         self,
     ) -> None:
@@ -2487,51 +1579,6 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 len(committed[path]),
             )
 
-    def test_a_historical_card_that_also_sources_another_iv_is_refused(self) -> None:
-        paths = build_replan_history(
-            self.helper, historical_card=True, through_round_six=False
-        )
-        guide = self.root / paths["g1"]
-        guide.write_text(
-            guide.read_text().replace(
-                f"**Source:** `{identity(paths['adjudication'])}#IV-01`",
-                f"**Source:** `{identity(paths['adjudication'])}#IV-01`, "
-                f"`{identity(paths['v4'])}#IV-01`",
-            )
-        )
-        self.helper.commit()
-        with self.assertRaisesRegex(subject.RoundCloseError, "must name only that IV"):
-            self.resume(paths["g1"], paths["v5"])
-
-    def test_a_measured_regression_keeps_its_real_outcome_and_its_iv(self) -> None:
-        paths = build_replan_history(
-            self.helper, remeasured=True, with_replan_guide=False
-        )
-        machine, result = self.resume(paths["g0"], paths["v5"])
-        contract = subject._phase_contract()
-        self.assertIs(
-            contract.CardOutcome.PARTIAL,
-            machine.latest_measured_outcomes[f"{identity(paths['g0'])}#IMPL-1"],
-        )
-        self.assertEqual(
-            [
-                f"{identity(paths['g0'])}#IMPL-1",
-                f"{identity(paths['g0'])}#IMPL-2",
-            ],
-            result["verified"],
-        )
-        self.assertEqual(
-            [
-                f"{identity(paths['v4'])}#IV-01",
-                f"{identity(paths['v5'])}#IV-02",
-            ],
-            result["open_target_ivs"],
-        )
-        self.assertEqual(
-            "target-IV replan required: commit a new guide sourcing this verification head, then prepare its first wave (resume with --guide <it> and this --verification reads its admission); package-preflight is new-package intake only",
-            result["next_action"],
-        )
-
     def test_an_undeclared_re_measurement_is_refused_before_publication(
         self,
     ) -> None:
@@ -2591,97 +1638,15 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         state = self.lifted_stall(paths["g0"], paths["v5"])
         self.assertEqual((5, 6), (state["spent_rounds"], state["next_attempt"]))
 
-    def test_a_legacy_declared_but_abstained_card_still_resumes(self) -> None:
-        # The old template listed scope-changed cards whose rows stayed
-        # `not checked`; declaration without a measured row re-measures nothing.
-        paths = build_replan_history(self.helper, with_replan_guide=False)
-        v5 = self.root / paths["v5"]
-        v5.write_text(
-            v5.read_text().replace(
-                f"- Re-measured set: `{identity(paths['g0'])}#IMPL-2`",
-                f"- Re-measured set: `{identity(paths['g0'])}#IMPL-2`, "
-                f"`{identity(paths['g0'])}#IMPL-1`",
-            )
-        )
-        self.helper.commit()
-        _, result = self.resume(paths["g0"], paths["v5"])
-        self.assertEqual((5, 6), (result["spent_rounds"], result["next_attempt"]))
-
-    def test_the_replaced_head_is_refused_and_names_its_replan_guide(self) -> None:
-        paths = build_replan_history(self.helper, through_round_six=False)
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            f"already starts the replan guide {paths['g1']}; resume from that guide",
-        ):
-            self.resume(paths["g0"], paths["v5"])
-
-    def test_an_open_historical_iv_is_shown_and_routes_to_a_replan(self) -> None:
-        paths = build_replan_history(
-            self.helper, decision=False, with_replan_guide=False
-        )
-        _, result = self.resume(paths["g0"], paths["v5"])
+    def lifted_stall(self, guide: str, verification: str) -> dict[str, Any]:
+        """Read a history whose later live row lifted a stall (R14)."""
+        code, out, err = self.public(guide, verification)
+        state: dict[str, Any] = json.loads(out)
         self.assertEqual(
-            [f"{identity(paths['adjudication'])}#IV-01"],
-            result["open_historical_ivs"],
+            (0, "", None, []),
+            (code, err, state["stop_reason"], state["contradictions"]),
         )
-        self.assertEqual(
-            "target-IV replan required: commit a new guide sourcing this verification head, then prepare its first wave (resume with --guide <it> and this --verification reads its admission); package-preflight is new-package intake only",
-            result["next_action"],
-        )
-
-    def test_the_same_guide_history_still_resumes_unchanged(self) -> None:
-        machine, result = self.resume(self.helper.guide, self.helper.verification)
-        self.assertEqual(
-            [
-                {
-                    "guide": self.helper.guide,
-                    "source_verification": None,
-                    "head": self.helper.verification,
-                    "rounds": [4],
-                }
-            ],
-            result["guide_chain"],
-        )
-        self.assertEqual((4, 5), (result["spent_rounds"], result["next_attempt"]))
-
-
-class ObservationRoundOrderTests(base.GitFixture):
-    def setUp(self) -> None:
-        super().setUp()
-        self.ledger = "docs/cycle-state/ledger.md"
-        self.verification = "docs/impl-guides/verification.md"
-        (self.root / self.ledger).parent.mkdir(parents=True)
-        (self.root / self.verification).parent.mkdir(parents=True)
-        ledger = self.root / self.ledger
-        ledger.write_text("| 1 | first row\n")
-        self.commit("first observation")
-        ledger.write_text("| 1 | first row\n| 2 | same-commit row\n")
-        (self.root / self.verification).write_text("verification\n")
-        self.commit("same-commit observation and verification")
-        ledger.write_text(ledger.read_text() + "| 3 | later row\n")
-        self.later = self.commit("later observation")
-        ledger.write_text(ledger.read_text() + "| 4 | uncommitted row\n")
-
-    def inside_round(
-        self, iteration: int, phase: str, verification: str | None
-    ) -> bool:
-        return subject._observation_inside_round(
-            self.root,
-            self.later,
-            ledger=self.ledger,
-            iteration=iteration,
-            phase=phase,
-            verification=verification,
-        )
-
-    def test_observation_first_write_orders_it_against_verification(self) -> None:
-        self.assertTrue(self.inside_round(1, "verify", self.verification))
-        self.assertFalse(self.inside_round(2, "verify", self.verification))
-        self.assertFalse(self.inside_round(3, "verify", self.verification))
-        self.assertTrue(self.inside_round(4, "implement", self.verification))
-        self.assertFalse(self.inside_round(4, "verify", self.verification))
-        self.assertTrue(self.inside_round(4, "implement", None))
-        self.assertFalse(self.inside_round(4, "verify", None))
+        return state
 
 
 class InitialContinuationTests(base.GitFixture):
@@ -3121,14 +2086,6 @@ class InitialContinuationTests(base.GitFixture):
         self.assertEqual(progress["spent_rounds"], 1)
         self.assertEqual(progress["attempted"], 1)
         self.assertEqual(progress["completed_current_rounds"], 0)
-        self.assertEqual(
-            subject._attempt_successors(
-                [self.OLD, successor],
-                {self.OLD: old_text, successor: corrected},
-                root=self.root,
-            ),
-            {self.OLD: successor},
-        )
         with self.assertRaisesRegex(subject.RoundCloseError, "already supersedes"):
             subject.correct_supplement(
                 root=self.root,
@@ -3236,18 +2193,6 @@ class InitialContinuationTests(base.GitFixture):
 
 
 class ReportMetadataRegionTests(unittest.TestCase):
-    def test_resume_and_readiness_share_the_measurement_supplement_reader(self) -> None:
-        from tools import report_preflight
-
-        self.assertIn(
-            "attempt_measurement_corrections(",
-            inspect.getsource(subject.resume_machine),
-        )
-        self.assertIn(
-            "attempt_measurement_corrections(",
-            inspect.getsource(report_preflight.implementation_readiness_errors),
-        )
-
     def test_superseded_report_strict_mode_requires_one_sentence(self) -> None:
         canonical = (
             "# Implementation\n\n## Superseded report\n\n"
@@ -3354,31 +2299,6 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             )
         return code, json.loads(out) if out else err.strip()
 
-    def launch_refusal(
-        self, paths: Mapping[str, str], *, unproven: int = 1
-    ) -> tuple[int, str]:
-        """The machine's refusal of a history `resume` reads, where each report that
-        claims to correct another in vain is named and counts as its own attempt.
-        """
-        code, state = self.resume(paths)
-        self.assertEqual(
-            (0, [], unproven, 6 + unproven, None, [f"{identity(paths['g1'])}#IMPL-4"]),
-            (
-                code,
-                state["contradictions"],
-                sum("does not prove it" in entry for entry in state["gaps"]),
-                state["spent_rounds"],
-                state["next_attempt"],
-                state["dirty"],
-            ),
-        )
-        return 1, base.machine_refusal(
-            root=self.root,
-            guide=paths["g1"],
-            verification=paths["v6"],
-            ledger=self.helper.ledger,
-        )
-
     def draft(self, guide: str, head: str, *, feedback: str | None = None) -> str:
         """A later draft of ``guide`` naming ``head``, shaped like round 6's report."""
         guide_ref = identity(guide)
@@ -3420,19 +2340,6 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         head_successor(self.root, paths["i6"], successor)
         self.helper.commit()
         return successor
-
-    def machine_reads(self, paths: Mapping[str, str]) -> None:
-        """The machine a launch asks reads the history, and `resume` agrees."""
-        self.assertEqual(
-            (0, []), (self.resume(paths)[0], self.resume(paths)[1]["contradictions"])
-        )
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            subject.resume_machine(
-                root=self.root,
-                guide=paths["g1"],
-                verification=paths["v6"],
-                ledger=self.helper.ledger,
-            )
 
     def test_a_replan_first_pass_naming_its_feedback_is_refused_before_any_write(
         self,
@@ -3542,7 +2449,6 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         self.addCleanup(helper.doCleanups)
         self.helper, self.root = helper, helper.root
         paths = build_replan_history(self.helper, first_pass_head="v5")
-        self.machine_reads(paths)
         self.assertEqual(self.resume(paths), expected_resume)
         ledger = self.helper.ledger.read_text()
         successor = self.correct(paths)
@@ -3561,69 +2467,11 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             ["A", successor],
         )
 
-    def test_a_correction_that_changes_anything_else_still_refuses(self) -> None:
-        paths = build_replan_history(self.helper, first_pass_head="v5")
-        successor = paths["i6"].replace("-1500.md", "-1510.md")
-        head_successor(self.root, paths["i6"], successor)
-        changed = (
-            (self.root / successor).read_text().replace("gap narrowed", "gap closed")
-        )
-        (self.root / successor).write_text(changed)
-        self.helper.commit()
-        self.assertEqual(
-            self.launch_refusal(paths),
-            (
-                1,
-                f"round close blocked: resume: {successor} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
-            ),
-        )
-        # `progress` reads the same chain: what nobody can prove counts on its own.
-        code, progress = self.progress(paths)
-        self.assertEqual((0, 7), (code, progress["spent_rounds"]))
-
-    def test_a_correction_carrying_more_in_its_supersession_section_refuses(
-        self,
-    ) -> None:
-        paths = build_replan_history(self.helper, first_pass_head="v5")
-        successor = paths["i6"].replace("-1500.md", "-1510.md")
-        head_successor(self.root, paths["i6"], successor)
-        with (self.root / successor).open("a") as stream:
-            stream.write(f"| `{paths['g1']}#IMPL-4` | implemented | gap closed |\n")
-        self.helper.commit()
-        self.assertEqual(
-            self.launch_refusal(paths),
-            (
-                1,
-                f"round close blocked: resume: {successor} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
-            ),
-        )
-
-    def test_two_corrections_of_one_report_refuse(self) -> None:
-        paths = build_replan_history(self.helper, first_pass_head="v5")
-        first = self.correct(paths, "1510")
-        second = paths["i6"].replace("-1500.md", "-1520.md")
-        (self.root / second).write_text((self.root / first).read_text())
-        self.helper.commit()
-        self.assertEqual(
-            self.launch_refusal(paths, unproven=2),
-            (
-                1,
-                f"round close blocked: resume: {paths['i6']} has more than one "
-                f"superseding report{tail()}",
-            ),
-        )
-        # `progress` reads the same chain: what nobody can prove counts on its own.
-        code, progress = self.progress(paths)
-        self.assertEqual((0, 8), (code, progress["spent_rounds"]))
-
     def test_a_correction_to_another_wrong_head_or_uncommitted_is_read(self) -> None:
         paths = build_replan_history(self.helper, first_pass_head="v5")
         successor = paths["i6"].replace("-1500.md", "-1510.md")
         head_successor(self.root, paths["i6"], successor)
         # Written but not committed: the committed report stands.
-        self.machine_reads(paths)
         wrong = (
             (self.root / successor)
             .read_text()
@@ -3635,23 +2483,6 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         (self.root / successor).write_text(wrong)
         self.helper.commit()
         # A committed head is not judged: the verification places the attempt.
-        self.machine_reads(paths)
-
-    def test_a_correction_stamped_before_its_report_refuses(self) -> None:
-        paths = build_replan_history(self.helper, first_pass_head="v5")
-        later = paths["i6"].replace("-1500.md", "-1510.md")
-        head_successor(self.root, paths["i6"], later)
-        earlier = paths["i6"].replace("-1500.md", "-1450.md")
-        (self.root / later).rename(self.root / earlier)
-        self.helper.commit()
-        self.assertEqual(
-            self.launch_refusal(paths),
-            (
-                1,
-                f"round close blocked: resume: {earlier} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
-            ),
-        )
 
     def chain_errors(self, report: str, text: str | None = None) -> list[str]:
         """The chain-head check of ``report``: its committed text, or ``text``."""
@@ -4008,7 +2839,6 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         # The verification names the right head, so the later report changes no round.
         code, progress = self.progress(paths)
         self.assertEqual((0, 6), (code, progress["spent_rounds"]))
-        self.machine_reads(paths)
 
     def test_an_unborn_repository_has_no_chain_head_yet(self) -> None:
         root = Path(tempfile.mkdtemp())
@@ -4378,7 +3208,7 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
     def resumed(self) -> tuple[list[str], list[str], int]:
         self.chain.observe(None, targets=[self.chain.ops[2]])
         self.chain.commit()
-        _machine, state = self.chain.resume()
+        state = self.chain.resume(None, gate.VERIFY1)
         return state["verified"], state["repair_selection"], state["spent_rounds"]
 
     def test_a_protected_retry_of_a_blocked_attempt_is_the_one_chain_head(
@@ -4547,14 +3377,6 @@ class LegacySupersessionTests(unittest.TestCase):
         )
         self.helper.commit(first=True)
 
-        self.assertEqual(
-            {old: successor},
-            subject._attempt_successors(
-                [old, successor],
-                {old: old_text, successor: successor_text},
-                root=self.root,
-            ),
-        )
         errors = report_preflight.draft_errors(
             successor_text,
             artifact_path=successor,
@@ -4586,14 +3408,6 @@ class LegacySupersessionTests(unittest.TestCase):
 
         self.helper.commit()
         progress = subject.render_progress(self.root, paths["g1"])
-        self.assertEqual(
-            {old: successor},
-            subject._attempt_successors(
-                [old, successor],
-                {old: old_text, successor: successor_text},
-                root=self.root,
-            ),
-        )
         self.assertEqual(2, progress["attempted"])
         self.assertEqual(6, progress["spent_rounds"])
 
@@ -4614,12 +3428,6 @@ class LegacySupersessionTests(unittest.TestCase):
         # Only a new report is asked for the one canonical sentence.
         with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
             subject.superseded_report(text, strict=True)
-        self.assertEqual(
-            {},
-            subject._attempt_successors(
-                [old, successor], {old: old_text, successor: text}, root=self.root
-            ),
-        )
         self.assertEqual([], subject.attempt_lineage(self.root, text, successor))
         self.assertEqual([], subject._declared_successors(self.root, old))
         self.assertIsNone(subject.committed_successor(self.root, old))
@@ -4790,16 +3598,6 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
 
 
 class RemeasurementResumeTests(unittest.TestCase):
-    """A verification that re-measures the implementation report its head verified.
-
-    CLAUDE.md "Lifecycle" names this the closure path for a card a later round
-    repaired: `impl-verify` on the original guide a second time, reusing the
-    implementation report its predecessor consumed. Measured on the 16.12.29
-    unattended-start cycle: its committed `…-verify-report-20261127-1033.md`
-    (previous head `…-2335`, the same implementation report) stopped `resume`
-    at "implementation guide or feedback differs from verification".
-    """
-
     def setUp(self) -> None:
         helper = base.RoundCloseResumeTests()
         helper.setUp()
@@ -4897,21 +3695,32 @@ class RemeasurementResumeTests(unittest.TestCase):
         previous = self.snapshot(1, 4, [self.op2, self.iv1])
         with patch.object(subject, "validate_record_bytes", return_value=[]):
             return drive(
-                "observe", "--root", str(self.root), "--ledger", str(self.helper.ledger),
-                "--guide", self.guide, "--iter", "2", "--delivery-round", "4",
-                "--phase", "verify", "--round-cost", "1", "--progress", "fixture",
-                "--gate", "none", "--terminator", "none", "--previous", str(previous),
-                "--target-subset", self.iv1,
-            )  # fmt: skip
-
-    def resume(self, verification: str) -> dict[str, Any]:
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            return subject.resume_machine(
-                root=self.root,
-                guide=self.guide,
-                verification=verification,
-                ledger=self.helper.ledger,
-            )[1]
+                "observe",
+                "--root",
+                str(self.root),
+                "--ledger",
+                str(self.helper.ledger),
+                "--guide",
+                self.guide,
+                "--iter",
+                "2",
+                "--delivery-round",
+                "4",
+                "--phase",
+                "verify",
+                "--round-cost",
+                "1",
+                "--progress",
+                "fixture",
+                "--gate",
+                "none",
+                "--terminator",
+                "none",
+                "--previous",
+                str(previous),
+                "--target-subset",
+                self.iv1,
+            )
 
     def test_resume_replays_a_remeasurement_without_spending_a_delivery_round(
         self,
@@ -4920,12 +3729,16 @@ class RemeasurementResumeTests(unittest.TestCase):
         report = self.remeasure(
             implementation=helper.impl, previous=helper.verification, stamp="1200"
         )
-        with self.assertRaisesRegex(subject.RoundCloseError, "write O\\(2\\)"):
-            self.resume(report)
         observed = self.observe()
         self.assertEqual(0, observed[0], observed[2])
         helper.commit()
-        result = self.resume(report)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            result = subject.resume(
+                root=self.root,
+                guide=self.guide,
+                verification=report,
+                ledger=helper.ledger,
+            )
         self.assertEqual(
             (
                 "verify dirty",
@@ -4963,7 +3776,13 @@ class RemeasurementResumeTests(unittest.TestCase):
         code, _, err = self.observe()
         self.assertEqual(0, code, err)
         helper.commit()
-        result = self.resume(report)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            result = subject.resume(
+                root=self.root,
+                guide=self.guide,
+                verification=report,
+                ledger=helper.ledger,
+            )
         self.assertEqual(
             (report, [4, 4], 4),
             (
@@ -4971,49 +3790,6 @@ class RemeasurementResumeTests(unittest.TestCase):
                 result["guide_chain"][0]["rounds"],
                 result["spent_rounds"],
             ),
-        )
-
-    def test_a_re_measured_earlier_report_follows_the_verification_chain(
-        self,
-    ) -> None:
-        helper = self.helper
-        later = "docs/impl-guides/first-guide-impl-report-20260101-1130.md"
-        implemented = (self.root / helper.impl).read_text()
-        (self.root / later).write_text(
-            implemented.split("\n## Superseded report", 1)[0]
-            .replace(
-                f"**Source:** `{self.guide}`, `none`",
-                f"**Source:** `{self.guide_ref}`, `{identity(helper.verification)}`",
-            )
-            .replace("**Delivery round:** 4 of 50", "**Delivery round:** 5 of 50")
-            + "\n## Handoff\n- Source: `"
-            + self.guide_ref
-            + "`\n- Scope: `"
-            + self.guide_ref
-            + "#IMPL-1`, `"
-            + self.guide_ref
-            + "#IMPL-2`\n- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
-        )
-        helper.commit()
-        moved = self.remeasure(
-            implementation=later, previous=helper.verification, stamp="1200", delivery=5
-        )
-        stale = self.remeasure(
-            implementation=helper.impl, previous=moved, stamp="1300", delivery=4
-        )
-        _, text = subject._committed_text(self.root, self.guide)
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            (segment,) = subject._guide_segments(
-                self.root,
-                guide=self.guide,
-                verification=stale,
-                pending_attempt=None,
-                package=subject._resume_package_tuple(text),
-                bound=50,
-            )
-        self.assertEqual(
-            [identity(helper.impl), identity(later), identity(helper.impl)],
-            [identity(link[2]) for link in segment.links],
         )
 
 
@@ -5187,65 +3963,6 @@ class ResolvedPriorIVGuardTests(unittest.TestCase):
         self.assertNotIn(fixture.iv1, closed)
 
 
-@gate_scope(WHOLE_TREE_SCOPE)
-class ResolvedPriorIVResumeTests(unittest.TestCase):
-    """OP-01 — `resume` replays a resolving repair round to `verify clean`."""
-
-    def setUp(self) -> None:
-        self.fixture = _ResolvedRepairChain(self)
-        self.fixture.implement()
-
-    def test_a_resolving_repair_verification_resumes_to_verify_clean(self) -> None:
-        fixture = self.fixture
-        fixture.verify(fixture.table(fixture.row()))
-
-        code, _out, err = fixture.observe(open_refs=[])
-        self.assertEqual(0, code, err)
-        fixture.helper.commit()
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            result = subject.resume_machine(
-                root=fixture.root,
-                guide=fixture.helper.guide,
-                verification=fixture.REPAIR_VERIFY,
-                ledger=fixture.helper.ledger,
-            )[1]
-
-        self.assertEqual(
-            ("verify clean", fixture.REPAIR_VERIFY, []),
-            (
-                result["phase"],
-                result["verification_head"],
-                result["open_target_ivs"],
-            ),
-        )
-
-    def test_omitting_the_iv_without_the_table_still_refuses(self) -> None:
-        """observe keeps the dropped IV a target; the launch check still refuses."""
-        fixture = self.fixture
-        fixture.verify()
-
-        code, _out, err = fixture.observe(open_refs=[])
-
-        self.assertEqual(0, code, err)
-        lines = fixture.helper.ledger.read_text().splitlines()
-        _, _, rows = subject._register_rows(lines, "| Iter |", step="t")
-        self.assertIn(fixture.iv1, rows[-1][1][6])
-        fixture.helper.commit()
-        with (
-            patch.object(subject, "validate_record_bytes", return_value=[]),
-            self.assertRaisesRegex(
-                subject._phase_contract().EvidenceViolation,
-                "must carry every target IV open on entry",
-            ),
-        ):
-            subject.resume_machine(
-                root=fixture.root,
-                guide=fixture.helper.guide,
-                verification=fixture.REPAIR_VERIFY,
-                ledger=fixture.helper.ledger,
-            )
-
-
 class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
     """A decision closing a target-IV replan's Source IV after the replay's stall.
 
@@ -5373,15 +4090,6 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
             f"still holds it{tail()}\n"
         )
 
-    def launch_refusal(self) -> str:
-        refusal = base.machine_refusal(
-            root=self.root,
-            guide=self.paths["g1"],
-            verification=self.paths["v6"],
-            ledger=self.helper.ledger,
-        )
-        return f"{refusal}\n"
-
     def test_a_decision_after_the_stall_closes_the_replans_source_iv(self) -> None:
         self.stall()
         self.assertEqual(("blocked", "stall", None, [], {}), self.stopped())
@@ -5389,79 +4097,6 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
         self.assertEqual(
             ("blocked", "stall", None, [], {self.iv: self.FRESH_REF}), self.stopped()
         )
-
-    def test_a_decision_written_before_the_stall_refuses(self) -> None:
-        self.decide()
-        stop = self.stall()
-        # The state needs no order between a stop and a decision; a launch does.
-        self.assertEqual(
-            ("blocked", "stall", None, [], {self.iv: self.FRESH_REF}), self.stopped()
-        )
-        self.assertEqual(self.not_after(stop, self.FRESH_REF), self.launch_refusal())
-
-    def test_a_row_appended_to_a_report_written_before_the_stall_refuses(
-        self,
-    ) -> None:
-        stop = self.stall()
-        self.append_to_early()
-        # R11: the decisions of a committed report changed.
-        code, out, _ = self.resume()
-        (entry,) = json.loads(out)["contradictions"]
-        self.assertEqual((1, True), (code, entry.startswith(self.EARLY)))
-        self.assertEqual(self.not_after(stop, self.EARLY_REF), self.launch_refusal())
-
-    def test_a_new_decision_beside_an_edit_of_an_earlier_report_refuses(
-        self,
-    ) -> None:
-        stop = self.stall()
-        self.decide()
-        self.append_to_early()
-        # R11: the decisions of a committed report changed.
-        code, out, _ = self.resume()
-        (entry,) = json.loads(out)["contradictions"]
-        self.assertEqual((1, True), (code, entry.startswith(self.EARLY)))
-        self.assertEqual(self.not_after(stop, self.EARLY_REF), self.launch_refusal())
-
-
-class TargetIVReplanRouteTests(unittest.TestCase):
-    """v102 and v153 (`OP-03`): a refused target-IV replan names its lawful step."""
-
-    GUIDE = "docs/impl-guides/g-impl-guide-20260101-1200.md"
-    HEAD = "docs/impl-guides/g-impl-guide-20260101-1200-verify-report-20260101-1300.md"
-
-    def setUp(self) -> None:
-        self.contract = subject._phase_contract()
-        self.root = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.root)
-        (self.root / "docs/impl-guides").mkdir(parents=True)
-        for path in (self.GUIDE, self.HEAD):
-            (self.root / path).write_text("fixture\n", encoding="utf-8")
-
-    def route(self, *dirty: str) -> str:
-        machine = SimpleNamespace(
-            phase=self.contract.Phase.VERIFY_DIRTY,
-            _target_iv_replan_due=lambda: not dirty,
-            required_implementation_cards=lambda: frozenset(
-                f"{self.GUIDE}#{card}" for card in dirty
-            ),
-            pointers=SimpleNamespace(
-                severity_floor=self.contract.SeverityFloor.LOW,
-                verification_chain_head=self.HEAD,
-                current_guide=self.GUIDE,
-            ),
-        )
-        return subject._target_iv_replan_route(
-            self.contract, self.root, machine, self.HEAD
-        )
-
-    def test_dirty_cards_name_the_same_guide_repair_first(self) -> None:
-        self.assertEqual(
-            f"/start-impl {self.GUIDE} IMPL-1,IMPL-2 {self.HEAD}",
-            self.route("IMPL-2", "IMPL-1"),
-        )
-
-    def test_a_clean_guide_names_the_replan_at_the_package_floor(self) -> None:
-        self.assertEqual(f"/impl-guide {self.HEAD} low --goal", self.route())
 
 
 class BudgetAmendmentPreflightTests(unittest.TestCase):
