@@ -530,6 +530,33 @@ class WaveDriverRouteTests(unittest.TestCase):
         with self.assertRaisesRegex(subject.WaveDriverError, "--target is at"):
             subject._ensure_verify_target(fixture.root, target, fixture.base)
 
+    def test_launch_verify_refuses_an_inner_target_before_any_step(self) -> None:
+        fixture = self.fixture(
+            wave_driver_tests.LaunchVerifyTests,
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
+        )
+        out = fixture.directory / "route-inner-target"
+        code, _stdout, stderr = self.launch_verify(
+            fixture, out, "--target", str(fixture.root / "inner")
+        )
+        self.assertNotEqual(0, code)
+        self.assertIn("--target must be outside the source repository", stderr)
+        self.assertFalse(out.exists())
+
+    def test_the_verify_refusals_name_each_flag_once(self) -> None:
+        fixture = self.fixture(
+            wave_driver_tests.LaunchVerifyTests,
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
+        )
+        for flag, value in (("--model", "claude-opus-5-6"), ("--effort", " ")):
+            with self.subTest(flag=flag):
+                code, _stdout, stderr = self.launch_verify(
+                    fixture, fixture.directory / "route-refused", flag, value
+                )
+                self.assertNotEqual(0, code)
+                route = stderr.partition("Next: ")[2]
+                self.assertEqual(1, route.count(flag), stderr)
+
     def test_launch_verify_checks_the_judgment_floor_before_creating_step_artifacts(
         self,
     ) -> None:

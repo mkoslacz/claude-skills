@@ -7659,6 +7659,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             missing.append("--guide")
         if missing:
             admission.error(f"admitted-state needs {', '.join(missing)}")
+    if args.command == "plan-admission" and not args.guide.exists():
+        args.guide = args.root / args.guide
     register = getattr(args, "failure_register", None)
     if register is not None and not getattr(args, "observed_against", None):
         # Complete or not written: an entry that cannot name what it was observed

@@ -5789,7 +5789,7 @@ def integration_final_owner_for_commit(commit: str) -> str:
     if FULL_SHA.fullmatch(commit) is None:
         raise WaveDriverError(
             "integration-final owner needs a full commit SHA; "
-            + next_step(f"{LAUNCH_VERIFY_ROUTE} --head <full head SHA>")
+            + next_step(LAUNCH_VERIFY_ROUTE)
         )
     return f"{FINAL_INTEGRATION_OWNER}-{commit[:12]}"
 
@@ -5880,13 +5880,18 @@ def default_outcome_target(root: Path, out: Path) -> Path:
     return parent / f"{root.name}-{digest}"
 
 
-def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
+def _require_outer_target(root: Path, target: Path) -> None:
     root, target = root.resolve(), target.resolve()
-    if target == root or target.is_relative_to(root):
+    if target.is_relative_to(root):
         raise WaveDriverError(
             "WAVE_DRIVER_VERIFY: --target must be outside the source repository; "
             + next_step(f"{LAUNCH_VERIFY_ROUTE} --target <a path outside {root}>")
         )
+
+
+def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
+    _require_outer_target(root, target)
+    root, target = root.resolve(), target.resolve()
     if target.exists():
         if target.is_dir() and not any(target.iterdir()):
             # A directory the caller created is theirs to fill; the payload step
@@ -9405,7 +9410,7 @@ def close_round(
             f"--wave {wave} --integration-base {head} {handed} "
             f"--required-readings {shlex.quote(str(readings_file))} "
             "--model <family alias> --effort <effort> --run-nonce <nonce> "
-            f"--target <clean checkout at the report commit> --out {shlex.quote(str(verification_out))}"
+            f"--out {shlex.quote(str(verification_out))}"
         )
         # OP-03: the whole post-close route, so no coordinator re-derives it.
         round_close_tool = f"python3 {shlex.quote(str(tools / 'round_close.py'))}"
@@ -9475,12 +9480,14 @@ def close_round(
                 ),
             ),
             (
-                "Launch the closing outcome review.",
+                "Launch the closing outcome review, commit its report as in step 6, then repeat "
+                "step 7 with `--terminator success --outcome <outcome report path>`: that "
+                "`observe` also writes the closing stage row. Commit what it wrote.",
                 (
                     f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-outcome "
                     f"--root {shlex.quote(str(root))} "
                     f"--guide {shlex.quote(guide)} --source <source report> "
-                    "--verification <verification report path> --head <verification commit> "
+                    "--verification <verification report path> --head <HEAD> --ledger <ledger> "
                     f"{shlex.join(collection_parts)} "
                     f"--collection {shlex.quote(str(verification_out / 'collect-final.json'))} "
                     "--model <family alias> --effort <effort> --run-nonce <nonce> "
@@ -10532,19 +10539,19 @@ def launch_verify(
     if not FULL_SHA.match(inputs.head):
         raise WaveDriverError(
             "WAVE_DRIVER_VERIFY: --head must be a full commit SHA; "
-            + next_step(f"{LAUNCH_VERIFY_ROUTE} --head <full head SHA>")
+            + next_step(LAUNCH_VERIFY_ROUTE)
         )
     if claude_model(inputs.model) is not None or not re.fullmatch(
         r"[a-z]+", inputs.model
     ):
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --model must be the family alias, not {inputs.model!r}; "
-            + next_step(f"{LAUNCH_VERIFY_ROUTE} --model <family alias>")
+            + next_step(LAUNCH_VERIFY_ROUTE)
         )
     if not inputs.effort.strip():
         raise WaveDriverError(
             "WAVE_DRIVER_VERIFY: --effort must be explicit; "
-            + next_step(f"{LAUNCH_VERIFY_ROUTE} --effort <effort>")
+            + next_step(LAUNCH_VERIFY_ROUTE)
         )
     from tools.round_evidence import (
         FULL_GATE_RUNS_HEADING,
@@ -10772,6 +10779,7 @@ def launch_verify(
         else None
     )
     target = inputs.target or default_verify_target(root, out)
+    _require_outer_target(root, target)
 
     # Under Antigravity the verifier is one swarm plan member at the judgment
     # floor, read against the saved listing; --model and --effort name no agy pair.
@@ -11826,7 +11834,7 @@ def launch_outcome(
         agy_route = _agy_judgment_route(inputs.agy_listing)
     elif inputs.agy_listing is not None:
         raise refuse("--agy-models belongs to --runtime antigravity")
-    if inputs.target is None or agy_route is not None:
+    if inputs.target is None or agy_route is not None or not target.exists():
         try:
             _ensure_outcome_target(root, target, inputs.head)
         except WaveDriverError as error:

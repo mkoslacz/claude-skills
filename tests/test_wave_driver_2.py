@@ -8556,6 +8556,16 @@ class LaunchOutcomeDefaultTargetTests(unittest.TestCase):
             context["protected_dispatch"]["envelope"]["canonical_cwd"],
         )
 
+    def test_a_named_target_that_does_not_exist_is_provisioned(self) -> None:
+        case = self.fixture()
+        case.target.rmdir()
+
+        code, result, err = case.launch_outcome()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(case.head, git(case.target, "rev-parse", "HEAD"))
+        self.assertEqual("", git(case.target, "status", "--porcelain"))
+
     def test_an_existing_clean_target_at_head_is_reused(self) -> None:
         case = self.fixture()
         target = self.default_target(case)
@@ -10217,12 +10227,17 @@ class PostCloseSequenceTests(unittest.TestCase):
             "--source",
             "--verification",
             "--head",
+            "--ledger",
             "--collection",
             "--model",
             "--effort",
             "--run-nonce",
             "--out",
         )
+        # Both launches provision their own checkout; the outcome runs at HEAD, which
+        # holds the observation, not at the verification commit.
+        self.assertEqual(["<HEAD>"], self.values(outcome, "--head"))
+        self.assertNotIn("--target", verify)
         self.assertNotIn("--target", outcome)
         for words in (dispatcher, observe, resume, outcome):
             self.assertEqual(root, self.values(words, "--root"))

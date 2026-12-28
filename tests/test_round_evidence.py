@@ -5382,6 +5382,15 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
         self.assertEqual(json.loads(out.getvalue())["refusals"], [])
 
+        # A relative guide that the current directory lacks is read under --root.
+        out = io.StringIO()
+        with redirect_stdout(out):
+            status = evidence.main(
+                ["plan-admission", "--root", str(plan.parent), "--guide", plan.name]
+                + ["--wave", "1", "--cards", "IMPL-2"]
+            )
+        self.assertEqual((status, json.loads(out.getvalue())["refusals"]), (0, []))
+
         calls = [
             {
                 "agent": agent,
