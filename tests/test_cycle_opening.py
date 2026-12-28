@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from tests import test_delivery_flow_e2e as base
 from tools import cycle_opening, cycle_fold, round_close, wave_driver
+from tools.refusal_route import untail
 
 DRAFT = """# Goal — fixture delivery flow
 
@@ -137,7 +138,30 @@ class OpenCycleTests(base.DeliveryFlowFixture):
                     f"A  {path}", base.git(self.root, "status", "--porcelain")
                 )
                 self.assertEqual(text, (self.root / path).read_bytes().decode())
+                # Only the index holds it now: nothing on disk warns of the loss.
+                (self.root / path).unlink()
+                self.assertEqual(1, self.open_cycle()[0])
+                self.assertEqual(
+                    text.strip(), base.git(self.root, "show", f":{path}").strip()
+                )
                 base.git(self.root, "rm", "-q", "-f", "--", path)
+
+    def test_a_staged_version_of_the_guide_is_not_replaced(self) -> None:
+        guide = self.root / self.guide
+        committed = guide.read_bytes()
+        guide.write_bytes(committed + b"\nstaged only\n")
+        base.git(self.root, "add", "--", self.guide)
+        guide.write_bytes(committed)
+        code, _out, err = self.open_cycle()
+        self.assertEqual(1, code)
+        self.assertIn("the index holds another version", err)
+        self.assertIn("staged only", base.git(self.root, "show", f":{self.guide}"))
+
+    def test_a_plan_only_package_stays_plan_only(self) -> None:
+        code, out, err = self.open_cycle("--plan-only")
+        self.assertEqual((0, None), (code, json.loads(out)["prepare"]), err)
+        code, again, err = self.open_cycle()
+        self.assertEqual((0, json.loads(out)), (code, json.loads(again)), err)
 
     def test_a_section_nobody_wrote_stops_the_package(self) -> None:
         for name in cycle_opening.JUDGED_SECTIONS:
@@ -161,6 +185,7 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         code, _out, err = self.open_cycle()
         self.assertEqual(1, code)
         self.assertIn("stray.txt", err)
+        self.assertEqual(round_close.NEXT_OPEN_CYCLE, untail(err.strip())[1])
         self.assertEqual(self.head, base.git(self.root, "rev-parse", "HEAD"))
         base.git(self.root, "rm", "-q", "--cached", "-f", "stray.txt")
         (self.root / "stray.txt").unlink()

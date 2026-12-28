@@ -682,6 +682,9 @@ Sub-sections and `## Suggested Memory Updates`: `references/impl-verify-template
   target IV — `/impl-guide {this exact report path} {floor}{PROFILE}` in-package or `... low` outside
 ```
 
+When the launch payload calls publication `host-owned`, stop here and return the lines it names; the
+orchestrator does the rest.
+
 Stage this report by exact path, then run `python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py
 --root <target-repository> --path <report> --execute`; follow `references/review-lifecycle.md` →
 `### Staged role gate`. It derives

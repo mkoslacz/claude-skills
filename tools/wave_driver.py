@@ -9240,10 +9240,19 @@ def close_round(
         kit = run_dir / "report-kit"
         agy = declared.get("agy") or {}
         started = (
-            f"Swarm-launch `{kit}/signer-run/signer.agy-plan.json` and retain its record. "
+            f"Swarm-launch `{kit}/signer-run/signer.agy-plan.json`, then keep its record with "
+            f"`agy_models.py retain --plan <that plan> --coordinator <conversation ID> "
+            f"--records-dir {kit}/agy`. "
             if agy
             else f"Launch `{kit}/signer-run/signer.workflow.js` with the Workflow tool and "
             'args `{"launchedAt": <epoch milliseconds at launch>}`. '
+        )
+        record = (
+            "the record that command printed"
+            if agy
+            else "directory of the author launch transcript"
+            if declared_runtime == LAUNCH_RUNTIME
+            else "the author's rollout file"
         )
         report_command = (
             f"python3 {shlex.quote(str(tools / 'round_close.py'))} report-kit --root {shlex.quote(str(root))} "
@@ -9260,11 +9269,11 @@ def close_round(
             (
                 f"{started}When the author returns, publish: "
                 "the command records the authorship, commits the report and launches the verifier.",
-                f"{_publish_command(kit)} --native <directory of the author launch transcript> "
+                f"{_publish_command(kit)} --native <{record}> "
                 "--model <family alias> --effort <effort> --trailer <each commit trailer>",
             ),
             (
-                "Start the `workflow` the command prints, then run the `publish` it prints for that "
+                f"Start the `{'plan' if agy else 'workflow'}` the command prints, then run the `publish` it prints for that "
                 "launch, and so on. After the verifier it commits the report, observes the round, "
                 "commits the observation and launches the outcome review that is due. It stops at the "
                 "first refusal, and the same command goes on from there. With no `launch`, follow "
@@ -10155,7 +10164,8 @@ def collect_judgment(out: Path, *, toolkit: Path = TOOLKIT_ROOT) -> dict[str, An
     if not collection.is_file():
         raise refuse(
             f"no collection record at {collection}; kill the member, run "
-            f"`agy_models.py retain --records-dir {records}`, then collect"
+            f"`agy_models.py retain --plan <plan> --coordinator <conversation ID> "
+            f"--records-dir {records}`, then publish"
         )
     draft = Path(str(envelope.get("report_draft")))
     root = Path(str(envelope.get("canonical_cwd")))
@@ -10292,7 +10302,10 @@ def _record_launch(
     """Keep *inputs* and the *launch* beside each other for the `publish` that follows."""
 
     launch["publish"] = _publish_command(inputs.out)
-    (inputs.out / attempt_identity.LAUNCH_INPUTS_NAME).write_text(
+    kept = inputs.out / attempt_identity.LAUNCH_INPUTS_NAME
+    # Whole or absent: a stopped call never leaves half a launch behind.
+    partial = kept.with_suffix(".partial")
+    partial.write_text(
         json.dumps(
             {"command": command, "root": str(root), **asdict(inputs), "launch": launch},
             default=str,
@@ -10302,6 +10315,7 @@ def _record_launch(
         + "\n",
         encoding="utf-8",
     )
+    partial.replace(kept)
 
 
 def _kept_launch(parent: Path, name: str, **wanted: str) -> dict[str, Any] | None:
@@ -10345,9 +10359,10 @@ PUBLISH_STEPS = {
 PUBLISH_STEPS["outcome"] = PUBLISH_STEPS["verification"]
 #: The hand route of a launch made before `publish` existed.
 PUBLISH_BY_HAND = (
-    f"git -C <repo> add -- <report>, {_tool('lifecycle_gate_dispatch.py')} --root <repo> --path <report> --execute "
-    "--then-commit --message-file <message> --capture-base <HEAD> --capture-output "
-    "<capture.json>, then round_close.py observe and resume"
+    f"git -C <repo> add -- <report> && {_tool('lifecycle_gate_dispatch.py')} --root <repo> --path <report> "
+    "--execute --then-commit --message-file <message> --capture-base <HEAD> "
+    f"--capture-output <capture.json> && {_tool('round_close.py')} resume --root <repo> "
+    "--guide <guide> --verification <verification report> --ledger <ledger>"
 )
 
 
@@ -10403,6 +10418,7 @@ def publish(
         try:
             path = committed_physical_path(root, "HEAD", named)
         except AbsentArtifact:
+            round_close.require_one_version(root, "publish", named)
             return None
         return blob_at(root, "HEAD", path)
 
@@ -10473,8 +10489,7 @@ def publish(
             raise WaveDriverError(
                 f"WAVE_DRIVER_PUBLICATION: the author signed {decisions['report_sha256']}; "
                 f"their judgment.json{f' or {named}' if found is not None else ''} now says "
-                "something else; "
-                + next_step(f"{_tool('report_kit.py')} sign {shlex.quote(str(launch))}")
+                "something else; " + next_step(report_kit.sign_command(launch))
             )
         if held is not None:
             done("commit-report", f"HEAD holds {named}")

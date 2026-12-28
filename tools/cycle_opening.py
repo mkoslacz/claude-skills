@@ -21,7 +21,7 @@ from typing import Any
 from tools import inner_redispatch, report_preflight, round_close
 from tools import tier_honouring as tier
 from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 GOAL_TEMPLATE = TOOLKIT_ROOT / "references" / "goal-loop.md"
@@ -35,7 +35,9 @@ FENCE = r"(?ms)^```{kind}\n({start}.*?)^```$"
 
 
 def refuse(detail: str) -> round_close.RoundCloseError:
-    return round_close.RoundCloseError(f"open-cycle: {detail}; {next_step()}")
+    return round_close.RoundCloseError(
+        f"open-cycle: {detail}; {next_step(round_close.NEXT_OPEN_CYCLE)}"
+    )
 
 
 def template(path: Path, kind: str, start: str) -> str:
@@ -98,11 +100,12 @@ def parked(root: Path) -> str:
     )
 
 
-def package_condition(root: Path, plan: str) -> str:
-    """The Goal condition the committed cycle plan embeds."""
+def package_condition(root: Path, plan: str) -> tuple[str, bool]:
+    """The Goal condition the committed cycle plan embeds, and whether it is plan-only."""
     committed = committed_physical_path(root, "HEAD", plan)
     text = blob_at(root, "HEAD", committed).decode("utf-8")
-    return text.split("~~~text\n", 1)[-1].split("\n~~~", 1)[0]
+    condition = text.split("~~~text\n", 1)[-1].split("\n~~~", 1)[0]
+    return condition, "**Execution mode:** plan-only" in text
 
 
 def open_cycle(
@@ -133,7 +136,16 @@ def open_cycle(
             f"{plan_path} has {len(held)} committed ledgers: {', '.join(held)}"
         )
     if held:
-        return opened_package(scope, held[0], planned, plan_only)
+        return opened_package(scope, held[0], planned)
+    round_close.require_one_version(root, "open-cycle", guide, goal_path, plan_path)
+    names = [goal_path, plan_path, f":(glob)**/{Path(plan_path).stem}-ledger-*"]
+    status = ["status", "--porcelain", "--untracked-files=all", "--", *names]
+    if left := round_close.git(root, "open-cycle/left", *status):
+        raise round_close.RoundCloseError(
+            f"open-cycle: a stopped call or somebody else left {left!r}; read these "
+            "files, remove them if nobody needs them and run the same command; "
+            + next_step(shlex.join(["git", "-C", str(root), *status]))
+        )
     name, sections = judged(goal_draft.read_text(encoding="utf-8"))
     guard = report_preflight._guard()
     cards = guard.parse_artifact(root, round_close.artifact_file(root, guide)).cards
@@ -280,7 +292,7 @@ def open_cycle(
                     *("--capture-output", str(Path(scratch) / "capture.json")),
                 ],
             )
-    except BaseException:
+    except BaseException as error:
         # Only what this call wrote; a commit that stands keeps its files.
         if created and not inner_redispatch.cycle_ledgers(root, plan_path):
             round_close.git(
@@ -290,15 +302,19 @@ def open_cycle(
             )
             for path in created:
                 (root / path).unlink()
+            if isinstance(error, round_close.RoundCloseError):
+                # The step's own route names files this call just took away.
+                raise refuse(untail(error)[0]) from error
         raise
-    return opened_package(scope, opened_ledger["ledger"], planned, plan_only)
+    return opened_package(scope, opened_ledger["ledger"], planned)
 
 
 def opened_package(
-    scope: Mapping[str, Any], ledger: str, planned: Sequence[Any], plan_only: bool
+    scope: Mapping[str, Any], ledger: str, planned: Sequence[Any]
 ) -> dict[str, Any]:
     """The committed package, its condition and the first wave's launch."""
     root, first = scope["root"], min(agent.wave for agent in planned)
+    condition, plan_only = package_condition(root, scope["plan"])
     head = round_close.git(root, "open-cycle/head", "rev-parse", "HEAD").strip()
     tool = str(TOOLKIT_ROOT / "tools" / "wave_driver.py")
     prepare = ["python3", tool, "prepare", scope["guide"], str(first), head]
@@ -307,7 +323,7 @@ def opened_package(
         "goal": scope["goal"],
         "cycle_plan": scope["plan"],
         "ledger": ledger,
-        "condition": package_condition(root, scope["plan"]),
+        "condition": condition,
         "prepare": None
         if plan_only
         else shlex.join([*prepare, "--root", str(root), "--run-id", f"r1w{first}"]),

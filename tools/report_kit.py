@@ -43,6 +43,8 @@ KIT_FILES = (
     "artifact-path.txt",
     attempt_identity.LAUNCH_INPUTS_NAME,
 )
+#: What `sign` writes, over its own earlier copy only.
+SIGNED_FILES = ("report-draft.md", "decisions.json")
 #: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
 KIT_COMMAND = (
     "python3 <resolved-toolkit>/tools/round_close.py report-kit "
@@ -361,14 +363,7 @@ def _brief(
         "## Inputs",
         "",
         f"- Guide: `{guide}`",
-        *(
-            [
-                f"- Draft: `{draft}`",
-                "Edit the draft's facts into facts-signed.json and keep their authorship value unchanged: round_close.py report-author --role signer reads it, and the signature excludes it.",
-            ]
-            if draft is not None
-            else []
-        ),
+        *([f"- Earlier draft, to read only: `{draft}`"] if draft is not None else []),
         "- Run directories:",
         *(f"  - `{path}`" for path in run_dirs),
         "- Collections:",
@@ -411,7 +406,7 @@ def _brief(
             else []
         ),
         "",
-        f"Then run `python3 {shlex.quote(str(Path(__file__).resolve()))} sign {shlex.quote(str(output))}`. It refuses while a value is open, renders the report and runs the gate its commit runs. Repair `judgment.json` until it prints `ready`, and return its output.",
+        f"Then run `{sign_command(output)}`. It refuses while a value is open, renders the report and runs the gate its commit runs. Repair `judgment.json` until it prints `ready`, and return its output.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -860,7 +855,7 @@ def generate(
     artifacts = [
         output / name
         for name in (
-            *("signer-brief.md", "signer-brief.sha256", *KIT_FILES),
+            *("signer-brief.md", "signer-brief.sha256", *KIT_FILES, *SIGNED_FILES),
             f"signer-run/signer{launch_suffix}",
             "signer-run/signer-route.json",
         )
@@ -1022,6 +1017,11 @@ def generate(
     return {"schema": "report-kit-v1", "output": str(output), "roles": written}
 
 
+def sign_command(kit: Path) -> str:
+    """The author's own step, as the brief and each refusal print it."""
+    return shlex.join(["python3", str(Path(__file__).resolve()), "sign", str(kit)])
+
+
 def signed(kit: Path) -> tuple[dict[str, Any], str]:
     """The facts with the author's `judgment.json`, and the draft they render."""
 
@@ -1030,7 +1030,7 @@ def signed(kit: Path) -> tuple[dict[str, Any], str]:
 
     answers, diff = read("judgment.json"), read("diff.json")
     root = Path(read(attempt_identity.LAUNCH_INPUTS_NAME)["root"])
-    if diff is not None:
+    if diff is not None and isinstance(answers, dict):
         record = review_evidence.validate_record(
             {
                 "schema": review_evidence.RECORD_SCHEMA,
@@ -1043,7 +1043,12 @@ def signed(kit: Path) -> tuple[dict[str, Any], str]:
         answers["Diff review evidence"] = (
             f"```json\n{review_evidence.canonical_json(record)}\n```"
         )
-    facts = report_facts.judged(read("facts-draft.json"), answers)
+    try:
+        facts = report_facts.judged(read("facts-draft.json"), answers)
+    except round_close.RoundCloseError as error:
+        raise round_close.RoundCloseError(
+            f"{error}; {next_step(sign_command(kit))}"
+        ) from error
     path = (kit / "artifact-path.txt").read_text(encoding="utf-8").strip()
     return facts, report_preflight.render_draft(facts, artifact_path=path, root=root)
 
@@ -1067,7 +1072,7 @@ def sign(kit: Path) -> dict[str, Any]:
     if refusals:
         detail, route = untail(refusals)
         raise round_close.RoundCloseError(
-            f"report-kit sign: {detail}; {next_step(route)}"
+            f"report-kit sign: {detail}; {next_step(route or sign_command(kit))}"
         )
     draft = kit / "report-draft.md"
     draft.write_text(text, encoding="utf-8")

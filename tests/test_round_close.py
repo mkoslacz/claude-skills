@@ -2032,6 +2032,10 @@ class RoundCloseReportCommandTests(GitFixture):
             (f"reading re-run: {{'x': 1}} at `{self.base}` ", "trailing whitespace"),
             ("reading re-run: {'x': 1}", "names no commit"),
             ("reading re-run: {'x': 1} at `deadbee`", "names deadbee"),
+            (
+                f"reading re-run: {{'x': 1}} at `deadbee`, result `{self.base}`",
+                "names deadbee",
+            ),
         ):
             with (
                 self.subTest(evidence=evidence),

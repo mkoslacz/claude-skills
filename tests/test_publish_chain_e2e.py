@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -277,6 +278,23 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.assertEqual("", base.git(self.root, "status", "--porcelain"))
         self.assertIn("cycle complete", second["next_action"])
 
+    def test_a_launch_stopped_while_it_is_recorded_leaves_no_half(self) -> None:
+        @dataclass
+        class Inputs:
+            out: Path
+
+        inputs = Inputs(self.directory / "launch-verify-x")
+        inputs.out.mkdir()
+        with (
+            patch.object(Path, "replace", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            wave_driver._record_launch("launch-verify", self.root, inputs, {})
+        kept = (inputs.out.parent, "launch-verify")
+        self.assertIsNone(wave_driver._kept_launch(*kept))
+        wave_driver._record_launch("launch-verify", self.root, inputs, {})
+        self.assertIsNotNone(wave_driver._kept_launch(*kept))
+
     def test_publish_commits_only_what_the_author_signed(self) -> None:
         def changed(kit: Path) -> None:
             judgment, draft = kit / "judgment.json", kit / "report-draft.md"
@@ -325,7 +343,18 @@ class PublishChainTests(base.DeliveryFlowFixture):
         code, result, err = self.publish(*stop)
         self.assertEqual((1, "a note\n"), (code, note.read_bytes().decode()))
         self.assertIn("--gate 'a question' --terminator 'operator gate'", err)
+        base.git(self.root, "add", "--", recorded.decode().strip())
         note.unlink()
+        code, _result, err = self.publish()
+        self.assertEqual(1, code)
+        self.assertIn("the index holds another version", err)
+        self.assertEqual(
+            "a note",
+            base.git(self.root, "show", f":{note.relative_to(self.root)}").strip(),
+        )
+        base.git(
+            self.root, "rm", "-q", "--cached", "--", str(note.relative_to(self.root))
+        )
 
         # The observation reads committed lifecycle documents only.
         self.publish(stop_after="commit-report")

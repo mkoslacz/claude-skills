@@ -349,11 +349,10 @@ class ReportKitTests(unittest.TestCase):
             and identity(line.removeprefix("- Guide: `").removesuffix("`"))
             == identity("docs/impl-guides/fixture.md")
         )
-        self.assertEqual("- Draft: `draft-report.md`", lines[guide_line + 1])
         self.assertEqual(
-            "Edit the draft's facts into facts-signed.json and keep their authorship value unchanged: round_close.py report-author --role signer reads it, and the signature excludes it.",
-            lines[guide_line + 2],
+            "- Earlier draft, to read only: `draft-report.md`", lines[guide_line + 1]
         )
+        self.assertEqual("- Run directories:", lines[guide_line + 2])
 
         without_draft, _ = self.claude_kit(output="without-draft")
         no_draft_brief = Path(without_draft["roles"]["signer"]["brief"]).read_text(
@@ -370,7 +369,7 @@ class ReportKitTests(unittest.TestCase):
             == identity("docs/impl-guides/fixture.md")
         )
         self.assertEqual(
-            (lines[:guide_line], lines[guide_line + 3 :]),
+            (lines[:guide_line], lines[guide_line + 2 :]),
             (no_draft_lines[:no_draft_guide], no_draft_lines[no_draft_guide + 1 :]),
         )
 
@@ -1020,15 +1019,18 @@ class ReportKitTests(unittest.TestCase):
 
         close = self.run_dir / "close-round" / "06-close.out"
         close.parent.mkdir()
-        close.write_text(json.dumps({"steps": [{"step": "gate", "exit": 0}]}))
-        runs = {2: self.run_dir}
+        gate = {"step": "gate", "exit": 0, "detail": "zażółć"}
+        close.write_text(json.dumps({"steps": [gate], "padding": "x" * 500}))
+        self.assertEqual(gate, report_facts._wave_gate(self.run_dir))
+        runs = {2: gate}
         first = report_facts._gate_status(runs, 2, repair=False)
         self.assertEqual(report_facts.OPEN, first.split("; ")[0])
         repaired = report_facts._gate_status(runs, 2, repair=True).split("; ")
         self.assertEqual("wave 1: not attempted", repaired[0])
         skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         field = report_preflight.published_wave_gate_field(skill)
-        filled = report_facts._gate_status({1: self.run_dir}, 1, repair=False)
+        filled = report_facts._gate_status({1: gate}, 1, repair=False)
+        self.assertEqual("wave 1: 0 (marker present, log 10B)", filled)
         self.assertEqual(
             [],
             report_preflight.wave_gate_record_defects(
@@ -1036,10 +1038,11 @@ class ReportKitTests(unittest.TestCase):
             ),
         )
         close.write_text(json.dumps({"steps": []}))
-        self.assertEqual(
-            report_facts.OPEN,
-            report_facts._gate_status({1: self.run_dir}, 1, repair=False),
-        )
+        unread = {1: report_facts._wave_gate(self.run_dir)}
+        for repair in (False, True):
+            self.assertEqual(
+                report_facts.OPEN, report_facts._gate_status(unread, 1, repair=repair)
+            )
 
     def test_final_tests_are_filled_only_from_one_stated_count(self) -> None:
         close = self.run_dir / "close-round"
@@ -1059,7 +1062,7 @@ class ReportKitTests(unittest.TestCase):
 
     def test_a_kit_never_overwrites_a_file_of_an_earlier_one(self) -> None:
         self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
-        for name in report_kit.KIT_FILES:
+        for name in (*report_kit.KIT_FILES, "report-draft.md", "decisions.json"):
             with self.subTest(file=name):
                 output = self.root / f"kit-{name}"
                 output.mkdir()
@@ -1523,7 +1526,10 @@ class AuthorJudgmentTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, f"nobody answered .*{place}"),
             ):
                 report_facts.judged(self.facts(), answers)
-        for empty in (None, "", {"outcome": "implemented", "evidence": None}):
+        for empty in (
+            *(None, "", {"outcome": "implemented", "evidence": None}),
+            {"outcome": "implemented", "evidence": " "},
+        ):
             name = "IMPL-1" if isinstance(empty, dict) else "State"
             with self.assertRaisesRegex(ValueError, "nobody answered"):
                 report_facts.judged(self.facts(), {**self.ANSWERS, name: empty})
@@ -1532,6 +1538,23 @@ class AuthorJudgmentTests(unittest.TestCase):
                 ValueError, f"no place for {next(iter(extra))}"
             ):
                 report_facts.judged(self.facts(), {**self.ANSWERS, **extra})
+        for no_object in (None, []):
+            with self.assertRaisesRegex(ValueError, "no object"):
+                report_facts.judged(self.facts(), no_object)
+
+    def test_a_recorded_value_is_replaced_only_with_a_stated_deviation(self) -> None:
+        replaced = {**self.ANSWERS, "Result commit": "`def`"}
+        for none in ("none", "`none`", "None."):
+            with self.assertRaisesRegex(ValueError, "Result commit replaces"):
+                report_facts.judged(
+                    self.facts(), {**replaced, "Deviations from plan": none}
+                )
+        stated = {**replaced, "Deviations from plan": "the record named a stale commit"}
+        fields = report_facts.judged(self.facts(), stated)["sections"]["Summary"]
+        self.assertEqual("`def`", fields["fields"]["Result commit"])
+        # Rows under a table's header extend it.
+        extended = {**self.ANSWERS, "Warnings": "x\nmore"}
+        report_facts.judged(self.facts(), extended)
 
 
 class ReportKitRefusalRouteTests(unittest.TestCase):

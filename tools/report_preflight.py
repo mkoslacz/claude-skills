@@ -1408,9 +1408,10 @@ def _implementation_evidence_errors(lines: list[str], guide: str) -> list[str]:
         if "{" not in literal or literal.rfind("}") <= literal.find("{"):
             continue
         commits = re.findall(sha_span, evidence)
+        # The first commit a cell names is the one its reading belongs to.
         if result is None or not any(
             result[1].startswith(commit) or commit.startswith(result[1])
-            for commit in commits
+            for commit in commits[:1]
         ):
             errors.append(
                 f"{card} evidence quotes a mapping literal but names "

@@ -202,6 +202,10 @@ NEXT_PACKAGE = (
     "--ledger <ledger> --stages <stages>"
 )
 NEXT_LEDGER_INIT = f"{_TOOL} ledger-init --root <target> --facts <facts.json>"
+NEXT_OPEN_CYCLE = (
+    f"{_TOOL} open-cycle --root <target> --guide <guide> --goal-draft <Goal draft> "
+    "--pipeline <pipeline> --round-bound <N> --goal-loop <yes|no>"
+)
 NEXT_COST_PREDECESSOR = f"{NEXT_LEDGER_INIT} --cost-predecessor <ledger>@<full sha>"
 NEXT_STAGE_ROW = "check the guide's stage history against its ledger and retry"
 NEXT_OBSERVE = (
@@ -319,6 +323,17 @@ def _full_shas(*revisions: str) -> bool:
 
 def git(root: Path, step: str, *arguments: str) -> str:
     return run_step(step, ["git", "-C", str(root), *arguments]).strip()
+
+
+def require_one_version(root: Path, step: str, *paths: str) -> None:
+    """Refuse when Git's index holds other bytes of *paths* than the disk: one is lost."""
+    changed = git(root, step, "diff", "--name-only", "--", *paths)
+    if changed:
+        status = shlex.join(["git", "-C", str(root), "status", "--", *paths])
+        raise RoundCloseError(
+            f"{step}: the index holds another version of {', '.join(changed.split())} "
+            f"than the disk; keep one; {next_step(status)}"
+        )
 
 
 def _python() -> str:

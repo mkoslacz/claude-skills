@@ -20,7 +20,6 @@ from typing import Any
 from tools import attempt_identity, delegation_usage, round_close
 from tools import tier_honouring as tier
 from tools.lifecycle_paths import canonical_ref
-from tools.refusal_route import next_step
 
 OPEN = "<value>"
 INITIAL = "`none — initial/full attempt`"
@@ -43,20 +42,26 @@ def _paths(values: Sequence[object]) -> str:
     return ", ".join(map(_named, values)) or "no path"
 
 
-def _gate_status(runs: Mapping[int, Path], waves: int, *, repair: bool) -> str:
-    """Each wave gate's own exit in its run's close; `OPEN` where no record holds one."""
+def _wave_gate(run: Path) -> dict[str, Any]:
+    """The one wave-gate step the run's last close recorded, or nothing."""
+    gates: list[dict[str, Any]] = []
+    for record in sorted((run / "close-round").glob("*-close.out")):
+        steps = _json(record).get("steps") or ()
+        gates = [row for row in steps if row.get("step") == "gate"]
+    return gates[0] if len(gates) == 1 and type(gates[0].get("exit")) is int else {}
+
+
+def _gate_status(gates: Mapping[int, Any], waves: int, *, repair: bool) -> str:
+    """Each wave gate's own exit and output size; `OPEN` where no record holds one."""
     found = []
     for wave in range(1, waves + 1):
-        status = f"wave {wave}: not attempted" if repair else OPEN
-        if wave in runs:
-            status = OPEN
-            for record in sorted((runs[wave] / "close-round").glob("*-close.out")):
-                steps = _json(record).get("steps") or ()
-                exits = [row.get("exit") for row in steps if row.get("step") == "gate"]
-                if len(exits) == 1 and type(exits[0]) is int:
-                    size = record.stat().st_size
-                    status = f"wave {wave}: {exits[0]} (marker present, log {size}B)"
-        found.append(status)
+        gate = gates.get(wave)
+        if gate:
+            size = len(str(gate["detail"]).encode("utf-8"))
+            found.append(f"wave {wave}: {gate['exit']} (marker present, log {size}B)")
+        else:
+            missing = repair and gate is None
+            found.append(f"wave {wave}: not attempted" if missing else OPEN)
     return "; ".join(found) or OPEN
 
 
@@ -169,6 +174,14 @@ def prefilled(
         for agent in _json(run / "tier-resolution.json")["agents"]
     ]
     final, gates = _final_tests(runs[-1])
+    wave_gates = {
+        wave: _wave_gate(run) for wave, run in zip(numbers, runs, strict=True)
+    }
+    modes = {
+        wave: gate["argv"][gate["argv"].index("--workspace-mode") + 1]
+        for wave, gate in wave_gates.items()
+        if "--workspace-mode" in gate.get("argv", ())
+    }
     head = round_close.git(root, "report-kit/head", "rev-parse", "HEAD").strip()
     integrity, audit = _repository(root)
     briefs = [
@@ -188,9 +201,8 @@ def prefilled(
             for row in writers
         ),
         "Integration writer": (
-            f"{_paths(owners)}, captured by `close-round`; this report's own commit is "
-            f"captured after it, as `round_evidence.py capture --integration-owner "
-            f"{round_close.REPORT_CAPTURE_OWNER}` from base `{head}`"
+            f"{_paths(owners)}, captured by `close-round`; the next launch captures this "
+            f"report's own commit from base `{head}`"
         ),
         "Ownership result": "validated by `round_evidence.py collect`: "
         + "; ".join(
@@ -199,7 +211,7 @@ def prefilled(
             for row in writers
         ),
         "Wave gate exit status": _gate_status(
-            dict(zip(numbers, runs, strict=True)),
+            wave_gates,
             max(agent.wave for agent in tier.read_plan(guide_text)),
             repair=verification is not None,
         ),
@@ -212,11 +224,12 @@ def prefilled(
         .strip(),
         "Runtime and workspace mode": "; ".join(
             f"wave {wave}: `wave_driver.py prepare`, launch script "
-            f"`{Path(launch['launch_script']).name}`, one isolated worktree per writer, "
+            f"`{Path(launch['launch_script']).name}`, workspace mode {modes[wave]}, "
             "integrated by `close-round`"
             for wave, launch in zip(numbers, launches, strict=True)
         )
         if all(launch.get("launch_script") for launch in launches)
+        and len(modes) == len(runs)
         else OPEN,
         "Reasoning tier applied": "; ".join(
             f"{agent['agent']}: {agent['assigned_tier']}/{agent['start_profile']}, "
@@ -325,14 +338,21 @@ def prefilled(
     return template
 
 
-def judged(facts: dict[str, Any], answers: Mapping[str, Any]) -> dict[str, Any]:
-    """*facts* with the author's *answers*; an open value or an unknown name refuses."""
+def judged(facts: dict[str, Any], answers: Any) -> dict[str, Any]:
+    """*facts* with the author's *answers*.
+
+    An open value, an unknown name and a filled value replaced, not extended, without a
+    stated deviation refuse.
+    """
     sections, handoff = facts["sections"], facts["handoff"]
     fields = sections["Summary"]["fields"]
-    unknown = []
+    unknown, replaced = [], []
+    if not isinstance(answers, Mapping):
+        raise round_close.RoundCloseError("report-kit sign: judgment.json is no object")
     for name, answer in answers.items():
         if re.fullmatch(r"IMPL-\d+", name) and isinstance(answer, Mapping):
-            cells = [str(answer.get(key) or OPEN) for key in ("outcome", "evidence")]
+            cells = [str(answer.get(key) or "") for key in ("outcome", "evidence")]
+            cells = [cell if cell.strip() else OPEN for cell in cells]
             row = rf"(?m)^(\| `[^`]+#{name}` \|).*$"
             results = sections["Card results"]
             found = re.search(row, results)
@@ -350,15 +370,23 @@ def judged(facts: dict[str, Any], answers: Mapping[str, Any]) -> dict[str, Any]:
         if owner is None or name == "Summary":
             unknown.append(name)
         else:
+            held = owner[name]
+            if not open_values(held) and not str(answer).startswith(str(held)):
+                replaced.append(name)
             owner[name] = answer
-    still = open_values(facts)
-    if unknown or still:
-        said = (
-            f"the report has no place for {', '.join(unknown)}"
-            if unknown
-            else f"nobody answered {', '.join(still)}"
+    said = []
+    if unknown:
+        said.append(f"the report has no place for {', '.join(unknown)}")
+    if still := open_values(facts):
+        said.append(f"nobody answered {', '.join(still)}")
+    deviations = str(sections.get("Deviations from plan", "none")).strip(" `*_-.")
+    if replaced and deviations.lower().startswith("none"):
+        said.append(
+            f"{', '.join(replaced)} replaces a recorded value; say why under "
+            "`Deviations from plan`"
         )
-        raise round_close.RoundCloseError(f"report-kit sign: {said}; {next_step()}")
+    if said:
+        raise round_close.RoundCloseError(f"report-kit sign: {'; '.join(said)}")
     return facts
 
 

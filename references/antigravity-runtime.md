@@ -90,7 +90,7 @@ floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path an
 |---|---|---|
 | writer wave | `wave_driver.py prepare --orchestrator-runtime antigravity --agy-models <listing>` | `close-round`, through `read_writers` |
 | report signing | `round_close.py report-kit --runtime antigravity --agy-models <listing>` | `report-author` |
-| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | `publish <launch out>`, after `retain --records-dir <launch out>/agy`; it runs `protected_runtime_record.py --runtime antigravity` on the collection; `--preflight` reads the `swarm add` call at the floor |
+| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | `publish <launch out>`, after `agy_models.py retain --plan <plan> --coordinator <conversation ID> --records-dir <launch out>/agy`; it runs `protected_runtime_record.py --runtime antigravity` on the collection; `--preflight` reads the `swarm add` call at the floor |
 | the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | `publish <launch out>` |
 
 A writer member is named by its brief's agent slug in agy's lowercase grammar
