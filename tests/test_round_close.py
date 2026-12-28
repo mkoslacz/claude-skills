@@ -6640,6 +6640,21 @@ class RoundCloseProgressTests(GitFixture):
         self.assertIn("exactly one of --progress or --progress-render", refused)
 
 
+class RoleMarkerTests(unittest.TestCase):
+    def test_a_minted_report_name_carries_its_role_and_a_dropped_marker_shows(
+        self,
+    ) -> None:
+        """A dropped marker would make every marker gate go quiet, not red."""
+        stem = "docs/impl-guides/plumbrule-naming"
+        self.assertEqual(
+            ["verify-report", "impl-report", None],
+            [
+                subject._role(f"{stem}{marker}20260902-1130.md")
+                for marker in ("-verify-report-", "-impl-report-", "-")
+            ],
+        )
+
+
 class ReplanSourceCountTests(unittest.TestCase):
     """A Goal-package replan guide names exactly one `Source`, or resume says so."""
 

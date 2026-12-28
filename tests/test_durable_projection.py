@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -323,6 +324,99 @@ class DurableProjectionTests(unittest.TestCase):
             },
             projection,
         )
+
+    def test_an_altered_legacy_terminal_ledger_is_refused(self) -> None:
+        """The retained reader still tells a committed attestation from an edited one."""
+        source = Path(__file__).resolve().parents[1]
+        artifact = (
+            "docs/impl-guides/"
+            "review-cycle-protected-prerequisites-20260930-2244-ledger-20261001-1217.md"
+        )
+        commit = "673158feb3928bf809853aee6f112b39ff0359b6"
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name).resolve() / "copy"
+
+        def git(*arguments: str, text: str | None = None) -> str:
+            return subprocess.run(
+                ["git", "-C", str(root), *arguments],
+                input=text,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+
+        subprocess.run(
+            ["git", "clone", "-q", "--shared", "--no-checkout", str(source), str(root)],
+            check=True,
+        )
+        original = git("show", f"{commit}:{artifact}")
+        (root / artifact).parent.mkdir(parents=True)
+
+        def rebound(text: str) -> str:
+            digest = artifact_content_digest(text)
+            return re.sub(
+                r'("artifact_sha256":")(?:sha256:)?[0-9a-f]{64}',
+                rf"\g<1>{digest}",
+                text,
+            )
+
+        def refusal(text: str) -> str:
+            (root / artifact).write_text(text, encoding="utf-8")
+            git("read-tree", commit)
+            blob = git("hash-object", "-w", "--stdin", text=text).strip()
+            git("update-index", "--cacheinfo", f"100644,{blob},{artifact}")
+            tree = git("write-tree").strip()
+            changed = git(
+                *("-c", "user.name=x", "-c", "user.email=x@example.invalid"),
+                *("commit-tree", tree, "-p", commit, "-m", "x"),
+            ).strip()
+            git("update-ref", "--no-deref", "HEAD", changed)
+            with self.assertRaises(ProjectionRefused) as refused:
+                project_artifact(root, artifact, changed)
+            return str(refused.exception)
+
+        def changed_once(pattern: str, new: str) -> str:
+            text, count = re.subn(pattern, new, original, count=1, flags=re.DOTALL)
+            self.assertEqual(1, count, pattern)
+            return text
+
+        for name, text, message in (
+            (
+                "receipt bytes",
+                changed_once(r'("prompt_bytes":\{[^}]*"value":)', r"\g<1>9"),
+                "runtime cost receipt artifact digest is stale",
+            ),
+            (
+                "bound receipt bytes",
+                rebound(changed_once(r'("prompt_bytes":\{[^}]*"value":)', r"\g<1>9")),
+                "terminal ledger receipt does not bind its owner's admitted launch",
+            ),
+            (
+                "bound wall clock",
+                rebound(
+                    changed_once(r'("wall_clock_seconds":\{[^}]*"value":)', r"\g<1>9")
+                ),
+                "terminal ledger receipt wall clock is not its owner's "
+                "admission-to-completion interval",
+            ),
+            (
+                "header state",
+                rebound(changed_once(r"\*\*State:\*\* success", "**State:** blocked")),
+                "terminal ledger native result does not match its header state",
+            ),
+            (
+                "assessment",
+                rebound(
+                    changed_once(
+                        r"(## Independent terminal assessment\n\n)", r"\g<1>Edited. "
+                    )
+                ),
+                "terminal ledger assessment differs from its native result",
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(message, refusal(text))
 
     def test_manual_cost_vector_with_stale_digest_is_refused(self) -> None:
         root, _, _ = self._committed_fixture(manual="- **Cost vector:** launches 1\n")

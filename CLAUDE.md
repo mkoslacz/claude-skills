@@ -82,7 +82,7 @@ the dirty verification head is the only guide root and the cards source its open
 that cites an IV together with another finding is refused. There is no generic ancestry list,
 artifact discovery, or second lifecycle state store. An open historical reader-adjudication IV
 (entered by observation, naming an earlier guide's card) keeps the chain dirty and is carded by that
-direct-only replan through `HistoricalTargetIVProvenance`, one card sourcing only it; the card's own
+direct-only replan, one card sourcing only it; the card's own
 verification closes it, with no operator row required.
 
 An independently adjudicated reader defect blocking a dirty card uses the same-guide committed
@@ -100,7 +100,7 @@ dependency supplement; preflight checks prerequisites before dispatch and fresh 
 the reader plus affected behavior without changing cumulative status. Global-check rows distinguish
 PASS/FAIL/NOT RUN from format/evidence errors; legacy descriptive annotations do not change verdicts.
 Carried IVs retain original exact refs. Explicit historical copies are reconciled in memory by the
-guard, and raw ledger digests are validated before the canonical identity projection used by resume.
+guard.
 
 `round_close.py replay` is cost-only bootstrap. Once current-guide reports exist, use `resume`
 with the exact verification head and ledger; it prints the state `tools/cycle_fold.py` reads from

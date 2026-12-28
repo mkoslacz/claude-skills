@@ -91,11 +91,11 @@ The request may also carry `budget_amendments`, the committed operator approval 
 {"budget_amendments":["docs/audits/operator-decisions-budget.md"]}
 ```
 
-Every chain replay the launch makes (the phase-oracle admission of `prepare` and both wave CLIs, a
+Every state reading the launch makes (the admission of `prepare` and both wave CLIs, a
 target-IV replan's first pass, and the final `close-round`'s attempt admission, through the approvals
 `prepare` records in its launch input) reads the cycle under them, as `resume` does. A value other than
 a list of non-empty strings is refused with `INNER_REDISPATCH: budget_amendments must be a list of
-non-empty strings`, before any replay or reservation write.
+non-empty strings`, before any reading or reservation write.
 
 Native shared writers use the generated `start-native` check instead of global cleanliness:
 declared disjoint sibling writes are admissible, while their own pre-existing edits and foreign

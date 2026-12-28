@@ -79,7 +79,7 @@ reported on stderr and not used. It launches nothing, and names the next launch 
 below admits it. From O(1) on, `observe` writes its row from the same state: round, phase, targets
 and `success` are computed there, never taken from the caller.
 
-That check still replays the phases. The first committed ledger observation supplies historical
+That check reads the same state. The first committed ledger observation supplies historical
 cost; each linked pair must name the same Goal package, guide, attempted set and delivery
 round, a verification's previous head places the attempt it names, and the pairs cover baseline + 1 through the ledger's current cost. A report correction explicitly
 superseding an earlier report with the same attempted set and result commit is one attempt. Physical
@@ -90,7 +90,7 @@ with work from it) and the ledger's Current guide runs must follow the chain; th
 committed guide and its source head, never from caller facts. Naming the replan guide with its
 source head before its first attempt reconstructs that admission; `round_evidence.py
 repair-preflight` with the same inputs and all its cards then admits the attempt. Other guide
-transitions and interrupted verification use their existing typed oracle transitions; never
+transitions and interrupted verification follow `resume`; never
 replace them with a cost-only bootstrap. New independent verification records the `## Global checks` table from
 `impl-verify`: exact check, `PASS`/`FAIL`/`NOT RUN`, and result evidence. Draft preflight validates
 it before publication using the same reader as resume. Historical summaries permit descriptive
@@ -106,11 +106,10 @@ judges the Goal's criteria and names any unmet or unmeasured criterion as an EFF
 holds the cycle until independent measurement or an approved operator decision closes it.
 
 The original roots run first. Draining roots with EFFs still open reaches `EFFECT_PLAN`.
-The reader takes emitted EFFs and round counts from the committed reports. Replay validates
-historical observations against their original snapshots and first-write provenance, reads
-each protected closing outcome and reconciles the resulting whole open set with the canonical
-guard. Missing or contradictory snapshots and invalid admission still refuse replay; the order of
-`--outcome` arguments means nothing. A later EFF never changes an old observation's digest and
+The reader takes emitted EFFs and round counts from the committed reports, reads each protected
+closing outcome and takes the open set from the canonical guard. A ledger row or snapshot that
+changed since its first commit and an invalid admission are contradictions; a newest row whose
+snapshot is missing or differs is named in `gaps`. The order of `--outcome` arguments means nothing. A later EFF never changes an old observation's digest and
 never requires a synthetic new `O(n)`. Resume launches nothing.
 
 To continue a queued EFF, the new guide's single `**Source:**` names its exact emitting outcome

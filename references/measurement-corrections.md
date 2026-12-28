@@ -104,9 +104,8 @@ the unchanged product requirement. Record every admitted IV under the exact head
 |---|---|---|
 | exact adjudicating IV ref | checked | result commit, reader-diff check, remaining acceptance readings and negative-control evidence |
 
-`checked` means independently measured, not necessarily repaired or verified. Pass IV refs as
-`VerificationEvidence.measurement_corrections_checked`; missing verified-card, dependency or
-historical ones, and extras, refuse. Card outcomes still reflect **all** original acceptance conditions,
+`checked` means independently measured, not necessarily repaired or verified. The table lists the IV
+refs; missing verified-card, dependency or historical ones, and extras, refuse. Card outcomes still reflect **all** original acceptance conditions,
 and the ordinary rule carries every target IV forward until its lifecycle work is independently
 closed. Neither permission nor a corrected probe imports a verified card or closes an OP.
 
@@ -161,7 +160,7 @@ The fresh protected verifier adds `## Reader dependency verification`:
 | exact admitted IV | exact reader source | exact dependent card | exact dependent source | checked | result commit; reader diff and unchanged acceptance; positive and negative readings of both reader and affected behavior |
 
 These rows accompany `## Repair measurement verification`; both must exactly cover their admitted
-sets. `VerificationEvidence.measurement_dependencies_checked` carries the validated dependency IVs.
+sets.
 An omitted, foreign or duplicate check refuses verification. The owner card remains `not checked`
 in this attempt's full-card table: its cumulative verified outcome survives, while the narrow
 reader and dependent behavior receive new independent measurements. No IV closes from this table.

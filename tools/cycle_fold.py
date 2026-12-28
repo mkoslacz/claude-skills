@@ -13,6 +13,7 @@ The rules are R1 to R15 of
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -2170,17 +2171,32 @@ def changed_rows(facts: Facts, path: str) -> list[str]:
 
 def unretained(facts: Facts, ledger: Ledger | None) -> tuple[str, ...]:
     """The line for a newest row whose snapshot HEAD's history does not hold, a
-    squash's trace; it blocks nothing."""
+    squash's trace, or holds another set than the row says; it blocks nothing."""
     if ledger is None or not ledger.rows:
         return ()
     number = int(ledger.rows[-1]["Iter"])
     name = f"{PurePosixPath(ledger.path).stem}-open-refs-{number}.json"
     retained = _snapshots(facts, ledger.path)
-    if any(
-        (match := retained.fullmatch(ref)) and int(match[1]) == number
-        for ref in facts.history
-    ):
-        return ()
+    held = [
+        changes[0].after
+        for ref, changes in facts.history.items()
+        if (match := retained.fullmatch(ref)) and int(match[1]) == number
+    ]
+    if held:
+        kept = json.loads(_blobs(facts.root, held[-1:])[held[-1]])
+        said = ledger.rows[-1].get("O(n) digest + cardinality", "")
+        row = f"`{kept.get('digest')}` · {kept.get('cardinality')}"
+        # An older row may print the digest short.
+        if (
+            not said
+            or str(kept.get("digest"))[:16] in said
+            and said.endswith(f"· {kept.get('cardinality')}")
+        ):
+            return ()
+        return (
+            f"{ledger.path}: O({number}) says {said} and its retained snapshot {row}; "
+            "the next observe refuses until they agree",
+        )
     folder = round_close.EVIDENCE_ROOT / f"round-{ledger.spent(-1)}"
     return (
         f"{(folder / name).as_posix()}: HEAD's history holds no such snapshot of "
@@ -3299,6 +3315,8 @@ class State:
         )
         if spendable and (
             self.awaiting_decision
+            or self.stranded
+            or self.replan_due
             or (self.active_act and self.active_act.kept and not self.repair_selection)
         ):
             spendable = self.next_step()[0] is not None
@@ -4180,10 +4198,12 @@ def replan_refusal(state: State, guide: Document) -> str | None:
         return f"resume: guide {guide.path} names another {', '.join(other)} than {package['First guide']}; {next_step()}"
     if len(guide.record.sources) != 1:
         return (
-            f"resume: replan guide {guide.path} lists {len(guide.record.sources)} Sources; "
+            f"resume: replan guide {guide.ref} lists {len(guide.record.sources)} Sources; "
             "a replan guide in a Goal package names exactly one Source, its predecessor "
             "verification or closing outcome report; "
-            + next_step(f"/impl-guide {state.feedback} {package['Severity floor']}")
+            + next_step(
+                f"/impl-guide {canonical_ref(state.feedback)} {package['Severity floor']}"
+            )
         )
     (source,) = guide.record.sources
     sources = {
@@ -4215,7 +4235,7 @@ def replan_refusal(state: State, guide: Document) -> str | None:
         return reason
     if state.running or state.gated or not state.described:
         return state.next_step()[1]
-    if state.head is None and state.feedback == source:
+    if state.head is None and canonical_ref(state.feedback) == source:
         ends = ", ".join(sorted((state.guide.path, guide.path)))
         return f"resume: the chain has more than one end: {ends}; {next_step()}"
     if state.head is None or source != state.head.ref:

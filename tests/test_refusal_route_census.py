@@ -54,6 +54,9 @@ REFUSAL_SUFFIXES = ("Error", "Refusal", "Blocked")
 ROUTE_CLASSES = frozenset({"live", "mirrored", "correctable", "unreachable"})
 MODULE_SCOPE = "<module>"
 TAIL_CALL = refusal_route.next_step.__name__
+#: A message rendering a handover names its own route. No refusal does so today; the
+#: seeds of `tests/class_history` still find the ones that did.
+HANDOVER_RENDER = ".render()"
 #: How the census reads a `next_step` call that names no command.
 NONE_RENDERING = f"none at {{version}} — report it ({refusal_route.REPAIR_SKILL})"
 NONE_ROUTE = re.compile(
@@ -190,6 +193,13 @@ def ends_with_tail(text: str) -> bool:
     if route.startswith("none"):
         return NONE_ROUTE.fullmatch(route) is not None
     return ". " not in route and "; " not in route
+
+
+def names_no_route(text: str) -> bool:
+    """A tail whose route is the "none" form."""
+
+    match = TAIL.search(text.rstrip())
+    return match is not None and match["route"].startswith("none")
 
 
 def _call_name(node: ast.Call) -> str:
@@ -335,13 +345,19 @@ def _raise_sites(path: str, tree: ast.Module) -> list[RaiseSite]:
                 first = child.exc.args[0] if child.exc.args else None
                 texts = [] if first is None else scope.renderings(first, child.lineno)
                 message = message_text(first)
+                handover = HANDOVER_RENDER in message
                 sites.append(
                     RaiseSite(
                         path,
                         child.lineno,
                         ".".join(names) or MODULE_SCOPE,
                         message,
-                        bool(texts) and all(map(ends_with_tail, texts)),
+                        bool(texts)
+                        and all(
+                            ends_with_tail(text)
+                            and not (handover and names_no_route(text))
+                            for text in texts
+                        ),
                     )
                 )
             visit(child, names, scope)

@@ -3352,6 +3352,38 @@ class ResumeOutputTests(unittest.TestCase):
         )
         self.assertEqual(2, observed["iteration"])
 
+    def test_a_complete_cycle_may_read_a_measured_source_again(self) -> None:
+        cycle = finished(self)
+        state = cycle.state()
+        self.assertEqual((True, None), (state.complete, state.due_outcome))
+        # As an inline repair after the closing outcome owes one.
+        ask = partial(wave_driver._require_due_outcome, state)
+        ask(SOURCE, str(cycle.head))
+        for source, head in ((SOURCE, closures.IMPL_1), (ROOT_2, str(cycle.head))):
+            with self.assertRaises(wave_driver.WaveDriverError) as refused:
+                ask(source, head)
+            self.assertEqual(
+                "WAVE_DRIVER_OUTCOME: no closing outcome is due",
+                str(refused.exception).partition(";")[0],
+            )
+
+    def test_a_newest_row_that_differs_from_its_snapshot_is_named(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        cycle.row(OP_2)
+        self.assertEqual([], cycle.resume_()[1]["gaps"])
+        kept = cycle.rows[-1]
+        digest = re.findall(r"`([0-9a-f]{64})` · 1", kept)[0]
+        cycle.squash("ledger.md", cycle.text("ledger.md").replace(digest, "0" * 64))
+        gaps = cycle.resume_()[1]["gaps"]
+        self.assertEqual(
+            [
+                f"ledger.md: O(1) says `{'0' * 64}` · 1 and its retained snapshot "
+                f"`{digest}` · 1; the next observe refuses until they agree"
+            ],
+            gaps,
+        )
+
     def test_only_a_due_launch_asks_its_check(self) -> None:
         unobserved = waiting(self, row=False, card=False)
         settled = Package(self, {A: (OP_1,)})
@@ -3790,6 +3822,8 @@ class ReplanAdmissionTests(unittest.TestCase):
         cycle.edit = plain
         cycle.verify("not checked", "verified")
         cycle.row(ref)
+        # The Goal ends BLOCKED on this null: only the operator has a next act.
+        self.assertIsNone(cycle.resume_()[1]["next_attempt"])
         step, action = cycle.state().next_step()
         self.assertEqual(
             (

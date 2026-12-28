@@ -656,7 +656,7 @@ originating card's Definition of Done, which `## Card verification` already cove
 ## Recommendation
 
 Report probe results, current card outcomes, formally open OP/IV refs, and independently confirmed
-product effects separately. No count or green probe alone determines the repair set; use the oracle.
+product effects separately. No count or green probe alone determines the repair set; use `round_close.py resume`.
 
 [One of:]
 - ✅ **Implementation complete** — cumulative closure covers every target card, no target IV is

@@ -3554,7 +3554,6 @@ STEM_MINTED_REPORTS = {
     "-impl-report-": "docs/impl-guides/plumbrule-naming-impl-report-20260902-1130.md",
 }
 STEM_MINTED_GUIDE = "docs/impl-guides/plumbrule-naming-impl-guide-20260902-1130.md"
-UNMARKED_NAME = "docs/impl-guides/plumbrule-naming-20260902-1130.md"
 # `tests/test_report_content_contract.py`'s `REPORT_ROLE_NAME` and
 # `tests/test_runtime_execution_contract.py`'s `GUIDE_BASENAME`, restated here as the
 # shapes a stem-minted name must keep matching so both subject sets stay the same.
@@ -3727,16 +3726,6 @@ class RepeatableArtifactTests(unittest.TestCase):
         )
         minted = chained.replace("{guide-name}", "{scope-stem}")
         self.assertEqual(self.chained_stem_violations(minted, "synthetic.md"), [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_stem_minted_name_still_carries_its_role_marker(self) -> None:
-        """A dropped marker would make every marker gate go quiet, not red."""
-        from tools import round_close
-
-        for marker, path in STEM_MINTED_REPORTS.items():
-            with self.subTest(marker=marker):
-                self.assertEqual(marker.strip("-"), round_close._role(path))
-        self.assertEqual("", round_close._role(UNMARKED_NAME) or "")
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_stem_minted_name_still_carries_its_minute_stamp(self) -> None:

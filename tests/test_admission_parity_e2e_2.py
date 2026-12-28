@@ -60,7 +60,7 @@ class EffectReplanCell(cells.AdmissionParityFixture):
         self.commit_observation(json.loads(entered.stdout))
         before = base.git(self.root, "rev-parse", "HEAD")
         first_pass = {"feedback": outcome, "kind": "planned", "cycle": 0}
-        context_route = "an EFF replan's first pass needs the phase oracle's admission"
+        context_route = "an EFF replan's first pass needs the cycle state's admission"
 
         partial = self.effect_guide(outcome, refs[:1])
         oracle = self.oracle(partial, head, "IMPL-1", *replay)

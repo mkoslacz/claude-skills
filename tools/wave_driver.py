@@ -9960,6 +9960,13 @@ def _validate_outcome_observation(
 
 
 def _require_due_outcome(state: Any, source: str, verification: str) -> None:
+    if state.settled and state.cycle.measuring(
+        canonical_ref(source),
+        state.cycle.facts.documents.get(canonical_ref(verification)),
+    ):
+        # Nothing is owed, and this source was read at this head: a reading again, as an
+        # inline repair after the closing outcome owes one (`references/inline-repair.md`).
+        return
     if state.due_outcome is None:
         raise WaveDriverError(
             "WAVE_DRIVER_OUTCOME: no closing outcome is due; "

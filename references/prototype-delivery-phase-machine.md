@@ -67,9 +67,9 @@ delivery_round: {n}/{N}
 (sorted) open refs, plus its cardinality — while `left(n)` and `entered(n)` stay full
 literal enumerations: the reconstruction needs the deltas and the round's own work bounds
 them. The stored `O(n-1)` minus the printed `left(n)` plus the printed `entered(n)` re-derives
-`O(n)` exactly. `round_close.py resume` checks each ledger row's printed digest against its
-retained snapshot. Cardinality alone never satisfies the check, because two distinct same-size sets
-carry different digests.
+`O(n)` exactly. `round_close.py observe` checks the newest row's printed digest against the snapshot
+it retained, and `resume` names a difference in `gaps`. Cardinality alone never satisfies the check,
+because two distinct same-size sets carry different digests.
 
 `O(n)`, `left(n)`, and `entered(n)` are always global. The target subset and repair selection may
 be narrow; global sets, regression, quality gates and consistency audit may not. Account for
@@ -131,8 +131,7 @@ This is the same-guide next attempt, with the same guide/roots, closed cards and
 The supplement gives the existing card owner only the IV's exact reader-file ownership.
 
 The new implementation report names `Measurement repair supplement`; the subsequent protected
-verification must independently check every admitted correction and supply the exact IV set in
-`VerificationEvidence.measurement_corrections_checked`, backed by its
+verification must independently check every admitted correction and list the exact IV set in its
 `## Repair measurement verification` table. A verified card's unmet check blocks. Reader permission
 never closes a finding: a corrected OP-54 work census with `recalc=exit4` is still off target, and
 all product acceptance and the ordinary target-IV carry rule continue to apply. Existing inherited

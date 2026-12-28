@@ -3155,7 +3155,6 @@ def parked_decision_entries(
 
 
 #: A decision-register row's own `#` cell, `D-nn`, opening its table line.
-DECISION_ROW = re.compile(r"^[ \t]*\|[ \t]*(D-\d+)[ \t]*\|.*$", re.MULTILINE)
 
 
 def _comparable(context: Mapping[str, Any]) -> str:
@@ -3408,13 +3407,13 @@ def repair_preflight(
 
 
 #: The context-free dispatch refusal: the oracle's own reason follows it.
-ORACLE_DISPATCH_REFUSAL = "the phase oracle refuses this dispatch: "
+ORACLE_DISPATCH_REFUSAL = "the cycle state refuses this dispatch: "
 #: The final close's refusal of a context-free attempt: the oracle's reason follows.
-ORACLE_ATTEMPT_REFUSAL = "the phase oracle refuses this attempt: "
+ORACLE_ATTEMPT_REFUSAL = "the cycle state refuses this attempt: "
 
 
 def _attempt_refs(root: Path, guide: str, cards: Sequence[str]) -> frozenset[str]:
-    """Each card as the phase machine keys it: the guide's own spelling."""
+    """Each card as the cycle state keys it: the guide's own spelling."""
     from tools import round_close
     from tools.report_preflight import _guard
 
@@ -3619,7 +3618,7 @@ def effect_first_pass_admission(
     attempt_context: Path | None,
     verification: str | None,
 ) -> bool:
-    """Require the phase oracle to admit an EFF replan's first dispatch."""
+    """Require the cycle state to admit an EFF replan's first dispatch."""
     from tools import inner_redispatch, round_close
 
     feedback = request.get("feedback") if isinstance(request, Mapping) else None
@@ -3643,7 +3642,7 @@ def effect_first_pass_admission(
         )
     if attempt_context is None:
         raise RoundEvidenceError(
-            "an EFF replan's first pass needs the phase oracle's admission: run "
+            "an EFF replan's first pass needs the cycle state's admission: run "
             "round_evidence.py repair-preflight with its closing report as --verification, "
             "every card, the ordered --outcome reports, and "
             f"pass its JSON as --attempt-context; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
