@@ -670,14 +670,6 @@ class DeliveryFlowFixture(unittest.TestCase):
         cls.addClassCleanup(_restore_environment, STEP_LOG, cls.outer_step_log)
         cls.class_step_log = cls.temporary_root / "class-steps.jsonl"
         os.environ[STEP_LOG] = str(cls.class_step_log)
-        cls.package_preflight = run_toolkit_step(
-            None,
-            "fixture",
-            "package-preflight",
-            "round_close.py",
-            ["package-preflight", "--facts", str(facts)],
-            cwd=cls.base_repository,
-        )
         package = run_toolkit_step(
             None,
             "fixture",
@@ -689,6 +681,24 @@ class DeliveryFlowFixture(unittest.TestCase):
                 str(cls.base_repository),
                 "--facts",
                 str(facts),
+            ],
+            cwd=cls.base_repository,
+        )
+        cls.package_preflight = run_toolkit_step(
+            None,
+            "fixture",
+            "package-preflight",
+            "round_close.py",
+            [
+                "package-preflight",
+                "--root",
+                str(cls.base_repository),
+                "--facts",
+                str(facts),
+                "--ledger",
+                str(cls.base_repository / package["ledger"]),
+                "--stages",
+                str(cls.base_repository / package["stages"]),
             ],
             cwd=cls.base_repository,
         )
@@ -2536,6 +2546,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         suffix: str = "",
         verification: str | None = None,
         attempt_context: Path | None = None,
+        target: Path | None = None,
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
@@ -2575,6 +2586,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--verification", verification])
         if attempt_context is not None:
             args.extend(["--attempt-context", str(attempt_context)])
+        if target is not None:
+            args.extend(["--target", str(target)])
         return self.step(path, step, "wave_driver.py", *args, refusal=refusal)
 
     def _report_publish(

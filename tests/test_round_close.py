@@ -1467,19 +1467,8 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.stages.write_text(STAGES, encoding="utf-8")
 
     def append(self, guide: str) -> dict[str, Any]:
-        return succeeds(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
-            guide,
-            "--impl",
-            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            "--impl-verify",
-            "**owed**",
-            "--outcome-review",
-            "**owed**",
+        return self.stage(
+            guide, f"done — `{STAGE_EXAMPLE_IMPL_REF}`", "**owed**", "**owed**"
         )
 
     def test_the_row_lands_in_the_table_and_a_second_pass_reports_it_done(self) -> None:
@@ -1538,18 +1527,10 @@ class RoundCloseStageRowTests(unittest.TestCase):
             encoding="utf-8",
         )
         before = self.stages.read_text(encoding="utf-8")
-        error = refuses(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
+        error = self.stage_refusal(
             STAGE_CURRENT_REF,
-            "--impl",
             f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            "--impl-verify",
             "**owed**",
-            "--outcome-review",
             "**owed**",
         )
         self.assertIn("unsupported column", error)
@@ -1557,18 +1538,10 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
 
     def test_a_raw_bar_in_a_cell_refuses_rather_than_breaking_the_table(self) -> None:
-        error = refuses(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
+        error = self.stage_refusal(
             "docs/impl-guides/current|broken.md",
-            "--impl",
             f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            "--impl-verify",
             "**owed**",
-            "--outcome-review",
             "**owed**",
         )
         self.assertIn("raw bar", error)
@@ -1577,36 +1550,20 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.stages.write_text("# Nothing to append to\n", encoding="utf-8")
         self.assertIn(
             "Lifecycle (guide)",
-            refuses(
-                self,
-                "stage-row",
-                "--stages",
-                str(self.stages),
-                "--guide",
+            self.stage_refusal(
                 STAGE_CURRENT_REF,
-                "--impl",
                 f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-                "--impl-verify",
                 "**owed**",
-                "--outcome-review",
                 "**owed**",
             ),
         )
 
     def test_a_narrative_status_cell_refuses_before_anything_is_written(self) -> None:
         before = self.stages.read_text(encoding="utf-8")
-        error = refuses(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
+        error = self.stage_refusal(
             STAGE_CURRENT_REF,
-            "--impl",
             "the agent headed its rows differently but all three are fine",
-            "--impl-verify",
             "**owed**",
-            "--outcome-review",
             "**owed**",
         )
         self.assertIn("stage-row/impl", error)
@@ -1627,21 +1584,19 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
         self.assertEqual("appended", result["stages"]["state"])
 
-    def stage(self, guide: str, *cells: str) -> tuple[str, ...]:
-        impl, verify, outcome = cells
-        return (
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
-            guide,
-            "--impl",
-            impl,
-            "--impl-verify",
-            verify,
-            "--outcome-review",
-            outcome,
+    def stage(self, guide: str, impl: str, verify: str, outcome: str) -> dict[str, Any]:
+        return subject.stage_row(
+            stages=self.stages,
+            guide=guide,
+            implementation=impl,
+            verification=verify,
+            outcome=outcome,
         )
+
+    def stage_refusal(self, guide: str, impl: str, verify: str, outcome: str) -> str:
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.stage(guide, impl, verify, outcome)
+        return str(raised.exception)
 
     def test_a_later_status_moves_the_same_guides_row_from_owed_to_done(self) -> None:
         # OP-33: the first row is owed in every column, so a stage-row matching
@@ -1659,7 +1614,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
         for cells, state in moves:
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
@@ -1676,15 +1631,15 @@ class RoundCloseStageRowTests(unittest.TestCase):
     def test_a_done_stage_never_moves_back_to_owed(self) -> None:
         guide = STAGE_CURRENT_REF
         done = f"done — `{identity('docs/impl-guides/current-impl-report.md')}`"
-        succeeds(self, *self.stage(guide, done, "**owed**", "**owed**"))
+        self.stage(guide, done, "**owed**", "**owed**")
         before = self.stages.read_text(encoding="utf-8")
         for back in ("**owed**", "**in flight**"):
             with self.subTest(back=back):
                 self.assertEqual(
-                    f"round close blocked: stage-row/impl: `{guide}` is already "
+                    f"stage-row/impl: `{guide}` is already "
                     f"{done}; a stage moves only forward (owed, in flight, done), "
-                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}\n",
-                    refuses(self, *self.stage(guide, back, "**owed**", "**owed**")),
+                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}",
+                    self.stage_refusal(guide, back, "**owed**", "**owed**"),
                 )
                 self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
 
@@ -1697,16 +1652,8 @@ class RoundCloseStageRowTests(unittest.TestCase):
     ) -> None:
         guide = STAGE_CURRENT_REF
         # Another guide naming the same reports constrains nothing here.
-        succeeds(
-            self,
-            *self.stage(
-                identity("docs/impl-guides/other.md"),
-                self.I2,
-                self.V2,
-                "**owed**",
-            ),
-        )
-        succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
+        self.stage(identity("docs/impl-guides/other.md"), self.I2, self.V2, "**owed**")
+        self.stage(guide, self.I1, self.V1, "**owed**")
         for cells, state in (
             ((self.I2, "**owed**", "**owed**"), "appended"),
             ((self.I2, "**in flight**", "**owed**"), "appended"),
@@ -1714,7 +1661,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             ((self.I2, self.V2, "**owed**"), "done"),
         ):
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
@@ -1733,34 +1680,34 @@ class RoundCloseStageRowTests(unittest.TestCase):
         # A Global-gate stop before verification: the resumed round's report I2
         # follows I1 with impl-verify still in flight (consumer, 16.12.93).
         guide = STAGE_CURRENT_REF
-        succeeds(self, *self.stage(guide, self.I1, "**owed**", "**owed**"))
-        succeeds(self, *self.stage(guide, self.I1, "**in flight**", "**owed**"))
+        self.stage(guide, self.I1, "**owed**", "**owed**")
+        self.stage(guide, self.I1, "**in flight**", "**owed**")
         for cells in (
             (self.I2, "**owed**", "**owed**"),
             (self.I2, "**in flight**", "**owed**"),
             (self.I2, self.V2, "**owed**"),
         ):
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual("appended", result["stages"]["state"])
         before = self.stages.read_bytes()
         self.assertEqual(
-            f"round close blocked: stage-row/impl: `{guide}` recorded {self.I1} "
+            f"stage-row/impl: `{guide}` recorded {self.I1} "
             "in an earlier delivery round; a later round names its own reports"
-            f"{tail(subject.NEXT_STAGE_ROW)}\n",
-            refuses(self, *self.stage(guide, self.I1, "**owed**", "**owed**")),
+            f"{tail(subject.NEXT_STAGE_ROW)}",
+            self.stage_refusal(guide, self.I1, "**owed**", "**owed**"),
         )
         self.assertEqual(before, self.stages.read_bytes())
 
     def test_a_new_round_never_reuses_the_verification_it_follows(self) -> None:
         guide = STAGE_CURRENT_REF
-        succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
+        self.stage(guide, self.I1, self.V1, "**owed**")
         before = self.stages.read_bytes()
         self.assertEqual(
-            f"round close blocked: stage-row/impl-verify: `{guide}` recorded {self.V1} "
+            f"stage-row/impl-verify: `{guide}` recorded {self.V1} "
             "in an earlier delivery round; a later round names its own reports"
-            f"{tail(subject.NEXT_STAGE_ROW)}\n",
-            refuses(self, *self.stage(guide, self.I2, self.V1, "**owed**")),
+            f"{tail(subject.NEXT_STAGE_ROW)}",
+            self.stage_refusal(guide, self.I2, self.V1, "**owed**"),
         )
         self.assertEqual(before, self.stages.read_bytes())
 
@@ -1773,44 +1720,42 @@ class RoundCloseStageRowTests(unittest.TestCase):
             (self.I2, "**owed**", "**owed**"),
             (self.I2, self.V2, "**owed**"),
         ):
-            succeeds(self, *self.stage(guide, *cells))
+            self.stage(guide, *cells)
         before = self.stages.read_bytes()
         earlier = (
             "in an earlier delivery round; a later round names its own reports"
-            f"{tail(subject.NEXT_STAGE_ROW)}\n"
+            f"{tail(subject.NEXT_STAGE_ROW)}"
         )
         for cells, refusal in (
             (
                 (self.I2, "**in flight**", "**owed**"),
-                f"round close blocked: stage-row/impl-verify: `{guide}` is already "
+                f"stage-row/impl-verify: `{guide}` is already "
                 f"{self.V2}; a stage moves only forward (owed, in flight, done), "
-                f"never to **in flight**{tail(subject.NEXT_STAGE_ROW)}\n",
+                f"never to **in flight**{tail(subject.NEXT_STAGE_ROW)}",
             ),
             (
                 (self.I1, "**owed**", "**owed**"),
-                f"round close blocked: stage-row/impl: `{guide}` recorded {self.I1} "
-                + earlier,
+                f"stage-row/impl: `{guide}` recorded {self.I1} " + earlier,
             ),
             (
                 (self.I2, self.V1, "**owed**"),
-                f"round close blocked: stage-row/impl-verify: `{guide}` recorded "
-                f"{self.V1} " + earlier,
+                f"stage-row/impl-verify: `{guide}` recorded {self.V1} " + earlier,
             ),
         ):
             with self.subTest(cells=cells):
-                self.assertEqual(refusal, refuses(self, *self.stage(guide, *cells)))
+                self.assertEqual(refusal, self.stage_refusal(guide, *cells))
                 self.assertEqual(before, self.stages.read_bytes())
 
     def test_an_outcome_review_never_moves_back_into_a_later_round(self) -> None:
         guide = STAGE_CURRENT_REF
         reviewed = "done — `o1.md`"
-        succeeds(self, *self.stage(guide, self.I1, self.V1, reviewed))
+        self.stage(guide, self.I1, self.V1, reviewed)
         before = self.stages.read_bytes()
         self.assertEqual(
-            f"round close blocked: stage-row/outcome-review: `{guide}` is already "
+            f"stage-row/outcome-review: `{guide}` is already "
             f"{reviewed}; a stage moves only forward (owed, in flight, done), "
-            f"never to **owed**{tail(subject.NEXT_STAGE_ROW)}\n",
-            refuses(self, *self.stage(guide, self.I2, "**owed**", "**owed**")),
+            f"never to **owed**{tail(subject.NEXT_STAGE_ROW)}",
+            self.stage_refusal(guide, self.I2, "**owed**", "**owed**"),
         )
         self.assertEqual(before, self.stages.read_bytes())
 
@@ -1909,7 +1854,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             ((report, owed, owed), "appended"),
         ):
             with self.subTest(cells=cells):
-                result = succeeds(self, *self.stage(guide, *cells))
+                result = self.stage(guide, *cells)
                 self.assertEqual(state, result["stages"]["state"])
                 self.assertEqual(
                     [f"`{guide}`", *cells],
@@ -1923,10 +1868,10 @@ class RoundCloseStageRowTests(unittest.TestCase):
         ):
             with self.subTest(back=back):
                 self.assertEqual(
-                    f"round close blocked: stage-row/impl: `{guide}` is already "
+                    f"stage-row/impl: `{guide}` is already "
                     f"{report}; a stage moves only forward (owed, in flight, done), "
-                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}\n",
-                    refuses(self, *self.stage(guide, back, owed, owed)),
+                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}",
+                    self.stage_refusal(guide, back, owed, owed),
                 )
                 self.assertEqual(before, self.stages.read_bytes())
 
@@ -1934,7 +1879,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self,
     ) -> None:
         guide = STAGE_CURRENT_REF
-        succeeds(self, *self.stage(guide, "**owed**", "**owed**", "**owed**"))
+        self.stage(guide, "**owed**", "**owed**", "**owed**")
         before = self.stages.read_bytes()
         for impl in (
             "**owed** — wave 1 of 2 launched · dispatch `d-1` · run `r`",
@@ -1943,7 +1888,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             with self.subTest(impl=impl):
                 self.assertIn(
                     "not bounded",
-                    refuses(self, *self.stage(guide, impl, "**owed**", "**owed**")),
+                    self.stage_refusal(guide, impl, "**owed**", "**owed**"),
                 )
                 self.assertEqual(before, self.stages.read_bytes())
 
@@ -2541,12 +2486,6 @@ class RoundCloseReplayTests(unittest.TestCase):
                 if spent:
                     self.prepare_committed_resume(spent=spent, bound=50)
                 result = self.replay()
-                identity_result = succeeds(
-                    self, "package-preflight", "--facts", str(self.facts)
-                )
-                self.assertEqual(
-                    "package-identity-preflight-v1", identity_result["schema"]
-                )
                 self.assertIsNone(result["inherited_verification_head"])
                 if spent == 50:
                     self.assertIsNone(result["admission"])
@@ -2676,19 +2615,12 @@ class RoundCloseReplayTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        moved = succeeds(
-            self,
-            "stage-row",
-            "--stages",
-            str(self.stages),
-            "--guide",
-            older,
-            "--impl",
-            "**in flight**",
-            "--impl-verify",
-            "**owed**",
-            "--outcome-review",
-            "**owed**",
+        moved = subject.stage_row(
+            stages=self.stages,
+            guide=older,
+            implementation="**in flight**",
+            verification="**owed**",
+            outcome="**owed**",
         )
         self.assertEqual("appended", moved["stages"]["state"])
         self.assertEqual(
@@ -2925,9 +2857,8 @@ class RoundCloseReplayTests(unittest.TestCase):
             refusal.splitlines()[-1],
         )
 
-    def preflight(self) -> dict[str, Any]:
-        return succeeds(
-            self,
+    def preflight_args(self) -> tuple[str, ...]:
+        return (
             "package-preflight",
             "--root",
             str(self.directory),
@@ -2939,28 +2870,39 @@ class RoundCloseReplayTests(unittest.TestCase):
             str(self.stages),
         )
 
+    def preflight(self) -> dict[str, Any]:
+        return succeeds(self, *self.preflight_args())
+
     def save_facts(self, facts: dict[str, Any]) -> None:
         self.facts.write_text(json.dumps(facts), encoding="utf-8")
 
+    def package_identity(self) -> None:
+        contract = subject._phase_contract()
+        facts = subject._package_facts(self.facts)
+        pointers, terminal_context = subject._package_bootstrap(contract, facts)
+        contract.admit_package_attempt(
+            pointers=pointers,
+            terminal_context=terminal_context,
+            target_cards=frozenset(facts["target_cards"]),
+            target_findings=frozenset(facts["target_findings"]),
+            attempted_cards=frozenset(facts["attempted_cards"]),
+        )
+
     def test_projection_is_initial_work_but_cannot_be_a_root(self) -> None:
-        command = ("package-preflight", "--facts", str(self.facts))
         projection = "docs/audits/merged.md"
         facts = self.package()
         facts["pointers"].update(entry_projection=projection, work_source=projection)
         self.save_facts(facts)
-        self.assertEqual(
-            "package-identity-preflight-v1", succeeds(self, *command)["schema"]
-        )
+        self.package_identity()
         facts["pointers"]["root_sources"] = [projection]
         self.save_facts(facts)
-        self.assertEqual(
-            "round close blocked: a combined entry projection is not a root source\n",
-            refuses(self, *command),
-        )
+        with self.assertRaisesRegex(
+            ValueError, "a combined entry projection is not a root source"
+        ):
+            self.package_identity()
 
     def test_package_commands_share_bootstrap_refusals(self) -> None:
         commands = (
-            ("package-preflight",),
             (
                 "package-preflight",
                 "--root",
@@ -3045,7 +2987,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                         refuses(self, *command, "--facts", str(self.facts)),
                     )
 
-    def test_identity_preflight_refuses_inconsistent_package_scope(self) -> None:
+    def test_package_identity_refuses_inconsistent_package_scope(self) -> None:
         wrong_card = f"{self.GUIDE_REF}#OP-01"
         for field, value, reason in (
             (
@@ -3081,10 +3023,9 @@ class RoundCloseReplayTests(unittest.TestCase):
                 section, _, key = field.rpartition(".")
                 (facts[section] if section else facts)[key] = value
                 self.save_facts(facts)
-                self.assertEqual(
-                    f"round close blocked: {reason}\n",
-                    refuses(self, "package-preflight", "--facts", str(self.facts)),
-                )
+                with self.assertRaises(ValueError) as raised:
+                    self.package_identity()
+                self.assertEqual(reason, str(raised.exception))
 
     def assert_refused(self, diagnostic: str) -> None:
         """Run the CLI and inspect its live refusal, separate from fixture reads."""
@@ -3098,32 +3039,29 @@ class RoundCloseReplayTests(unittest.TestCase):
                 self.save_facts(facts)
                 self.assertIn(
                     "positive int",
-                    refuses(self, "package-preflight", "--facts", str(self.facts)),
+                    refuses(self, *self.preflight_args()),
                 )
         facts = self.package()
         facts["terminal_context"]["goal_doc"] = "docs/impl-guides/source-goal.md"
         self.save_facts(facts)
         self.assertIn(
             "derived from the exact first guide",
-            refuses(self, "package-preflight", "--facts", str(self.facts)),
-        )
-        self.save_facts(self.package())
-        identity = succeeds(self, "package-preflight", "--facts", str(self.facts))
-        self.assertEqual("package-identity-preflight-v1", identity["schema"])
-        self.assertIn("no execution admission", identity["limitation"])
-        self.assertIn(
-            "needs --root, --ledger and --stages",
-            refuses(
-                self,
-                "package-preflight",
-                "--facts",
-                str(self.facts),
-                "--root",
-                str(self.directory),
-            ),
+            refuses(self, *self.preflight_args()),
         )
 
-    def test_identity_preflight_accepts_product_ids_and_rejects_malformed_refs(
+    def test_package_preflight_requires_all_three_context_arguments(self) -> None:
+        argv = self.preflight_args()
+        for flag in ("--root", "--ledger", "--stages"):
+            with self.subTest(flag=flag), redirect_stderr(io.StringIO()) as errors:
+                i = argv.index(flag)
+                with self.assertRaises(SystemExit) as raised:
+                    subject.main(list(argv[:i] + argv[i + 2 :]))
+                self.assertEqual(2, raised.exception.code)
+                self.assertIn(
+                    f"the following arguments are required: {flag}", errors.getvalue()
+                )
+
+    def test_package_identity_accepts_product_ids_and_rejects_malformed_refs(
         self,
     ) -> None:
         source = "docs/audits/product-review-report-v1.md"
@@ -3138,10 +3076,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                 facts["pointers"]["global_open_set"] = [ref]
                 facts["target_findings"] = [ref]
                 self.save_facts(facts)
-                identity = succeeds(
-                    self, "package-preflight", "--facts", str(self.facts)
-                )
-                self.assertEqual("package-identity-preflight-v1", identity["schema"])
+                self.package_identity()
 
         malformed_refs = (
             (f"{source}#PROD-11 extra", "not one exact Markdown identity"),
@@ -3160,10 +3095,8 @@ class RoundCloseReplayTests(unittest.TestCase):
                 facts["pointers"]["global_open_set"] = [ref]
                 facts["target_findings"] = [ref]
                 self.save_facts(facts)
-                self.assertIn(
-                    diagnostic,
-                    refuses(self, "package-preflight", "--facts", str(self.facts)),
-                )
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    self.package_identity()
 
     def test_preflight_binds_goal_sources_cards_budget_and_final_ownership(
         self,
@@ -5049,7 +4982,6 @@ class RoundCloseContractTests(unittest.TestCase):
             for command in (
                 "integrate",
                 "report",
-                "stage-row",
                 "observe",
                 "retain",
                 "replay",
@@ -7762,18 +7694,13 @@ class LedgerInitTests(GitFixture):
             row for _, row in subject._register_rows(lines, "| Lifecycle", step="t")[2]
         ]
 
-    def stage_cli(self, impl: str) -> tuple[int, str, str]:
-        return drive(
-            "stage-row",
-            *("--stages", str(self.root / self.STAGES), "--guide", self.GUIDE),
-            *(
-                "--impl",
-                impl,
-                "--impl-verify",
-                "**owed**",
-                "--outcome-review",
-                "**owed**",
-            ),
+    def record_stage(self, impl: str) -> dict[str, Any]:
+        return subject.stage_row(
+            stages=self.root / self.STAGES,
+            guide=self.GUIDE,
+            implementation=impl,
+            verification="**owed**",
+            outcome="**owed**",
         )
 
     def test_a_recorded_terminator_closes_the_stage_table_once(self) -> None:
@@ -7798,13 +7725,14 @@ class LedgerInitTests(GitFixture):
         self.assertEqual("done", json.loads(out)["stage_row"]["stages"]["state"])
         self.assertEqual(2, len(self.stage_rows()))
         # A lifted stop continues the one-way order: forward with `none`, never back.
-        self.assertEqual(0, self.stage_cli("**in flight**")[0])
+        self.record_stage("**in flight**")
         self.assertEqual(
             [guide, "**in flight**", "**owed**", "**owed**", "none"],
             self.stage_rows()[-1],
         )
         self.assertEqual(3, len(self.stage_rows()))
-        self.assertEqual(1, self.stage_cli("**owed**")[0])
+        with self.assertRaises(subject.RoundCloseError):
+            self.record_stage("**owed**")
         self.assertEqual(3, len(self.stage_rows()))
         # The opened ledger still replays over its five-column table.
         self.commit("closed and resumed")
@@ -7907,7 +7835,7 @@ class LedgerInitTests(GitFixture):
             "· run `records/run-1`"
         )
         self.assertEqual(0, self.observe_one()[0])
-        self.assertEqual(0, self.stage_cli(cell)[0])
+        self.record_stage(cell)
         self.commit("the wave collected")
         code, out, err = self.observe_one(terminator="stall", iteration=2)
         self.assertEqual(0, code, err)
@@ -8517,11 +8445,8 @@ class NewLayoutPackageRefFormTests(GitFixture):
             with self.subTest(form=form):
                 self.save_facts(self.forms(*form))
                 self.assertEqual(
-                    ("package-identity-preflight-v1", "package-preflight-v1"),
-                    (
-                        succeeds(self, *preflight)["schema"],
-                        succeeds(self, *preflight, *draft)["schema"],
-                    ),
+                    "package-preflight-v1",
+                    succeeds(self, *preflight, *draft)["schema"],
                 )
         # Negative control: folding is identity, not leniency.
         unplanned = self.CANONICAL.replace("OP-01", "OP-02")

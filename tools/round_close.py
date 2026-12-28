@@ -203,10 +203,7 @@ NEXT_PACKAGE = (
 )
 NEXT_LEDGER_INIT = f"{_TOOL} ledger-init --root <target> --facts <facts.json>"
 NEXT_COST_PREDECESSOR = f"{NEXT_LEDGER_INIT} --cost-predecessor <ledger>@<full sha>"
-NEXT_STAGE_ROW = (
-    f"{_TOOL} stage-row --stages <stages> --guide <guide> --impl <status> "
-    "--impl-verify <status> --outcome-review <status>"
-)
+NEXT_STAGE_ROW = "check the guide's stage history against its ledger and retry"
 NEXT_OBSERVE = (
     f"{_TOOL} observe --root <target> --ledger <ledger> --iter <n> "
     "--delivery-round <round> --phase <phase> --guide <guide> --round-cost <cost> "
@@ -5729,10 +5726,10 @@ def _parser() -> argparse.ArgumentParser:
         "package-preflight",
         help="admit editable Goal/guide/parent package before freezing or launch",
     )
-    package.add_argument("--root", type=Path)
+    package.add_argument("--root", type=Path, required=True)
     package.add_argument("--facts", type=Path, required=True)
-    package.add_argument("--ledger", type=Path)
-    package.add_argument("--stages", type=Path)
+    package.add_argument("--ledger", type=Path, required=True)
+    package.add_argument("--stages", type=Path, required=True)
 
     opening = commands.add_parser(
         "ledger-init",
@@ -5770,13 +5767,6 @@ def _parser() -> argparse.ArgumentParser:
     cycle.add_argument("--goal-loop", choices=("yes", "no"), required=True)
     cycle.add_argument("--plan-only", action="store_true")
     cycle.add_argument("--trailer", action="append", default=[])
-
-    stage = commands.add_parser("stage-row")
-    stage.add_argument("--stages", type=Path, required=True)
-    stage.add_argument("--guide", required=True)
-    stage.add_argument("--impl", required=True)
-    stage.add_argument("--impl-verify", required=True)
-    stage.add_argument("--outcome-review", required=True)
 
     observation = commands.add_parser("observe")
     observation.add_argument("--root", type=Path, default=Path.cwd())
@@ -6040,33 +6030,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(canonical_json(result), end="")
             return int(bool(errors))
         elif args.command == "package-preflight":
-            if args.root is None and args.ledger is None and args.stages is None:
-                contract = _phase_contract()
-                facts = _package_facts(args.facts)
-                bootstrap, terminal_context = _package_bootstrap(contract, facts)
-                contract.admit_package_attempt(
-                    pointers=bootstrap,
-                    terminal_context=terminal_context,
-                    target_cards=frozenset(facts["target_cards"]),
-                    target_findings=frozenset(facts["target_findings"]),
-                    attempted_cards=frozenset(facts["attempted_cards"]),
-                )
-                result = {
-                    "schema": "package-identity-preflight-v1",
-                    "limitation": "identity only; draft package, budget approval and resume evidence unchecked; no execution admission",
-                }
-            elif any(value is None for value in (args.root, args.ledger, args.stages)):
-                raise RoundCloseError(
-                    "package-preflight: full draft check needs --root, --ledger and --stages together"
-                    f"; {next_step(NEXT_PACKAGE)}"
-                )
-            else:
-                result = replay(
-                    facts_file=args.facts,
-                    ledger=args.ledger,
-                    stages=args.stages,
-                    draft_root=args.root,
-                )
+            result = replay(
+                facts_file=args.facts,
+                ledger=args.ledger,
+                stages=args.stages,
+                draft_root=args.root,
+            )
         elif args.command == "ledger-init":
             result = ledger_init(
                 root=args.root,
@@ -6085,14 +6054,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 goal_loop=args.goal_loop == "yes",
                 plan_only=args.plan_only,
                 trailers=args.trailer,
-            )
-        elif args.command == "stage-row":
-            result = stage_row(
-                stages=args.stages,
-                guide=args.guide,
-                implementation=args.impl,
-                verification=args.impl_verify,
-                outcome=args.outcome_review,
             )
         elif args.command == "observe":
             if (args.progress is None) == (not args.progress_render):

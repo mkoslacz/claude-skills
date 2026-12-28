@@ -1917,6 +1917,7 @@ class FirstAttemptPreVerifyResumptionTests(PreVerifyResumptionCell):
             cards=cards,
             wave=waves[-1],
             suffix="-resumed",
+            target=self.directory / "resumed-verifier",
         )
         self.assertEqual(
             ("ok", "launch-verify"), (launched["status"], launched["command"])
