@@ -1721,8 +1721,11 @@ def observe(
                 read, state.window or _phase_contract().GLOBAL_STALL_WINDOW
             )
             # The state knows of work that went on after the stall of its newest row.
-            crossed = state.stop is None and read.rows == state.ledger.rows
-            if stop == "stall" and not crossed and not state.settled:
+            if (
+                stop == "stall"
+                and not state.settled
+                and (state.stop == "stall" or read.rows != state.ledger.rows)
+            ):
                 command = _own_command(
                     "resume",
                     "--root",

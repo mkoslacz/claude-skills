@@ -4306,7 +4306,14 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
             root, gate.GUIDE, ledger=next(root.rglob("*ledger*.md"))
         )
         self.assertFalse(state.gated)
-        self.assertIn("measured no card", state.next_step()[1])
+        self.assertEqual(
+            (
+                None,
+                f"{state.head.path} measured no card, and no outcome can be read at it; "
+                f"verify the newest attempt of {state.guide.path} again with /impl-verify",
+            ),
+            state.next_step(),
+        )
         self.assertIsNone(
             cycle_fold.verification_admission(state, gate.GUIDE, gate.IMPL1).reason
         )
