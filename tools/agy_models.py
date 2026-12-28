@@ -19,8 +19,8 @@ does not list is refused by line and effort, never replaced by a neighbour.
 
 Every protected step launches through the swarm plan below and is admitted
 through the `antigravity` record adapter: the writer wave and report signing,
-and the verifier, the outcome owner and the terminal owner, which take the
-judgment floor through `judgment_launch`.
+and the verifier and outcome owner, which take the judgment floor through
+`judgment_launch`.
 
 The launch route is code-owned here too: `render_plan` writes one
 `agy-swarm-launch-plan-v1` per protected role, the agy coordinator executes its
@@ -66,9 +66,9 @@ LINE_EFFORTS = {
 }
 PLAN_SCHEMA = "agy-swarm-launch-plan-v1"
 COLLECTION_SCHEMA = "agy-swarm-collection-v1"
-PLAN_ROLES = ("writer", "signer", "verifier", "outcome-owner", "terminal-owner")
+PLAN_ROLES = ("writer", "signer", "verifier", "outcome-owner")
 #: Roles whose model is `judgment_model`, never the pair their caller resolved.
-JUDGMENT_ROLES = ("verifier", "outcome-owner", "terminal-owner")
+JUDGMENT_ROLES = ("verifier", "outcome-owner")
 JUDGMENT_PAIR = ("opus", "max")
 #: The coordinator's launch tool, as a launch call and its inventory name it.
 LAUNCH_TOOL = "swarm.add"
@@ -192,7 +192,7 @@ def listing_text(path: Path) -> str:
 
 
 def judgment_model(listing: str, requested: str | None = None) -> str:
-    """The one agy model the verifier, outcome owner and terminal owner run on.
+    """The one agy model the verifier and outcome owner run on.
 
     It is the `antigravity` judgment ladder at today's floor. An unlisted floor ID
     refuses by line and effort (G-440-Q3); a *requested* model the ladder does not

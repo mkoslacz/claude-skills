@@ -15,6 +15,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -1692,6 +1693,7 @@ class BufferedWireTests(unittest.TestCase):
                     "version": "0.157.1",
                     "route": "app-server",
                     "argv": argv,
+                    "execution_runtime": {"binary": "/fixture/codex", "pid": 42},
                 },
             }
             Path(metadata["calls"]).write_text(json.dumps([call]))
@@ -1777,6 +1779,48 @@ class BufferedWireTests(unittest.TestCase):
             )
             fresh_server.assert_not_called()
             self.assertEqual(before, record.read_bytes())
+            running = [row for row in aborted_records if row is not aborted_event]
+            missing_start = [
+                row
+                for row in aborted_records
+                if row.get("payload", {}).get("type") != "task_started"
+            ]
+            started = datetime.fromisoformat(fixture.WRITER_JOIN).astimezone()
+            real_run = subprocess.run
+            for name, binary, content, diagnostic in (
+                ("live", "/fixture/codex", running, "PROTECTED_VERIFIER_PENDING"),
+                ("foreign", "/unrelated/codex", running, "PROTECTED_VERIFIER_UNKNOWN"),
+                (
+                    "missing start",
+                    "/fixture/codex",
+                    missing_start,
+                    "PROTECTED_VERIFIER_UNKNOWN",
+                ),
+                ("malformed", "/fixture/codex", None, "PROTECTED_VERIFIER_UNKNOWN"),
+            ):
+                if content is None:
+                    native.write_text("{bad native JSON\n")
+                else:
+                    fixture.write(area, "rollout", content)
+
+                def process(argv, *, binary=binary, **kwargs):
+                    if argv[0] == "ps":
+                        self.assertEqual("42", argv[2])
+                        born = started.strftime("%a %b %d %H:%M:%S %Y")
+                        return subprocess.CompletedProcess(
+                            argv, 0, f"{born} {binary} app-server\n", ""
+                        )
+                    return real_run(argv, **kwargs)
+
+                with (
+                    self.subTest(status_evidence=name),
+                    patch.object(subject.subprocess, "run", side_effect=process),
+                    patch.object(protected_codex, "FreshThreadServer") as fresh_server,
+                    self.assertRaisesRegex(ValueError, diagnostic),
+                ):
+                    subject.collect_verifier_native(context, log)
+                fresh_server.assert_not_called()
+                self.assertEqual(before, record.read_bytes())
             fixture.write(area, "rollout", native_records)
             client.read_thread.return_value = {"id": "wrong", "path": str(native)}
             with (

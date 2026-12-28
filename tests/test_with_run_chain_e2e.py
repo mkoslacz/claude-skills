@@ -512,7 +512,8 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             if (candidate.layout, candidate.shape) == (layout, "with-run")
         )
         self.assertEqual(
-            (PROVENANCE_OP04, "terminal"), (cell.provenance, cell.steps[-1])
+            (PROVENANCE_OP04, "resume-cycle-complete"),
+            (cell.provenance, cell.steps[-1]),
         )
         delegated_id, native_id = f"{path}-delegated", f"{path}-native"
         self._prepare_delegated(delegated_id)
@@ -856,14 +857,13 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         self.finish_closing_outcome(
             path,
             verifier_report,
-            (collection,),
             observed,
         )
         records = base._step_records(self.class_step_log) + base._step_records(
             self.test_step_log
         )
         self.assertEqual(
-            list(chain.THROUGH_TERMINAL), chain.logged_chain_steps(records)
+            list(chain.THROUGH_COMPLETION), chain.logged_chain_steps(records)
         )
 
 

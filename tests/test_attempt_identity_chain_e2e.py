@@ -303,7 +303,6 @@ class AttemptIdentityChainCell(cells.AdmissionParityFixture):
         completed = self.finish_closing_outcome(
             path,
             repair_verification,
-            repair_collections,
             second_observation,
             iteration=3,
             delivery_round=2,
@@ -314,7 +313,7 @@ class AttemptIdentityChainCell(cells.AdmissionParityFixture):
             self.test_step_log
         )
         self.assertEqual(
-            list(chain.THROUGH_TERMINAL), chain.logged_chain_steps(records)
+            list(chain.THROUGH_COMPLETION), chain.logged_chain_steps(records)
         )
         return first_context, second_context
 

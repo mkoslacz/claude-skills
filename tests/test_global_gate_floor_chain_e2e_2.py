@@ -18,7 +18,9 @@ class NewGlobalGateFloorChainTests(GlobalGateFloorChainCell):
 
     def test_global_gate_floor(self) -> None:
         cell = self.cell("new")
-        self.assertEqual(("terminal", CR_02), (cell.steps[-1], cell.provenance[-1]))
+        self.assertEqual(
+            ("resume-cycle-complete", CR_02), (cell.steps[-1], cell.provenance[-1])
+        )
         self.exercise_floor("new_global_gate_floor_chain")
         # The act the chain resumed under is a no-kept act at the new-layout root.
         act = global_gate_resumption.read(self.root, str(self.act))

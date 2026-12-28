@@ -2070,17 +2070,6 @@ def require_protected_launch_context(
     return metadata
 
 
-def is_terminal_dispatch(metadata: Mapping[str, Any]) -> bool:
-    if "terminal_owner" not in metadata:
-        return False
-    from tools.round_close import _phase_contract
-
-    return bool(
-        metadata["protected_dispatch"].get("envelope", {}).get("capability")
-        == _phase_contract().TERMINAL_ATTESTATION_CAPABILITY
-    )
-
-
 def assert_verifier_readiness(
     metadata: Mapping[str, Any], *, reserve_hunt: bool = False
 ) -> None:
@@ -2095,11 +2084,6 @@ def assert_verifier_readiness(
         from tools.reader_adjudications import validate_historical_context
 
         validate_historical_context(dict(metadata))
-        return
-    if is_terminal_dispatch(metadata):
-        from tools.terminal_owner import validate_context
-
-        validate_context(dict(metadata))
         return
     from tools import report_preflight, round_close
     from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path

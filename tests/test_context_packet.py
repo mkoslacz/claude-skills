@@ -1685,7 +1685,7 @@ class PlannerContextPacketTests(unittest.TestCase):
         builder.add(self.request, requested=True)
         self.assertEqual(none_packet, builder.finish([self.request]))
 
-    def test_terminal_owner_read_source_does_not_import_critical_paths(self) -> None:
+    def test_protected_read_source_does_not_import_critical_paths(self) -> None:
         request = {
             "schema": context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
             "root": str(self.root.resolve()),
@@ -1694,9 +1694,9 @@ class PlannerContextPacketTests(unittest.TestCase):
             "source_paths": ["docs/impl-guides/guide.md", "docs/audits/source.md"],
             "envelope": {
                 "task_class": "verification",
-                "execution_owner": "terminal-owner:fixture",
+                "execution_owner": "verifier:fixture",
             },
-            "instruction": "terminal-owner final receipt",
+            "instruction": "independent verification",
         }
         _, binding = context_packet.protected_payload(request)
         original_import = builtins.__import__

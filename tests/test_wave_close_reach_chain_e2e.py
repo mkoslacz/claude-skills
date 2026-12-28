@@ -186,9 +186,7 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
             ("ok", "launch-outcome"),
             (outcome["status"], outcome["command"]),
         )
-        completed = self.finish_closing_outcome(
-            path, verification, collections, observed
-        )
+        completed = self.finish_closing_outcome(path, verification, observed)
         self.assertIs(completed.get("cycle_complete"), True)
 
 

@@ -336,5 +336,5 @@ class LegacyRefusalRouteChainTests(RefusalRouteChainCell):
             if (cell.layout, cell.shape) == ("legacy", "refusal-route")
         )
         self.assertEqual(PROVENANCE, cell.provenance)
-        self.assertEqual(chain.THROUGH_TERMINAL, cell.steps)
+        self.assertEqual(chain.THROUGH_COMPLETION, cell.steps)
         self.exercise_attempt("legacy_refusal_route_chain")

@@ -62,9 +62,6 @@ CLASSIFIED: dict[str, str] = {
     "references/review-cycle-phase-contract.py:_require_attempt_selection": (
         "Compares one attempt's exact cards with the selection it owes."
     ),
-    "tools/launch_preconditions.py:is_terminal_dispatch": (
-        "Reads the capability of a retained terminal launch, not an attempt."
-    ),
     "tools/cycle_fold.py:attempt_scope": "Checks the scope of one wave or of the whole attempt.",
     "tools/cycle_fold.py:attempt_selection": "Projects selectable cards from cycle state.",
     "tools/cycle_fold.py:attempt_admission": (

@@ -47,7 +47,6 @@ CHAIN_STEPS = (
     "outcome-publication",
     "observe-outcome",
     "resume-cycle-complete",
-    "terminal",
 )
 
 
@@ -135,7 +134,7 @@ NO_CHAIN_SHAPE: dict[str, str] = {
 }
 
 
-THROUGH_TERMINAL = (
+THROUGH_COMPLETION = (
     "package",
     "prepare",
     "close-round",
@@ -148,13 +147,12 @@ THROUGH_TERMINAL = (
     "outcome-publication",
     "observe-outcome",
     "resume-cycle-complete",
-    "terminal",
 )
-REPLAN_THROUGH_TERMINAL = (
-    *THROUGH_TERMINAL[:8],
+REPLAN_THROUGH_COMPLETION = (
+    *THROUGH_COMPLETION[:8],
     "replan-prepare",
     "launch-outcome",
-    *THROUGH_TERMINAL[9:],
+    *THROUGH_COMPLETION[9:],
 )
 EFFECT_ATTEMPT_CONTEXT_STEPS = (
     "package",
@@ -170,11 +168,9 @@ EFFECT_ATTEMPT_CONTEXT_STEPS = (
     "replan-prepare",
     "observe-outcome",
     "resume-cycle-complete",
-    "terminal",
 )
-#: The combined B-13 replay: every replay of the chain, `launch-outcome` and the
-#: terminal owner included, takes the cell's own committed budget approval.
-PRE_VERIFY_RESUMPTION_STEPS = THROUGH_TERMINAL
+#: The combined B-13 replay names the cell's own committed budget approval.
+PRE_VERIFY_RESUMPTION_STEPS = THROUGH_COMPLETION
 B13_SOURCE = "docs/audits/operator-findings-20261213-1915-b13-simplification-unblockers-slots-and-cost.md"
 PRE_VERIFY_PROVENANCE = (
     identity(f"{B13_SOURCE}#OP-01"),
@@ -185,7 +181,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "base",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_delivery_flow_e2e_2",
         "DeliveryFlowSlowE2ETests.test_full_flow",
         (
@@ -195,7 +191,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "base",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_2",
         "NewBaseChainTests.test_base",
         ("docs/audits/pragmatic-review-report-v142.md#CR-01",),
@@ -203,7 +199,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "target-iv-replan",
-        REPLAN_THROUGH_TERMINAL,
+        REPLAN_THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e",
         "LayoutNewChainTests.test_target_iv_replan",
         (
@@ -214,7 +210,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "discharge-residue",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_3",
         "NewDischargeTests.test_discharge_residue",
         ("docs/audits/pragmatic-review-report-v145.md#CR-01",),
@@ -222,7 +218,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "target-iv-replan",
-        REPLAN_THROUGH_TERMINAL,
+        REPLAN_THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_7",
         "LegacyTargetIVReplanTests.test_target_iv_replan",
         ("docs/audits/pragmatic-review-report-v149.md#CR-01",),
@@ -230,7 +226,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "discharge-residue",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_delivery_flow_e2e_3",
         "DischargedPartialE2ETests.test_discharged_partial",
         ("docs/audits/pragmatic-review-report-v145.md#CR-01",),
@@ -238,7 +234,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "landed",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_4",
         "LegacyLandedTests.test_landed",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
@@ -246,7 +242,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "landed",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_8",
         "NewLandedTests.test_landed",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
@@ -254,7 +250,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "decision-supplement",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_5",
         "LegacyDecisionSupplementTests.test_decision_supplement",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
@@ -262,7 +258,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "decision-supplement",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e_9",
         "NewDecisionSupplementTests.test_decision_supplement",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
@@ -270,7 +266,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "agy",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_agy_delivery_e2e",
         "LegacyAgyChainTests.test_agy",
         ("docs/audits/operator-findings-20261202-2109-antigravity-delivery.md#OP-04",),
@@ -278,7 +274,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "agy",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_agy_delivery_e2e_2",
         "NewAgyChainTests.test_agy",
         ("docs/audits/operator-findings-20261202-2109-antigravity-delivery.md#OP-04",),
@@ -286,7 +282,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "attempt-context",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_attempt_identity_chain_e2e",
         "LegacyAttemptIdentityChainTests.test_attempt_context",
         (
@@ -298,7 +294,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "attempt-context",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_attempt_identity_chain_e2e_2",
         "NewAttemptIdentityChainTests.test_attempt_context",
         (
@@ -310,7 +306,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "global-gate-floor",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_global_gate_floor_chain_e2e",
         "LegacyGlobalGateFloorChainTests.test_global_gate_floor",
         (
@@ -322,7 +318,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "global-gate-floor",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_global_gate_floor_chain_e2e_2",
         "NewGlobalGateFloorChainTests.test_global_gate_floor",
         (
@@ -334,7 +330,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "dod-reading",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_dod_reading_chain_e2e",
         "LegacyDodReadingChainTests.test_dod_reading",
         (identity("docs/audits/pragmatic-review-report-v166.md#CR-08"),),
@@ -342,7 +338,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "dod-reading",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_dod_reading_chain_e2e_2",
         "NewDodReadingChainTests.test_dod_reading",
         (identity("docs/audits/pragmatic-review-report-v166.md#CR-08"),),
@@ -350,7 +346,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "refusal-route",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_refusal_route_chain_e2e",
         "LegacyRefusalRouteChainTests.test_refusal_route",
         (
@@ -368,7 +364,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "refusal-route",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_refusal_route_chain_e2e_2",
         "NewRefusalRouteChainTests.test_refusal_route",
         (
@@ -386,7 +382,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "with-run",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_with_run_chain_e2e",
         "LegacyWithRunChainTests.test_with_run",
         tuple(
@@ -408,7 +404,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "with-run",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_with_run_chain_e2e_2",
         "NewWithRunChainTests.test_with_run",
         tuple(
@@ -446,7 +442,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "wave-close-reach",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_wave_close_reach_chain_e2e",
         "LegacyWaveCloseReachChainTests.test_wave_close_reach",
         (
@@ -459,7 +455,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "wave-close-reach",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_wave_close_reach_chain_e2e_2",
         "NewWaveCloseReachChainTests.test_wave_close_reach",
         (
@@ -472,7 +468,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "same-wave-redispatch",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_same_wave_redispatch_chain_e2e",
         "LegacySameWaveRedispatchChainTests.test_same_wave_redispatch",
         (identity("docs/audits/pragmatic-review-report-v166.md#CR-05"),),
@@ -480,7 +476,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "same-wave-redispatch",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_same_wave_redispatch_chain_e2e_2",
         "NewSameWaveRedispatchChainTests.test_same_wave_redispatch",
         (identity("docs/audits/pragmatic-review-report-v166.md#CR-05"),),
@@ -504,7 +500,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "handback-writer",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_handback_chain_e2e",
         "LegacyHandbackChainTests.test_with_run",
         (identity("docs/audits/pragmatic-review-report-v173.md#CR-01"),),
@@ -512,7 +508,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "handback-writer",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_handback_chain_e2e",
         "NewHandbackChainTests.test_with_run",
         (identity("docs/audits/pragmatic-review-report-v173.md#CR-01"),),
@@ -520,7 +516,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "interrupted-writer",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_interrupted_writer_chain_e2e",
         "LegacyInterruptedWriterChainTests.test_interrupted_writer",
         (
@@ -532,7 +528,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "interrupted-writer",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_interrupted_writer_chain_e2e",
         "NewInterruptedWriterChainTests.test_interrupted_writer",
         (
@@ -544,7 +540,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "baseline-in-flight-row",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e",
         "LegacyBaselineInFlightRowTests.test_baseline_in_flight_row",
         (identity("docs/audits/pragmatic-review-report-v181.md#CR-01"),),
@@ -552,7 +548,7 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "baseline-in-flight-row",
-        THROUGH_TERMINAL,
+        THROUGH_COMPLETION,
         "tests.test_consumer_chain_e2e",
         "NewBaselineInFlightRowTests.test_baseline_in_flight_row",
         (identity("docs/audits/pragmatic-review-report-v181.md#CR-01"),),
@@ -603,7 +599,7 @@ def unshaped_consumer_reports(
 
     cited: dict[str, set[str]] = {}
     for cell in cells:
-        if not cell.steps or cell.steps[-1] != "terminal":
+        if not cell.steps or cell.steps[-1] != "resume-cycle-complete":
             continue
         for provenance in cell.provenance:
             path = identity(provenance.partition("#")[0])
@@ -670,12 +666,14 @@ def logged_chain_steps(records: list[dict[str, Any]]) -> list[str]:
                 step = REPORT_STEPS.get(record.get("role") or "")
             elif command in {"observe", "resume"}:
                 outcome = "--outcome" in rest
-                step = {
-                    "observe": "observe-outcome" if outcome else "observe",
-                    "resume": "resume-cycle-complete" if outcome else "resume",
-                }[command]
-            elif command == "terminal":
-                step = "terminal"
+                if command == "observe":
+                    step = "observe-outcome" if outcome else "observe"
+                else:
+                    step = (
+                        "resume-cycle-complete"
+                        if record.get("step") == "resume-cycle-complete"
+                        else "resume"
+                    )
         elif script == "wave_driver.py":
             if command == "prepare":
                 first_guide = first_guide or rest[0]
@@ -778,13 +776,12 @@ STEP_RECORDS: dict[str, list[tuple[str, tuple[str, ...], str | None]]] = {
     "resume-cycle-complete": [
         ("round_close.py", ("resume", "--outcome", "o.md"), None)
     ],
-    "terminal": [("round_close.py", ("terminal",), None)],
 }
 
 
 def _records(steps: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:
     return [
-        {"argv": ["python3", f"tools/{script}", *arguments], "role": role}
+        {"argv": ["python3", f"tools/{script}", *arguments], "role": role, "step": step}
         for step in steps
         for script, arguments, role in STEP_RECORDS[step]
     ]
@@ -841,7 +838,12 @@ class ChainCensusTests(unittest.TestCase):
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
         self.assertEqual(
-            [], [cell.shape for cell in CHAIN_MATRIX if cell.steps[-1] != "terminal"]
+            [],
+            [
+                cell.shape
+                for cell in CHAIN_MATRIX
+                if cell.steps[-1] != "resume-cycle-complete"
+            ],
         )
         self.assertTrue(
             all(
@@ -928,6 +930,15 @@ class ChainCensusTests(unittest.TestCase):
         records.insert(2, {"argv": ["python3", "tools/round_close.py", "report-kit"]})
         self.assertEqual(list(CHAIN_STEPS), logged_chain_steps(records))
 
+    def test_resume_naming_an_outcome_does_not_prove_completion(self) -> None:
+        cell = CHAIN_MATRIX[1]
+        records = _records(cell.steps)
+        records[-1]["step"] = "resume"
+        self.assertEqual(
+            ["resume-cycle-complete"],
+            chain_step_census(cell, logged_chain_steps(records)),
+        )
+
     def _self_check(
         self, test_id: str, class_steps: tuple[str, ...], test_steps: tuple[str, ...]
     ) -> None:
@@ -946,7 +957,7 @@ class ChainCensusTests(unittest.TestCase):
             self._self_check(test_id, ("package",), cell.steps[1:-1])
         self.assertEqual(
             f"chain cell new/base ({test_id}) never logged its declared steps "
-            "['terminal']",
+            "['resume-cycle-complete']",
             str(raised.exception),
         )
 
@@ -1072,7 +1083,7 @@ class LayoutNewChainTests(base.DeliveryFlowFixture):
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
         )
-        return self.finish_closing_outcome(path, verification, collections, observed)
+        return self.finish_closing_outcome(path, verification, observed)
 
     def iv_finding(self, head: str, card: str) -> dict[str, Any]:
         """A target `IV-01` on ``card``, its row carrying its `Class:` clause."""
@@ -1341,10 +1352,6 @@ Value at emission: stale
         self.finish_closing_outcome(
             replan_path,
             replan_verification,
-            (
-                *replan_collections,
-                self.records / f"verify-{replan_path}" / "collect-final.json",
-            ),
             replan_observation,
             guide=replan,
             iteration=3,
@@ -1459,14 +1466,7 @@ class BaselineInFlightRowCell(base.DeliveryFlowFixture):
         self.rewrite_row("\n| 1 | 1 | implement |", "\n| 1 | 0 | implement |")
         self.observe_outcomes(path, (outcome,), observed["snapshot"], iteration=3)
         closed = self.resume_outcomes(path, verification, (outcome,))
-        self.assertIs(closed["cycle_complete"], True)
-        self.terminal_cell(
-            path,
-            verification,
-            (outcome,),
-            collections,
-            accounting=closed.get("outcome_accounting"),
-        )
+        self.assert_cycle_complete(closed, verification, 1)
 
 
 class LegacyBaselineInFlightRowTests(BaselineInFlightRowCell):
@@ -1816,16 +1816,7 @@ class PreVerifyResumptionCell(cells.AdmissionParityFixture):
                 completed["open_below_floor_ivs"],
             ),
         )
-        self.terminal_cell(
-            path,
-            repaired,
-            (outcome,),
-            (
-                self.records / run_id / "collect.json",
-                self.records / f"verify-{path}-resumed" / "collect-final.json",
-            ),
-            budget_amendments=(approval,),
-        )
+        self.assert_cycle_complete(completed, repaired, 3)
         records = base._step_records(self.class_step_log) + base._step_records(
             self.test_step_log
         )
@@ -1976,7 +1967,8 @@ class UnshapedConsumerReportTests(unittest.TestCase):
         partner = next(
             candidate
             for candidate in CHAIN_MATRIX
-            if candidate.layout != selected.layout and candidate.steps[-1] == "terminal"
+            if candidate.layout != selected.layout
+            and candidate.steps[-1] == "resume-cycle-complete"
         )
         return tuple(
             candidate._replace(provenance=(f"{report}#CR-01",))
@@ -1994,14 +1986,16 @@ class UnshapedConsumerReportTests(unittest.TestCase):
 
     def test_bare_report_path_provenance_cites_it_for_every_matrix_cell(self) -> None:
         report = "docs/audits/pragmatic-review-report-v149.md"
-        # Only a cell that reaches `terminal` shapes a consumer report.
-        for cell in (cell for cell in CHAIN_MATRIX if cell.steps[-1] == "terminal"):
+        # Only a cell that reaches a completed resume verdict shapes a consumer report.
+        for cell in (
+            cell for cell in CHAIN_MATRIX if cell.steps[-1] == "resume-cycle-complete"
+        ):
             with self.subTest(layout=cell.layout, shape=cell.shape):
                 partner = next(
                     candidate
                     for candidate in CHAIN_MATRIX
                     if candidate.layout != cell.layout
-                    and candidate.steps[-1] == "terminal"
+                    and candidate.steps[-1] == "resume-cycle-complete"
                 )
                 cells = (
                     cell._replace(provenance=(report,)),
@@ -2023,7 +2017,7 @@ class UnshapedConsumerReportTests(unittest.TestCase):
         )
 
         short_pair = tuple(
-            cell._replace(steps=THROUGH_TERMINAL[:5]) for cell in terminal_pair
+            cell._replace(steps=THROUGH_COMPLETION[:5]) for cell in terminal_pair
         )
         self.assert_report_paths(
             [report], unshaped_consumer_reports(base.ROOT, "16.12.51", short_pair)
@@ -2032,13 +2026,13 @@ class UnshapedConsumerReportTests(unittest.TestCase):
         legacy_pair = tuple(
             cell._replace(provenance=(f"{report}#CR-01",))
             for cell in CHAIN_MATRIX
-            if cell.layout == "legacy" and cell.steps[-1] == "terminal"
+            if cell.layout == "legacy" and cell.steps[-1] == "resume-cycle-complete"
         )[:2]
         self.assert_report_paths(
             [report], unshaped_consumer_reports(base.ROOT, "16.12.51", legacy_pair)
         )
 
-        short_legacy = terminal_pair[0]._replace(steps=THROUGH_TERMINAL[:5])
+        short_legacy = terminal_pair[0]._replace(steps=THROUGH_COMPLETION[:5])
         self.assert_report_paths(
             [report],
             unshaped_consumer_reports(base.ROOT, "16.12.51", (short_legacy,)),

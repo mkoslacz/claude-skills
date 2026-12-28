@@ -1385,21 +1385,10 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                         ),
                     )
 
-    def test_a_newer_claude_release_meets_its_family_minimum_at_all_three_sites(
+    def test_a_newer_claude_release_meets_its_family_minimum_at_both_admission_sites(
         self,
     ) -> None:
-        # OP-02: new admission uses today's floor; retained owners also keep pairs
-        # from the guide-base contract. A listed pair is a family minimum at its own
-        # effort; `claude-opus-5-7` and `claude-opus-6` are not yet released (B-05).
-        # A retained owner still reads the retired Fable 5.2 pairs (ORCH-02).
-        from types import SimpleNamespace
-
-        from tools import terminal_owner
-
-        retained = SimpleNamespace(
-            terminal_package_context=SimpleNamespace(start_profile="default")
-        )
-
+        # OP-02: a listed pair is a family minimum at its own effort.
         def sites(model: str, effort: str, envelope: dict[str, str]) -> tuple[Any, ...]:
             context = {
                 "execution_runtime": "claude-code",
@@ -1421,26 +1410,23 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     lambda: _admit_judgment_pair(call, context), JudgmentRefusal
                 )
                 is None,
-                terminal_owner._launched_pair_allowed(
-                    {"execution_runtime": "claude-code"}, retained, (model, effort)
-                ),
             )
 
         high = {"required_reasoning_tier": "high"}
         for envelope, model, effort, expected in (
-            ({}, "claude-opus-5-6", "high", (True, True, True)),
-            ({}, "claude-opus-5-6", "medium", (False, False, False)),
-            ({}, "claude-opus-5-7", "high", (True, True, True)),
-            ({}, "claude-opus-5-7", "medium", (False, False, False)),
-            ({}, "claude-opus-5-6", "xhigh", (True, True, True)),
-            ({}, "claude-opus-6", "high", (True, True, True)),
-            ({}, "claude-opus-5", "max", (False, False, False)),
-            ({}, "claude-opus-5", "xhigh", (False, False, False)),
-            ({}, "claude-sonnet-5-7", "xhigh", (False, False, False)),
-            ({}, "claude-fable-5-2", "medium", (False, False, True)),
+            ({}, "claude-opus-5-6", "high", (True, True)),
+            ({}, "claude-opus-5-6", "medium", (False, False)),
+            ({}, "claude-opus-5-7", "high", (True, True)),
+            ({}, "claude-opus-5-7", "medium", (False, False)),
+            ({}, "claude-opus-5-6", "xhigh", (True, True)),
+            ({}, "claude-opus-6", "high", (True, True)),
+            ({}, "claude-opus-5", "max", (False, False)),
+            ({}, "claude-opus-5", "xhigh", (False, False)),
+            ({}, "claude-sonnet-5-7", "xhigh", (False, False)),
+            ({}, "claude-fable-5-2", "medium", (False, False)),
             # Known counterexample: `max` was Opus's effort at retired high/default.
-            (high, "claude-opus-5-7", "max", (False, False, True)),
-            (high, "claude-opus-5-6", "xhigh", (True, True, True)),
+            (high, "claude-opus-5-7", "max", (False, False)),
+            (high, "claude-opus-5-6", "xhigh", (True, True)),
         ):
             with self.subTest(envelope=envelope, pair=f"{model}/{effort}"):
                 self.assertEqual(sites(model, effort, envelope), expected)
@@ -1783,8 +1769,6 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             {
                 "tools/protected_codex.py::AdmissionBroker.admit": True,
                 "tools/protected_runtime_record.py::_cli": True,
-                "tools/terminal_owner.py::collect": False,
-                "tools/terminal_recovery.py::_aborted": False,
             },
         )
 

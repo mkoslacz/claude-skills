@@ -15,7 +15,9 @@ class NewDodReadingChainTests(DodReadingChainCell):
 
     def test_dod_reading(self) -> None:
         cell = self.cell()
-        self.assertEqual((PROVENANCE, "terminal"), (cell.provenance[0], cell.steps[-1]))
+        self.assertEqual(
+            (PROVENANCE, "resume-cycle-complete"), (cell.provenance[0], cell.steps[-1])
+        )
         self.assertEqual(self.guide, str(physical_path(self.root, self.guide)))
         self.exercise_dod_reading("new_dod_reading_chain")
 

@@ -50,7 +50,6 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/round_evidence.py:writer_cards": "Builds a wave-and-agent lookup key, not a Git object name.",
     "tools/round_evidence.py:tree": "Lists a commit tree for writer-provenance inventory.",
     "tools/round_evidence.py:unadmitted_writer_acts": "Lists operator decision registers, which are not lifecycle report artifacts.",
-    "tools/terminal_owner.py:_gate_blob": "Reads the JSON gate-evidence file named by the terminal record.",
     "tools/tier_honouring.py:_launch_call": "Reads a launch-call declaration beside its workflow input.",
     "tools/tier_honouring.py:_session_effort_override": "Reads the workflow launch input that declares an effort override.",
     "tools/wave_driver.py:_attempt_earlier_runs": "Reads prior launch-input records while checking a redispatch.",

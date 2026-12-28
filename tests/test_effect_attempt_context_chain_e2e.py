@@ -481,7 +481,8 @@ Value at emission: unavailable
             if (candidate.layout, candidate.shape) == (layout, "effect-attempt-context")
         )
         self.assertEqual(
-            (EFFECT_PROVENANCE, "terminal"), (cell.provenance, cell.steps[-1])
+            (EFFECT_PROVENANCE, "resume-cycle-complete"),
+            (cell.provenance, cell.steps[-1]),
         )
         (
             initial_impl,
@@ -731,18 +732,7 @@ Value at emission: unavailable
             guide=fixture.effect_guide,
             accounting=self.effect_accounting_file,
         )
-        self.assertEqual(True, complete["cycle_complete"])
-        self.terminal_cell(
-            path,
-            repair_verify,
-            tuple(fixture.all_outcomes) + (effect_outcome,),
-            (
-                self.records / repair_run / "collect.json",
-                self.records / f"verify-{path}-effect-repair" / "collect-final.json",
-            ),
-            guide=fixture.effect_guide,
-            accounting=complete.get("outcome_accounting"),
-        )
+        self.assert_cycle_complete(complete, repair_verify, 3)
         records = base._step_records(self.class_step_log) + base._step_records(
             self.test_step_log
         )

@@ -253,7 +253,6 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
         completed = self.finish_closing_outcome(
             path,
             repair_verification,
-            outcome_collections,
             second_observation,
             iteration=3,
             delivery_round=2,
@@ -264,7 +263,7 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
             self.test_step_log
         )
         self.assertEqual(
-            list(chain.THROUGH_TERMINAL), chain.logged_chain_steps(records)
+            list(chain.THROUGH_COMPLETION), chain.logged_chain_steps(records)
         )
 
 

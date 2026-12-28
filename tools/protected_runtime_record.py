@@ -914,10 +914,10 @@ def floor_efforts(
 ) -> list[str]:
     """Every effort the judgment floor *allowed* lists for *model*.
 
-    The one membership test preflight, a new admission and the terminal owner
-    share. A Codex or Antigravity rung is an exact pair. A Claude pair is a listed family
-    minimum: *model* takes the efforts of each listed arm whose minimum it meets
-    through `model_at_or_above`, so one arm's effort never admits another family.
+    Preflight and new admission share this test. A Codex or Antigravity rung is an exact
+    pair. A Claude pair is a listed family minimum: *model* takes the efforts of each listed
+    arm whose minimum it meets through `model_at_or_above`, so one arm's effort never admits
+    another family.
     """
     if runtime != "claude-code":
         return [effort for listed, effort in allowed if listed == model]
@@ -2780,8 +2780,7 @@ def _require_judgment_floor(
     launched model. A floor family's alias is therefore no launched model and is
     refused; any other string names no ladder rung. An Antigravity pair is judged
     against the `agy models` listing its launch recorded, in the same places.
-    Retained owners are read at their original floor by the terminal owner, never
-    by this check.
+    Retained admissions are read without applying today's floor.
     """
     from tools import agy_models
     from tools.launch_preconditions import (

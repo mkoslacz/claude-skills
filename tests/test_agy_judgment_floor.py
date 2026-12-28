@@ -4,8 +4,7 @@ Exact values at each place the floor is enforced, each through the function that
 place calls: the route and its ladder (`tools/launch_preconditions.py`), preflight
 and a new admission (`tools/protected_runtime_record.py`, in-process and through
 its `preflight_launch` and `_cli` entry points), the launch plan before its
-`swarm add` (`tools/agy_models.py`), and the terminal owner's reading
-(`tools/terminal_owner.py`). G-440-Q3 refuses by name when the floor ID is
+`swarm add` (`tools/agy_models.py`). G-440-Q3 refuses by name when the floor ID is
 unlisted; G-440-Q4 admits no other line, effort or `claude-*` ID agy lists.
 """
 
@@ -19,12 +18,11 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from tests.test_agy_models import LIVE_LISTING
 from tests.test_agy_routes import admit_verifier, verifier_launch
-from tools import agy_models, terminal_owner, wave_driver
+from tools import agy_models, wave_driver
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
     judgment_pairs_at_or_above,
@@ -409,69 +407,6 @@ class PlanTests(Scratch):
             [(0, ""), (0, "")],
         )
         self.assertEqual(agy_models.judgment_model(LIVE_LISTING, FLOOR_ID), FLOOR_ID)
-
-
-class TerminalOwnerTests(Scratch):
-    def metadata(self, runtime: str = "antigravity") -> dict[str, Any]:
-        return {
-            "execution_runtime": runtime,
-            "catalogue": self.listing(LIVE_LISTING),
-        }
-
-    @staticmethod
-    def machine(profile: str) -> Any:
-        return SimpleNamespace(
-            terminal_package_context=SimpleNamespace(start_profile=profile)
-        )
-
-    def test_each_family_reads_its_own_ladder(self) -> None:
-        self.assertEqual(
-            [
-                terminal_owner._floor_runtime({"execution_runtime": runtime})
-                for runtime in ("antigravity", "codex", "claude", "claude-code")
-            ],
-            ["antigravity", "codex", "claude-code", "claude-code"],
-        )
-
-    def test_a_retained_agy_owner_is_read_at_the_floor_id(self) -> None:
-        metadata = self.metadata()
-        self.assertEqual(
-            [
-                (
-                    profile,
-                    pair,
-                    terminal_owner._launched_pair_allowed(
-                        metadata, self.machine(profile), pair
-                    ),
-                )
-                for profile in ("default", "promoted")
-                for pair in (FLOOR_PAIR, ("gemini-4-neon-high", "high"))
-            ],
-            [
-                ("default", FLOOR_PAIR, True),
-                ("default", ("gemini-4-neon-high", "high"), False),
-                ("promoted", FLOOR_PAIR, True),
-                ("promoted", ("gemini-4-neon-high", "high"), False),
-            ],
-        )
-
-    def test_a_new_agy_terminal_owner_resolves_to_the_floor_id(self) -> None:
-        metadata = self.metadata()
-        self.assertEqual(
-            [
-                terminal_owner._resolved_pair(metadata, self.machine(profile))
-                for profile in ("default", "promoted")
-            ],
-            [FLOOR_PAIR, FLOOR_PAIR],
-        )
-        metadata["catalogue"] = self.listing(WITHOUT_FLOOR, "without.txt")
-        with self.assertRaises(ValueError) as refused:
-            terminal_owner._resolved_pair(metadata, self.machine("default"))
-        self.assertEqual(
-            str(refused.exception),
-            "terminal owner: no Antigravity judgment owner at the floor "
-            "high/default in the recorded `agy models` listing",
-        )
 
 
 if __name__ == "__main__":

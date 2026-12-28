@@ -240,6 +240,13 @@ def run_toolkit_step(
         except ValueError:
             payload = {"refusal": completed.stderr.strip()}
 
+    if (
+        script == "round_close.py"
+        and arguments[:1] == ["resume"]
+        and completed.returncode == 0
+        and payload.get("cycle_complete") is True
+    ):
+        step = "resume-cycle-complete"
     log_step(path, step, script, argv, completed.returncode, outcome, cwd)
     return payload
 
@@ -2437,163 +2444,10 @@ class DeliveryFlowFixture(unittest.TestCase):
         )
         return report
 
-    def terminal_cell(
-        self,
-        path: str,
-        verification: str,
-        outcomes: tuple[str, ...],
-        collections: tuple[Path, ...],
-        *,
-        guide: str | None = None,
-        accounting: dict[str, Any] | None = None,
-        budget_amendments: tuple[str, ...] = (),
-    ) -> dict[str, Any]:
-        """Run the account-free terminal-owner protocol against this synthetic cycle."""
-        from tools import terminal_owner
-
-        records = self.records / f"{path}-terminal"
-        records.mkdir()
-        context = records / "context.json"
-        (records / "commit.txt").write_text(
-            "docs: independent terminal fixture ledger\n", encoding="utf-8"
-        )
-        output = rooted(
-            self.artifact_root,
-            f"docs/impl-guides/{Path(alias(self.artifact_root, self.plan)).stem}"
-            "-ledger-20261130-1200.md",
-        )
-        spec: dict[str, Any] = {
-            "schema": terminal_owner.ROLE,
-            "root": str(self.root),
-            "guide": guide or self.guide,
-            "verification": verification,
-            "ledger": self.ledger,
-            "outcomes": list(outcomes),
-            "output": output,
-            "expected_base": git(self.root, "rev-parse", "HEAD"),
-            "orchestrator_owner": f"fixture-terminal-{path}",
-            "collected": [str(item.resolve()) for item in collections],
-            "message_file": str(records / "commit.txt"),
-        }
-        if accounting is not None and accounting.get("rows"):
-            spec["outcome_accounting"] = accounting
-        if budget_amendments:
-            spec["budget_amendments"] = list(budget_amendments)
-        metadata = {
-            "task_class": "verification",
-            **self.terminal_runtime(records),
-            "calls": str(records / "calls.json"),
-            "terminal_owner": spec,
-        }
-        context.write_text(json.dumps(metadata), encoding="utf-8")
-        machine, _summary = terminal_owner._subject(metadata)
-        self.context = context
-        self.records = records
-        self.result = {
-            "schema": terminal_owner.RESULT,
-            "state": machine.phase.value,
-            "assessment": "Fixture owner independently confirms the cycle is complete.",
-            "business_criteria": [
-                {
-                    "id": identifier,
-                    "passed": True,
-                    "evidence": "synthetic committed fixture artifacts",
-                }
-                for identifier in machine.terminal_package_context.business_criterion_ids
-            ],
-            "global_gates": [
-                {"id": name, "passed": True, "evidence": "fixture gate"}
-                for name in round_close._phase_contract().TERMINAL_GLOBAL_GATE_NAMES
-            ],
-            "costs": {
-                "tokens": "fixture unavailable",
-                "money": "fixture unavailable",
-                "wall clock": "account-free protocol fixture",
-                "coordination": "one terminal owner",
-            },
-        }
-        self.addCleanup(patch.stopall)
-        self.terminal_owner_fixture()
-        collect = ["terminal", "--context", str(context), "--collect"]
-        results = [
-            self.terminal_member(
-                path, self.terminal_call(path, ["terminal", "--context", str(context)])
-            ),
-            self.terminal_call(path, collect),
-        ]
-        for result in results:
-            self.assertTrue(result.get("goal_handoff"))
-        self.assertEqual(results[0], results[1])
-        self.assertIn("goal_handoff", results[0])
-        return results[0]
-
-    def terminal_runtime(self, records: Path) -> dict[str, str]:
-        """The terminal-owner context's runtime, native record and catalogue."""
-        return {
-            "orchestrator_runtime": "claude-code",
-            "execution_runtime": "claude",
-            "record": str(records / "native.jsonl"),
-            "catalogue": str(self.claude_catalogue),
-        }
-
-    def terminal_owner_fixture(self) -> None:
-        """Stand in for the terminal owner's own runtime before its launch."""
-        from tests.test_terminal_owner import TerminalOwnerTests
-
-        TerminalOwnerTests.claude_fixture(self)
-
-    def terminal_member(self, path: str, launched: dict[str, Any]) -> dict[str, Any]:
-        """The launch's result once its owner has run; a Claude owner runs within it."""
-        return launched
-
-    def terminal_call(self, path: str, arguments: list[str]) -> dict[str, Any]:
-        """Run one `round_close.py terminal` call in-process and log it as a step."""
-        import io
-        from contextlib import redirect_stderr, redirect_stdout
-
-        real_step = round_close.run_step
-
-        def fixture_gate(step: str, argv: list[str], *, cwd: Path | None = None):
-            if step == "terminal/gate":
-                return "fixture staged-role gate passed"
-            return real_step(step, argv, cwd=cwd)
-
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with (
-            patch.object(round_close, "run_step", side_effect=fixture_gate),
-            redirect_stdout(stdout),
-            redirect_stderr(stderr),
-            patch.dict(os.environ, child_environment(None)),
-        ):
-            status = round_close.main(arguments)
-        self.assertEqual((0, ""), (status, stderr.getvalue()))
-        result = dict(json.loads(stdout.getvalue().splitlines()[0]))
-        with self.test_step_log.open("a", encoding="utf-8") as stream:
-            stream.write(
-                json.dumps(
-                    {
-                        "path": path,
-                        "step": "terminal",
-                        "argv": [
-                            sys.executable,
-                            str(ROOT / "tools" / "round_close.py"),
-                            *arguments,
-                        ],
-                        "exit": status,
-                        "outcome": "ok",
-                        "role": None,
-                    },
-                    sort_keys=True,
-                )
-                + "\n"
-            )
-        return result
-
     def finish_closing_outcome(
         self,
         path: str,
         verification: str,
-        collections: tuple[Path, ...],
         first_observation: dict[str, Any],
         *,
         guide: str | None = None,
@@ -2610,16 +2464,33 @@ class DeliveryFlowFixture(unittest.TestCase):
             guide=guide,
         )
         resumed = self.resume_outcomes(path, verification, (outcome,), guide=guide)
-        self.assertIs(resumed.get("cycle_complete"), True)
-        self.terminal_cell(
-            path,
-            verification,
-            (outcome,),
-            collections,
-            guide=guide,
-            accounting=resumed.get("outcome_accounting"),
-        )
+        self.assert_cycle_complete(resumed, verification, delivery_round)
         return resumed
+
+    def assert_cycle_complete(
+        self, state: dict[str, Any], verification: str, delivery_round: int
+    ) -> None:
+        self.assertIs(state["cycle_complete"], True)
+        self.assertEqual(
+            (
+                "cycle complete: clean verification chain and achieved closing outcomes",
+                verification,
+                delivery_round,
+                [],
+                [],
+                [],
+                [],
+            ),
+            (
+                state["next_action"],
+                state["verification_head"],
+                state["spent_rounds"],
+                state["dirty"],
+                state["open_target_ivs"],
+                state["outcome_pending"],
+                state["effect_pending"],
+            ),
+        )
 
     def launch_outcome(
         self,

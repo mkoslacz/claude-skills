@@ -8,8 +8,8 @@ derives the cost vector from that receipt's event identities.  It does not
 write a cache, ledger, receipt, or projection artifact.
 
 Two artifact kinds project.  A lifecycle report projects its ``## Handoff``.
-A committed legacy terminal ledger has no Handoff: it projects its target proof, snapshot
-and owner receipt, after each is checked against the protected admission and
+A committed ledger from the retired route has no Handoff: it projects its target proof,
+snapshot and owner receipt, after each is checked against the protected admission and
 native result it embeds.  A terminal ledger without the owner's receipt
 predates that receipt and is refused; the full ledger stays authoritative.
 """
@@ -411,9 +411,9 @@ def _prior_terminal_cost(
 ) -> dict[str, Any] | None:
     """Check historical recovery bytes without reopening host-local evidence.
 
-    Publication authenticates the retained native abort. The committed section
-    carries the full dispatch envelope so its claim and measured costs remain
-    verifiable against the new owner's admission after those host files expire.
+    The retired publisher authenticated the retained native abort. The committed
+    section carries the full dispatch envelope so its claim and measured costs remain
+    verifiable against the replacement owner's admission after those host files expire.
     """
     if TERMINAL_RECOVERY_HEADING not in sections:
         return None

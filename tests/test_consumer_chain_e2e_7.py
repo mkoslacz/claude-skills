@@ -106,10 +106,6 @@ class LegacyTargetIVReplanTests(base.DeliveryFlowFixture):
         self.finish_closing_outcome(
             replan_path,
             replan_verification,
-            (
-                *replan_collections,
-                self.records / f"verify-{replan_path}" / "collect-final.json",
-            ),
             observed_two,
             guide=replan,
             iteration=3,

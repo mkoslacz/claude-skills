@@ -89,9 +89,5 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
         self.finish_closing_outcome(
             "full_flow",
             verifier_report,
-            (
-                *collections,
-                self.records / "verify-full_flow" / "collect-final.json",
-            ),
             observed,
         )

@@ -200,10 +200,6 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
         self.finish_closing_outcome(
             path,
             repair_verification,
-            (
-                *repair_collections,
-                self.records / f"verify-{path}-repair" / "collect-final.json",
-            ),
             observed_two,
             iteration=3,
             delivery_round=2,
