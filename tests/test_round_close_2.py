@@ -4315,6 +4315,32 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
         self.chain.write({path: text})
         return self.chain.commit()
 
+    def test_the_blocked_attempt_admits_its_retry(self) -> None:
+        self.blocked()
+        self.chain.observe(None, targets=self.chain.ops)
+        self.chain.commit()
+        root = Path(self.chain.root)
+        state = subject.cycle_state(
+            root, gate.GUIDE, ledger=next(root.rglob("*ledger*.md"))
+        )
+        self.assertFalse(state.gated)
+        self.assertIn("measured no card", state.next_step()[1])
+        self.assertIsNone(
+            cycle_fold.verification_admission(state, gate.GUIDE, gate.IMPL1).reason
+        )
+        before = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.verified()
+        draft = (root / gate.VERIFY1).read_text(encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(root), "reset", "-q", "--hard", before], check=True
+        )
+        self.assertEqual([], list(cycle_fold.draft_refusals(root, gate.VERIFY1, draft)))
+
     def verified(self, path: str = gate.VERIFY1, impl: str = gate.IMPL1) -> str:
         """A protected verification of ``impl`` naming `none`: IMPL-3 stays dirty."""
         rows = "".join(

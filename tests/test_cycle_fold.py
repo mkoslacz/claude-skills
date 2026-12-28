@@ -2748,6 +2748,9 @@ class ResumeOutputTests(unittest.TestCase):
             ("Resolved by D3-A in `decisions.md`. Keep the runner.", False),
             ("already answered in part: which of the two layouts ships?", True),
             ("Two conditions must both hold before the install.", True),
+            ("None selected yet. Which output format should we use?", True),
+            ("none open. Question: may the code go? Answer: yes. It goes.", False),
+            ("none open. Question: may it go? Answer: yes. And its tests?", True),
         ):
             with self.subTest(field=field):
                 cycle = Package(
@@ -2767,7 +2770,60 @@ class ResumeOutputTests(unittest.TestCase):
                     {B: field} if waits else {}, cycle.state().awaiting_decision
                 )
 
-    def test_resume_only_names_repair_cards_that_have_writers(self) -> None:
+    def test_an_approved_row_answers_only_the_card_it_asks_about(self) -> None:
+        for question, answer, scope, answered in (
+            (f"`{C}`: which one?", "the first", "that card", True),
+            ("which one?", "the first", f"`{C}`", True),
+            ("The held question", "the first", f"`{C}`", True),
+            (f"`{C}`: which one?", "the first", f"`{B}`, `{C}`", True),
+            # A row about another card, or about all of them, answers no question.
+            (f"Shall `{B}` do what `{C}` does?", "yes", f"`{B}`", False),
+            ("May the writers use a cheaper model?", "yes", f"`{B}`, `{C}`", False),
+            (f"`{C}`: which one?", "Defer until a format is chosen", f"`{C}`", False),
+            (f"`{C}`: which one?", '"no — not now"; keep it parked', "none", False),
+        ):
+            with self.subTest(question=question, answer=answer, scope=scope):
+                cycle = waiting(self, row=True)
+                cycle.put(
+                    "docs/audits/operator-decisions-20260101-1300.md",
+                    "# Decisions\n\n## Decisions\n\n"
+                    "| Decision | Question | Answer | Approved scope | Operator | Status |\n"
+                    "|---|---|---|---|---|---|\n"
+                    f"| G-1 | {question} | {answer} | {scope} | operator | approved |\n",
+                )
+                state = cycle.state()
+                self.assertEqual(
+                    ({}, True) if answered else ({C: "which one?"}, False),
+                    (state.awaiting_decision, identity(C) in state.repair_selection),
+                )
+
+    def test_a_repair_keeps_an_answered_card_an_attempt_already_took(self) -> None:
+        cycle = Package(
+            self,
+            edit=lambda _path, text: text.replace(
+                "### IMPL-2: Card 2\n",
+                "### IMPL-2: Card 2\n\n**Decision needed:** which one?\n",
+            ),
+        )
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+        cycle.put(
+            "docs/audits/operator-decisions-20260101-1300.md",
+            "# Decisions\n\n## Decisions\n\n"
+            "| Decision | Question | Answer | Approved scope | Operator | Status |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| G-1 | `{B}`: which one? | the first | that card | operator | approved |\n",
+        )
+        inputs = (cycle.root, GUIDE, str(cycle.head), cycle.ledger, None)
+        whole = round_evidence.repair_preflight(*inputs, [A, B])
+        self.assertTrue(whole["launch_admitted"], whole["reason"])
+        with self.assertRaises(subject._phase_contract().ScopeViolation) as refused:
+            round_evidence.repair_preflight(*inputs, [A])
+        self.assertIn(
+            f"expected {sorted(map(identity, (A, B)))}", str(refused.exception)
+        )
+
+    def test_a_dirty_card_without_a_writer_stays_in_the_repair_selection(self) -> None:
         from tests.test_round_evidence import guide
 
         plan = guide(("Agent 1", "IMPL-1", "src/1.py"), ("Agent 2", "IMPL-2", "none"))
@@ -2787,14 +2843,24 @@ class ResumeOutputTests(unittest.TestCase):
         code, state, err = cycle.resume_()
         self.assertEqual(0, code, err)
         self.assertEqual([A, B], state["dirty"])
-        self.assertEqual([A], state["repair_selection"])
+        self.assertEqual([A, B], state["repair_selection"])
         self.assertEqual(
-            f"/start-impl {GUIDE} IMPL-1 {cycle.head}", state["repair_invocation"]
+            f"/start-impl {GUIDE} IMPL-1,IMPL-2 {cycle.head}",
+            state["repair_invocation"],
         )
-        preflight = round_evidence.repair_preflight(
-            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [A]
+        inputs = (cycle.root, GUIDE, str(cycle.head), cycle.ledger, None)
+        for cards in ([A], [A, B]):
+            answer = round_evidence.repair_preflight(*inputs, cards)
+            self.assertEqual(cards, answer["attempted_cards"])
+        cycle.verify("verified", "not checked")
+        cycle.row(OP_2)
+        self.assertEqual([B], cycle.resume_()[1]["repair_selection"])
+        answer = round_evidence.repair_preflight(
+            cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [B]
         )
-        self.assertEqual([A], preflight["attempted_cards"])
+        self.assertEqual(
+            (True, [B]), (answer["launch_admitted"], answer["attempted_cards"])
+        )
 
     def test_one_committed_budget_approval_applies_without_a_flag(self) -> None:
         cycle = Package(self)
@@ -3260,6 +3326,37 @@ class ResumeOutputTests(unittest.TestCase):
         self.assertEqual(int(bool(state["contradictions"])), status)
         return repair.call_count + replan.call_count + outcome.call_count, state
 
+    def test_the_first_roots_effect_does_not_hold_the_second_roots_outcome(
+        self,
+    ) -> None:
+        def split(path: str, text: str) -> str:
+            if path == SOURCE:  # OP-02 is the second root's
+                text = "\n".join(
+                    line for line in text.split("\n") if not line.startswith("| OP-02")
+                )
+                text = re.sub(r"- Scope: .*", "- Scope: OP-01", text)
+            return text.replace(
+                f"**Source reports:** `{SOURCE}`",
+                f"**Source reports:** `{SOURCE}`, `{ROOT_2}`",
+            )
+
+        cycle = Package(self, {A: (OP_1,), B: (f"{ROOT_2}#OP-02",)}, split)
+        report = base.REPORT.format(name="second-source.md")
+        cycle.put(ROOT_2, report.replace("OP-01", "OP-02"))
+        cycle.verify("verified", "verified")
+        cycle.row()
+        effect = cycle.measure(OP_1, effect=OP_1, classification="C")
+        cycle.row(f"{effect}#EFF-01")
+        observed = wave_driver._validate_outcome_observation(
+            cycle.root,
+            git(cycle.root, "rev-parse", "HEAD"),
+            cycle.ledger,
+            guide=GUIDE,
+            verification=str(cycle.head),
+            source=ROOT_2,
+        )
+        self.assertEqual(2, observed["iteration"])
+
     def test_only_a_due_launch_asks_its_check(self) -> None:
         unobserved = waiting(self, row=False, card=False)
         settled = Package(self, {A: (OP_1,)})
@@ -3302,7 +3399,7 @@ class ResumeOutputTests(unittest.TestCase):
             cycle.root, GUIDE, "none", cycle.ledger, None, [A]
         )
         self.assertEqual(
-            (False, None, None, "a card is waiting for an operator decision"),
+            (False, None, None, cycle_fold.WAITING),
             (
                 answer["launch_admitted"],
                 answer["state"]["next_attempt"],
@@ -3595,9 +3692,7 @@ class ResumeOutputTests(unittest.TestCase):
         cycle.row(OP_3)
         status, state, error = cycle.resume_()
         self.assertEqual(0, status, error)
-        self.assertEqual(
-            "a card is waiting for an operator decision", state["next_action"]
-        )
+        self.assertEqual(cycle_fold.WAITING, state["next_action"])
         self.assertFalse(state["cycle_complete"])
         refused = round_evidence.repair_preflight(
             cycle.root, GUIDE, str(cycle.head), cycle.ledger, None, [C]
@@ -3632,9 +3727,7 @@ class ResumeOutputTests(unittest.TestCase):
         self.assertEqual(0, status, err)
         self.assertEqual([ref], state["open_target_ivs"])
         self.assertEqual({C: "which one?"}, state["awaiting_decision"])
-        self.assertEqual(
-            "a card is waiting for an operator decision", state["next_action"]
-        )
+        self.assertEqual(cycle_fold.WAITING, state["next_action"])
         self.assertFalse(state["cycle_complete"])
 
 
@@ -4200,14 +4293,24 @@ class ComputedRowTests(unittest.TestCase):
         cycle.commit("the paired registers")
         status, _, err = self.observe(cycle, ledger, 2, "--terminator", "success")
         self.assertEqual(0, status, err)
+        # The closing row says what the committed reports say, not the "owed" cells the
+        # newest row still held.
+        state = cycle.state()
+        done = (
+            state.chain.rounds[-1].reports[-1],
+            state.chain.rounds[-1].check,
+            state.closing[-1],
+        )
         self.assertEqual(
-            ("success", True),
+            (
+                "success",
+                f"| `{GUIDE}` | "
+                + " | ".join(f"done — `{item.path}`" for item in done)
+                + " | success |",
+            ),
             (
                 ledger.read_text().splitlines()[-1].split("|")[-2].strip(),
-                (cycle.root / stages)
-                .read_text()
-                .splitlines()[-1]
-                .endswith("| success |"),
+                (cycle.root / stages).read_text().splitlines()[-1],
             ),
         )
 
@@ -4245,6 +4348,22 @@ class ComputedRowTests(unittest.TestCase):
             (1, "", ledger, "stall"),
             (status, out, cycle.ledger.read_bytes(), cycle.resume_()[1]["stop_reason"]),
         )
+
+    def test_observe_records_work_that_crossed_the_stall_of_the_newest_row(
+        self,
+    ) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial")
+        for _ in range(3):
+            cycle.row(OP_2)
+        status, _, err = self.observe(cycle, cycle.ledger, 4, "--terminator", "none")
+        self.assertEqual((1, True), (status, "the cycle stalled at O(3)" in err), err)
+        cycle.verify("not checked", "verified")
+        self.assertIn("write O(4)", cycle.resume_()[1]["next_action"])
+        status, _, err = self.observe(cycle, cycle.ledger, 4, "--terminator", "none")
+        self.assertEqual(0, status, err)
+        cycle.commit("O(4)")
+        self.assertEqual("outcome", cycle.state().next_step()[0])
 
     def test_a_lifted_stall_holds_observe_back_in_no_order_of_the_rows(self) -> None:
         cycle = self.shuffled(3, 0, 1, 4, 2, 3)
@@ -4787,7 +4906,7 @@ class NamedAloudTests(unittest.TestCase):
             COMPLETE, verdict(cycle.squash(closures.VERIFY_1, text).state())
         )
 
-    def test_an_own_finding_observed_outside_target_scope_is_a_note(self) -> None:
+    def test_a_ledger_row_does_not_release_an_own_uncarded_finding(self) -> None:
         def emit(path: str, text: str) -> str:
             if path != closures.VERIFY_1:
                 return text
@@ -4801,23 +4920,55 @@ class NamedAloudTests(unittest.TestCase):
         ref = f"{closures.VERIFY_1}#OP-09"
         cycle.row(ref, targets=())
         cycle.measure(OP_1, OP_2)
-        status, resumed, notes = cycle.resume_()
+        status, resumed, _ = cycle.resume_()
         self.assertEqual(
-            (0, True, [], []),
+            (0, False, [identity(ref)]),
+            (status, resumed["cycle_complete"], named(resumed["owed"])),
+        )
+
+    def test_an_outcome_of_this_chain_counts_whatever_parent_it_names(self) -> None:
+        def misname(path: str, text: str) -> str:
+            if "second" not in path:
+                return text
+            return text.replace(
+                "**Mode:** closing\n",
+                "**Mode:** closing\n**Parent cycle:** `docs/cycle-state/other.md`\n",
+            )
+
+        cycle = Package(self, {A: (OP_1,)}, misname).finish()
+        second = cycle.measure(
+            OP_1,
+            path="docs/audits/outcome-review-second-20260101-1700.md",
+            owner="second",
+            effect=OP_1,
+            classification="C",
+        )
+        _, resumed, _ = cycle.resume_()
+        self.assertEqual(
+            (False, [f"{identity(second)}#EFF-01"]),
+            (resumed["cycle_complete"], named(resumed["owed"])),
+        )
+
+    def test_a_cycle_closed_by_decisions_alone_claims_no_measured_outcome(self) -> None:
+        cycle = Package(self, {A: (OP_1,)})
+        cycle.verify("blocked")
+        cycle.row(OP_1)
+        cycle.rejects(OP_1)
+        cycle.row()
+        _, resumed, _ = cycle.resume_()
+        self.assertEqual(
             (
-                status,
+                True,
+                [],
+                "cycle complete: clean verification chain and no closing outcome; "
+                "nothing measured the product",
+            ),
+            (
                 resumed["cycle_complete"],
-                resumed["owed"],
-                resumed["contradictions"],
+                resumed["replayed_outcomes"],
+                resumed["next_action"],
             ),
         )
-        self.assertIn(f"{identity(ref)}: entered outside the target scope", notes)
-
-    def test_a_root_finding_a_row_calls_entered_stays_owed(self) -> None:
-        cycle = uncarded(self, "medium")
-        for _ in range(2):
-            cycle.row(OP_3, targets=())
-            self.assertEqual(owing(OP_3), verdict(cycle.state()))
 
     def test_a_refused_decision_row_concerns_the_cycle_whose_finding_it_names(
         self,

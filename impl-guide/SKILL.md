@@ -406,7 +406,7 @@ there is none. A gate that names two modules makes both of them readers; read th
 **Reasoning tier:** {high OR standard OR economy}
 **Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
-**Decision needed:** {optional; the exact open question — the card waits for an approved operator-decision row naming it; `answered — {where the operator said it}` asks nothing and never waits}
+**Decision needed:** {optional; the exact open question — the card waits for an approved operator-decision row whose Question names it; `answered — {where the operator said it}` asks nothing and never waits}
 **Gate reader:** {each scoped whole-module `markdown-*` reader path, comma-separated — omit the line if none}
 **Critical business path:** {`card_errors`}
 **Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}. Optionally append `modules: name seconds, …` for every DoD module timed by that same runner; otherwise mark it `unmeasured`. Compare count, command and commit across rounds; any seconds figure here — whole-tree or per-module — is retained only to size the run and is never a threshold a card can be measured against.

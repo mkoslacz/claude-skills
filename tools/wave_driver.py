@@ -9929,10 +9929,7 @@ def _validate_outcome_observation(
             for batch in state.effect_pending
             for ref in batch["refs"]
         }
-        if state is not None
-        and source is not None
-        and state.due_outcome is not None
-        and state.due_outcome[0] not in state.cycle.roots
+        if state is not None and source is not None and state.due_outcome is not None
         else set()
     )
     if (

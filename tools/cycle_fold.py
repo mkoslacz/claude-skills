@@ -196,7 +196,8 @@ def _record(path: str, text: str) -> Record:
     for ref, classification, _ in _measurements(visible):
         measured[ref] = measured.get(ref, frozenset()) | {classification}
     checks: tuple[bool, ...] | str | None = None
-    if role == VERIFICATION:
+    # A report blocked before admission imports no checks: its attempt waits for a verifier.
+    if role == VERIFICATION and not selects_pre_admission_blocked_form(text):
         try:
             checks = report_preflight.verification_global_checks(text)
         except report_preflight.DraftError as error:
@@ -1991,19 +1992,6 @@ class Ledger(NamedTuple):
         )
         return frozenset(map(canonical_ref, round_close._ledger_refs(cells)))
 
-    def added_since_intake(self) -> set[str]:
-        """Refs whose first change since O(0) was entering, rather than leaving."""
-        if not self.rows or self.rows[0]["Iter"] != "0":
-            return set()
-        seen = set(self.targets(0))
-        added: set[str] = set()
-        for index in range(1, len(self.rows)):
-            entered = self.targets(index, "exact entered(n)")
-            seen.update(self.targets(index, "exact left(n)"))
-            added.update(entered - seen)
-            seen.update(entered)
-        return added
-
 
 def _shown_rows(lines: Sequence[str], columns: Sequence[str]) -> set[int]:
     """The lines Markdown shows as rows of a table `_register_rows` takes for this one."""
@@ -2976,7 +2964,7 @@ class State:
     def repair_selection(self) -> tuple[str, ...]:
         """The cards the next attempt on this guide may take: the dirty ones, and
         those an earlier attempt left out of a plan it took in parts."""
-        available = self.writer_cards - self.awaiting_decision.keys()
+        available = self.guide.record.cards.keys() - self.awaiting_decision.keys()
         active = self.active_act
         if active is not None and not active.kept:
             return tuple(
@@ -3014,9 +3002,7 @@ class State:
         if self.begun:
             return frozenset(self.repair_selection)
         # A record-only replacement still needs its first pass to measure the IV.
-        candidates = self.writer_cards
-        if not candidates and self.chain.segments[-1].source is not None:
-            candidates = frozenset(self.guide.record.cards)
+        candidates = self.writer_cards or frozenset(self.guide.record.cards)
         return candidates - self.awaiting_decision.keys()
 
     @property
@@ -3136,7 +3122,12 @@ class State:
             )
         if self.complete:
             return None, (
-                "cycle complete: clean verification chain and achieved closing outcomes"
+                "cycle complete: clean verification chain and "
+                + (
+                    "achieved closing outcomes"
+                    if self.closing
+                    else "no closing outcome; nothing measured the product"
+                )
             )
         if self.running:
             from tools import global_gate_resumption
@@ -3210,7 +3201,7 @@ class State:
                 "supplement before admitting the attempt"
             )
         if self.awaiting_decision:
-            return None, "a card is waiting for an operator decision"
+            return None, WAITING
         if self.dirty_work:
             return None, "the entries of `owed` are not work a launch can take up yet"
         if self.outcome_pending and self.due_outcome:
@@ -3359,9 +3350,23 @@ class Admission(NamedTuple):
     reason: str | None
 
 
-# A plan says so where the card grammar wants the field beside a narrowing.
+# A plan says so where the card grammar wants the field beside a narrowing. A question
+# mark asks, unless the field goes on with the recorded "Answer:".
 NOTHING_ASKED = re.compile(
-    r"none\b(?!\s+of\b)|(?:already\s+)?(?:answered|resolved)\b[^?]*$", re.IGNORECASE
+    r"(?:none\b(?!\s+of\b)|(?:already\s+)?(?:answered|resolved)\b)"
+    r"(?:.*\bAnswer:)?[^?]*$",
+    re.IGNORECASE | re.DOTALL,
+)
+# An approved row may record that the operator puts the question off.
+PUT_OFF = re.compile(
+    r"(?:no\b\W*)?(?:defer|postpone|undecided|later\b|wait\b|not (?:yet|now)\b)",
+    re.IGNORECASE,
+)
+WAITING = (
+    "a card is waiting for an operator decision; an `approved` row of `| Decision | "
+    "Question | Answer | Approved scope | Operator | Status |` in "
+    "docs/audits/operator-decisions-<YYYYMMDD-HHMM>.md whose Question names the card "
+    "answers it"
 )
 
 
@@ -3411,22 +3416,36 @@ def awaiting_decision(facts: Facts, questions: Mapping[str, str]) -> dict[str, s
         path, _, name = canonical_ref(ref).rpartition("#")
         return path, tier_honouring.normalise_card(name)
 
-    answered = {
-        key(ref)
-        for path in facts.tree
-        if "/operator-decisions-" in path and path.endswith(".md")
+    plans = {key(card)[0] for card in questions}
+    rows = []
+    for path in facts.tree:
+        if "/operator-decisions-" not in path or not path.endswith(".md"):
+            continue
         for row in _table(
             report_preflight._visible(facts.text(path) or ""),
             "| Decision | Question | Answer |",
-        )
-        if len(row) == 6 and row[2] and row[5] == "approved"
-        for ref in _refs(row[1]) | _refs(row[3])
-    }
+        ):
+            if len(row) != 6 or not row[2] or row[5] != "approved":
+                continue
+            if PUT_OFF.match(row[2].strip("\"“”'` ")):
+                continue
+            asked, scope = (
+                {name for name in map(key, _refs(row[cell])) if name[0] in plans}
+                for cell in (1, 3)
+            )
+            rows.append((" ".join(row[1].split()), asked, scope))
+
+    def answers(row: tuple[str, set[Any], set[Any]], card: str, question: str) -> bool:
+        """The row asks about this card, and its scope, where it names cards, holds it."""
+        text, asked, scope = row
+        name = key(card)
+        about = name in asked or " ".join(question.split()) in text or scope == {name}
+        return about and (not scope or name in scope)
 
     return {
         card: question
         for card, question in questions.items()
-        if key(card) not in answered
+        if not any(answers(row, card, question) for row in rows)
     }
 
 
@@ -3438,7 +3457,14 @@ def attempt_scope(
     parked: frozenset[str] = frozenset(),
 ) -> tuple[frozenset[str], str | None]:
     available = state.attempt_selection - parked
-    required = (available & state.writer_cards) - state.decision_cards.keys()
+    # A card with a question may join late; one an attempt already took may not leave.
+    taken = {
+        card
+        for item in state.chain.segments[-1].rounds
+        for report in item.reports
+        for card in report.record.results
+    }
+    required = (available & state.writer_cards) - (state.decision_cards.keys() - taken)
     if state.begun:
         required -= state.cards.unmeasured
     known = state.guide.record.cards.keys()
@@ -3456,7 +3482,7 @@ def attempt_scope(
                 "GLOBAL GATE: the act keeps the card verdicts; no dirty cards to repair",
             )
         if state.awaiting_decision:
-            return required, "a card is waiting for an operator decision"
+            return required, WAITING
         return required, "no dirty cards are available for repair"
     if (selected | parked) - known:
         return required, "repair cards contain duplicates or unknown guide cards"
@@ -3473,7 +3499,7 @@ def attempt_scope(
         )
     if not selected:
         reason = (
-            "a card is waiting for an operator decision"
+            WAITING
             if state.awaiting_decision
             else "repair cards contain duplicates or unknown guide cards"
         )
@@ -3711,14 +3737,16 @@ def fold(
             and not document.guides
             and any(name in document.text for name in names)
             and document.record.role == OUTCOME
-            and document.record.package.get("Parent cycle", parent) == parent
             and (
                 document.record.closing_report in links.standing
-                or document.record.package.get("Goal doc") == goal
-                # A root of this Goal, read at no report anybody finds.
-                or bool(document.record.findings or document.record.closing_report)
-                and document.record.source_report in roots
-                and document.record.closing_report not in facts.documents
+                or document.record.package.get("Parent cycle", parent) == parent
+                and (
+                    document.record.package.get("Goal doc") == goal
+                    # A root of this Goal, read at no report anybody finds.
+                    or bool(document.record.findings or document.record.closing_report)
+                    and document.record.source_report in roots
+                    and document.record.closing_report not in facts.documents
+                )
             )
         )
     )
@@ -3865,15 +3893,6 @@ def fold(
     )
     uncarded = [ref for ref in uncarded if ref not in limits]
     low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]
-    outside_scope = (
-        {cycle.finding(ref) for ref in ledger.added_since_intake()} - cycle.promoted
-        if ledger
-        else set()
-    )
-    # A root source's finding was there at the intake, whatever a row says entered.
-    outside_scope &= {
-        ref for ref in set(uncarded) - set(low) if ref.rpartition("#")[0] not in roots
-    }
     head = links.head
     owed = [
         *(
@@ -3911,7 +3930,7 @@ def fold(
         *(
             f"{ref}: it is open at or above the severity floor, with no card and no decision"
             for ref in uncarded
-            if ref not in low and ref not in outside_scope
+            if ref not in low
         ),
     ]
     notes = [f"{ref}: open below the severity floor; it blocks nothing" for ref in low]
@@ -3919,9 +3938,6 @@ def fold(
         f"{ref}: {reason}; an operator decision closed it"
         for ref, reason in unmet.items()
         if any(word == "rejected" for _, word in cycle.decided.get(ref, ()))
-    ]
-    notes += [
-        f"{ref}: entered outside the target scope" for ref in sorted(outside_scope)
     ]
     owed += [
         f"{item.reports[-1].path}: no verification of this attempt is committed"

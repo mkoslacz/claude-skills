@@ -40,7 +40,7 @@ from datetime import datetime
 from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -69,6 +69,9 @@ from tools.reader_dependencies import checked_dependencies
 from tools.refusal_route import handover_step, next_step, untail
 from tools.round_evidence import ARTIFACT_COMMIT_ARGUMENTS
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
+
+if TYPE_CHECKING:  # pragma: no cover - annotations only
+    from tools import cycle_fold
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -1718,7 +1721,9 @@ def observe(
             stop = cycle_fold.stop_in_force(
                 read, state.window or _phase_contract().GLOBAL_STALL_WINDOW
             )
-            if stop == "stall" and not state.settled:
+            # The state knows of work that went on after the stall of its newest row.
+            crossed = state.stop is None and read.rows == state.ledger.rows
+            if stop == "stall" and not crossed and not state.settled:
                 command = _own_command(
                     "resume",
                     "--root",
@@ -1774,7 +1779,7 @@ def observe(
                 f"(`{kept.get('digest')}`); an observation never rewrites one"
                 f"; {next_step(NEXT_OBSERVE)}"
             )
-    closing = _closing_stage_row(ledger, guide, terminator)
+    closing = _closing_stage_row(ledger, guide, terminator, state)
     snapshot = {
         "schema": "round-close-open-refs-v1",
         "iteration": iteration,
@@ -1803,23 +1808,16 @@ def observe(
             )
     stage_result = None
     if closing is not None:
-        stages, row, already = closing
-        stage_result = (
-            {
-                "schema": "round-close-stage-row-v1",
-                "guide": row[0],
-                "stages": {"register": str(stages), "state": "done"},
-            }
-            if written["state"] == "done" and already
-            else stage_row(
-                stages=stages,
-                guide=row[0],
-                implementation=row[1],
-                verification=row[2],
-                outcome=row[3],
-                terminator=terminator,
-            )
-        )
+        stages, row, closed, newest_row = closing
+        stage_result = {
+            "schema": "round-close-stage-row-v1",
+            "guide": row[0].strip("`"),
+            "stages": {"register": str(stages), "state": "done"}
+            if row == newest_row or closed and written["state"] == "done"
+            else append_row(
+                stages, STAGE_HEADER, row, identity=None, step="observe/stages"
+            ),
+        }
     for notice in notices:
         print(f"round close: {notice}", file=sys.stderr)
     return {
@@ -1890,9 +1888,11 @@ def _paired_stage_table(
 
 
 def _closing_stage_row(
-    ledger: Path, guide: str, terminator: str
-) -> tuple[Path, tuple[str, str, str, str], bool] | None:
-    """Prepare a closing row only for the paired table with a Terminator column."""
+    ledger: Path, guide: str, terminator: str, state: cycle_fold.State | None
+) -> tuple[Path, tuple[str, ...], bool, tuple[str, ...]] | None:
+    """The closing row of the paired table with a Terminator column, whether a row holds
+    this terminator already, and the newest row. `success` names the committed reports
+    of the state: the newest row may still say "owed" for work they show done."""
     if terminator == "none":
         return None
     paired = _paired_stage_table(ledger, guide, step="observe/stages")
@@ -1900,21 +1900,35 @@ def _closing_stage_row(
         if paired.foreign:
             raise RoundCloseError(f"{paired.reason}; {next_step()}")
         return None
-    stages, columns, held, (impl, verify, outcome) = paired
+    stages, columns, held, held_statuses = paired
     if STAGE_TERMINATOR not in columns:
         return None
-    latest = held[-1] if held else {}
-    for column, status in (
-        ("impl", impl),
-        ("impl-verify", verify),
-        ("outcome-review", outcome),
-    ):
+    statuses: tuple[str, ...] = held_statuses
+    if state is not None and terminator == "success":
+        rounds, outcomes = state.chain.segments[-1].rounds, state.closing
+        reports = (
+            rounds[-1].reports[-1:] if rounds else (),
+            state.chain.segments[-1].checks[-1:],
+            outcomes[-1:],
+        )
+        statuses = tuple(
+            f"done — `{report[0].path}`" if report else status
+            for report, status in zip(reports, statuses, strict=True)
+        )
+    for column, status in zip(STAGE_COLUMNS[1:4], statuses, strict=True):
         _require_stage_status(status, column=column)
-    own = latest.get(STAGE_COLUMNS[0], f"`{guide}`").strip("`")
+    own = held[-1][STAGE_COLUMNS[0]] if held else f"`{guide}`"
+    row = dict(zip(STAGE_COLUMNS, (own, *statuses, terminator), strict=True))
+    if unknown := [column for column in columns if column not in row]:
+        raise RoundCloseError(
+            f"observe/stages: the register's table has unsupported column {unknown[0]!r}"
+            f"; {next_step()}"
+        )
     return (
         stages,
-        (own, impl, verify, outcome),
-        any(row[STAGE_TERMINATOR] == terminator for row in held),
+        tuple(row[column] for column in columns),
+        any(item[STAGE_TERMINATOR] == terminator for item in held),
+        tuple(held[-1].values()) if held else (),
     )
 
 
