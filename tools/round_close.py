@@ -64,7 +64,7 @@ from tools.protected_runtime_record import (
     validate_record_bytes as validate_record_bytes,
 )
 from tools.reader_dependencies import checked_dependencies
-from tools.refusal_route import handover_step, next_step, untail
+from tools.refusal_route import next_step, untail
 from tools.round_evidence import ARTIFACT_COMMIT_ARGUMENTS
 from tools.worker_terminal_record import read_scope, scoped_read
 
@@ -240,8 +240,7 @@ NEXT_PLAN_ADMISSION = (
     "--guide <guide> --root <target> --wave <wave>"
 )
 NEXT_START_IMPL = "/start-impl <guide>"
-#: A BLOCKED handover's own routes (`HandoverRoute`), each ending with the
-#: caller's exact command; `<act>` is the act the operator commits or picks.
+#: Each route ends with the caller's exact command; `<act>` is the act the operator commits or picks.
 NEXT_BUDGET_AMENDMENT = (
     "commit the operator's budget amendment of the Goal's and parent plan's "
     "Round bound (references/package-intake.md), then {command}"
@@ -2706,14 +2705,11 @@ def _package_bootstrap(contract: Any, facts: Mapping[str, Any]) -> tuple[Any, An
         entry_projection=pointers.get("entry_projection"),
         root_sources=tuple(pointers["root_sources"]),
         work_source=pointers["work_source"],
-        effect_source=None,
         closure_guide=pointers["closure_guide"],
         current_guide=pointers["current_guide"],
-        outcome_pending=tuple(pointers["root_sources"]),
         severity_floor=floor,
         target_open_refs=frozenset(pointers["target_open_refs"]),
         global_open_set=frozenset(pointers["global_open_set"]),
-        target_subset=frozenset(pointers["target_open_refs"]),
         round_bound=pointers["round_bound"],
     )
     terminal_context = contract.TerminalPackageContext(
@@ -2760,7 +2756,6 @@ def replay(
         )
     observed = _checked_ledger(ledger.read_text("utf-8"), "replay/ledger")
     bootstrap, terminal_context = _package_bootstrap(contract, facts)
-    floor = bootstrap.severity_floor
     root = draft_root or Path(
         run_step(
             "package/root",
@@ -2796,43 +2791,23 @@ def replay(
                 current_guide=pointers["current_guide"],
             )
         )
-        identity = contract.ContinuationPackageIdentity(
-            goal_doc=package["goal_doc"],
-            goal_sha256=package["goal_sha256"],
-            first_guide=package["first_guide"],
-            parent_cycle=package["parent_cycle"],
-            severity_floor=floor,
-            start_profile=package["start_profile"],
-            business_criterion_ids=tuple(package["business_criterion_ids"]),
-        )
         # The facts fold card and finding refs and keep path fields as written;
         # the contract compares its scope, pointers and context exactly.
-        roots = tuple(map(canonical_ref, pointers["root_sources"]))
         bootstrap = replace(
             bootstrap,
             current_guide=canonical_ref(bootstrap.current_guide),
-            root_sources=roots,
-            outcome_pending=roots,
+            root_sources=tuple(map(canonical_ref, bootstrap.root_sources)),
             work_source=canonical_ref(bootstrap.work_source),
         )
         terminal_context = replace(
             terminal_context, entry_guide=canonical_ref(terminal_context.entry_guide)
         )
-        resume_scope = contract.ContinuationResumeScope(
-            package_identity=identity,
-            resume_guide=bootstrap.current_guide,
-            resume_roots=roots,
-            active_round_bound=pointers["round_bound"],
-            resume_cards=frozenset(facts["target_cards"]),
-            target_findings=frozenset(facts["target_findings"]),
-        )
         contract.validate_committed_ledger_bootstrap(
-            bootstrap_pointers=bootstrap,
-            resume_scope=resume_scope,
-            evidence=contract.CommittedLedgerCostEvidence(
-                resume_scope=resume_scope, **committed_cost
-            ),
+            pointers=bootstrap,
             terminal_context=terminal_context,
+            target_cards=frozenset(facts["target_cards"]),
+            target_findings=frozenset(facts["target_findings"]),
+            **committed_cost,
         )
     decision = contract.admit_package_attempt(
         pointers=bootstrap,
@@ -2842,18 +2817,16 @@ def replay(
         attempted_cards=frozenset(facts["attempted_cards"]),
         spent_rounds=spent_rounds,
     )
-    blocked = decision if isinstance(decision, contract.BlockedHandover) else None
+    blocked = decision if isinstance(decision, str) else None
     if draft_root is not None and blocked is not None:
         own = _own_command(
             *("package-preflight", "--root", draft_root, "--facts", facts_file),
             *("--ledger", ledger, "--stages", stages),
         )
-        route = _handover_route(contract, blocked, own, root=root)
         raise RoundCloseError(
-            f"package: no executable next attempt: {blocked.render()}\n"
-            f"{handover_step(blocked, route)}"
+            f"package: no executable next attempt: {blocked}\n"
+            f"{next_step(NEXT_BUDGET_AMENDMENT.format(command=own))}"
         )
-    admission = decision if blocked is None else None
     return {
         "schema": "package-preflight-v1"
         if draft_root is not None
@@ -2865,15 +2838,8 @@ def replay(
         "committed_ledger_cost": committed_cost,
         "prior_verdict": "unavailable" if committed_cost is not None else "none",
         "inherited_verification_head": None,
-        "blocked": None if blocked is None else blocked.render(),
-        "admission": None
-        if admission is None
-        else {
-            "guide": admission.guide,
-            "delivery_round": admission.delivery_round,
-            "round_bound": admission.round_bound,
-            "attempted_cards": sorted(admission.attempted_cards),
-        },
+        "blocked": blocked,
+        "admission": decision if blocked is None else None,
     }
 
 
@@ -4421,22 +4387,6 @@ def _own_command(*arguments: object) -> str:
     """This tool's exact command line, run with the caller's own values."""
     tool = TOOLKIT_ROOT / "tools" / "round_close.py"
     return shlex.join(["python3", str(tool), *map(str, arguments)])
-
-
-def _handover_route(
-    contract: Any, blocked: Any, command: str, *, root: Path, report: str | None = None
-) -> str | None:
-    """The exact command of the route ``blocked`` names, ``command`` the caller's own.
-
-    `BOUND` names the budget amendment, then ``command``. `GLOBAL_GATE` names
-    ``command`` with the one approved act binding ``report``; with none, or with
-    several, the operator act route, naming every such act.
-    """
-    if blocked.route == contract.HandoverRoute.BUDGET_AMENDMENT:
-        return NEXT_BUDGET_AMENDMENT.format(command=command)
-    if blocked.route != contract.HandoverRoute.GLOBAL_GATE_RESUMPTION or not report:
-        return None
-    return _act_route(command, root, report)
 
 
 def _act_route(command: str, root: Path, report: str) -> str:

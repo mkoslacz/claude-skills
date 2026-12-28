@@ -281,11 +281,11 @@ REF_ATTRIBUTES = frozenset({"sources", "ref_path", "key"})
 
 
 def _pointer_identity_attributes() -> frozenset[str]:
-    """`PhasePointers` fields typed with `str`: the phase machine folds each one.
+    """Derive the package bootstrap's path and identity fields.
 
-    `docs/audits/pragmatic-review-report-v150.md#CR-03`. The resume replay hands
-    `machine.pointers.verification_chain_head` to a Git history read; it is the
-    folded `docs/<kind>/` identity, which names no file in a layout-`new` tree.
+    `docs/audits/pragmatic-review-report-v150.md#CR-03`. Git history needs a
+    physical path. For example, replay folds `bootstrap.current_guide` to a
+    `docs/<kind>/` identity, which names no file in a layout-`new` tree.
     """
     tree = ast.parse(
         (ROOT / "references" / "review-cycle-phase-contract.py").read_text(
@@ -303,7 +303,7 @@ def _pointer_identity_attributes() -> frozenset[str]:
     )
 
 
-#: The phase machine's identity pointers (`machine.pointers.current_guide`, …).
+#: Package bootstrap identity pointers (`bootstrap.current_guide`, …).
 POINTER_ATTRIBUTES = _pointer_identity_attributes()
 #: Attributes holding a physical path by construction (`Artifact.path`, a resume
 #: chain segment's `physical`).
@@ -910,9 +910,6 @@ class PhysicalOpenCensusTests(unittest.TestCase):
     def test_the_physical_census_sees_a_phase_pointer_handed_to_git_history(
         self,
     ) -> None:
-        self.assertEqual(
-            set(), {"verification_chain_head", "current_guide"} - POINTER_ATTRIBUTES
-        )
         with tempfile.TemporaryDirectory() as directory:
             planted = Path(directory)
             (planted / "tools").mkdir()
@@ -921,12 +918,12 @@ class PhysicalOpenCensusTests(unittest.TestCase):
                 '    return git(root, "log", "--follow", head, "--", path)\n'
                 "def _adding_commit(root, head, path: str):\n"
                 "    return _history(root, head, path)[0]\n"
-                "def replay(root, head, machine):\n"
-                "    report = machine.pointers.verification_chain_head\n"
-                "    _adding_commit(root, head, report)\n"
-                "    physical, _ = _committed_text(root, report)\n"
+                "def replay(root, head, bootstrap):\n"
+                "    guide = bootstrap.current_guide\n"
+                "    _adding_commit(root, head, guide)\n"
+                "    physical, _ = _committed_text(root, guide)\n"
                 "    _adding_commit(root, head, physical)\n"
-                "    _adding_commit(root, head, artifact_file(root, report).as_posix())\n",
+                "    _adding_commit(root, head, artifact_file(root, guide).as_posix())\n",
                 encoding="utf-8",
             )
             self.assertEqual(["tools/planted.py:7"], physical_open_census(planted))

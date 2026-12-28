@@ -33,10 +33,6 @@ sys.modules[SPEC.name] = CONTRACT
 SPEC.loader.exec_module(CONTRACT)
 
 
-SOURCE = "docs/audits/source.md"
-SOURCE_OP_01 = f"{SOURCE}#OP-01"
-ENTRY_PROJECTION = "docs/audits/merged.md"
-GUIDE = "docs/impl-guides/guide.md"
 REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 DIVERGENT_LEDGER_DISPATCH = ROOT / "references" / "divergent-ledger-dispatch.md"
@@ -124,7 +120,6 @@ class ContractShapeTests(unittest.TestCase):
         goal_loop = " ".join(GOAL_LOOP_REFERENCE.read_text(encoding="utf-8").split())
         start_impl = " ".join(START_IMPL_SKILL.read_text(encoding="utf-8").split())
 
-        self.assertEqual(CONTRACT.DEFAULT_ROUND_BOUND, 5)
         self.assertIn("## Delivery-round boundary", phase_reference)
         self.assertIn(
             "counts one executable `/start-impl` attempt ending in its fresh independent",
@@ -297,36 +292,6 @@ class ContractShapeTests(unittest.TestCase):
             "same-size sets carry different digests.",
             " ".join(paragraph.split()),
         )
-
-    def test_projection_is_legal_initial_work_but_never_a_singleton_root(self) -> None:
-        initial = CONTRACT.PhasePointers(
-            entry_projection=ENTRY_PROJECTION,
-            root_sources=(SOURCE,),
-            work_source=ENTRY_PROJECTION,
-            effect_source=None,
-            closure_guide=GUIDE,
-            current_guide=GUIDE,
-            outcome_pending=(SOURCE,),
-            target_open_refs=frozenset({SOURCE_OP_01}),
-            global_open_set=frozenset({SOURCE_OP_01}),
-            target_subset=frozenset({SOURCE_OP_01}),
-        )
-        self.assertEqual(initial.work_source, ENTRY_PROJECTION)
-        with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "projection is not a root"
-        ):
-            CONTRACT.PhasePointers(
-                entry_projection=ENTRY_PROJECTION,
-                root_sources=(ENTRY_PROJECTION,),
-                work_source=ENTRY_PROJECTION,
-                effect_source=None,
-                closure_guide=GUIDE,
-                current_guide=GUIDE,
-                outcome_pending=(ENTRY_PROJECTION,),
-                target_open_refs=frozenset({f"{ENTRY_PROJECTION}#OP-01"}),
-                global_open_set=frozenset({f"{ENTRY_PROJECTION}#OP-01"}),
-                target_subset=frozenset({f"{ENTRY_PROJECTION}#OP-01"}),
-            )
 
     def test_the_phase_contract_performs_no_io(self) -> None:
         """The recorded measurement, re-run: a later I/O import fails here."""

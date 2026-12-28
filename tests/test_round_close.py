@@ -3214,6 +3214,150 @@ class RoundCloseReplayTests(unittest.TestCase):
     def save_facts(self, facts: dict[str, Any]) -> None:
         self.facts.write_text(json.dumps(facts), encoding="utf-8")
 
+    def test_projection_is_initial_work_but_cannot_be_a_root(self) -> None:
+        command = ("package-preflight", "--facts", str(self.facts))
+        projection = "docs/audits/merged.md"
+        facts = self.package()
+        facts["pointers"].update(entry_projection=projection, work_source=projection)
+        self.save_facts(facts)
+        self.assertEqual(
+            "package-identity-preflight-v1", succeeds(self, *command)["schema"]
+        )
+        facts["pointers"]["root_sources"] = [projection]
+        self.save_facts(facts)
+        self.assertEqual(
+            "round close blocked: a combined entry projection is not a root source\n",
+            refuses(self, *command),
+        )
+
+    def test_package_commands_share_bootstrap_refusals(self) -> None:
+        commands = (
+            ("package-preflight",),
+            (
+                "package-preflight",
+                "--root",
+                str(self.directory),
+                "--ledger",
+                str(self.ledger),
+                "--stages",
+                str(self.stages),
+            ),
+            ("replay", "--ledger", str(self.ledger), "--stages", str(self.stages)),
+            ("ledger-init", "--root", str(self.directory)),
+        )
+        for section, key, value, reason in (
+            (
+                "pointers",
+                "root_sources",
+                [],
+                "root_sources must contain at least one report",
+            ),
+            (
+                "pointers",
+                "root_sources",
+                [self.SOURCE_REF, self.SOURCE_REF],
+                "root_sources must be ordered and duplicate-free",
+            ),
+            (
+                "pointers",
+                "root_sources",
+                ["./docs/audits/source.md"],
+                "root source must use one canonical repository-relative Markdown path",
+            ),
+            (
+                "pointers",
+                "work_source",
+                "docs/audits/../source.md",
+                "work source must be a repository-relative Markdown path",
+            ),
+            (
+                "pointers",
+                "round_bound",
+                True,
+                "delivery round bound must be a positive int",
+            ),
+            (
+                "pointers",
+                "global_open_set",
+                [],
+                "target subset must be contained in global O(n)",
+            ),
+            (
+                "terminal_context",
+                "goal_sha256",
+                "z" * 64,
+                "terminal package Goal digest must be one exact lowercase SHA-256 digest",
+            ),
+            (
+                "terminal_context",
+                "start_profile",
+                "unknown",
+                "terminal package start profile must be default or promoted",
+            ),
+            (
+                "terminal_context",
+                "business_criterion_ids",
+                ["BC-2"],
+                "terminal package BC inventory must be complete canonical BC-1..BC-n",
+            ),
+            (
+                "terminal_context",
+                "business_criterion_ids",
+                [1],
+                "terminal package BC inventory must contain exact string identities",
+            ),
+        ):
+            facts = self.package()
+            facts[section][key] = value
+            self.save_facts(facts)
+            for command in commands:
+                with self.subTest(field=key, value=value, command=command[0]):
+                    self.assertEqual(
+                        f"round close blocked: {reason}\n",
+                        refuses(self, *command, "--facts", str(self.facts)),
+                    )
+
+    def test_identity_preflight_refuses_inconsistent_package_scope(self) -> None:
+        wrong_card = f"{self.GUIDE_REF}#OP-01"
+        for field, value, reason in (
+            (
+                "pointers.work_source",
+                self.GUIDE_REF,
+                "one artifact path cannot hold both source and guide roles: "
+                + self.GUIDE_REF,
+            ),
+            (
+                "pointers.closure_guide",
+                "docs/impl-guides/different.md",
+                "terminal package first guide must equal the machine closure guide",
+            ),
+            (
+                "terminal_context.entry_guide",
+                "docs/impl-guides/different.md",
+                "terminal package entry guide must equal the machine entry guide",
+            ),
+            (
+                "terminal_context.severity_floor",
+                "low",
+                "terminal package severity floor must equal the machine severity floor",
+            ),
+            ("target_cards", [], "package admission target cards must not be empty"),
+            (
+                "target_cards",
+                [wrong_card],
+                f"{wrong_card!r} must name a IMPL- identity",
+            ),
+        ):
+            with self.subTest(field=field, value=value):
+                facts = self.package()
+                section, _, key = field.rpartition(".")
+                (facts[section] if section else facts)[key] = value
+                self.save_facts(facts)
+                self.assertEqual(
+                    f"round close blocked: {reason}\n",
+                    refuses(self, "package-preflight", "--facts", str(self.facts)),
+                )
+
     def assert_refused(self, diagnostic: str) -> None:
         """Run the CLI and inspect its live refusal, separate from fixture reads."""
         self.assertIn(diagnostic, self.refusal())
