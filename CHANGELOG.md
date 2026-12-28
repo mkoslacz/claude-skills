@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.13.19] - 2026-12-28
+
+One reader now says where a cycle stands. `resume`, `observe`, the launches and the closing checks used to ask two mechanisms that sometimes contradicted each other and stopped work for no reason. The older one is gone.
+
+**Before you update: close every wave that has started.** A writer prepared by 16.13.18 cannot be resumed by this version (`changed since prepare`). The same holds for going back.
+
+### Removed
+- **`round_close.py terminal` and the final attestation of a whole cycle** by a separate protected session, with `tools/terminal_owner.py` and `tools/terminal_recovery.py`. The independent verification of the cards and the closing outcome review stay. `resume` prints `cycle_complete`.
+- The replay of the whole cycle before each launch (the phase machine).
+- The separate accounting file of effects (`--outcome-accounting`), the dry run of a plan, the repeated closing audit of the `full` route, the metadata correction block and the limit of one attempt for an inline repair.
+
+### Changed
+- **The closing outcome review also judges the business criteria of the Goal.** A new outcome report without one judgment and its evidence for each criterion is refused. Committed reports read as before.
+- **A card with an open question to the operator waits** until an approved row in `docs/audits/operator-decisions-*.md` answers it. "Not yet" is no answer. `resume` says what to write.
+- An approved budget amendment or resumption act counts without being named in the command.
+- A ledger row that was edited by hand stops the next launch, and an attempt that already has its report goes to verification instead of starting twice.
+- The last row of the stage table names the reports of a finished cycle; it used to keep "in flight" and "owed".
+- `launch-outcome --target` creates a missing checkout, and `launch-verify` refuses one inside the repository before its first step. The steps after a final close can be followed as printed, up to the last observation.
+- The instructions no longer contradict each other on who commits, the model alias of the protected launches, where the cycle plan lives, a source report without a specification, the inventory file and a repository without `CLAUDE.md`.
+
+### Known limits
+- A card named by its `docs/plumbrule/…` path is refused before a repair launch; its bare `IMPL-n` works. Same in 16.13.18.
+- An approved row about another matter that names only one card releases that card.
+- The printed steps after a final close do not cover Antigravity.
+- Not tried: closing with one version a wave whose writers the other one started.
+
+### Verification
+- On 197 real cycles the same 134 are complete as in 16.13.18. Of 527 real launches it admits 431 (16.13.18: 422): 29 more, and 20 it now stops, 13 of them because a question to the operator has no answer. No open finding out of 1,413 is lost.
+- Two small real cycles went from the request to `cycle_complete` in about 40 minutes and one round each, one with Claude as the writer and one with Codex.
+- Every part was read by a model or a session that did not write it.
+
+### Size
+- 44,101 statements against 47,616 in 16.13.18.
+
 ## [16.13.18] - 2026-12-26
 
 A plan gets fewer needless repairs. Before a plan is written, a fresh agent sorts the findings of the audits into repairs, repairs at the source and known limitations. A second model of the other family reads what it rejected.

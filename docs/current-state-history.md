@@ -208,6 +208,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.13.18: an ordinary change without a cycle: a fresh agent sorts audit findings before a plan (`tools/triage-run.sh`,
   `references/finding-triage.md`), a second model reads what it rejected, and a rejected finding stays open as a
   known limitation (`G-493`). Recorded text sizes give way to four live limits in `families.json`.
+  16.13.19: part two (`G-482`): the phase machine, `round_close.py terminal` and its owner are gone; the launches,
+  the closes and the closing outcome read `tools/cycle_fold.py`. Both size limits of `G-482` are met.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
