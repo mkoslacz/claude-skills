@@ -2917,6 +2917,7 @@ class RoundEvidenceTests(unittest.TestCase):
 
         cycle = fold.Package(self)
         root, plan = cycle.root, fold.GUIDE
+        card_root = identity(plan)
         contract = round_close._phase_contract()
         cycle.verify("partial", "partial")
         cycle.row(fold.OP_1, fold.OP_2)
@@ -2959,7 +2960,12 @@ class RoundEvidenceTests(unittest.TestCase):
                 admitted["parked_cards"],
                 admitted["inputs"]["parked"],
             ),
-            (True, [f"{plan}#IMPL-1"], [f"{plan}#IMPL-2"], [f"{register}#D-02"]),
+            (
+                True,
+                [f"{card_root}#IMPL-1"],
+                [f"{card_root}#IMPL-2"],
+                [f"{register}#D-02"],
+            ),
         )
         # A dispatch replays the admitted attempt with its parked entries.
         context = Path(self.directory.name) / "attempt-context.json"
@@ -2993,8 +2999,8 @@ class RoundEvidenceTests(unittest.TestCase):
             str(refused.exception),
             routed(
                 "implementation attempt must equal the repair selection; "
-                f"expected {[f'{plan}#IMPL-1']}, "
-                f"got {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}",
+                f"expected {[f'{card_root}#IMPL-1']}, "
+                f"got {[f'{card_root}#IMPL-1', f'{card_root}#IMPL-2']}",
                 evidence.ROUTE_REPAIR_PREFLIGHT_PARKED,
             ),
         )
@@ -3031,8 +3037,9 @@ class RoundEvidenceTests(unittest.TestCase):
                 str(refused.exception),
                 routed(
                     "implementation attempt must equal the repair selection; "
-                    f"expected {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}, "
-                    f"got {[f'{plan}#IMPL-1']}; omitted and not parked: {plan}#IMPL-2; "
+                    f"expected {[f'{card_root}#IMPL-1', f'{card_root}#IMPL-2']}, "
+                    f"got {[f'{card_root}#IMPL-1']}; omitted and not parked: "
+                    f"{card_root}#IMPL-2; "
                     f"{reference} parks nothing: {reason}",
                     evidence.ROUTE_REPAIR_PREFLIGHT_PARKED,
                 ),
@@ -3055,7 +3062,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 inputs["global_gate_resumption"] = resumption
             return {
                 "launch_admitted": True,
-                "attempted_cards": [f"{guide}#IMPL-1"],
+                "attempted_cards": [f"{identity(guide)}#IMPL-1"],
                 "inputs": inputs,
             }
 
@@ -3122,7 +3129,7 @@ class RoundEvidenceTests(unittest.TestCase):
         }
         value = {
             "launch_admitted": True,
-            "attempted_cards": [f"{guide}#IMPL-1"],
+            "attempted_cards": [f"{identity(guide)}#IMPL-1"],
             "inputs": inputs,
         }
         dispatch = (self.root, guide, verification, None, ["IMPL-1"], context_path)
@@ -3181,7 +3188,7 @@ class RoundEvidenceTests(unittest.TestCase):
         }
         admitted = {
             "launch_admitted": True,
-            "attempted_cards": [f"{guide}#IMPL-1"],
+            "attempted_cards": [f"{identity(guide)}#IMPL-1"],
             "inputs": inputs,
         }
 
