@@ -90,8 +90,8 @@ floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path an
 |---|---|---|
 | writer wave | `wave_driver.py prepare --orchestrator-runtime antigravity --agy-models <listing>` | `close-round`, through `read_writers` |
 | report signing | `round_close.py report-route`/`report-kit --runtime antigravity --agy-models <listing>` | `report-author` |
-| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | the same `launch-verify` with `--collect`, after `retain --records-dir <launch out>/agy`; it runs `protected_runtime_record.py --runtime antigravity` on the collection; `--preflight` reads the `swarm add` call at the floor |
-| the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | the same `launch-outcome` with `--collect` |
+| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | `publish <launch out>`, after `retain --records-dir <launch out>/agy`; it runs `protected_runtime_record.py --runtime antigravity` on the collection; `--preflight` reads the `swarm add` call at the floor |
+| the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | `publish <launch out>` |
 
 A writer member is named by its brief's agent slug in agy's lowercase grammar
 (`agent1-workstream-a`). Its brief is the Claude route's, at the same path, less the provisioned
@@ -106,7 +106,7 @@ member never admits itself before reading. The verifier's and the outcome owner'
 envelope says so in `native_admission`: the member reads, judges and drafts, leaves its
 `## Protected independent admission` fence as `{}` and its `Protected admission` field for the
 host, and posts the draft's path, byte count and SHA-256. The host then kills the member, runs
-`retain`, and runs the launch's `collect` command: the same invocation with `--collect`. It
+`retain`, and runs `wave_driver.py publish <launch out>`. It
 checks that the post names the draft's SHA-256, derives the admitted state from the launch's own
 collections, and produces the record floored against the launch context. It writes the record
 into the fence and the field of `report-admitted.md` beside the draft. That bound report is what

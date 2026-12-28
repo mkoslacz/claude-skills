@@ -384,18 +384,13 @@ them `launch-verify` refuses the missing card receipts.
 python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final --collection <earlier wave's collect.json> --collection <another earlier wave's collect.json>
 ```
 
-The final close's `handover.md` `## Post-close sequence` and the `verify.workflow.js` that `launch-verify`
-writes beside its `dispatch-calls.json` are what follow.
-
-After an outcome review emits an `EFF`, `observe` and `resume` read the closing reports.
-The reader derives which effects are owed and how many rounds their delivery has spent.
-
-```text
-python3 <resolved-toolkit>/tools/round_close.py observe --root <target-repository> --ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> --guide <guide> --target-subset <ref> --round-cost <cost> --progress-render --gate <gate> --terminator <terminator> --previous <snapshot> --outcome <closing report>
-```
+The final close's `handover.md` `## Post-close sequence` is what follows. Its last command publishes a
+returned verification or outcome report, observes, commits and launches the outcome review that is
+due; repeated after a stop, it continues there. Pass `--gate` and `--terminator` when the coordinator
+records a stop.
 
 ```text
-python3 <resolved-toolkit>/tools/round_close.py resume --root <target-repository> --guide <guide> --verification <verification report> --ledger <ledger> --outcome <closing report>
+python3 <resolved-toolkit>/tools/wave_driver.py publish <launch directory> --trailer <commit trailer>
 ```
 
 ## Compact orchestrator stdout

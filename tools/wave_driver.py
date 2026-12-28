@@ -45,7 +45,7 @@ from io import BytesIO, TextIOWrapper
 from itertools import takewhile
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -411,7 +411,8 @@ def read_publication_artifact_path(
     if checked.returncode:
         raise WaveDriverError(
             f"WAVE_DRIVER_PUBLICATION: draft {draft} fails preflight at "
-            f"{artifact_path}; " + next_step()
+            f"{artifact_path}: {(checked.stdout or checked.stderr).strip()}; "
+            + next_step()
         )
     return artifact_path
 
@@ -9456,45 +9457,13 @@ def close_round(
             ),
             ("Launch the verifier.", (launch_verify,)),
             (
-                "Commit the verification report.",
+                "Publish the verifier's report. The command commits it, observes the round, commits "
+                "the observation and launches the outcome review that is due; start the `workflow` it "
+                "prints, then run the `publish` it prints for that launch. It stops at the first "
+                "refusal, and the same command goes on from there. With no `launch`, follow its "
+                "`next_action`.",
                 (
-                    f"python3 {shlex.quote(str(tools / 'lifecycle_gate_dispatch.py'))} "
-                    f"--root {shlex.quote(str(root))} "
-                    "--path <verification report path> --execute --then-commit "
-                    "--message-file <verification commit message> "
-                    "--capture-base <verification capture base> "
-                    "--capture-output <verification capture.json>",
-                ),
-            ),
-            (
-                "Observe the round, commit the ledger and the snapshot it wrote, then replay the "
-                "chain; continue only when the target subset is empty.",
-                (
-                    f"{round_close_tool} observe --root {shlex.quote(str(root))} "
-                    "--ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> "
-                    f"--guide {shlex.quote(guide)} --target-subset <each open target ref> "
-                    "--round-cost <cost> --progress-render --gate <gate> "
-                    "--terminator <terminator> --previous <previous observation snapshot>",
-                    f"{round_close_tool} resume --root {shlex.quote(str(root))} "
-                    f"--guide {shlex.quote(guide)} --verification <verification report path> "
-                    "--ledger <ledger>",
-                ),
-            ),
-            (
-                "Launch the closing outcome review of each source and commit its report as in step "
-                "6. After the last one, with no effect open, `observe` the next `O(n)` as in step 7 "
-                "with `--terminator success`, an `--outcome` per outcome report and the snapshot "
-                "of step 7 as `--previous`; it also writes the closing stage row. Commit what it "
-                "wrote.",
-                (
-                    f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-outcome "
-                    f"--root {shlex.quote(str(root))} "
-                    f"--guide {shlex.quote(guide)} --source <source report> "
-                    "--verification <verification report path> --head <HEAD> --ledger <ledger> "
-                    f"{shlex.join(collection_parts)} "
-                    f"--collection {shlex.quote(str(verification_out / 'collect-final.json'))} "
-                    "--model <family alias> --effort <effort> --run-nonce <nonce> "
-                    "--out <outcome directory>",
+                    f"{_publish_command(verification_out)} --trailer <each commit trailer>",
                 ),
             ),
         )
@@ -10531,6 +10500,352 @@ def _collect_judgment_for_cli(
     return result
 
 
+#: The inputs a judgment launch was given, for the `publish` that follows its agent.
+LAUNCH_INPUTS_NAME = "launch-inputs.json"
+
+
+def _record_launch(command: str, root: Path, inputs: Any) -> str:
+    """Keep *inputs* beside the launch; return the command that takes its report on."""
+
+    (inputs.out / LAUNCH_INPUTS_NAME).write_text(
+        json.dumps(
+            {"command": command, "root": str(root), **asdict(inputs)},
+            default=str,
+            indent=1,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return _publish_command(inputs.out)
+
+
+def _publish_command(launch: Path, trailers: Sequence[str] = ()) -> str:
+    return shlex.join(
+        [
+            "python3",
+            str(Path(__file__).resolve()),
+            "publish",
+            str(launch),
+            *(part for trailer in trailers for part in ("--trailer", trailer)),
+        ]
+    )
+
+
+def _ledger_rows(root: Path, ledger: str, revision: str | None) -> int:
+    """How many observations *ledger* holds at *revision*, or on disk."""
+
+    from tools import cycle_fold
+
+    text = (
+        (root / ledger).read_text(encoding="utf-8")
+        if revision is None
+        else blob_at(root, revision, PhysicalPath(ledger)).decode("utf-8")
+    )
+    return len(cycle_fold.read_ledger(text, ledger).rows)
+
+
+def _guide_collections(waves: Path, guide: str) -> list[Path]:
+    """Each `collect.json` of the runs under *waves* that delivered *guide*."""
+
+    found: list[Path] = []
+    for launch in sorted(waves.glob("*/launch-input.json")):
+        declared = json.loads(launch.read_text(encoding="utf-8"))
+        if canonical_ref(str(declared.get("guide"))) == canonical_ref(guide):
+            found += [
+                path
+                for name in ("operator-acts.json", "collect.json")
+                if (path := launch.with_name(name)).is_file()
+            ]
+    return found
+
+
+PUBLISH_STEPS = (
+    "commit-report",
+    "observe",
+    "commit-observation",
+    "resume",
+    "launch-outcome",
+    "close-evidence",
+)
+
+
+def publish(
+    launch: Path,
+    *,
+    trailers: Sequence[str] = (),
+    gate: str = "none",
+    terminator: str | None = None,
+    toolkit: Path = TOOLKIT_ROOT,
+) -> dict[str, Any]:
+    """Take a returned verifier's or outcome owner's draft to the cycle's next launch.
+
+    Publish and commit the report, observe the round, commit the observation, read the
+    state and launch the outcome review it names. Each step is the command an operator
+    would run and its refusal stops the rest. A repeated call finds what is done in the
+    committed documents, never in a record of its own.
+    """
+
+    from tools import round_close, round_evidence
+
+    try:
+        given = json.loads((launch / LAUNCH_INPUTS_NAME).read_text(encoding="utf-8"))
+        role, scratch = {
+            "launch-verify": ("verification", launch / "verifier"),
+            "launch-outcome": ("outcome", launch / "outcome"),
+        }[given["command"]]
+    except (OSError, ValueError, KeyError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: {launch} is no completed launch-verify or "
+            f"launch-outcome directory: {error!r}; " + next_step()
+        ) from error
+    root, guide = Path(given["root"]), str(given["guide"])
+    run = launch.parent if (launch.parent / "launch-input.json").is_file() else None
+    waves = run.parent if run is not None else launch.parent
+    log = StepLog(launch / "publish")
+    result: dict[str, Any] = {"command": "publish", "launch": None, "next_action": None}
+
+    def tool(name: str, *arguments: str) -> list[str]:
+        return [sys.executable, str(toolkit / "tools" / name), *arguments]
+
+    def commit_message(subject: str) -> str:
+        message = log.directory / "message.txt"
+        lines = (subject, *(("", *trailers) if trailers else ()))
+        message.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return str(message)
+
+    def done(name: str, detail: str) -> None:
+        log.keep(StepResult(name, "ok", 0, f"done: {detail}"))
+
+    def commit_report() -> str:
+        draft = scratch / REPORT_DRAFT_NAME
+        if given.get("agy_listing"):
+            draft = scratch / AGY_BOUND_REPORT_NAME
+            if not draft.is_file():
+                _collect_judgment_for_cli(launch, toolkit=toolkit)
+        recorded = scratch / "artifact-path.txt"
+        named = (
+            recorded.read_text(encoding="utf-8").strip() if recorded.is_file() else ""
+        )
+        if named and _git(root, "ls-tree", "--name-only", "HEAD", "--", named):
+            if blob_at(root, "HEAD", PhysicalPath(named)) != draft.read_bytes():
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_PUBLICATION: HEAD holds {named} with other bytes than "
+                    f"{draft}, and a committed report is never rewritten; "
+                    + next_step()
+                )
+            done("commit-report", f"HEAD holds {named}")
+            return named
+        named = read_publication_artifact_path(
+            draft, root=root, role=role, returned_artifact_path=named
+        )
+        (root / named).parent.mkdir(parents=True, exist_ok=True)
+        (root / named).write_bytes(draft.read_bytes())
+        _git(root, "add", "--", named)
+        log.command(
+            "commit-report",
+            tool(
+                "lifecycle_gate_dispatch.py",
+                *("--root", str(root), "--path", named, "--execute", "--then-commit"),
+                *("--message-file", commit_message(f"docs: add {Path(named).stem}")),
+                *("--capture-base", _git(root, "rev-parse", "HEAD")),
+                *("--capture-output", str(log.directory / "report-capture.json")),
+            ),
+            cwd=root,
+        )
+        return named
+
+    def round_cost(state: Any, ledger: str) -> str:
+        """`review-cycle/SKILL.md` `## Cost`: the sessions since the last observation."""
+        if role == "verification":
+            context = json.loads((launch / "launch-context.json").read_text("utf-8"))
+            envelope = context["protected_dispatch"]["envelope"]
+            agents = sum(
+                not owner.startswith("orchestrator:")
+                for owner in envelope["admitted_writer_owners"]
+            )
+            return f"{agents + 2} = 2 + {agents} implementation agent(s)"
+        observed = _git(root, "log", "-1", "--format=%H", "--", ledger)
+        new = _git(root, "diff", "--name-only", "--diff-filter=A", observed, "HEAD")
+        count = sum(str(item.path) in new.splitlines() for item in state.closing)
+        return f"{count} outcome session(s)"
+
+    def observe(ledger: str, state: Any, published: str) -> None:
+        if role == "outcome" and state.due_outcome is not None:
+            done("observe", "another closing outcome comes first")
+            return
+        held = _ledger_rows(root, ledger, "HEAD")
+        if held > _ledger_rows(root, ledger, published):
+            done("observe", f"O({held - 1}) is committed")
+            return
+        # A row HEAD does not hold is this call's own, written before it was stopped:
+        # `observe` recognises its number and predecessor and writes nothing twice.
+        previous = (root / round_close.EVIDENCE_ROOT).glob(
+            f"round-*/{Path(ledger).stem}-open-refs-{held - 1}.json"
+        )
+        step, observed = log.command(
+            "observe",
+            tool(
+                "round_close.py",
+                *("observe", "--root", str(root), "--ledger", str(root / ledger)),
+                *("--guide", str(state.guide.path), "--iter", str(held)),
+                *("--delivery-round", str(state.spent), "--phase", state.phase),
+                *("--round-cost", round_cost(state, ledger), "--progress-render"),
+                *("--gate", gate, "--terminator"),
+                terminator or ("success" if state.settled else "none"),
+                *(part for path in previous for part in ("--previous", str(path))),
+            ),
+            cwd=root,
+            parse=True,
+        )
+        if step.status != "ok":
+            return
+        files = [ledger, observed["snapshot"]]
+        if row := observed.get("stage_row"):
+            files.append(row["stages"]["register"])
+        _git(root, "add", "--", *files)
+        subject = commit_message(f"Record observation O({held})")
+        log.command(
+            "commit-observation",
+            ["git", "-C", str(root), "commit", "-F", subject, "--", *files],
+            cwd=root,
+        )
+
+    def follow(ledger: str, state: Any) -> None:
+        resumed = log.directory / "resume.json"
+        _, answer = log.command(
+            "resume",
+            tool(
+                "round_close.py",
+                *("resume", "--root", str(root), "--guide", str(state.guide.path)),
+                *("--verification", str(state.head.path) if state.head else "none"),
+                *("--ledger", str(root / ledger)),
+            ),
+            cwd=root,
+            artifact=resumed,
+            parse=True,
+        )
+        result["next_action"] = answer.get("next_action")
+        if log.stopped():
+            return
+        if state.complete and run is not None:
+            log.command(
+                "close-evidence",
+                tool(
+                    "evidence_retention.py",
+                    *("close", "--resume", str(resumed), "--repo", str(root)),
+                    *("--waves-root", str(waves), str(run)),
+                ),
+                cwd=root,
+            )
+        elif state.due_outcome is not None:
+            source, measured = state.due_outcome
+            result["launch"] = _launch_due_outcome(
+                log,
+                root,
+                given,
+                source=str(physical_path(root, source)),
+                verification=str(measured.path),
+                guide=str(state.guide.path),
+                ledger=root / ledger,
+                collections=[
+                    *_guide_collections(waves, str(state.guide.path)),
+                    *map(Path, given["collections"]),
+                    *(
+                        [launch / "collect-final.json"]
+                        if role == "verification"
+                        else []
+                    ),
+                ],
+                out=launch.parent / f"launch-outcome-{len(state.closing) + 1}",
+                toolkit=toolkit,
+            )
+
+    try:
+        named = result["report"] = commit_report()
+        live = round_evidence._oracle_ledger(
+            root, read_artifact(root, physical_path(root, guide), encoding="utf-8")
+        )
+        if live is not None and not log.stopped():
+            ledger = live.relative_to(root).as_posix()
+            published = _git(root, "log", "-1", "--format=%H", "--", named)
+            state = round_close.cycle_state(root, guide, ledger=live)
+            observe(ledger, state, published)
+            if not log.stopped():
+                follow(ledger, round_close.cycle_state(root, guide, ledger=live))
+    except (WaveDriverError, OSError, ValueError, KeyError) as error:
+        ran = {step.name for step in log.steps}
+        name = next(step for step in PUBLISH_STEPS if step not in ran)
+        log.keep(StepResult(name, "failed", 1, str(error)), "", str(error))
+    failed = next((step for step in log.steps if step.status == "failed"), None)
+    result["steps"] = {step.name: step.detail[:300] for step in log.steps}
+    result["status"] = "ok" if failed is None else "failed"
+    if failed is not None:
+        detail, route = untail(failed.detail)
+        result["refusal"] = (
+            f"WAVE_DRIVER_PUBLICATION: stopped at {failed.name} ({failed.log}.err): "
+            f"{detail}"
+            + (f"; repair it with {route}" if route else "")
+            + "; the steps before it stand; "
+            + next_step(_publish_command(launch, trailers))
+        )
+    return result
+
+
+def _launch_due_outcome(
+    log: StepLog,
+    root: Path,
+    given: Mapping[str, Any],
+    *,
+    collections: Sequence[Path],
+    out: Path,
+    toolkit: Path,
+    **due: Any,
+) -> dict[str, Any] | None:
+    """Launch the outcome review the state names, on the pair and runtime of *given*."""
+
+    def path(name: str) -> Path | None:
+        return Path(given[name]) if given.get(name) else None
+
+    head = _git(root, "rev-parse", "HEAD")
+    kept = out / LAUNCH_INPUTS_NAME
+    if kept.is_file() and json.loads(kept.read_text())["head"] == head:
+        log.keep(StepResult("launch-outcome", "ok", 0, f"done: {out} holds it"))
+        return {
+            "publish": _publish_command(out),
+            "workflow": str(out / OUTCOME_SCRIPT_NAME),
+        }
+    launched = launch_outcome(
+        root=root,
+        inputs=OutcomeLaunchInputs(
+            **due,
+            head=head,
+            model=str(given["model"]),
+            effort=str(given["effort"]),
+            run_nonce=f"outcome-{_stamp()}",
+            target=None,
+            out=out,
+            runtime=given.get("runtime")
+            or given.get("orchestrator_runtime")
+            or "claude-code",
+            collections=tuple(dict.fromkeys(item.resolve() for item in collections)),
+            claude_catalogue=path("claude_catalogue"),
+            claude_probes=path("claude_probes"),
+            codex_catalogue=path("codex_catalogue"),
+            timeout=given.get("timeout"),
+            agy_listing=path("agy_listing"),
+        ),
+        toolkit=toolkit,
+    )
+    stopped = next((s for s in launched["steps"] if s["status"] == "failed"), None)
+    detail = launched.get("refusal") or (stopped or {}).get("detail") or str(out)
+    log.keep(
+        StepResult("launch-outcome", launched["status"], int(bool(stopped)), detail)
+    )
+    launch: dict[str, Any] | None = launched["launch"]
+    return launch
+
+
 def launch_verify(
     *, root: Path, inputs: LaunchVerifyInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -11356,6 +11671,8 @@ def launch_verify(
                 str(error),
             )
     failed = next((step for step in log.steps if step.status == "failed"), None)
+    if failed is None:
+        launch["publish"] = _record_launch("launch-verify", root, inputs)
     return {
         "command": "launch-verify",
         "guide": inputs.guide,
@@ -12478,6 +12795,8 @@ def launch_outcome(
                 str(error),
             )
     failed = next((step for step in log.steps if step.status == "failed"), None)
+    if failed is None:
+        launch["publish"] = _record_launch("launch-outcome", root, inputs)
     return {
         "command": "launch-outcome",
         "source": inputs.source,
@@ -12738,6 +13057,17 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--codex-catalogue", type=Path)
     for judging in (verifying, outcome):
         judging.add_argument("--collect", action="store_true", help=AGY_COLLECT_HELP)
+    publishing = commands.add_parser(
+        "publish",
+        help="after a launch-verify or launch-outcome agent returned: publish its "
+        "report, observe, commit, resume and launch the outcome review that is due",
+    )
+    publishing.add_argument("launch", type=Path, help="that launch's --out directory")
+    publishing.add_argument("--trailer", action="append", default=[])
+    publishing.add_argument("--gate", default="none")
+    publishing.add_argument(
+        "--terminator", help="a stop the coordinator records; default: from the state"
+    )
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path)
@@ -13004,6 +13334,18 @@ def main(
             else:
                 print(result["launch_input"])
             return 0
+        if args.command == "publish":
+            result = publish(
+                args.launch.resolve(),
+                trailers=args.trailer,
+                gate=args.gate,
+                terminator=args.terminator,
+            )
+            json.dump(result, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            if "refusal" in result:
+                print(result["refusal"], file=sys.stderr)
+            return int("refusal" in result)
         if getattr(args, "collect", False):
             result = _collect_judgment_for_cli(args.out.resolve(), toolkit=args.toolkit)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)

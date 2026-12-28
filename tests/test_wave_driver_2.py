@@ -10098,12 +10098,12 @@ class PostCloseSequenceTests(unittest.TestCase):
         )
         section = text.split("## Post-close sequence\n", 1)[1].split("\n## ", 1)[0]
         self.assertEqual(
-            ["1", "2", "3", "4", "5", "6", "7", "8"],
+            ["1", "2", "3", "4", "5", "6"],
             re.findall(r"(?m)^(\d+)\. ", section),
         )
         steps = re.split(r"(?m)^\d+\. ", section)[1:]
         self.assertEqual(
-            [1, 0, 1, 1, 1, 1, 2, 1],
+            [1, 0, 1, 1, 1, 1],
             [len(re.findall(r"(?m)^   ```$", step)) // 2 for step in steps],
         )
         # Step 2 names the generated launch script and its launch instant.
@@ -10124,8 +10124,7 @@ class PostCloseSequenceTests(unittest.TestCase):
 
     def assert_sequence(self, case: CloseRoundTests, head: str) -> None:
         _text, commands = self.sections(case)
-        self.assertEqual(8, len(commands))
-        kit, author, report, verify, dispatcher, observe, resume, outcome = commands
+        kit, author, report, verify, publish = commands
         _fields, _note, next_words = case.handover()
         tools = str(case.toolkit / "tools")
         self.assertEqual([f"{tools}/round_close.py", "report-kit"], kit[1:3], kit)
@@ -10187,67 +10186,13 @@ class PostCloseSequenceTests(unittest.TestCase):
         self.assertEqual(
             [round_close.REPORT_CAPTURE_OWNER], self.values(report, "--capture-owner")
         )
-        self.assertEqual(
-            [f"{tools}/lifecycle_gate_dispatch.py", "--root"],
-            dispatcher[1:3],
-        )
-        self.assert_flags(
-            dispatcher,
-            "--root",
-            "--path",
-            "--execute",
-            "--then-commit",
-            "--message-file",
-            "--capture-base",
-            "--capture-output",
-        )
-        self.assertEqual([f"{tools}/round_close.py", "observe"], observe[1:3])
-        self.assert_flags(
-            observe,
-            "--root",
-            "--ledger",
-            "--iter",
-            "--delivery-round",
-            "--phase",
-            "--guide",
-            "--target-subset",
-            "--round-cost",
-            "--progress-render",
-            "--gate",
-            "--terminator",
-            "--previous",
-        )
-        self.assertEqual([f"{tools}/round_close.py", "resume"], resume[1:3])
-        self.assert_flags(resume, "--root", "--guide", "--verification", "--ledger")
-        self.assertEqual([f"{tools}/wave_driver.py", "launch-outcome"], outcome[1:3])
-        self.assert_flags(
-            outcome,
-            "--root",
-            "--guide",
-            "--source",
-            "--verification",
-            "--head",
-            "--ledger",
-            "--collection",
-            "--model",
-            "--effort",
-            "--run-nonce",
-            "--out",
-        )
-        # Both launches provision their own checkout; the outcome runs at HEAD, which
-        # holds the observation, not at the verification commit.
-        self.assertEqual(["<HEAD>"], self.values(outcome, "--head"))
+        # The launch provisions its own checkout, and `publish` reads its directory.
         self.assertNotIn("--target", verify)
-        self.assertNotIn("--target", outcome)
-        for words in (dispatcher, observe, resume, outcome):
-            self.assertEqual(root, self.values(words, "--root"))
-        for words in (observe, resume, outcome):
-            self.assertEqual(guide, self.values(words, "--guide"))
         verify_out = self.values(verify, "--out")
         self.assertEqual([str(case.run_dir / "launch-verify")], verify_out)
         self.assertEqual(
-            [*collections, f"{verify_out[0]}/collect-final.json"],
-            self.values(outcome, "--collection"),
+            [str(Path(subject.__file__).resolve()), "publish", *verify_out],
+            publish[1:4],
         )
 
     def test_a_final_close_hands_over_the_five_commands_in_order(self) -> None:
@@ -10275,10 +10220,7 @@ class PostCloseSequenceTests(unittest.TestCase):
                 ("round_close.py", "report-author"),
                 ("round_close.py", "report"),
                 ("wave_driver.py", "launch-verify"),
-                ("lifecycle_gate_dispatch.py", "--root"),
-                ("round_close.py", "observe"),
-                ("round_close.py", "resume"),
-                ("wave_driver.py", "launch-outcome"),
+                ("wave_driver.py", "publish"),
             ],
             [(os.path.basename(words[1]), words[2]) for words in commands],
         )

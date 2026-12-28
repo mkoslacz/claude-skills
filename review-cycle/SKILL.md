@@ -295,7 +295,7 @@ Each round's summary and each terminator report print one `Critical path` line i
 
 | Terminator | Condition | The closing report says |
 |---|---|---|
-| floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); then run `evidence_retention.py close` on its evidence run |
+| floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); `publish` then closes the evidence run |
 | stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired, or a failed global check needs a committed operator act | `BLOCKED`, with the failed check or the exact question and complete handover |
@@ -423,7 +423,8 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
-| state, stages, observations | `<resolved-toolkit>/tools/round_close.py` resume/stage-row/observe; `tools/cycle_fold.py` |
+| publish a returned verification or outcome, observe, commit, launch what is due | `<resolved-toolkit>/tools/wave_driver.py publish` |
+| state, observations | `<resolved-toolkit>/tools/round_close.py` resume/observe; `tools/cycle_fold.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; `tools/global_gate_resumption.py` reads the act in `references/review-cycle-scheduling.md` |
 | bind four round behavioural judgments and comment decisions to reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
