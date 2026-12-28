@@ -807,35 +807,27 @@ def find_declaration(
 
 def _stages(declared: DeclaredResolution) -> list[Mapping[str, Any]]:
     """The delegated stages the declaration entry carries, each with its role."""
+    from tools.refusal_route import LAUNCHER_REMOVED
 
     stages = declared.entry.get("workflow_stages")
-    return [
+    result = [
         stage
         for stage in (stages if isinstance(stages, list) else [])
         if isinstance(stage, Mapping) and isinstance(stage.get("role"), str)
     ]
+    if any(stage["role"] == "launcher" for stage in result):
+        raise TierHonouringError(LAUNCHER_REMOVED)
+    return result
 
 
 def kept_records(declaration: Declaration | None) -> frozenset[str]:
-    """Stage records each declared agent keeps beside its own launch record.
-
-    The launcher stage's record and each declared stage's are read with the
-    record they sit beside, never as a launch of their own. A declaration whose
-    stages name no launcher (a direct run) keeps no launcher record.
-    """
-
-    from tools.delegated_routing import LAUNCHER_ROLE, stage_record
+    """Names of the declared stages' records kept beside each executor record."""
+    from tools.delegated_routing import stage_record
 
     return frozenset(
-        stage_record(Path(declared.record), role).name
+        stage_record(Path(declared.record), str(stage["role"])).name
         for declared in (declaration.agents if declaration is not None else ())
-        for roles in [{str(s["role"]) for s in _stages(declared)}]
-        for role in (
-            roles
-            if isinstance(declared.entry.get("workflow_stages"), list)
-            and LAUNCHER_ROLE not in roles
-            else {LAUNCHER_ROLE, *roles}
-        )
+        for stage in _stages(declared)
     )
 
 
@@ -858,29 +850,15 @@ def _session_effort_override(declaration: Declaration | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _stage_ran(
-    record: LaunchRecord, declared: DeclaredResolution, role: str
-) -> str | None:
-    """What shows the delegated pipeline ran or owed its *role* stage, else ``None``.
+def _stage_ran(declared: DeclaredResolution, role: str) -> str | None:
+    """The saved stage return or receipt showing that a stage ran or was due."""
+    from tools.delegated_routing import stage_due, stage_return
 
-    It is read from the pipeline's own run, never from the absent stage record.
-    A launcher stage started the executor whose record is compared here. A later
-    stage that saved its complete return in the run the declaration names
-    (:func:`tools.delegated_routing.stage_return`) ran; otherwise the launcher's
-    return, or a direct run's receipt, decides whether it was due
-    (:func:`tools.delegated_routing.stage_due`). A run or launcher return that
-    cannot be read raises ``ValueError``: it never shows that a stage did not run.
-    """
-
-    from tools.delegated_routing import LAUNCHER_ROLE, stage_due, stage_return
-
-    if role == LAUNCHER_ROLE:
-        return f"the executor record {record.path.name} shows the stage ran"
     run = declared.entry.get("workflow_executor")
     saved = stage_return(run, role)
     if saved.is_file():
         return f"its saved return {saved.name} shows the stage ran"
-    return stage_due(record.path, run, role)
+    return stage_due(run, role)
 
 
 def stage_pair_finding(
@@ -947,7 +925,7 @@ def _stage_findings(
                 "was not kept; "
             )
             try:
-                ran = _stage_ran(record, declared, str(stage["role"]))
+                ran = _stage_ran(declared, str(stage["role"]))
             except ValueError as error:
                 findings.append(
                     (REFUSED, f"{missing}nothing shows whether the stage ran: {error}")

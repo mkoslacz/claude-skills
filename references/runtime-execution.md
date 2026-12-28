@@ -673,14 +673,13 @@ because Workflow refuses scripts that read the clock. Read
 `references/implementation-report-authorship.md` → `## Claude Workflow delegated pipeline` for
 launch, workstream, wave-close and report mechanics.
 
-A new delegated wave is `integrator` then `fix`, with no launcher. `prepare` writes a
+A delegated wave runs `integrator` and a conditional `fix`. `prepare` writes a
 `DELEGATED_EXECUTOR_NOT_RUN` guard as `launch.workflow.js` and returns `executor_runner`; the
 coordinator runs `workflow_codex.py run-wave --run-dir <run_dir>` as a background shell command,
-so no Claude turn waits, then launches the script it renders. A run prepared with a launcher
-keeps the historical pipeline.
+then launches the script the runner renders.
 
 **Exec visibility.** `codex exec` does not attach to the local daemon; `thread/list` needs
-`sourceKinds: ["exec"]` and returns `notLoaded`. Claude Workflow's launcher is the visible waiter. For a direct-runner wave that runner, not a Claude stage, waits.
+`sourceKinds: ["exec"]` and returns `notLoaded`.
 
 **Other CLI/app-server hosts.** Watchable daemon threads use the uid-gated control socket
 `${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock`, WebSocket path `/`;

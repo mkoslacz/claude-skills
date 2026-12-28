@@ -109,7 +109,6 @@ def _no_delivery_fixture(
     output_path.write_text("\n".join(output_lines) + "\n", encoding="utf-8")
     digest = hashlib.sha256(output_path.read_bytes()).hexdigest()
     Path(prefix + ".done").write_text(digest + "\n", encoding="utf-8")
-    Path(prefix + ".launcher-return.txt").unlink()
 
     rows = []
     for card in cards:
@@ -125,55 +124,6 @@ def _no_delivery_fixture(
             )
     _write_table(prefix, rows)
     return agent, base
-
-
-def _launcher_return(final: str) -> str:
-    return (
-        f"CODEX-OUT-SHA256={'0' * 64}\n"
-        "CODEX-EXIT=0\nWRAPPER-EXIT=0\nCODEX-DELIVERY=[]\n"
-        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
-    )
-
-
-def _workflow_script(cards: tuple[str, ...]) -> str:
-    stages = [
-        {
-            "role": role,
-            "label": f"{role}:test",
-            "model": "gpt-6-luna",
-            "effort": "max",
-            "model_evidence": {},
-            "prompt": role,
-        }
-        for role in workflow_codex.STAGE_ROLES
-    ]
-    with (
-        patch("tools.claude_models.require_pair"),
-        patch("tools.claude_models.expires_at", return_value=3_000_000_000_000),
-    ):
-        return workflow_codex.render_workflow(
-            guide=Path("guide.md"),
-            wave=2,
-            agents=[{"cards": list(cards), "stages": stages}],
-        )
-
-
-def _node_workflow_result(script: str, responses: list[str]) -> dict[str, object]:
-    harness = (
-        "const args = {launchedAt: 1000000000000};\n"
-        "const phase = () => {};\n"
-        "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
-        f"const responses = {json.dumps(responses)}; let index = 0; const seen = [];\n"
-        "const agent = async (prompt, options) => { seen.push(options); return responses[index++]; };\n"
-        "(async () => {\n"
-        + script.replace("export const meta =", "const meta =")
-        + "\n})().then((value) => console.log(JSON.stringify({value, seen})))"
-        ".catch((error) => { console.error(error); process.exitCode = 1; });\n"
-    )
-    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise AssertionError(result.stderr + result.stdout)
-    return json.loads(result.stdout)
 
 
 class ExecutorReportTests(unittest.TestCase):
@@ -245,60 +195,10 @@ class ExecutorReportTests(unittest.TestCase):
                     expected,
                 )
 
-    def test_final_block_lines_reads_a_relayed_out_header(self):
-        final = (
-            "**Agent 1 — Workstream A: complete.** The change is ready for integration\n"
-            "IMPL-1: OK\nIMPL-2: OK\n"
-        )
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "codex-A.out"
-            output.write_text(
-                "launcher output\nCODEX-FINAL-BEGIN\n"
-                + final
-                + "CODEX-FINAL-END\nlauncher footer\n",
-                encoding="utf-8",
-            )
-            result = workflow_codex.final_block_lines(
-                output.read_text(encoding="utf-8"),
-                ["IMPL-1", "IMPL-2"],
-                require_complete=True,
-            )
-        self.assertEqual(result, ({"IMPL-1": "OK", "IMPL-2": "OK"}, "complete"))
-
 
 class HeadingMarkedFinalBlockTests(unittest.TestCase):
-    """The generated pipeline's line reader and `_report_line` read a decorated status alike."""
+    """The direct runner uses the parsed status when it decides whether fix is due."""
 
-    @classmethod
-    def pipeline_lines(cls) -> tuple[str, str]:
-        script = workflow_codex.render_workflow(
-            guide=Path("g.md"), wave=1, agents=[]
-        ).splitlines()
-        normaliser = next(
-            line
-            for line in script
-            if "lines" in line.split() and "finalBlock" in line.split()
-        )
-        requirement = next(
-            line
-            for line in script
-            if "executorRequiresFix" in line.split() and "terminalState" in line.split()
-        )
-        return normaliser, requirement
-
-    def owes_fix(self, final_block: str) -> bool:
-        normaliser, requirement = self.pipeline_lines()
-        probe = (
-            f"const finalBlock = {json.dumps(final_block)}; "
-            "const terminalState = 'complete'; let executorRequiresFix = false;\n"
-            f"{normaliser}\n{requirement}\nconsole.log(executorRequiresFix);\n"
-        )
-        result = subprocess.run(
-            ["node", "-e", probe], capture_output=True, text=True, check=True
-        )
-        return result.stdout.strip() == "true"
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated pipeline")
     def test_the_fix_stage_is_owed_exactly_when_the_python_reader_reads_failed(self):
         for line, failed in (
             ("### IMPL-13: FAILED", True),
@@ -315,7 +215,19 @@ class HeadingMarkedFinalBlockTests(unittest.TestCase):
                 self.assertEqual(
                     failed, "FAILED" in statuses.values(), "the Python reader"
                 )
-                self.assertEqual(failed, self.owes_fix(line), "the generated reader")
+                self.assertEqual(
+                    failed,
+                    workflow_codex._requires_fix(
+                        {
+                            "terminal_state": _state,
+                            "failed_cards": [
+                                card
+                                for card, status in statuses.items()
+                                if status == "FAILED"
+                            ],
+                        }
+                    ),
+                )
 
 
 class DelegatedCardAdmissionTests(unittest.TestCase):
@@ -728,70 +640,49 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             self.assertEqual(len(closed), 0)
             self.assertEqual(closed.refusals[0]["reason"], expected)
 
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_generated_workflow_continues_only_for_all_measure_only_cards(self):
-        cases = (
-            (
-                ("IMPL-8", "IMPL-9"),
-                "IMPL-8: OK — measure-only\n"
-                "IMPL-9: OK — measure-only\n"
-                "Terminal state: complete",
-                ["launcher:test", "integrator:test"],
-            ),
-            (
-                ("IMPL-8", "IMPL-9"),
-                "IMPL-8: OK — measure-only\nIMPL-9: OK\nTerminal state: complete",
-                ["launcher:test"],
-            ),
-        )
-        for cards, final, expected_stages in cases:
-            with self.subTest(final=final):
-                output = _node_workflow_result(
-                    _workflow_script(cards),
-                    [_launcher_return(final), "integrated\nREMEASUREMENT=PASS"],
-                )
-                seen = [stage["label"] for stage in output["seen"]]
-                self.assertEqual(seen, expected_stages)
-                if len(expected_stages) == 1:
-                    self.assertEqual(
-                        output["value"][0]["status"], "DELEGATED_NO_DELIVERY"
-                    )
-                else:
-                    self.assertEqual(len(output["value"][0]), 2)
+    def test_the_published_receipt_continues_only_for_all_measure_only_cards(self):
+        from tools.delegated_routing import direct_end
 
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_generated_workflow_counts_a_repeated_measure_only_status_once(self):
+        for status, expected in (
+            ("OK — measure-only", None),
+            ("OK", "DELEGATED_NO_DELIVERY"),
+        ):
+            with (
+                self.subTest(status=status),
+                tempfile.TemporaryDirectory(
+                    dir=evidence_retention.provision_kind(ROOT, "scratch")
+                ) as directory,
+            ):
+                agent, _ = _no_delivery_fixture(
+                    Path(directory),
+                    f"IMPL-8: OK — measure-only\nIMPL-9: {status}\nTerminal state: complete",
+                    cards=("IMPL-8", "IMPL-9"),
+                    measure_only=("IMPL-8",),
+                )
+                self.assertEqual(
+                    direct_end(agent["workflow_executor"]), ("codex-A.out", expected)
+                )
+
+    def test_the_published_receipt_counts_a_repeated_measure_only_status_once(self):
+        from tools.delegated_routing import direct_end
+
         final = (
             "IMPL-8: OK — measure-only\nIMPL-9: OK — measure-only\n"
             "Terminal state: complete\n### Summary\n"
             "- IMPL-8: OK — measure-only\n- IMPL-9: OK — measure-only"
         )
-        output = _node_workflow_result(
-            _workflow_script(("IMPL-8", "IMPL-9")),
-            [_launcher_return(final), "integrated\nREMEASUREMENT=PASS"],
-        )
-        self.assertEqual(
-            [stage["label"] for stage in output["seen"]],
-            ["launcher:test", "integrator:test"],
-        )
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_a_relay_that_drops_the_final_end_marker_reaches_the_integrator(self):
-        # Run c30-gu-r2-w1: the launcher relayed `.out` without its last line,
-        # CODEX-FINAL-END, so no final block parsed and a measure-only workstream
-        # returned DELEGATED_NO_DELIVERY before the integrator could run collect.
-        relayed = _launcher_return(
-            "IMPL-8: OK — measure-only\nIMPL-9: OK — measure-only\n"
-            "Terminal state: complete"
-        ).replace("CODEX-FINAL-END\n", "")
-        output = _node_workflow_result(
-            _workflow_script(("IMPL-8", "IMPL-9")),
-            [relayed, "integrated\nREMEASUREMENT=PASS", "fixed"],
-        )
-        self.assertEqual(
-            [stage["label"] for stage in output["seen"]],
-            ["launcher:test", "integrator:test", "fix:test"],
-        )
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            agent, _ = _no_delivery_fixture(
+                Path(directory),
+                final,
+                cards=("IMPL-8", "IMPL-9"),
+                measure_only=("IMPL-8", "IMPL-9"),
+            )
+            self.assertEqual(
+                direct_end(agent["workflow_executor"]), ("codex-A.out", None)
+            )
 
     def test_no_delivery_measure_only_resume_reaches_the_integrator(self):
         from tools import wave_driver
@@ -871,15 +762,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             self.assertEqual(
                 [stage["role"] for stage in pipeline[0]], ["integrator", "fix"]
             )
-            final = (
-                returns[0]
-                .split("CODEX-FINAL-BEGIN\n", 1)[1]
-                .split("\nCODEX-FINAL-END\n", 1)[0]
-            )
-            self.assertEqual(
-                final,
-                "IMPL-8: OK — measure-only\nTerminal state: complete",
-            )
+            self.assertEqual(returns, [None])
 
     def test_no_test_owed_admits_documentation_card_and_requires_reason_and_reading(
         self,
@@ -1209,7 +1092,6 @@ class DirectRunnerCloseTests(unittest.TestCase):
     def direct_fixture(self, root: Path):
         agent, table = _close_fixture(root, self.FINAL)
         spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
-        Path(spec["prefix"] + ".launcher-return.txt").unlink()
         agent["stages"] = [dict(stage) for stage in self.DIRECT_STAGES]
         return agent, spec
 
@@ -1263,7 +1145,7 @@ class DirectRunnerCloseTests(unittest.TestCase):
             ["DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths"],
         )
 
-    def test_a_historical_agent_keeps_the_relay_requirement_beside_a_direct_one(self):
+    def test_a_retired_spec_is_refused_beside_an_admitted_direct_workstream(self):
         with tempfile.TemporaryDirectory(
             dir=evidence_retention.provision_kind(ROOT, "scratch")
         ) as directory:
@@ -1272,32 +1154,17 @@ class DirectRunnerCloseTests(unittest.TestCase):
             (root / "historical").mkdir()
             direct, _ = self.direct_fixture(root / "direct")
             direct["name"] = "Agent 1 — Workstream A"
-            historical, _ = _close_fixture(root / "historical", self.FINAL)
-            historical_spec = workflow_codex.read_spec(
-                Path(historical["workflow_executor"])
-            )
-            relay = Path(historical_spec["prefix"] + ".launcher-return.txt")
-            kept = relay.read_text()
-            relay.unlink()
-            both = workflow_codex.close_receipts({"agents": [direct, historical]})
-            relay.write_text(kept, encoding="utf-8")
-            restored = workflow_codex.close_receipts({"agents": [historical]})
+            old, spec = self.direct_fixture(root / "historical")
+            del spec["runner"]
+            Path(old["workflow_executor"]).write_text(json.dumps(spec))
+            both = workflow_codex.close_receipts({"agents": [direct, old]})
         self.assertEqual(
             [(row["workstream"], row["launcher_model"]) for row in both],
             [("Agent 1 — Workstream A", "direct-runner")],
         )
         self.assertEqual(
             [(row["workstream"], row["reason"]) for row in both.refusals],
-            [
-                (
-                    "Agent 2 — Workstream B",
-                    "DELEGATED_RETURN_INCOMPLETE: no verbatim launcher return",
-                )
-            ],
-        )
-        self.assertEqual(
-            [(row["launcher_model"], len(restored.refusals)) for row in restored],
-            [("claude-haiku-5-5", 0)],
+            [("Agent 2 — Workstream B", workflow_codex.LAUNCHER_REMOVED)],
         )
 
 

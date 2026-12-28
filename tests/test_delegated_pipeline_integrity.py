@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -63,6 +62,7 @@ def _completed_spec(root: Path, final: str) -> dict[str, object]:
     Path(str(prefix) + ".out").write_bytes(data)
     Path(str(prefix) + ".done").write_text(hashlib.sha256(data).hexdigest() + "\n")
     return {
+        "runner": "direct",
         "prefix": str(prefix),
         "cards": ["IMPL-8"],
         "model": "gpt-6.2-sol",
@@ -328,6 +328,7 @@ class ExecutorOutcomeTests(unittest.TestCase):
             spec.update(
                 {
                     "schema": workflow_codex.SCHEMA,
+                    "runner": "direct",
                     "stdin": str(brief),
                     "brief_source": str(brief),
                     "interpreter": sys.executable,
@@ -368,32 +369,7 @@ class ExecutorOutcomeTests(unittest.TestCase):
             self.assertIsNone(unreadable.card_statuses)
 
 
-class FinalBlockTests(unittest.TestCase):
-    def test_final_block_lines_accepts_end_and_trailer_but_rejects_bad_framing(self):
-        cases = (
-            (
-                "CODEX-FINAL-BEGIN \t\nIMPL-8: OK\nTerminal state: complete\nCODEX-FINAL-END",
-                {"IMPL-8": "OK"},
-            ),
-            (
-                "CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete\nCODEX-FINAL-END\nWAIT-RC=0",
-                {"IMPL-8": "FAILED"},
-            ),
-            ("CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete", None),
-            (
-                "CODEX-FINAL-BEGIN\nIMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete\nCODEX-FINAL-END",
-                None,
-            ),
-        )
-        for relay, expected in cases:
-            with self.subTest(relay=relay):
-                result = workflow_codex.final_block_lines(
-                    relay, ["IMPL-8"], require_complete=True
-                )
-                self.assertEqual(None if result is None else result[0], expected)
-
-
-def _pipeline_script() -> str:
+def _pipeline_script(receipt: dict[str, object]) -> str:
     evidence = model_evidence()
     stages = [
         {
@@ -405,13 +381,15 @@ def _pipeline_script() -> str:
             "prompt": f"run {role}",
         }
         for role, model, effort in (
-            ("launcher", "claude-haiku-5-5", "low"),
             ("integrator", "claude-sonnet-5-6", "high"),
             ("fix", "claude-sonnet-5-6", "high"),
         )
     ]
     return workflow_codex.render_workflow(
-        guide=Path("guide.md"), wave=1, agents=[{"stages": stages}]
+        guide=Path("guide.md"),
+        wave=1,
+        agents=[{"stages": stages}],
+        initial_executor_failures=[workflow_codex._requires_fix(receipt)],
     )
 
 
@@ -421,14 +399,14 @@ NO_VERDICT = "integrated\n"
 
 
 def _run_pipeline(
-    script: str, final: str, integrated: str = "REMEASUREMENT=PASS\n"
+    final: str, integrated: str = "REMEASUREMENT=PASS\n", *, cards=("IMPL-8",)
 ) -> list[str]:
-    launcher = (
-        "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-        f'CODEX-OUT-SHA256={"a" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
-        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
-    )
-    responses = [launcher, integrated, "fixed\n"]
+    with tempfile.TemporaryDirectory() as directory:
+        spec = _completed_spec(Path(directory), final)
+        spec["cards"] = list(cards)
+        receipt = workflow_codex.completed(spec)
+    script = _pipeline_script(receipt)
+    responses = [integrated, "fixed\n"]
     harness = (
         f"const args = {{launchedAt: {int(time.time() * 1000)}}};\n"
         "const seen = []; let index = 0;\n"
@@ -450,19 +428,17 @@ class GeneratedRouteTests(unittest.TestCase):
     def test_executor_failure_or_blocked_starts_fix_after_integrator_pass(self):
         # B-8 OP-01: a `FAILED` card the integrator's re-runs pass is cleared; a
         # `blocked` executor still starts `fix` after `REMEASUREMENT=PASS`.
-        script = _pipeline_script()
         for final, expected in (
-            ("IMPL-8: FAILED\r\nTerminal state: complete", ["launcher", "integrator"]),
+            ("IMPL-8: FAILED\r\nTerminal state: complete", ["integrator"]),
             (
                 "IMPL-8: OK\u2028Terminal state: blocked",
-                ["launcher", "integrator", "fix"],
+                ["integrator", "fix"],
             ),
         ):
             with self.subTest(final=final):
-                self.assertEqual(_run_pipeline(script, final), expected)
+                self.assertEqual(_run_pipeline(final), expected)
 
     def test_bold_and_space_padded_executor_failure_starts_fix(self):
-        script = _pipeline_script()
         for final in (
             "**IMPL-8: FAILED**  \nTerminal state: complete  ",
             "**IMPL-8: OK**  \n**Terminal state: blocked**  ",
@@ -471,8 +447,8 @@ class GeneratedRouteTests(unittest.TestCase):
         ):
             with self.subTest(final=final):
                 self.assertEqual(
-                    _run_pipeline(script, final, NO_VERDICT),
-                    ["launcher", "integrator", "fix"],
+                    _run_pipeline(final, NO_VERDICT),
+                    ["integrator", "fix"],
                 )
 
     def test_generated_route_and_stage_due_agree_on_decorated_executor_lines(self):
@@ -494,32 +470,27 @@ class GeneratedRouteTests(unittest.TestCase):
                 False,
             ),
         )
-        script = _pipeline_script()
         for final, expected_fix in cases:
             with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
-                route_due = "fix" in _run_pipeline(script, final, NO_VERDICT)
-                record, run = _stage_due_case(
-                    Path(directory), final, ["IMPL-8"], NO_VERDICT
-                )
-                retained_due = (
-                    delegated_routing.stage_due(record, run, "fix") is not None
-                )
+                route_due = "fix" in _run_pipeline(final, NO_VERDICT)
+                run = _stage_due_case(Path(directory), final, ["IMPL-8"], NO_VERDICT)
+                retained_due = delegated_routing.stage_due(run, "fix") is not None
                 self.assertEqual(route_due, expected_fix)
                 self.assertEqual(retained_due, expected_fix)
                 self.assertEqual(route_due, retained_due)
 
     def test_generated_route_and_stage_due_agree_past_card_led_readings(self):
-        script = _pipeline_script()
         for status, expected_fix in (("OK", False), ("FAILED", True)):
             final = READINGS_AFTER_STATUSES.format(status=status)
             with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
-                record, run = _stage_due_case(
+                run = _stage_due_case(
                     Path(root), final, ["IMPL-8", "IMPL-9"], NO_VERDICT
                 )
                 self.assertEqual(
                     (
-                        "fix" in _run_pipeline(script, final, NO_VERDICT),
-                        delegated_routing.stage_due(record, run, "fix") is not None,
+                        "fix"
+                        in _run_pipeline(final, NO_VERDICT, cards=("IMPL-8", "IMPL-9")),
+                        delegated_routing.stage_due(run, "fix") is not None,
                     ),
                     (expected_fix, expected_fix),
                 )
@@ -531,53 +502,28 @@ class GeneratedRouteTests(unittest.TestCase):
         ):
             with self.subTest(final=final):
                 self.assertEqual(
-                    _run_pipeline(_pipeline_script(), final),
-                    ["launcher", "integrator"],
+                    _run_pipeline(final),
+                    ["integrator"],
                 )
 
-    def test_unreadable_executor_relay_starts_fix(self):
-        self.assertEqual(
-            _run_pipeline(
-                _pipeline_script(),
-                "IMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete",
-            ),
-            ["launcher", "integrator", "fix"],
-        )
+    def test_invalid_executor_report_is_refused_before_rendering(self):
+        with self.assertRaisesRegex(ValueError, "DELEGATED_RETURN_INCOMPLETE"):
+            _run_pipeline("IMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete")
 
 
 def _stage_due_case(
     root: Path, final: str, cards: list[str], integrated: str = "REMEASUREMENT=PASS\n"
-) -> tuple[Path, str]:
+) -> str:
     run_dir = root / "run"
-    records = run_dir / "records"
-    records.mkdir(parents=True)
-    record = records / "executor.jsonl"
-    launcher_record = records / "executor.launcher.jsonl"
+    run_dir.mkdir()
     run = run_dir / "codex-A.launch.json"
     spec = _completed_spec(run_dir, final)
     spec["cards"] = cards
     run.write_text(json.dumps(spec))
-    returned = (
-        "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-        f'CODEX-OUT-SHA256={"b" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
-        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
-    )
-    launcher_record.write_text(
-        json.dumps(
-            {
-                "type": "assistant",
-                "message": {
-                    "content": [{"type": "text", "text": returned}],
-                    "stop_reason": "end_turn",
-                },
-            }
-        )
-        + "\n"
-    )
     Path(str(run)[: -len(".launch.json")] + ".integrator-return.txt").write_text(
         integrated
     )
-    return record, str(run)
+    return str(run)
 
 
 class RetainedRouteTests(unittest.TestCase):
@@ -588,105 +534,15 @@ class RetainedRouteTests(unittest.TestCase):
         )
         for final in cases:
             with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
-                record, run = _stage_due_case(Path(directory), final, ["IMPL-8"])
-                self.assertIsNotNone(delegated_routing.stage_due(record, run, "fix"))
+                run = _stage_due_case(Path(directory), final, ["IMPL-8"])
+                self.assertIsNotNone(delegated_routing.stage_due(run, "fix"))
 
     def test_stage_due_keeps_fix_conditional_when_executor_and_integrator_pass(self):
         with tempfile.TemporaryDirectory() as directory:
-            record, run = _stage_due_case(
+            run = _stage_due_case(
                 Path(directory), "IMPL-8: OK\rTerminal state: complete", ["IMPL-8"]
             )
-            self.assertIsNone(delegated_routing.stage_due(record, run, "fix"))
-
-    def test_stage_due_reads_the_executor_record_past_a_relayed_wait_line(self):
-        # A reattached launcher's first attempt carries no CODEX-EXIT, and the return its
-        # pipeline went on with ends with `wait`'s own `WAIT-RC=0` after the final block.
-        # Without the wrapper's `.out` beside the run, the relay is read up to its
-        # final block instead.
-        cases = (
-            ("IMPL-8: OK\nTerminal state: complete", False, True),
-            ("IMPL-8: FAILED\nTerminal state: complete", True, True),
-            ("IMPL-8: OK\nTerminal state: complete", False, False),
-            ("IMPL-8: FAILED\nTerminal state: complete", True, False),
-        )
-        for final, owed, kept in cases:
-            with (
-                self.subTest(final=final, out_kept=kept),
-                tempfile.TemporaryDirectory() as directory,
-            ):
-                record, run = _stage_due_case(Path(directory), final, ["IMPL-8"])
-                if not kept:
-                    prefix = str(run)[: -len(".launch.json")]
-                    Path(prefix + ".out").unlink()
-                    Path(prefix + ".done").unlink()
-                launcher = Path(record).with_name("executor.launcher.jsonl")
-                launcher.write_text(
-                    json.dumps(
-                        {
-                            "type": "assistant",
-                            "message": {
-                                "content": [
-                                    {
-                                        "type": "text",
-                                        "text": "Incomplete delegated return; wait again.",
-                                    }
-                                ],
-                                "stop_reason": "end_turn",
-                            },
-                        }
-                    )
-                    + "\n"
-                )
-                Path(
-                    str(run)[: -len(".launch.json")] + ".launcher-return.txt"
-                ).write_text(
-                    "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-                    f'CODEX-OUT-SHA256={"b" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
-                    f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\nWAIT-RC=0\n"
-                )
-                due = delegated_routing.stage_due(record, run, "fix")
-                self.assertEqual(due is not None, owed)
-
-    def test_stage_due_reads_each_final_block_shape_without_wrapper_output(self):
-        prefix = (
-            "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-            f'CODEX-OUT-SHA256={"b" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
-        )
-        cases = (
-            (
-                prefix
-                + "CODEX-FINAL-BEGIN \t\nIMPL-8: FAILED\nTerminal state: complete\nCODEX-FINAL-END",
-                True,
-            ),
-            (
-                prefix
-                + "CODEX-FINAL-BEGIN\nIMPL-8: OK\nTerminal state: complete\nCODEX-FINAL-END\nWAIT-RC=0",
-                False,
-            ),
-            (
-                prefix + "CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete",
-                True,
-            ),
-            (
-                prefix
-                + "CODEX-FINAL-BEGIN\nIMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete\nCODEX-FINAL-END",
-                True,
-            ),
-        )
-        for relay, expected in cases:
-            with self.subTest(relay=relay), tempfile.TemporaryDirectory() as directory:
-                record, run = _stage_due_case(
-                    Path(directory), "IMPL-8: OK\nTerminal state: complete", ["IMPL-8"]
-                )
-                run_path = Path(run)
-                Path(str(run_path)[: -len(".launch.json")] + ".out").unlink()
-                Path(str(run_path)[: -len(".launch.json")] + ".done").unlink()
-                launcher = Path(record).with_name("executor.launcher.jsonl")
-                entry = json.loads(launcher.read_text())
-                entry["message"]["content"][0]["text"] = relay
-                launcher.write_text(json.dumps(entry) + "\n")
-                due = delegated_routing.stage_due(record, run, "fix")
-                self.assertEqual(due is not None, expected)
+            self.assertIsNone(delegated_routing.stage_due(run, "fix"))
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -802,6 +658,7 @@ def _close_fixture(
     )
     spec = {
         "schema": workflow_codex.SCHEMA,
+        "runner": "direct",
         "prefix": str(prefix),
         "stdin": str(run_dir / "codex-A.brief.txt"),
         "brief_source": str(brief_source),
@@ -833,9 +690,6 @@ def _close_fixture(
     Path(str(prefix) + ".out").write_bytes(data)
     digest = hashlib.sha256(data).hexdigest()
     Path(str(prefix) + ".done").write_text(digest + "\n")
-    Path(str(prefix) + ".launcher-return.txt").write_text(
-        f"CODEX-OUT-SHA256={digest}\n" + data.decode()
-    )
     rows = []
     for card in cards:
         commit = delivery_commits[card]
@@ -863,7 +717,9 @@ def _close_fixture(
         "record": str(record),
         "cards": list(cards),
         "workflow_executor": str(spec_path),
-        "stages": [{"role": "launcher", "model": "claude-haiku-5-5", "effort": "low"}],
+        "stages": [
+            {"role": "integrator", "model": "claude-sonnet-5-6", "effort": "high"}
+        ],
     }
     if shared_fix_commit:
         agent["stages"].append({"role": "fix", "model": "gpt-6.2-sol", "effort": "low"})
@@ -1156,6 +1012,7 @@ class StageBriefTests(unittest.TestCase):
             spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
             spec = {
                 "schema": workflow_codex.SCHEMA,
+                "runner": "direct",
                 "prefix": str(prefix),
                 "stdin": str(run_dir / "codex-A.brief.txt"),
                 "brief_source": str(brief_source),
@@ -1189,7 +1046,6 @@ class StageBriefTests(unittest.TestCase):
                 model_evidence=model_evidence(),
                 toolkit=ROOT,
                 write=True,
-                include_launcher=True,
             )
             workflow_codex.validate_stages(
                 {
@@ -1205,32 +1061,6 @@ class StageBriefTests(unittest.TestCase):
 
 
 class WaitRoundTests(unittest.TestCase):
-    def test_launcher_brief_waits_ten_rounds_and_names_the_bash_timeout(self):
-        spec_path = Path("/tmp/agent.launch.json")
-        spec = {
-            "prefix": "/tmp/agent",
-            "stdin": "/tmp/executor.txt",
-            "worktree": "/tmp/worktree",
-            "model": "gpt-6.2-sol",
-            "effort": "low",
-            "interpreter": sys.executable,
-            "brief_source": "/tmp/source.txt",
-        }
-        brief = workflow_codex.launcher_brief(spec_path, spec, ROOT)
-        spans = [
-            shlex.split(value) for value in brief.split("`")[1::2] if value.strip()
-        ]
-        wait_argv = next(argv for argv in spans if argv[2:3] == ["wait"])
-        wait_options = dict(zip(wait_argv[3::2], wait_argv[4::2], strict=True))
-        self.assertEqual(wait_options["--seconds"], "50")
-        self.assertEqual(wait_options["--rounds"], "5")
-        self.assertIn("Exit 75", brief)
-        self.assertIn("600000 ms timeout", brief)
-        self.assertIn(
-            "if the call is cut off before it returns, re-issue the same command.",
-            brief,
-        )
-
     def test_wait_cli_passes_the_requested_round_count(self):
         spec_path = Path("/tmp/agent.launch.json")
         with (

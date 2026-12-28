@@ -21,9 +21,7 @@ from tests.test_wave_driver import (
     drive,
     git,
     harness_task,
-    launcher_receipt,
     launch_entries,
-    stage_task,
 )
 from tools import inner_redispatch, round_evidence
 from tools import wave_driver as subject
@@ -346,40 +344,29 @@ class WaveDriverRouteTests(unittest.TestCase):
             )
             self.assertEqual(second, sorted(root.glob("close-round-2-run-*.json"))[-1])
 
-    def test_launcher_resume_and_following_integrator_from_second_workflow_are_retained(
+    def test_integrator_from_second_workflow_replaces_the_kept_record(
         self,
     ) -> None:
         fixture = self.fixture(
             wave_driver_tests.NativeRecordRetentionTests,
-            "test_a_launcher_resume_reads_both_workflow_dirs_and_keeps_its_starting_record",
+            "test_an_integrator_resume_replaces_its_stage_record_and_keeps_the_writer",
         )
         call = fixture.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
         subject.retain_workflow_records(fixture.run_dir, fixture.workflow)
-        launcher_prompt = call["workflow_stages"][0]["prompt"]
         integrator_prompt = next(
             stage["prompt"]
             for stage in call["workflow_stages"]
             if stage["role"] == "integrator"
         )
-        resumed = fixture.directory / "workflow-launcher-and-integrator-resume"
+        resumed = fixture.directory / "workflow-integrator-resume"
         resumed.mkdir()
-        fixture.transcript(
-            "launcher-resume",
-            launcher_prompt,
-            workflow_dir=resumed,
-            wrapper_result="wrapper already started or complete",
-            launcher_return=launcher_receipt(["delivered.txt"]),
-        )
         integrator_source, integrator_bytes, _ = fixture.transcript(
             "integrator-resume",
-            stage_task(integrator_prompt, "launcher returned"),
+            integrator_prompt,
             workflow_dir=resumed,
         )
         (resumed / "journal.jsonl").write_text(
-            fixture.result_event("launcher-resume")
-            + "\n"
-            + fixture.result_event("integrator-resume")
-            + "\n",
+            fixture.result_event("integrator-resume") + "\n",
             encoding="utf-8",
         )
         record = Path(call["record"])
@@ -388,8 +375,6 @@ class WaveDriverRouteTests(unittest.TestCase):
         result = subject.retain_workflow_records(
             fixture.run_dir, [fixture.workflow, resumed]
         )
-        # The resumed launcher's integrator is the current record; the first run's
-        # integrator moves to its history name, and nothing is refused.
         self.assertEqual(integrator_bytes, current.read_bytes())
         self.assertNotEqual(integrator_source, current)
         self.assertEqual(
@@ -398,9 +383,8 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
         owners = {row["owner"] for row in result["retained"]}
         self.assertIn("Agent 1/integrator attempt 1", owners)
-        self.assertIn("Agent 1/launcher attempt 2", owners)
 
-    def test_a_launcher_resume_read_from_its_own_workflow_directory_keeps_its_integrator(
+    def test_an_integrator_resume_read_from_its_own_workflow_directory_keeps_its_history(
         self,
     ) -> None:
         fixture = self.fixture(
@@ -409,21 +393,18 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
         call = fixture.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
         subject.retain_workflow_records(fixture.run_dir, fixture.workflow)
-        resumed = fixture.directory / "workflow-launcher-resume"
+        resumed = fixture.directory / "workflow-integrator-only"
         resumed.mkdir()
         events = []
         for index, stage in enumerate(call["workflow_stages"], start=1):
-            if stage["role"] not in {"launcher", "integrator"}:
+            if stage["role"] != "integrator":
                 continue
             identity = f"resume-{index}"
-            task = (
-                stage["prompt"]
-                if stage["role"] == "launcher"
-                else stage_task(stage["prompt"], "launcher returned\n\nblank line")
+            path, _raw, _meta = fixture.transcript(
+                identity, stage["prompt"], workflow_dir=resumed
             )
-            path, _raw, _meta = fixture.transcript(identity, task, workflow_dir=resumed)
             rows = [json.loads(line) for line in path.read_text().splitlines()]
-            rows[1]["message"]["content"][0]["text"] = "resumed: launcher-resume"
+            rows[1]["message"]["content"][0]["text"] = "resumed: integrator-resume"
             path.write_text("".join(json.dumps(row) + "\n" for row in rows))
             events.append(fixture.result_event(identity))
         fixture.transcript(
@@ -439,8 +420,6 @@ class WaveDriverRouteTests(unittest.TestCase):
             [
                 "Agent 1/integrator",
                 "Agent 1/integrator attempt 1",
-                "Agent 1/launcher",
-                "Agent 1/launcher attempt 2",
                 "Agent 2/writer",
             ],
             sorted(row["owner"] for row in result["retained"]),

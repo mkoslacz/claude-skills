@@ -497,9 +497,6 @@ def _workflow_brief_run(text: str) -> Path | None:
     from tools import wave_driver
 
     task = wave_driver._computed_task_text(text)
-    reattach = wave_driver.REATTACH_LEAD.match(task)
-    if reattach is not None:
-        task = task[reattach.end() :]
     writer = re.match(
         r"Read ([^\n]+?) in full(?: with the Read tool)? before anything else\. "
         r"Verify its SHA-256 is [0-9a-f]{64}; block on mismatch\. "

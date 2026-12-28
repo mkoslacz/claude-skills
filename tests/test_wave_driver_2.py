@@ -1757,7 +1757,7 @@ class CloseRoundTests(base.StubToolkitFixture):
                 recorder.transcript(
                     f"worker-{index}",
                     call["arguments"]["prompt"],
-                    launcher_return=first_reply if index == 0 else None,
+                    returned=first_reply if index == 0 else None,
                 )
                 events.append(recorder.result_event(f"worker-{index}"))
             (workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
@@ -4275,7 +4275,6 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
                 spec_path=spec_path,
                 model_evidence=evidence,
                 toolkit=ROOT,
-                include_launcher=True,
             )
             agent.update(
                 name=name,
@@ -4324,7 +4323,6 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
                 Path(str(prefix) + ".done").write_text(
                     hashlib.sha256(data).hexdigest() + "\n", encoding="utf-8"
                 )
-                Path(str(prefix) + ".launcher-return.txt").unlink(missing_ok=True)
             call = {
                 "agent": name,
                 "runtime": "codex",
@@ -4354,7 +4352,7 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
             name = call["agent"].lower().replace(" ", "-")
             stages = call["workflow_stages"]
             for stage in stages:
-                if call["agent"] == "Agent 2" and stage["role"] != "launcher":
+                if call["agent"] == "Agent 2":
                     continue
                 identity = f"{name}-{stage['role']}"
                 native_records.transcript(
@@ -4368,22 +4366,12 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
                             "effort": stage["effort"],
                         },
                     ),
-                    wrapper_result=(
-                        "wrapper started\nLAUNCH_DONE_RC=0"
-                        if stage["role"] == "launcher"
-                        else "stage completed"
-                    ),
-                    launcher_return=(
-                        "wrapper returned without a receipt"
-                        if call["agent"] == "Agent 2" and stage["role"] == "launcher"
-                        else None
-                    ),
                 )
                 rows.append(native_records.result_event(identity))
         (workflow_dir / "journal.jsonl").write_text("\n".join(rows) + "\n")
         return calls, workflow_dir
 
-    def test_a_failed_card_and_a_dead_launcher_close_by_toolkit_commands_only(
+    def test_a_failed_card_and_a_dead_executor_close_by_toolkit_commands_only(
         self,
     ) -> None:
         from tools import codex_native

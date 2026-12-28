@@ -40,12 +40,6 @@ from tools import (
 from tools.protected_runtime_record import LaunchCalibrationRequest
 from tools.refusal_route import next_step
 
-#: A launcher return the generated Workflow admits; only collection reads `.out`.
-LAUNCHER_RETURN = (
-    f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
-    'CODEX-DELIVERY=["delivered.txt"]\n'
-    "CODEX-FINAL-BEGIN\ncomplete\nCODEX-FINAL-END\n"
-)
 #: The attribution a commit carrying the fixture executor's bytes takes.
 EXECUTED_BY = "Executed-by: codex gpt-6.2-sol low (delegated)"
 
@@ -143,8 +137,6 @@ class DelegatedRunFixture(fixtures.GitFixture):
         self.base = fixtures.git(self.root, "rev-parse", "HEAD")
 
     def prepare(self, *, run_id="run-1", invocation=CYCLE_A, **kwargs):
-        # The historical launcher shape, unless the caller names the keyword.
-        kwargs.setdefault("include_launcher", True)
         return wave_driver.prepare(
             root=self.root,
             guide=Path(fixtures.GUIDE_PATH),
@@ -164,8 +156,7 @@ class DelegatedRunFixture(fixtures.GitFixture):
         """Run the generated program on Node; every agent call returns *response*.
 
         The harness clock starts at *launched_at* and, when *advance_to* is given,
-        jumps there once a launcher stage returns: a script reading the clock would
-        see its executor outlive the evidence window. A completed run prints the
+        jumps there once an integrator returns. A completed run prints the
         prompts, the result and the options, one JSON line each.
         """
         launch = None if launched_at is None else {"launchedAt": launched_at}
@@ -176,7 +167,7 @@ class DelegatedRunFixture(fixtures.GitFixture):
             "const seen = []; const prompts = []; const phase = () => {};\n"
             "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
             "const agent = async (prompt, options) => { seen.push(options); prompts.push(prompt); "
-            f"if ({json.dumps(advance_to)} !== null && options.label.startsWith('impl:')) "
+            f"if ({json.dumps(advance_to)} !== null && options.label.startsWith('integrator:')) "
             f"clock = {json.dumps(advance_to)}; return Array.isArray(responses) ? responses[Math.min(responseIndex++, responses.length - 1)] : responses; }};\n"
             "(async () => {\n"
             + script.replace("export const meta =", "const meta =")
@@ -241,7 +232,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             with self.assertRaisesRegex(ValueError, "PLUMBRULE_CODEX_BINARY"):
                 subject.read_spec(spec_path)
 
-    def test_prepared_delegated_workstream_renders_canonical_launcher_and_integrator(
+    def test_prepared_delegated_workstream_renders_canonical_integrator_and_fix(
         self,
     ):
         prepared = self.prepare()
@@ -249,12 +240,11 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             [(s["role"], s["model"], s["effort"]) for s in stage],
             [
-                ("launcher", "claude-haiku-5-5", "medium"),
                 ("integrator", "claude-sonnet-5-6", "high"),
                 ("fix", "claude-sonnet-5-6", "high"),
             ],
         )
-        self.assertEqual(stage[0]["label"], "impl:A:standard:codex-gpt-6.2-sol-low")
+        self.assertEqual(stage[0]["label"], "integrator:A:standard/default")
         declared = json.loads(Path(prepared["tier_resolution"]).read_text())
         self.assertEqual(
             [(a["declared_model"], a["declared_effort"]) for a in declared["agents"]],
@@ -263,20 +253,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(declared["agents"][0]["workflow_stages"], stage)
         self.assertFalse((self.directory / "executed-argv.json").exists())
 
-    def test_launcher_brief_names_durable_artifacts_and_bounded_wait(self):
-        prepared = self.prepare()
-        agent = prepared["agents"][0]
-        spec = subject.read_spec(Path(agent["workflow_executor"]))
-        brief = Path(agent["stages"][0]["brief"]).read_text()
-        self.assertEqual(str(self.records_root.resolve()) in brief, True)
-        self.assertEqual(
-            (
-                "--seconds 50" in brief,
-                "Exit 75" in brief,
-                spec["prefix"] + ".done" in brief,
-            ),
-            (True, True, True),
-        )
+    def test_prepare_requires_a_durable_run_directory(self):
         with self.assertRaisesRegex(ValueError, "DELEGATED_RUN_NOT_DURABLE"):
             subject.durable(Path("/private/tmp/wave/records"))
         with self.assertRaisesRegex(ValueError, "DELEGATED_RUN_NOT_DURABLE"):
@@ -284,9 +261,12 @@ class WorkflowCodexTests(DelegatedRunFixture):
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_delegated_stages_launch_without_harness_worktree_isolation(self):
-        script = Path(self.prepare()["launch_script"]).read_text()
+        prepared = self.prepare()
+        script = subject.render_workflow(
+            guide=Path(fixtures.GUIDE_PATH), wave=1, agents=prepared["agents"]
+        )
         result, seen = self.node_run(
-            script, LAUNCHER_RETURN, launched_at=int(time.time() * 1000)
+            script, "REMEASUREMENT=FAIL", launched_at=int(time.time() * 1000)
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # Every stage's agent() call names its label, model and effort, and nothing else.
@@ -300,9 +280,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
         for agent in prepared["agents"]:
             spec = subject.read_spec(Path(agent["workflow_executor"]))
             for stage in agent["stages"]:
-                at_base = (
-                    "" if stage["role"] == "launcher" else f", at base `{spec['base']}`"
-                )
                 self.assertEqual(
                     [
                         line
@@ -311,7 +288,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                     ],
                     [
                         "Assigned workspace: isolated executor worktree at "
-                        f"`{spec['worktree']}`{at_base}; no other checkout; never the "
+                        f"`{spec['worktree']}`, at base `{spec['base']}`; no other checkout; never the "
                         "primary checkout; any refused probe is left to the orchestrator."
                     ],
                     stage["role"],
@@ -326,22 +303,14 @@ class WorkflowCodexTests(DelegatedRunFixture):
             "## Workspace setup\nDeclared install command (verbatim):\n"
             f"```text\n{command}\n```\n"
         )
-        # The mechanical launcher carries the command but never runs it.
-        rules = {
-            "launcher": "The Codex executor runs this command in its worktree; never "
-            "run it here. An install failure is a reported blocker."
-        }
         for stage in calls[0]["workflow_stages"]:
             brief = Path(stage["brief"]).read_text()
             section = brief[brief.index("## Workspace setup\n") :].split("\n\n", 1)[0]
             self.assertEqual(
                 section.rstrip("\n"),
                 declared
-                + rules.get(
-                    stage["role"],
-                    "Run this command in the workspace before implementation. An "
-                    "install failure is a reported blocker.",
-                ),
+                + "Run this command in the workspace before implementation. An "
+                "install failure is a reported blocker.",
                 stage["role"],
             )
 
@@ -457,8 +426,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
         spec = subject.read_spec(spec_path)
         shutil.copyfile(spec["brief_source"], spec["stdin"])
         result = self.wrapper(spec_path, spec["interpreter"], **environment)
-        if result.returncode == 0:
-            Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
         return spec_path, spec, result
 
     def launch(self, spec_path, cwd=None):
@@ -505,7 +472,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         spec_path, spec, result = self.execute(prepared)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        receipt = subject.completed(spec, result.stdout)
+        receipt = subject.completed(spec)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["sandbox"], receipt["exit"]),
             ("gpt-6.2-sol", "low", "workspace-write", 0),
@@ -558,7 +525,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertIn("\u2028", event)
         spec_path, spec, result = self.execute(prepared, FIXTURE_EXTRA_EVENT=event)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        receipt = subject.completed(spec, result.stdout)
+        receipt = subject.completed(spec)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["exit"]),
             ("gpt-6.2-sol", "low", 0),
@@ -582,8 +549,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
             started.stderr,
         )
         shutil.rmtree(launcher_cwd)
-        published = self.wait_for_published_file(spec)
-        self.assertEqual(subject.completed(spec, published)["exit"], 0)
+        self.wait_for_published_file(spec)
+        self.assertEqual(subject.completed(spec)["exit"], 0)
         executor = json.loads((self.directory / "executor-process.json").read_text())
         app_server = json.loads((self.directory / "appserver-process.json").read_text())
         self.assertEqual(executor["cwd"], str(spec_path.parent))
@@ -598,7 +565,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             prepared, FIXTURE_THREAD_READ_FAILURES="1"
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual(subject.completed(spec, result.stdout)["wrapper_exit"], 0)
+        self.assertEqual(subject.completed(spec)["wrapper_exit"], 0)
         self.assertEqual((self.directory / "thread-read-count").read_text(), "2")
 
     def failed_binding(self, spec_path, spec):
@@ -633,8 +600,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
         original_done = Path(spec["prefix"] + ".done").read_bytes()
         self.assertIn(b"CODEX-EXIT=0", original_out)
         self.assertIn(b"WRAPPER-EXIT=1", original_out)
-        rebound = subject.rebind(spec_path)
-        receipt = subject.completed(spec, rebound)
+        subject.rebind(spec_path)
+        receipt = subject.completed(spec)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["wrapper_exit"]),
             ("gpt-6.2-sol", "low", 0),
@@ -816,7 +783,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         rebound = subject.rebind(spec_path)
         final = rebound.split("CODEX-FINAL-BEGIN\n", 1)[1]
         self.assertEqual(final, body + "\nCODEX-FINAL-END\n")
-        self.assertEqual(subject.completed(spec, rebound)["wrapper_exit"], 0)
+        self.assertEqual(subject.completed(spec)["wrapper_exit"], 0)
         self.assertEqual(Path(str(out) + ".attempt1").read_text(), text)
 
     def binding_raised(self, spec_path, spec, error):
@@ -850,7 +817,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             )
         )
         rebound = subject.rebind(spec_path)
-        receipt = subject.completed(spec, rebound)
+        receipt = subject.completed(spec)
         self.assertEqual(
             (receipt["model"], receipt["effort"], receipt["wrapper_exit"]),
             ("gpt-6.2-sol", "low", 0),
@@ -914,31 +881,24 @@ class WorkflowCodexTests(DelegatedRunFixture):
             ("CODEX-EXIT=NOT-LAUNCHED", False),
         )
 
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_an_executor_that_changed_nothing_starts_no_later_stage(self):
         prepared = self.prepare()
-        script = subject.render_workflow(
-            guide=Path(fixtures.GUIDE_PATH),
-            wave=1,
-            agents=prepared["agents"][:1],
+        for agent in prepared["agents"]:
+            _, _, result = self.execute_agent(agent)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        code, result = subject.run_wave(
+            Path(prepared["run_dir"]), catalogue=self.claude_catalogue
         )
-        no_delivery = LAUNCHER_RETURN.replace(
-            'CODEX-DELIVERY=["delivered.txt"]', "CODEX-DELIVERY=[]"
+        self.assertEqual((code, result["launch_workflow_needed"]), (0, False))
+        self.assertEqual(
+            [row["state"] for row in result["workstreams"]], ["no_delivery"] * 2
         )
-        result, seen = self.node_run(
-            script, no_delivery, launched_at=int(time.time() * 1000)
-        )
-        returned = json.loads(result.stdout.splitlines()[-2])
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual(returned[0]["status"], "DELEGATED_NO_DELIVERY")
-        self.assertEqual(len(returned[0]["results"]), 1)
-        self.assertEqual(len(seen), 1)
 
     def test_the_wrapper_receipt_counts_the_executors_changed_paths(self):
         prepared = self.prepare()
         spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        receipt = subject.completed(spec, result.stdout)
+        receipt = subject.completed(spec)
         self.assertEqual(
             receipt["delivery_paths"],
             ["docs/cycle-state/decisions.md", "executor-delivery.txt"],
@@ -968,8 +928,8 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         self.assertEqual(killed.returncode, -signal.SIGTERM, killed.stderr)
         shutil.rmtree(launcher_cwd)
-        published = self.wait_for_published_file(spec)
-        self.assertEqual(subject.completed(spec, published)["wrapper_exit"], 0)
+        self.wait_for_published_file(spec)
+        self.assertEqual(subject.completed(spec)["wrapper_exit"], 0)
 
     def test_launch_leaves_the_reservation_to_its_wrapper(self):
         spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
@@ -1021,9 +981,9 @@ class WorkflowCodexTests(DelegatedRunFixture):
             cwd=fixtures.ROOT,
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual(subject.completed(spec, result.stdout)["wrapper_exit"], 0)
+        self.assertEqual(subject.completed(spec)["wrapper_exit"], 0)
 
-    def test_resume_renders_launcher_only_or_later_stage_from_retained_run(self):
+    def test_resume_renders_integrator_only_or_fix_from_retained_run(self):
         prepared = self.prepare()
         agent = prepared["agents"][0]
         spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
@@ -1042,35 +1002,29 @@ class WorkflowCodexTests(DelegatedRunFixture):
             returns = re.search(r"^const INITIAL_RETURNS = (.*);$", script, re.M)
             return pipeline[0], json.loads(returns.group(1))
 
-        launcher_path = subject.resume_workflow(
-            spec_path,
-            through_role="launcher",
-            catalogue=self.claude_catalogue,
+        integrator_path = subject.resume_workflow(
+            spec_path, through_role="integrator", catalogue=self.claude_catalogue
         )
-        pipeline, returns = rendered(launcher_path)
+        pipeline, returns = rendered(integrator_path)
         self.assertEqual(
             ([stage["prompt"] for stage in pipeline], returns),
             ([agent["stages"][0]["prompt"]], [None]),
         )
-        later_path = subject.resume_workflow(
-            spec_path,
-            from_role="integrator",
-            catalogue=self.claude_catalogue,
+        previous = "integration finished with failed checks\nREMEASUREMENT=FAIL"
+        Path(spec["prefix"] + ".integrator-return.txt").write_text(previous)
+        fix_path = subject.resume_workflow(
+            spec_path, from_role="fix", catalogue=self.claude_catalogue
         )
-        pipeline, returns = rendered(later_path)
+        pipeline, returns = rendered(fix_path)
         self.assertEqual(
-            ([stage["role"] for stage in pipeline], returns),
-            (["integrator", "fix"], [subject._published(spec["prefix"])]),
-        )
-        self.assertEqual(
-            [stage["prompt"] for stage in pipeline],
-            [stage["prompt"] for stage in agent["stages"][1:]],
+            ([stage["prompt"] for stage in pipeline], returns),
+            ([agent["stages"][1]["prompt"]], [previous]),
         )
         self.assertEqual(
-            (launcher_path.name, later_path.name),
+            (integrator_path.name, fix_path.name),
             (
-                "codex-A.resume-launcher-through-launcher.workflow.js",
-                "codex-A.resume-integrator-through-fix.workflow.js",
+                "codex-A.resume-integrator-through-integrator.workflow.js",
+                "codex-A.resume-fix-through-fix.workflow.js",
             ),
         )
         self.assertEqual({path: Path(path).read_bytes() for path in briefs}, briefs)
@@ -1098,14 +1052,16 @@ class WorkflowCodexTests(DelegatedRunFixture):
             list(Path(prepared["run_dir"]).glob("*.resume-*.workflow.js")), []
         )
 
-    def test_launcher_return_missing_exit_is_refused_before_empty_tree_close(self):
+    def test_a_published_receipt_missing_exit_is_refused_before_empty_tree_close(self):
         prepared = self.prepare()
         _, spec, result = self.execute(prepared)
         self.assertEqual(result.returncode, 0, result.stderr)
-        early = "I will now wait for Codex."
-        with self.assertRaisesRegex(ValueError, "DELEGATED_RETURN_INCOMPLETE"):
-            subject.completed(spec, early)
-        Path(spec["prefix"] + ".launcher-return.txt").write_text(early)
+        out = Path(spec["prefix"] + ".out")
+        incomplete = out.read_bytes().replace(b"CODEX-EXIT=0\n", b"", 1)
+        out.write_bytes(incomplete)
+        Path(spec["prefix"] + ".done").write_text(
+            hashlib.sha256(incomplete).hexdigest()
+        )
         with (
             patch.object(wave_driver, "_run") as step,
             self.assertRaisesRegex(ValueError, "DELEGATED_RETURN_INCOMPLETE"),
@@ -1161,7 +1117,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         with self.assertRaisesRegex(
             ValueError, "DELEGATED_EXECUTOR_FAILED: CODEX-EXIT=7"
         ):
-            subject.completed(spec, result.stdout)
+            subject.completed(spec)
 
     def test_wrapper_refuses_native_pair_drift_despite_successful_exit(self):
         prepared = self.prepare()
@@ -1171,13 +1127,12 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(result.stdout.splitlines()[1], "CODEX-EXIT=0")
         self.assertEqual("DELEGATED_RETURN_ROUTE" in result.stdout, True)
         with self.assertRaisesRegex(ValueError, "DELEGATED_EXECUTOR_FAILED"):
-            subject.completed(spec, result.stdout)
+            subject.completed(spec)
 
     def test_close_requires_per_card_remeasurement_and_attributed_commits(self):
         prepared = self.prepare()
         spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
         self.assertEqual(result.returncode, 0, result.stderr)
-        Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
         self.assertEqual(subject.collect(spec_path)["model"], "gpt-6.2-sol")
         launch = {"agents": prepared["agents"][:1]}
         refused = subject.close_receipts(launch)
@@ -1222,7 +1177,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 receipt["executor_effort"],
                 receipt["wrapper_exit"],
             ),
-            ("claude-haiku-5-5", "gpt-6.2-sol", "low", 0),
+            ("direct-runner", "gpt-6.2-sol", "low", 0),
         )
         self.assertEqual(receipt["remeasurement_table"], table(commit))
         # The Commit cell is display only (v6 CR-02): naming base there changes
@@ -1242,7 +1197,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
             prepared, FIXTURE_CREATE_DELIVERY="1", FIXTURE_TOUCH_CORPUS="1"
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
         worktree = Path(spec["worktree"])
         fixtures.git(worktree, "add", "tests/test_lightweight_contract.py")
 
@@ -1473,7 +1427,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         shutil.copyfile(spec["brief_source"], spec["stdin"])
         result = self.wrapper(spec_path, spec["interpreter"])
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        # The pipeline ends at its launcher, so no stage saved the launcher return.
+        # The empty receipt stops the run before the integrator.
         refused = subject.close_receipts({"agents": [agent]})
         self.assertEqual(
             refused.refusals,
@@ -1643,12 +1597,12 @@ class WorkflowCodexTests(DelegatedRunFixture):
         with self.assertRaisesRegex(ValueError, "DELEGATED_EXECUTOR_INPUT"):
             subject.read_spec(spec_path)
 
-    def test_launcher_alias_and_integrator_floor_mutations_are_refused(self):
+    def test_integrator_and_fix_pair_mutations_are_refused(self):
         prepared = self.prepare()
         call = round_evidence.read_calls(Path(prepared["calls"]))[0]
         guide = (self.root / fixtures.GUIDE_PATH).read_text()
         subject.validate_stages(call, guide, 1, None)
-        for role, model in ((0, "haiku"), (1, "claude-haiku-5-5")):
+        for role, model in ((0, "sonnet"), (1, "claude-haiku-5-5")):
             changed = json.loads(json.dumps(call))
             changed["workflow_stages"][role]["model"] = model
             with self.assertRaisesRegex(ValueError, "DELEGATED_WORKFLOW_ROUTE"):
@@ -1704,231 +1658,47 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 (stage["model"], stage["effort"])
                 for stage in second["agents"][0]["stages"]
             ],
-            [("claude-haiku-5-5", "medium"), *([("claude-opus-5-6", "high")] * 2)],
+            [("claude-opus-5-6", "high")] * 2,
         )
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
             self.prepare(run_id="foreign", invocation=CYCLE_B)
         self.assertFalse((self.records_root / "foreign").exists())
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_workflow_refuses_early_return_and_keeps_all_stages_tracked(self):
-        prepared = self.prepare()
-        script = Path(prepared["launch_script"]).read_text()
-        # Execute the generated program; no production assertion is mocked away.
-        for early in (True, False):
-            response = "I will now wait" if early else LAUNCHER_RETURN
-            result, seen = self.node_run(
-                script, response, launched_at=int(time.time() * 1000)
-            )
-            if early:
-                self.assertEqual(result.returncode, 1)
-                self.assertEqual(
-                    result.stdout.splitlines()[0],
-                    "DELEGATED_RETURN_INCOMPLETE: launcher reattach bound exhausted without CODEX-EXIT",
-                )
-                self.assertEqual(len(seen), 2 * subject.LAUNCHER_REATTACH_ATTEMPTS)
-            else:
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(seen), 4)
-                self.assertEqual(
-                    {s["model"] for s in seen},
-                    {"claude-haiku-5-5", "claude-sonnet-5-6"},
-                )
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_an_early_launcher_return_reattaches_the_waiter_instead_of_ending_the_pipeline(
-        self,
-    ):
+    def test_a_long_integrator_run_keeps_its_fix_stage(self):
         prepared = self.prepare()
         script = subject.render_workflow(
-            guide=Path(fixtures.GUIDE_PATH),
-            wave=1,
-            agents=prepared["agents"][:1],
+            guide=Path(fixtures.GUIDE_PATH), wave=1, agents=prepared["agents"]
         )
-        result, seen = self.node_run(
-            script,
-            [
-                "I will keep waiting",
-                LAUNCHER_RETURN,
-                "integrated\nREMEASUREMENT=FAIL",
-                "fixed",
-            ],
-            launched_at=int(time.time() * 1000),
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(seen), 4)
-        self.assertEqual(
-            [item["label"].split(":", 1)[0] for item in seen],
-            ["impl", "impl", "integrator", "fix"],
-        )
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_a_reattached_launcher_leaves_one_retainable_launcher_transcript(self):
-        prepared = self.prepare()
-        workflow = self.directory / "workflow"
-        workflow.mkdir()
-        tasks = []
-        for index, agent in enumerate(prepared["agents"]):
-            script = subject.render_workflow(
-                guide=Path(fixtures.GUIDE_PATH), wave=1, agents=[agent]
-            )
-            early = ["I will keep waiting"] if index == 0 else []
-            result, _ = self.node_run(
-                script,
-                [
-                    *early,
-                    LAUNCHER_RETURN,
-                    "integrated\nREMEASUREMENT=FAIL",
-                    "fixed",
-                ],
-                launched_at=int(time.time() * 1000),
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            # Each prompt exactly as the generated pipeline handed it to agent().
-            tasks.extend(json.loads(result.stdout.splitlines()[-3]))
-        events = []
-        stage_briefs = [
-            stage for agent in prepared["agents"] for stage in agent["stages"]
-        ]
-        for index, task in enumerate(tasks):
-            identity = f"stage-{index}"
-            source = workflow / f"agent-{identity}.jsonl"
-            rows = [
-                {
-                    "type": "user",
-                    "message": {"content": fixtures.harness_task(task)},
-                }
-            ]
-            launcher_stage = next(
-                (
-                    stage
-                    for stage in stage_briefs
-                    if stage["role"] == "launcher"
-                    and wave_driver._launch_attempt(task, stage["prompt"]) == 1
-                ),
-                None,
-            )
-            if launcher_stage is not None:
-                for line in (
-                    Path(launcher_stage["brief"])
-                    .read_text(encoding="utf-8")
-                    .splitlines()
-                ):
-                    try:
-                        argv = shlex.split(line.strip())
-                    except ValueError:
-                        continue
-                    if (
-                        len(argv) >= 5
-                        and Path(argv[-4]).name == "workflow_codex.py"
-                        and argv[-3] == "launch"
-                        and argv[-2] == "--spec"
-                    ):
-                        tool_id = f"launch-{identity}"
-                        rows.extend(
-                            [
-                                {
-                                    "type": "assistant",
-                                    "message": {
-                                        "content": [
-                                            {
-                                                "type": "tool_use",
-                                                "name": "Bash",
-                                                "id": tool_id,
-                                                "input": {"command": line.strip()},
-                                            }
-                                        ],
-                                        "stop_reason": "tool_use",
-                                    },
-                                },
-                                {
-                                    "type": "user",
-                                    "message": {
-                                        "content": [
-                                            {
-                                                "type": "tool_result",
-                                                "tool_use_id": tool_id,
-                                                "content": "wrapper started\n",
-                                                "is_error": False,
-                                            }
-                                        ]
-                                    },
-                                },
-                            ]
-                        )
-                        break
-            launcher_task = any(
-                stage["role"] == "launcher"
-                and wave_driver._launch_attempt(task, stage["prompt"]) is not None
-                for stage in stage_briefs
-            )
-            rows.append(
-                {
-                    "type": "assistant",
-                    "message": {
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": LAUNCHER_RETURN
-                                if launcher_task
-                                else "returned",
-                            }
-                        ],
-                        "stop_reason": "end_turn",
-                    },
-                }
-            )
-            source.write_text("".join(json.dumps(row) + "\n" for row in rows))
-            source.with_suffix(".meta.json").write_text("{}")
-            events.append(json.dumps({"type": "result", "agentId": identity}))
-        (workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
-        retained = wave_driver.retain_workflow_records(
-            Path(prepared["run_dir"]), workflow
-        )["retained"]
-        # Agent 1's first launcher ran `launch`; its reattach is no second binding.
-        self.assertEqual(
-            [(row["owner"], Path(row["source"]).name) for row in retained],
-            [
-                ("Agent 1/launcher", "agent-stage-0.jsonl"),
-                ("Agent 1/launcher attempt 2", "agent-stage-1.jsonl"),
-                ("Agent 1/integrator", "agent-stage-2.jsonl"),
-                ("Agent 1/fix", "agent-stage-3.jsonl"),
-                ("Agent 2/launcher", "agent-stage-4.jsonl"),
-                ("Agent 2/integrator", "agent-stage-5.jsonl"),
-                ("Agent 2/fix", "agent-stage-6.jsonl"),
-            ],
-        )
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_a_long_executor_run_keeps_its_later_stages(self):
-        prepared = self.prepare()
-        script = Path(prepared["launch_script"]).read_text()
         expires = min(
             claude_models.expires_at(stage["model_evidence"])
             for agent in prepared["agents"]
             for stage in agent["stages"]
         )
-        # Each executor returns 45 minutes after the evidence window closed.
+        # Each integrator returns 45 minutes after the evidence window closed.
         result, seen = self.node_run(
             script,
-            LAUNCHER_RETURN,
+            "REMEASUREMENT=FAIL",
             launched_at=expires - 1000,
             advance_to=expires + 45 * 60 * 1000,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             sorted(options["label"].split(":", 1)[0] for options in seen),
-            sorted(["impl", "integrator"] * 2),
+            sorted(["integrator", "fix"] * 2),
         )
         # Checked once per pipeline, at launch: a stale launch starts no stage.
-        result, seen = self.node_run(script, LAUNCHER_RETURN, launched_at=expires)
+        result, seen = self.node_run(script, "unused", launched_at=expires)
         self.assertEqual(
             (result.returncode, result.stdout.splitlines()[0], seen),
             (1, "CLAUDE_MODEL_EVIDENCE_STALE: prepare before launch", []),
         )
 
     def test_no_generated_launch_script_reads_a_clock_or_random_source(self):
-        delegated = Path(self.prepare()["launch_script"]).read_text()
+        prepared = self.prepare()
+        delegated = subject.render_workflow(
+            guide=Path(fixtures.GUIDE_PATH), wave=1, agents=prepared["agents"]
+        )
         native = wave_driver.render_launch_script(
             guide=Path(fixtures.GUIDE_PATH),
             wave=1,
@@ -1949,7 +1719,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 self.assertEqual([call for call in refused if call in script], [])
                 if shutil.which("node") is None:
                     continue
-                result, seen = self.node_run(script, LAUNCHER_RETURN, launched_at=None)
+                result, seen = self.node_run(script, "unused", launched_at=None)
                 self.assertEqual(
                     (result.returncode, result.stdout.splitlines()[0], seen),
                     (
@@ -2066,9 +1836,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         out.write_text(text)
         done.write_text(hashlib.sha256(text.encode()).hexdigest() + "\n")
-        Path(spec["prefix"] + ".launcher-return.txt").write_text(
-            subject._published(spec["prefix"])
-        )
 
     def card_commit(self, spec, card, trailer=None, *, cards=None):
         """Commit *card*'s bytes; the subject ends with its card list, as close reads it.
@@ -2106,7 +1873,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.published(minimal)
-        self.assertEqual(subject.completed(minimal_spec, result.stdout)["exit"], 0)
+        self.assertEqual(subject.completed(minimal_spec)["exit"], 0)
 
     def test_a_refused_spec_still_publishes_its_receipt(self):
         (spec_path, spec), _ = self.started_specs()
@@ -2220,62 +1987,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
             1,
         )
 
-    def test_a_launcher_return_binds_by_output_digest(self):
-        prepared = self.prepare()
-        spec_path, spec, result = self.execute(prepared)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        waited = self.wait(spec_path).stdout
-        digest = hashlib.sha256(Path(spec["prefix"] + ".out").read_bytes()).hexdigest()
-        self.assertEqual(waited.splitlines()[0], f"CODEX-OUT-SHA256={digest}")
-        # A relay that loses only its final newline is still the same receipt.
-        relayed = waited.removesuffix("\n")
-        self.assertEqual(subject.completed(spec, relayed)["out_sha256"], digest)
-        Path(spec["prefix"] + ".launcher-return.txt").write_text(relayed)
-        self.assertEqual(subject.collect(spec_path)["exit"], 0)
-        # A prose line that starts with `CODEX-EXIT=` is not a header line.
-        prose = "CODEX-EXIT=0 was returned.\n\n" + waited
-        self.assertEqual(subject.completed(spec, prose)["exit"], 0)
-        lines = waited.splitlines(keepends=True)
-        other = ("1" if digest[0] == "0" else "0") + digest[1:]
-        for name, text, refusal in (
-            (
-                "digest absent",
-                "".join(lines[1:]),
-                "launcher return does not bind wrapper stdout by CODEX-OUT-SHA256",
-            ),
-            (
-                "digest differs",
-                waited.replace(digest, other),
-                "launcher return does not bind wrapper stdout by CODEX-OUT-SHA256",
-            ),
-            (
-                "exit absent",
-                "".join(line for line in lines if not line.startswith("CODEX-EXIT=")),
-                "launcher return lacks one CODEX-EXIT",
-            ),
-        ):
-            with self.subTest(name), self.assertRaises(ValueError) as raised:
-                subject.completed(spec, text)
-            self.assertEqual(
-                str(raised.exception), f"DELEGATED_RETURN_INCOMPLETE: {refusal}"
-            )
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_the_workflow_admits_a_launcher_return_only_with_its_digest_line(self):
-        script = Path(self.prepare()["launch_script"]).read_text()
-        unbound = LAUNCHER_RETURN.split("\n", 1)[1]
-        result, seen = self.node_run(
-            script, unbound, launched_at=int(time.time() * 1000)
-        )
-        self.assertEqual(
-            (result.returncode, result.stdout.splitlines()[0], len(seen)),
-            (1, "DELEGATED_RETURN_INCOMPLETE: CODEX-OUT-SHA256 absent", 2),
-        )
-        prose = "CODEX-EXIT=0 was returned.\n\n" + LAUNCHER_RETURN
-        launched = int(time.time() * 1000)
-        result, seen = self.node_run(script, prose, launched_at=launched)
-        self.assertEqual((result.returncode, len(seen)), (0, 4), result.stdout)
-
     def test_a_failed_delegated_card_retries_once_through_prepare(self):
         failed = self.directory / "agent-1-failed.jsonl"
         failed.write_text(
@@ -2363,7 +2074,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 self.integration_table(card, commit)
             )
         run_dir = Path(prepared["run_dir"])
-        integrator = Path(prepared["agents"][0]["stages"][1]["brief"]).read_text()
+        integrator = Path(prepared["agents"][0]["stages"][0]["brief"]).read_text()
         self.assertEqual(str(run_dir / subject.CLOSE_RECORD) in integrator, True)
         # Close now integrates every admitted delegated commit itself, so its first
         # step reaches `_run`; a refused integrate stops the run there, after the
@@ -2413,29 +2124,23 @@ class WorkflowCodexTests(DelegatedRunFixture):
 
     def test_an_executor_that_changed_nothing_names_the_decisions_relaunch(self):
         prepared = self.prepare()
-        script = subject.render_workflow(
-            guide=Path(fixtures.GUIDE_PATH),
-            wave=1,
-            agents=prepared["agents"][:1],
+        for agent in prepared["agents"]:
+            _, _, result = self.execute_agent(agent)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        code, result = subject.run_wave(
+            Path(prepared["run_dir"]), catalogue=self.claude_catalogue
         )
-        no_delivery = LAUNCHER_RETURN.replace(
-            'CODEX-DELIVERY=["delivered.txt"]', "CODEX-DELIVERY=[]"
-        )
-        result, _seen = self.node_run(
-            script, no_delivery, launched_at=int(time.time() * 1000)
-        )
-        returned = json.loads(result.stdout.splitlines()[-2])
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual(returned[0]["status"], "DELEGATED_NO_DELIVERY")
-        self.assertEqual(
-            returned[0]["next"],
-            "A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <decisions.json> under a repair execution budget while the internal redispatch limit leaves its wave owner a repair cycle. At the cap no relaunch is admitted (only after an operator inner_redispatch.py --amend-request): report the card undelivered and repair it in the next delivery round with the same --decisions.",
-        )
-        self.assertEqual(script.count(returned[0]["next"]), 1)
+        self.assertEqual((code, result["launch_workflow_needed"]), (0, False))
+        for workstream in result["workstreams"]:
+            self.assertEqual(workstream["state"], "no_delivery")
+            self.assertEqual(
+                workstream["next"],
+                "A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <decisions.json> under a repair execution budget while the internal redispatch limit leaves its wave owner a repair cycle. At the cap no relaunch is admitted (only after an operator inner_redispatch.py --amend-request): report the card undelivered and repair it in the next delivery round with the same --decisions.",
+            )
 
 
 class DelegatedStageTests(DelegatedRunFixture):
-    """The delegated pipeline is launcher, integrator and a fix pass only after a failure."""
+    """The integrator runs first, followed by a conditional fix pass."""
 
     def stages_of(self, prepared, index=0):
         return prepared["agents"][index]["stages"]
@@ -2459,7 +2164,7 @@ class DelegatedStageTests(DelegatedRunFixture):
         }
         self.assertEqual(
             {role: len(route) for role, route in routes.items()},
-            {"launcher": 0, "integrator": 1, "fix": 1},
+            {"integrator": 1, "fix": 1},
         )
         self.assertEqual(routes["integrator"], routes["fix"])
         expected_route = shlex.join(
@@ -2479,7 +2184,7 @@ class DelegatedStageTests(DelegatedRunFixture):
                 )
                 for role, brief in briefs.items()
             },
-            {"launcher": 0, "integrator": 1, "fix": 1},
+            {"integrator": 1, "fix": 1},
         )
         self.assertEqual(
             {
@@ -2489,7 +2194,7 @@ class DelegatedStageTests(DelegatedRunFixture):
                 )
                 for role, brief in briefs.items()
             },
-            {"launcher": 0, "integrator": 1, "fix": 0},
+            {"integrator": 1, "fix": 0},
         )
 
         quoted_worktree = shlex.quote(spec["worktree"])
@@ -2504,7 +2209,7 @@ class DelegatedStageTests(DelegatedRunFixture):
                 )
                 for role, brief in briefs.items()
             },
-            {"launcher": (0, 0), "integrator": (1, 1), "fix": (1, 1)},
+            {"integrator": (1, 1), "fix": (1, 1)},
         )
 
         worktree = Path(spec["worktree"])
@@ -2549,7 +2254,6 @@ class DelegatedStageTests(DelegatedRunFixture):
         by_role = {stage["role"]: Path(stage["brief"]).read_text() for stage in stages}
         self.assertEqual(by_role["integrator"].count(sentence), 1)
         self.assertEqual(by_role["fix"].count(sentence), 1)
-        self.assertEqual(by_role["launcher"].count(sentence), 0)
         self.assertEqual(Path(subject.__file__).read_text().count(sentence), 1)
 
     def test_the_fix_stage_brief_re_measures_the_corpus_sweep_at_its_final_commit(
@@ -2581,7 +2285,7 @@ class DelegatedStageTests(DelegatedRunFixture):
         )
         self.assertEqual(
             [by_role[role].count(sentence) for role in subject.STAGE_ROLES],
-            [0, 0, 1],
+            [0, 1],
         )
         self.assertEqual(
             by_role["integrator"].count(
@@ -2596,7 +2300,7 @@ class DelegatedStageTests(DelegatedRunFixture):
     def test_a_delegated_card_renders_no_reviewer_and_card_tier_integrator_and_fix(
         self,
     ):
-        self.assertEqual(subject.STAGE_ROLES, ("launcher", "integrator", "fix"))
+        self.assertEqual(subject.STAGE_ROLES, ("integrator", "fix"))
         standard = self.prepare(run_id="standard-card")
         # A card of the higher tier is delegated by the all-tier scope, nothing else.
         self.register.write_text(
@@ -2615,7 +2319,6 @@ class DelegatedStageTests(DelegatedRunFixture):
                 self.assertEqual(
                     [(s["role"], s["model"], s["effort"]) for s in stages],
                     [
-                        ("launcher", "claude-haiku-5-5", "medium"),
                         ("integrator", *pair),
                         ("fix", *pair),
                     ],
@@ -2626,7 +2329,7 @@ class DelegatedStageTests(DelegatedRunFixture):
                         bool(s["effort"]) and isinstance(s["effort"], str)
                         for s in stages
                     ],
-                    [True, True, True],
+                    [True, True],
                 )
                 self.assertEqual(
                     sorted(
@@ -2647,7 +2350,7 @@ class DelegatedStageTests(DelegatedRunFixture):
         )
         with self.assertRaisesRegex(
             ValueError,
-            "DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix "
+            "DELEGATED_WORKFLOW_STAGES: integrator and a conditional fix "
             "pass are required",
         ):
             subject.validate_stages(reviewed, guide, 1, None)
@@ -2659,18 +2362,18 @@ class DelegatedStageTests(DelegatedRunFixture):
             guide=Path(fixtures.GUIDE_PATH), wave=1, agents=prepared["agents"][:1]
         )
         for integrated, labels in (
-            ("integrated\nREMEASUREMENT=PASS\n", ["impl", "integrator"]),
-            ("integrated, every reading green", ["impl", "integrator"]),
+            ("integrated\nREMEASUREMENT=PASS\n", ["integrator"]),
+            ("integrated, every reading green", ["integrator"]),
             (
                 "a prose line mentioning REMEASUREMENT=FAIL later\n",
-                ["impl", "integrator"],
+                ["integrator"],
             ),
-            ("integrated\nREMEASUREMENT=FAIL\n", ["impl", "integrator", "fix"]),
+            ("integrated\nREMEASUREMENT=FAIL\n", ["integrator", "fix"]),
         ):
             with self.subTest(integrator=integrated):
                 result, seen = self.node_run(
                     script,
-                    [LAUNCHER_RETURN, integrated],
+                    [integrated],
                     launched_at=int(time.time() * 1000),
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2973,7 +2676,6 @@ class CorpusStagePromptTests(unittest.TestCase):
                 "resolve",
                 return_value=("gpt-6-luna", "max"),
             ),
-            patch.object(subject, "launcher_brief", return_value="launcher brief"),
             patch.object(subject, "_corpus_owed", return_value=True),
             patch.object(Path, "write_text", new=capture),
         ):
@@ -3060,6 +2762,7 @@ class CorpusStagePromptTests(unittest.TestCase):
         spec_path = Path(f"{prefix}{subject.SPEC_SUFFIX}")
         spec = {
             "schema": subject.SCHEMA,
+            "runner": "direct",
             "root": str(run_dir),
             "guide": "fixture-guide.md",
             "wave": 1,
@@ -3111,6 +2814,7 @@ class DiskDirectCollectTests(DelegatedRunFixture):
         spec_path = Path(str(prefix) + subject.SPEC_SUFFIX)
         spec = {
             "schema": subject.SCHEMA,
+            "runner": "direct",
             "prefix": str(prefix),
             "model": "gpt-6-luna",
             "effort": "high",
@@ -3166,11 +2870,40 @@ class DiskDirectCollectTests(DelegatedRunFixture):
             ValueError, "DELEGATED_RETURN_INCOMPLETE: completion digest differs"
         ):
             subject.collect(spec_path)
+
         Path(spec["prefix"] + ".out").unlink()
         with self.assertRaisesRegex(
             ValueError, "DELEGATED_RETURN_INCOMPLETE: wrapper completion is absent"
         ):
             subject.collect(spec_path)
+
+    def test_collect_refuses_a_spec_without_the_direct_runner(self):
+        spec_path, spec, _ = self.direct_run()
+        del spec["runner"]
+        for value in (spec, {**spec, "runner": "launcher"}):
+            with self.subTest(runner=value.get("runner")):
+                spec_path.write_text(json.dumps(value), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "DELEGATED_LAUNCHER_REMOVED"):
+                    subject.collect(spec_path)
+
+    def test_resume_cli_names_the_refusal_for_either_removed_stage_option(self):
+        for option in ("--from-role", "--through-role"):
+            with self.subTest(option=option):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(fixtures.ROOT / "tools/workflow_codex.py"),
+                        "resume",
+                        "--spec",
+                        str(self.directory / "unused.launch.json"),
+                        option,
+                        "launcher",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertEqual(result.stderr.count(subject.LAUNCHER_REMOVED), 1)
 
     def test_a_foreign_schema_or_a_prefix_the_path_does_not_name_is_refused(self):
         spec_path, spec, _ = self.direct_run()
@@ -3184,30 +2917,6 @@ class DiskDirectCollectTests(DelegatedRunFixture):
             ):
                 subject.collect(spec_path)
 
-    def test_a_relayed_historical_return_still_binds_out_by_its_digest(self):
-        with tempfile.TemporaryDirectory(
-            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
-        ) as directory:
-            agent, _ = integrity._close_fixture(
-                Path(directory), "IMPL-8: OK\nTerminal state: complete"
-            )
-            spec_path = Path(agent["workflow_executor"])
-            relay = Path(
-                subject.read_spec(spec_path)["prefix"] + ".launcher-return.txt"
-            )
-            bound = relay.read_text()
-            self.assertEqual(subject.collect(spec_path)["exit"], 0)
-            binding = r"DELEGATED_RETURN_INCOMPLETE: launcher return does not bind wrapper stdout by CODEX-OUT-SHA256"
-            for unbound in (
-                bound.replace(
-                    "CODEX-OUT-SHA256=", "CODEX-OUT-SHA256=" + "0" * 64 + "x", 1
-                ),
-                bound.split("\n", 1)[1],
-            ):
-                relay.write_text(unbound, encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, binding):
-                    subject.collect(spec_path)
-
     def prepared_call(self):
         prepared = self.prepare()
         call = round_evidence.read_calls(Path(prepared["calls"]))[0]
@@ -3220,75 +2929,36 @@ class DiskDirectCollectTests(DelegatedRunFixture):
         )
         return call, guide, spec_path, agent
 
-    def direct_stages(self, call, spec_path, agent):
-        return subject.stages(
-            agent=agent,
-            spec=subject.read_spec(spec_path),
-            spec_path=spec_path,
-            model_evidence=call["workflow_stages"][0]["model_evidence"],
-            toolkit=wave_driver.TOOLKIT_ROOT,
-            write=True,
-            include_launcher=False,
-        )
-
-    def test_validate_stages_admits_exactly_the_shape_its_spec_declares(self):
-        call, guide, spec_path, agent = self.prepared_call()
-        historical = json.loads(json.dumps(call))
-        subject.validate_stages(historical, guide, 1, None)
-        direct_stages = self.direct_stages(call, spec_path, agent)
-        spec = subject.read_spec(spec_path)
-        spec["runner"] = "direct"
-        spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        direct = {**historical, "workflow_stages": direct_stages}
-        subject.validate_stages(direct, guide, 1, None)
-        wrong_shape = r"DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix pass are required"
-        reordered = {**direct, "workflow_stages": direct_stages[::-1]}
-        digest = json.loads(json.dumps(direct))
+    def test_validate_stages_requires_ordered_direct_stages_with_bound_briefs(self):
+        call, guide, spec_path, _ = self.prepared_call()
+        subject.validate_stages(call, guide, 1, None)
+        direct_stages = call["workflow_stages"]
+        with_launcher = {
+            **call,
+            "workflow_stages": [{"role": "launcher"}, *direct_stages],
+        }
+        reordered = {**call, "workflow_stages": direct_stages[::-1]}
+        digest = json.loads(json.dumps(call))
         digest["workflow_stages"][0]["brief_sha256"] = "0" * 64
         for refused, pattern in (
-            (historical, wrong_shape),
-            (reordered, wrong_shape),
+            (with_launcher, "DELEGATED_LAUNCHER_REMOVED"),
+            (reordered, "DELEGATED_WORKFLOW_STAGES"),
             (digest, "DELEGATED_WORKFLOW_ROUTE"),
         ):
             with self.assertRaisesRegex(ValueError, pattern):
                 subject.validate_stages(refused, guide, 1, None)
+        spec = subject.read_spec(spec_path)
         del spec["runner"]
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, wrong_shape):
-            subject.validate_stages(direct, guide, 1, None)
-
-    def test_stages_renders_each_shape(self):
-        call, _, spec_path, agent = self.prepared_call()
-        prefix = Path(subject.read_spec(spec_path)["prefix"])
-        launcher_file = prefix.parent / f"{prefix.name}.launcher.md"
-        historical = {stage["role"]: stage for stage in call["workflow_stages"]}
-        self.assertEqual(list(historical), list(subject.STAGE_ROLES))
-        relay = Path(historical["integrator"]["brief"]).read_text()
-        self.assertGreaterEqual(relay.count("launcher-return"), 1)
-        launcher_file.unlink()
-        direct = self.direct_stages(call, spec_path, agent)
-        self.assertEqual(
-            [stage["role"] for stage in direct], list(subject.DIRECT_STAGE_ROLES)
-        )
-        self.assertFalse(launcher_file.exists())
-        integrator = Path(direct[0]["brief"]).read_text()
-        self.assertEqual(integrator.count("launcher-return"), 0)
-        self.assertEqual(integrator.count(" collect --spec "), 1)
-        for stage in direct:
-            self.assertEqual(
-                {key: stage[key] for key in ("label", "model", "effort")},
-                {
-                    key: historical[stage["role"]][key]
-                    for key in ("label", "model", "effort")
-                },
-            )
+        with self.assertRaisesRegex(ValueError, "DELEGATED_LAUNCHER_REMOVED"):
+            subject.validate_stages(call, guide, 1, None)
 
 
 class DirectRunnerTests(DelegatedRunFixture):
     """IMPL-1: a new delegated wave is `integrator` then `fix`, behind `run-wave`."""
 
     def direct(self, run_id="direct-1"):
-        return self.prepare(run_id=run_id, include_launcher=False)
+        return self.prepare(run_id=run_id)
 
     @staticmethod
     def specs(prepared):
@@ -3362,8 +3032,6 @@ class DirectRunnerTests(DelegatedRunFixture):
         prepared = self.direct()
         runner = self.runner(prepared)
         self.assertEqual(prepared["executor_runner"], runner)
-        guide = (self.root / fixtures.GUIDE_PATH).read_text()
-        plans = {a.plan.name: a for a in wave_driver.read_wave_agents(guide, 1, None)}
         for agent in prepared["agents"]:
             spec_path = Path(agent["workflow_executor"])
             spec = subject.read_spec(spec_path)
@@ -3375,20 +3043,6 @@ class DirectRunnerTests(DelegatedRunFixture):
                     (prefix.parent / f"{prefix.name}.launcher.md").exists(),
                 ),
                 (["integrator", "fix"], "direct", False),
-            )
-            historical = subject.stages(
-                agent=plans[agent["name"]],
-                spec=spec,
-                spec_path=spec_path,
-                model_evidence=agent["stages"][0]["model_evidence"],
-                toolkit=wave_driver.TOOLKIT_ROOT,
-                write=False,
-                include_launcher=True,
-            )
-            # The card's tier sets each stage's label and pair, as before the flip.
-            self.assertEqual(
-                [(s["label"], s["model"], s["effort"]) for s in agent["stages"]],
-                [(s["label"], s["model"], s["effort"]) for s in historical[1:]],
             )
         self.assertEqual(
             [
@@ -3657,21 +3311,21 @@ class DirectRunnerTests(DelegatedRunFixture):
         code, result = self.run_wave(prepared)
         script = Path(result["launch_script"]).read_text()
         pipelines, _, failures = self.rendered(script)
-        cards = json.loads(
-            re.search(r"^const PIPELINE_CARDS = (.*);$", script, re.M).group(1)
-        )
         self.assertEqual(
             (
                 code,
-                [[stage["role"] for stage in p] for p in pipelines],
+                [[stage["role"] for stage in pipeline] for pipeline in pipelines],
                 failures,
-                cards,
+                [pipeline[0]["label"] for pipeline in pipelines],
             ),
             (
                 0,
                 [["writer"], ["integrator", "fix"], ["integrator", "fix"]],
                 [False, False, False],
-                [["IMPL-9"], *[agent["cards"] for agent in prepared["agents"]]],
+                [
+                    native["label"],
+                    *[agent["stages"][0]["label"] for agent in prepared["agents"]],
+                ],
             ),
         )
         self.assertEqual(pipelines[0][0]["prompt"], native["prompt"])
@@ -3717,24 +3371,19 @@ class DirectRunnerTests(DelegatedRunFixture):
             ),
         )
 
-    def test_run_wave_refuses_a_launcher_run_and_keeps_its_script(self):
-        historical = self.prepare()
-        script = Path(historical["launch_script"]).read_bytes()
-        with self.assertRaises(ValueError) as refused:
-            self.run_wave(historical)
-        self.assertEqual(
-            (
-                str(refused.exception),
-                "executor_runner" in historical,
-                Path(historical["launch_script"]).read_bytes(),
-            ),
-            (
-                "DELEGATED_EXECUTOR_INPUT: run-wave drives only delegated workstreams "
-                "prepared without a launcher; launch this run's own script",
-                False,
-                script,
-            ),
-        )
+    def test_run_wave_refuses_a_spec_without_the_direct_runner_and_keeps_its_script(
+        self,
+    ):
+        prepared = self.direct()
+        script = Path(prepared["launch_script"])
+        before = script.read_bytes()
+        (spec_path, spec), _ = self.specs(prepared)
+        del spec["runner"]
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "DELEGATED_LAUNCHER_REMOVED"):
+            self.run_wave(prepared)
+        self.assertEqual(script.read_bytes(), before)
+        self.assertIsNone(self.executor_count())
 
     def test_run_wave_refuses_a_native_run_and_absent_evidence(self):
         prepared = self.direct()
@@ -3818,21 +3467,7 @@ class DirectRunnerTests(DelegatedRunFixture):
             (refusals, str(unknown.exception)),
             (
                 ["DELEGATED_NO_DELIVERY: later stages cannot resume"],
-                "DELEGATED_RESUME_INPUT: unknown workflow stage",
-            ),
-        )
-
-    def test_resume_starts_a_historical_run_at_its_launcher(self):
-        historical = self.prepare()
-        kept = Path(historical["agents"][0]["workflow_executor"])
-        path = subject.resume_workflow(kept, catalogue=self.claude_catalogue)
-        pipelines, returns, _ = self.rendered(path.read_text())
-        self.assertEqual(
-            (path.name, [s["role"] for s in pipelines[0]], returns),
-            (
-                "codex-A.resume-launcher-through-fix.workflow.js",
-                ["launcher", "integrator", "fix"],
-                [None],
+                subject.LAUNCHER_REMOVED,
             ),
         )
 
@@ -3910,7 +3545,7 @@ class MixedWaveEvidenceTests(DelegatedRunFixture):
 CLEAN_PAIR = {"model": "claude-sonnet-5-6", "effort": "high"}
 
 
-def _stage_briefs_for_test(*, include_launcher=False) -> dict[str, str]:
+def _stage_briefs_for_test() -> dict[str, str]:
     with tempfile.TemporaryDirectory() as directory:
         run_dir = Path(directory)
         agent = SimpleNamespace(
@@ -3943,7 +3578,6 @@ def _stage_briefs_for_test(*, include_launcher=False) -> dict[str, str]:
             model_evidence=integrity.model_evidence(),
             toolkit=fixtures.ROOT,
             write=True,
-            include_launcher=include_launcher,
         )
         return {
             stage["role"]: Path(stage["brief"]).read_text(encoding="utf-8")
@@ -4011,31 +3645,6 @@ class CleanRemeasurementFixSkipTests(unittest.TestCase):
                 self.assertEqual(
                     self.labels(direct, initial, [integrated, "fixed"]), expected
                 )
-
-    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
-    def test_a_launcher_pipeline_reads_blocked_apart_from_failed_cards(self):
-        def relay(final):
-            return LAUNCHER_RETURN.replace("complete\n", final + "\n", 1)
-
-        roles = ["launcher", "integrator", "fix"]
-        for final, integrated, expected in (
-            (
-                "IMPL-1: FAILED\nTerminal state: complete",
-                "REMEASUREMENT=PASS",
-                roles[:2],
-            ),
-            ("IMPL-1: FAILED\nTerminal state: blocked", "REMEASUREMENT=PASS", roles),
-            ("IMPL-1: FAILED\nTerminal state: complete", "integrated", roles),
-        ):
-            with self.subTest(final=final, integrated=integrated):
-                self.assertEqual(
-                    self.labels(roles, None, [relay(final), integrated, "fixed"]),
-                    expected,
-                )
-        no_block = LAUNCHER_RETURN.split("CODEX-FINAL-BEGIN")[0]
-        self.assertEqual(
-            self.labels(roles, None, [no_block, "REMEASUREMENT=PASS", "fixed"]), roles
-        )
 
     def test_the_close_receipt_carries_the_executor_state_and_the_remeasurement(self):
         with tempfile.TemporaryDirectory(
@@ -4154,13 +3763,13 @@ class RevertProbeRuleTests(unittest.TestCase):
         )
 
     def test_only_integrator_brief_has_rule_and_copy_instructions_stay_once(self):
-        briefs = _stage_briefs_for_test(include_launcher=True)
+        briefs = _stage_briefs_for_test()
         self.assertEqual(
             {
                 role: briefs[role].count("`revert-probe`")
-                for role in ("launcher", "integrator", "fix")
+                for role in ("integrator", "fix")
             },
-            {"launcher": 0, "integrator": 1, "fix": 0},
+            {"integrator": 1, "fix": 0},
         )
         instructions = (
             "git clone --shared",

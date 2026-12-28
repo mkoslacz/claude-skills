@@ -4905,8 +4905,7 @@ def declare(
         if call.get("workflow_executor"):
             from tools import workflow_codex
 
-            workflow_codex.validate_stages(call, guide_text, wave, cards)
-            spec = workflow_codex.read_spec(Path(call["workflow_executor"]))
+            spec = workflow_codex.validate_stages(call, guide_text, wave, cards)
             if spec["calibration"] != calibration:
                 raise RoundEvidenceError(
                     f"LAUNCH_CALIBRATION_UNBOUND: executor stdin differs from declared calibration; {next_step(ROUTE_DECLARE)}"

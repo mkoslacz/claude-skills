@@ -77,7 +77,7 @@ from tools.lifecycle_paths import (
     physical_path,
     read_artifact,
 )
-from tools.refusal_route import advisory_warning, next_step, untail
+from tools.refusal_route import LAUNCHER_REMOVED, advisory_warning, next_step, untail
 from tools.round_evidence import ARTIFACT_COMMIT_ARGUMENTS
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -2094,7 +2094,6 @@ def prepare(
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
     session_effort_override: str | None = None,
     agy_listing: Path | None = None,
-    include_launcher: bool = False,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -2971,7 +2970,6 @@ def prepare(
                         agent, brief_path, base, decided, guide_path.resolve()
                     ),
                     retry=retries.get(agent.plan.name),
-                    include_launcher=include_launcher,
                 )
                 spec_path = Path(call["workflow_executor"])
                 stages = workflow_codex.stages(
@@ -2980,7 +2978,6 @@ def prepare(
                     spec_path=spec_path,
                     model_evidence=model_evidence,
                     toolkit=toolkit,
-                    include_launcher=include_launcher,
                 )
                 call["workflow_stages"] = stages
                 call["install_command"] = install_command or "none"
@@ -3030,7 +3027,7 @@ def prepare(
                     str(run_dir.resolve()),
                 ]
             )
-            if delegated and not include_launcher
+            if delegated
             else None
         )
         script = (
@@ -3255,23 +3252,6 @@ def _launched_with(text: str, prompt: str) -> bool:
     return task == prompt or task.startswith(prompt + "\n")
 
 
-#: A delegated pipeline reattaches its launcher with one line of this shape before
-#: the same stage prompt (`tools/workflow_codex.py` `render_workflow`).
-REATTACH_LEAD = re.compile(r"Reattach (\d+) of \d+: [^\n]*\n")
-
-
-def _launch_attempt(text: str, prompt: str) -> int | None:
-    """Which attempt at *prompt* a user record's task starts: 1 is the prompt itself."""
-
-    if _launched_with(text, prompt):
-        return 1
-    task = _computed_task_text(text)
-    lead = REATTACH_LEAD.match(task)
-    if lead is not None and _launched_with(task[lead.end() :], prompt):
-        return int(lead.group(1))
-    return None
-
-
 def _workflow_text(value: object) -> str:
     if isinstance(value, str):
         return value
@@ -3437,7 +3417,7 @@ def _workflow_final_text(rows: Sequence[Mapping[str, Any]]) -> str:
                 _driver(
                     "retain",
                     "<run-id>",
-                    "--workflow-dir <the Workflow directory once its launcher returned>",
+                    "--workflow-dir <the run's Workflow directory>",
                 )
             )
         )
@@ -3489,9 +3469,9 @@ def _require_writer_report(
 
 
 #: A Workflow transcript: its path, bytes, `.meta.json` bytes and rows, and the
-#: attempt at each generated prompt its first prompt-carrying user record starts.
+#: generated prompts its first prompt-carrying user record starts.
 _WorkflowTranscript = tuple[
-    Path, bytes, bytes, list[dict[str, Any]], dict[str, int], tuple[int, int], int
+    Path, bytes, bytes, list[dict[str, Any]], set[str], tuple[int, int], int
 ]
 
 
@@ -3541,22 +3521,10 @@ def retain_workflow_records(
             "WAVE_DRIVER_RETAIN: malformed launch artifacts; " + next_step(NEXT_PREPARE)
         )
 
-    from tools.delegated_routing import (
-        LAUNCHER_ROLE,
-        _launcher_all_measure_only,
-        _launcher_end,
-        _launcher_header,
-        _reattached_return,
-        direct_end,
-        remeasured,
-        stage_due,
-        stage_record,
-    )
+    from tools.delegated_routing import direct_end, stage_due, stage_record
     from tools.workflow_codex import STAGE_ROLES
 
     declared_cards = _declared_writer_cards(launch)
-    # A direct run starts its executor without a launcher stage.
-    direct_roles = [role for role in STAGE_ROLES if role != LAUNCHER_ROLE]
 
     expected_by_call: list[tuple[str, Path, object, list[tuple[str, Path, str]]]] = []
     for call in calls:
@@ -3577,11 +3545,12 @@ def retain_workflow_records(
                     + next_step(NEXT_PREPARE)
                 )
             roles = [s.get("role") if isinstance(s, Mapping) else None for s in stages]
-            if roles[:1] != [LAUNCHER_ROLE] and roles != direct_roles:
+            if "launcher" in roles:
+                raise WaveDriverError(LAUNCHER_REMOVED)
+            if roles != list(STAGE_ROLES):
                 raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: delegated call {call.get('agent')} starts with "
-                    f"neither a launcher stage nor exactly the direct stages {direct_roles}; "
-                    + next_step(NEXT_PREPARE)
+                    f"WAVE_DRIVER_RETAIN: delegated call {agent} requires stages "
+                    f"{list(STAGE_ROLES)}; " + next_step(NEXT_PREPARE)
                 )
             for stage in stages:
                 if not isinstance(stage, Mapping) or not all(
@@ -3620,7 +3589,7 @@ def retain_workflow_records(
     ]
     transcripts: dict[str, list[_WorkflowTranscript]] = {}
     # Each transcript carries its directory/restart order and its result count.
-    launches: list[tuple[int, dict[str, int]]] = []
+    launched_prompts: set[str] = set()
     for directory_index, workflow_dir in enumerate(workflow_dirs):
         transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
         for path in transcript_paths:
@@ -3632,19 +3601,18 @@ def retain_workflow_records(
             rows = _jsonl_rows(path, snapshot=raw)
             # A transcript binds by its first user record that carries a generated
             # prompt, never by a later one; one relayed before the task carries none.
-            launched: dict[str, int] = {}
+            launched: set[str] = set()
             for row in rows:
                 message = row.get("message") if row.get("type") == "user" else None
                 if not isinstance(message, Mapping):
                     continue
                 text = _workflow_text(message.get("content"))
-                for prompt in prompts:
-                    attempt = _launch_attempt(text, prompt)
-                    if attempt is not None:
-                        launched[prompt] = attempt
+                launched = {
+                    prompt for prompt in prompts if _launched_with(text, prompt)
+                }
                 if launched:
                     break
-            launches.append((directory_index, launched))
+            launched_prompts.update(launched)
             meta = path.with_suffix(".meta.json")
             if not meta.is_file():
                 appended_meta = Path(str(path) + ".meta.json")
@@ -3727,21 +3695,6 @@ def retain_workflow_records(
             return max(numbers, default=0) + 1
         return max(numbers, default=0)
 
-    resumed_launchers: set[str] = set()
-
-    def has_candidate(prompt: str) -> bool:
-        return any(prompt in launched for _index, launched in launches)
-
-    def due_over_kept_launcher(
-        record: Path, run: object, launcher: bytes, role: str
-    ) -> str | None:
-        # `stage_due` itself over the launcher record kept below, read from a
-        # same-named temporary copy so nothing is written until every check passes.
-        with tempfile.TemporaryDirectory() as scratch:
-            kept = Path(scratch) / record.name
-            stage_record(kept, "launcher").write_bytes(launcher)
-            return stage_due(kept, run, role)
-
     def attempts_at(prompt: str) -> list[tuple[int, _WorkflowTranscript]]:
         candidates = [
             transcript
@@ -3751,21 +3704,14 @@ def retain_workflow_records(
             and prompt in transcript[4]
             and _workflow_transcript_complete(transcript[3])
         ]
-        previous = 0
-        logical: list[tuple[int, _WorkflowTranscript]] = []
         by_order: dict[tuple[int, int], list[_WorkflowTranscript]] = {}
         for transcript in candidates:
             by_order.setdefault(transcript[5], []).append(transcript)
-        for _order, copies in sorted(by_order.items()):
-            current: list[tuple[int, _WorkflowTranscript]] = []
-            for transcript in copies:
-                attempt = transcript[4][prompt]
-                if previous and attempt <= previous:
-                    attempt = previous + 1
-                current.append((attempt, transcript))
-            logical.extend(current)
-            previous = max((attempt for attempt, _copy in current), default=previous)
-        return logical
+        return [
+            (attempt, transcript)
+            for attempt, order in enumerate(sorted(by_order), start=1)
+            for transcript in by_order[order]
+        ]
 
     def retain_match(
         agent: str,
@@ -3844,83 +3790,18 @@ def retain_workflow_records(
             unique.append((attempt, first))
         return unique
 
-    def selected_transcript(
-        agent: str,
-        role: str,
-        target: Path,
-        prompt: str,
-        transcript: _WorkflowTranscript,
-    ) -> tuple[Path, bytes, bytes, Path, str]:
-        source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
-        return source, raw, meta_bytes, target, f"{agent}/{role}"
-
     def retain_role(
         agent: str,
         role: str,
         record: Path,
         target: Path,
         prompt: str,
-        *,
-        launcher: bool = False,
     ) -> tuple[Path, bytes, bytes, Path, str] | None:
         attempts = unique_attempts(agent, role, prompt)
         owner = f"{agent}/{role}"
         kept = existing_record(target, owner)
         if attempts:
             claim_digest(agent, role, prompt)
-        if launcher:
-            starting = [item for item in attempts if item[0] == 1]
-            resumed_start = (
-                starting[0]
-                if starting
-                and kept is not None
-                and kept[1:3] != starting[0][1][1:3]
-                and kept[2] != starting[0][1][2]
-                else None
-            )
-            if resumed_start is not None or any(
-                attempt > 1 for attempt, _transcript in attempts
-            ):
-                resumed_launchers.add(agent)
-            primary = (
-                kept
-                if resumed_start is not None
-                else selected_transcript(agent, role, target, prompt, starting[0][1])
-                if starting
-                else kept
-            )
-            if primary is None:
-                retain_match(agent, role, target, prompt, [])
-                return None
-            add_selected(primary)
-            if resumed_start is not None:
-                attempt_number = current_attempt(record, role, target) + 1
-                transcript = resumed_start[1]
-                source, raw, meta_bytes, _rows, _launched, _directory, _results = (
-                    transcript
-                )
-                add_selected(
-                    (
-                        source,
-                        raw,
-                        meta_bytes,
-                        history_target(record, role, attempt_number),
-                        f"{owner} attempt {attempt_number}",
-                    )
-                )
-            for attempt, transcript in attempts:
-                if attempt == 1 or (
-                    resumed_start is not None and transcript is resumed_start[1]
-                ):
-                    continue
-                history = history_target(record, role, attempt)
-                source, raw, meta_bytes, _rows, _launched, _directory, _results = (
-                    transcript
-                )
-                add_selected(
-                    (source, raw, meta_bytes, history, f"{owner} attempt {attempt}")
-                )
-            return primary
         if not attempts:
             if kept is not None:
                 add_selected(kept)
@@ -3940,16 +3821,21 @@ def retain_workflow_records(
             if earlier_attempt >= attempt:
                 continue
             history = history_target(record, role, earlier_attempt)
-            source, raw, meta_bytes, _rows, _launched, _directory, _results = earlier
+            earlier_source, earlier_raw, earlier_meta = earlier[:3]
             add_selected(
-                (source, raw, meta_bytes, history, f"{owner} attempt {earlier_attempt}")
+                (
+                    earlier_source,
+                    earlier_raw,
+                    earlier_meta,
+                    history,
+                    f"{owner} attempt {earlier_attempt}",
+                )
             )
         if attempt == 1:
-            chosen = selected_transcript(agent, role, target, prompt, transcript)
+            chosen = (source, raw, meta_bytes, target, owner)
             add_selected(chosen)
             return chosen
 
-        source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
         if kept is not None and kept[1:3] != (raw, meta_bytes):
             previous_attempt = current_attempt(record, role, target)
             history = history_target(record, role, previous_attempt)
@@ -3969,8 +3855,7 @@ def retain_workflow_records(
         return chosen
 
     for agent, record, executor, stages in expected_by_call:
-        launcher = next((stage for stage in stages if stage[0] == "launcher"), None)
-        if launcher is None and not isinstance(executor, str):
+        if not isinstance(executor, str):
             # One return per native writer: two are never ranked by attempt.
             role, target, prompt = stages[0]
             matches = [transcript for _attempt, transcript in attempts_at(prompt)]
@@ -3983,90 +3868,34 @@ def retain_workflow_records(
                 declared_cards.get(agent, ()),
             )
             continue
-        if launcher is None:
-            # A direct run's published receipt decides, as `stage_due` reads it.
-            try:
-                _receipt, ended = direct_end(executor)
-                launcher_match = None
-            except ValueError as error:
-                raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: {agent} direct run has no readable receipt: "
-                    f"{error}; "
-                    + next_step(
-                        f"{_tool('workflow_codex.py')} run-wave --run-dir {run_dir}"
-                    )
-                ) from error
-        else:
-            launcher_role, launcher_target, launcher_prompt = launcher
-            launcher_match = retain_role(
-                agent,
-                launcher_role,
-                record,
-                launcher_target,
-                launcher_prompt,
-                launcher=True,
-            )
-            assert launcher_match is not None
-            # The pipeline decides on its launcher's last attempt, a reattach included,
-            # with the launcher checks `stage_due` reads it by.
-            attempts = attempts_at(launcher_prompt)
-            last = max((attempt for attempt, _transcript in attempts), default=0)
-            finals = [transcript for attempt, transcript in attempts if attempt == last]
-            ended = None
-            if len(finals) == 1:
-                source, _raw, _meta, rows, _launched, _directory, _results = finals[0]
-            elif not finals and launcher_match[0].is_file():
-                source = launcher_match[0]
-                rows = _jsonl_rows(source)
-            else:
-                source = None
-                rows = []
-            returned = _workflow_final_text(rows) if rows else ""
-            try:
-                ended = _launcher_end(
-                    _launcher_header(returned), source.name if source else ""
+        try:
+            _receipt, ended = direct_end(executor)
+        except ValueError as error:
+            if str(error) == LAUNCHER_REMOVED:
+                raise WaveDriverError(LAUNCHER_REMOVED) from error
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: {agent} direct run has no readable receipt: "
+                f"{error}; "
+                + next_step(
+                    f"{_tool('workflow_codex.py')} run-wave --run-dir {run_dir}"
                 )
-            except ValueError:
-                reattached = _reattached_return(executor)
-                if reattached is None:
-                    raise WaveDriverError(
-                        f"WAVE_DRIVER_RETAIN: {agent} launcher has no parsable receipt or wrapper return; "
-                        + next_step()
-                    ) from None
-                return_source, returned = reattached
-                try:
-                    ended = _launcher_end(_launcher_header(returned), return_source)
-                except ValueError as error:
-                    detail, route = untail(error)
-                    raise WaveDriverError(
-                        f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {detail}; "
-                        + next_step(route)
-                    ) from error
-            if (
-                ended == "DELEGATED_NO_DELIVERY"
-                and isinstance(executor, str)
-                and _launcher_all_measure_only(returned, executor)
-            ):
-                ended = None
+            ) from error
         for role, target, prompt in stages:
-            if role == "launcher":
-                continue
             attempts = unique_attempts(agent, role, prompt)
-            # A stage that follows a resumed launcher is owed by that attempt.
             resumed = any(
                 attempt > 1 or transcript[5][0] > 0 or transcript[5][1] > 0
                 for attempt, transcript in attempts
-            ) or (role == "integrator" and agent in resumed_launchers)
+            )
             if ended is None:
-                if role == "fix" and not has_candidate(prompt) and not target.exists():
+                if (
+                    role == "fix"
+                    and prompt not in launched_prompts
+                    and not target.exists()
+                ):
                     # The fix stage starts only on the integrator's failing
                     # re-measurement, the predicate `stage_due` reads.
                     try:
-                        fix_due = (
-                            stage_due(record, executor, role) is not None
-                            if launcher is None
-                            else remeasured(executor)[0] == "FAIL"
-                        )
+                        fix_due = stage_due(executor, role) is not None
                     except ValueError as error:
                         detail, route = untail(error)
                         raise WaveDriverError(
@@ -4084,14 +3913,14 @@ def retain_workflow_records(
                         continue
                 if retain_role(agent, role, record, target, prompt) is None:
                     retain_match(agent, role, target, prompt, [])
-            elif has_candidate(prompt):
+            elif prompt in launched_prompts:
                 if resumed:
                     if retain_role(agent, role, record, target, prompt) is None:
                         retain_match(agent, role, target, prompt, [])
                 else:
                     raise WaveDriverError(
                         f"WAVE_DRIVER_RETAIN: {agent}/{role} has a transcript after its "
-                        f"launcher returned {ended}" + "; " + next_step()
+                        f"executor returned {ended}" + "; " + next_step()
                     )
             elif target.exists():
                 kept = existing_record(target, f"{agent}/{role}")
@@ -4100,18 +3929,12 @@ def retain_workflow_records(
             else:
                 # Owed after a rebind or a rendered resume, else never run.
                 try:
-                    due = (
-                        stage_due(record, executor, role)
-                        if launcher_match is None
-                        else due_over_kept_launcher(
-                            record, executor, launcher_match[1], role
-                        )
-                    )
+                    due = stage_due(executor, role)
                 except ValueError as error:
                     detail, route = untail(error)
                     raise WaveDriverError(
                         f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
-                        "nothing shows whether it was due after its launcher returned "
+                        "nothing shows whether it was due after its executor returned "
                         f"{ended}: {detail}" + "; " + next_step(route)
                     ) from error
                 if due is None:

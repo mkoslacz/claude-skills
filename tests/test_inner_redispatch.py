@@ -1067,10 +1067,7 @@ class InnerRedispatchTests(RedispatchFixture):
         prompt = wave_driver.brief_instruction(
             str(gone_run / "briefs" / "agent1.brief.txt"), "a" * 64
         )
-        transcript = self.launched_transcript(
-            "Reattach 2 of 60: the previous launcher turn ended without CODEX-EXIT; "
-            "follow the same brief, whose markers forbid a second launch.\n" + prompt
-        )
+        transcript = self.launched_transcript(prompt)
         refuse(
             gone_root / "run-refused",
             f"Workflow transcript {transcript} launched a run that is gone or carries "
@@ -1143,7 +1140,10 @@ class InnerRedispatchTests(RedispatchFixture):
             return {
                 "workflow_executor": str(run / "codex-A.launch.json"),
                 "workflow_stages": [
-                    {"role": "launcher", "prompt": f"Read {run}/codex-A.launcher.md."}
+                    {
+                        "role": "integrator",
+                        "prompt": f"Read {run}/codex-A.integrator.md.",
+                    }
                 ],
             }
 
