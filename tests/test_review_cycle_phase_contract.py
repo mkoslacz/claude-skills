@@ -112,6 +112,7 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
 
 
 class ContractShapeTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_delivery_round_contract_is_one_attempt_not_a_wave_or_ledger_tick(
         self,
     ) -> None:

@@ -693,6 +693,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_direct_entry_runs_by_default_and_plan_only_stops_before_impl(
         self,
     ) -> None:
@@ -804,6 +805,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                 self.assertIn(phrase, haystack)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_midflight_delivery_reuses_the_existing_guide_for_goal_bootstrap(
         self,
     ) -> None:
