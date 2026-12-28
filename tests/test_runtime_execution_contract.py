@@ -626,7 +626,7 @@ DELEGATED_LAUNCH_ROUTE_CLAUSES = (
     ),
     (
         "exec source-kind visibility",
-        '**Exec visibility.** `codex exec` does not attach to the local daemon; `thread/list` needs `sourceKinds: ["exec"]` and returns `notLoaded`. Claude Workflow\'s launcher is the visible waiter.',
+        '**Exec visibility.** `codex exec` does not attach to the local daemon; `thread/list` needs `sourceKinds: ["exec"]` and returns `notLoaded`.',
     ),
     (
         "daemon-hosted thread",

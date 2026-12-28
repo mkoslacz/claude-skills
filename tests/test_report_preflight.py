@@ -2908,6 +2908,7 @@ class StagedGateProducerRouteTests(unittest.TestCase):
         (kit / "facts-draft.json").write_text(json.dumps(facts))
         (kit / "judgment.json").write_text("{}")
         (kit / "diff.json").write_text("null")
+        (kit / "required-readings.json").write_text("[]")
         refusal = "staged role gate refused the draft"
         with (
             patch.object(subject, "staged_gate_errors", return_value=[refusal]) as gate,

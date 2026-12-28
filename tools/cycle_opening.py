@@ -20,7 +20,7 @@ from typing import Any
 
 from tools import inner_redispatch, report_preflight, round_close
 from tools import tier_honouring as tier
-from tools.lifecycle_paths import canonical_ref
+from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path
 from tools.refusal_route import next_step
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +100,8 @@ def parked(root: Path) -> str:
 
 def package_condition(root: Path, plan: str) -> str:
     """The Goal condition the committed cycle plan embeds."""
-    text = round_close.git(root, "open-cycle/plan", "show", f"HEAD:{plan}")
+    committed = committed_physical_path(root, "HEAD", plan)
+    text = blob_at(root, "HEAD", committed).decode("utf-8")
     return text.split("~~~text\n", 1)[-1].split("\n~~~", 1)[0]
 
 
@@ -161,7 +162,7 @@ def open_cycle(
         "round bound": str(round_bound),
         "pipeline": pipeline,
         "name": name,
-        "source reports": ", ".join(f"`{path}`" for path in roots),
+        "source reports": ", ".join(f"`{source}`" for source in roots),
         "scope": sections["Scope"],
     }
     goal = filled(

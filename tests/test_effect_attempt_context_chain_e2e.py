@@ -340,9 +340,7 @@ Value at emission: unavailable
                 "Newest prior implementation evidence": f"`{prior_impl}`",
             },
         )
-        draft = self._render_implementation_draft(
-            report, facts, guide=self.effect_guide
-        )
+        draft = self._render_implementation_draft(report, facts)
         draft_path = self.directory / f"{path}-implementation-draft.md"
         draft_path.write_text(draft, encoding="utf-8")
         kit = self.report_route(
