@@ -52,7 +52,6 @@ from tools import (
     lifecycle_paths,
     report_preflight,
 )
-from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
 from tools.lifecycle_paths import (
     LifecycleRef,
     PhysicalPath,
@@ -3251,29 +3250,14 @@ def _verification_iv_severities(
     aliases: Mapping[str, str] | None = None,
 ) -> tuple[Any, ...]:
     """Type each emitted `IV-nn` row's Severity cell; no default is assumed."""
-    artifact, _ = guard._artifact_from_text(report, text)
-    rows = []
-    for line in guard._finding_sections(report_preflight._visible(text)):
-        cells = guard._cells(line)
-        if not cells or not re.fullmatch(r"IV-\d+", cells[0]):
-            continue
-        raw = f"{canonical_ref(report)}#{cells[0]}"
-        cell = artifact.severities.get(cells[0], "")
-        match = SEVERITY_CELL_RE.fullmatch(cell)
-        word = match.group("word").lower() if match else ""
-        word = SEVERITY_ABBREVIATIONS.get(word, word)
-        if word not in {"critical", "medium", "low"}:
-            raise RoundCloseError(
-                f"resume: {raw} Severity cell {cell!r} is not critical, medium or low"
-                f"; {next_step()}"
-            )
-        rows.append(
-            contract.VerificationIVSeverity(
-                ref=(aliases or {}).get(raw, raw),
-                severity=contract.FindingSeverity(word),
-            )
+    return tuple(
+        contract.VerificationIVSeverity(
+            ref=(aliases or {}).get(ref, ref), severity=contract.FindingSeverity(word)
         )
-    return tuple(rows)
+        for ref, word in report_preflight.verification_iv_severities(
+            text, report, guard
+        )
+    )
 
 
 def _measurement_corrections_checked(text: str) -> frozenset[str]:
@@ -4000,52 +3984,54 @@ def chain_closing_evidence(
     at_head: bool = False,
     draft_guide: tuple[str, str] | None = None,
 ) -> tuple[tuple[str, ...], Mapping[str, Any] | None]:
-    """The committed closing outcomes an effect chain replays, with ``at_head`` also
-    those a new effect replan starts from."""
+    """Read the committed closing outcomes feeding the named guide's effect branches."""
+    from tools import cycle_fold
+
     root = root.resolve()
     try:
         guide, guide_text = draft_guide or _committed_text(root, guide)
         package = _resume_package_tuple(guide_text)
-        _, goal_text, bound, _ = _resume_budget(root, package, budget_amendments)
-        roots = tuple(
-            canonical_ref(path) for path in source_field(goal_text, "Source reports")
+        facts = cycle_fold.read(
+            root, draft=dict([draft_guide]) if draft_guide else None
         )
-        segments = _guide_segments(
-            root,
-            guide=guide,
-            verification=verification,
-            pending_attempt=None,
-            package=package,
-            bound=bound,
-            draft_guide=draft_guide,
+        state = cycle_fold.fold(
+            facts, package["Goal doc"], amendments=budget_amendments
         )
+        chain = state.chain
+        if facts.drafts:
+            chain = cycle_fold.guide_chain(
+                replace(facts, documents={**facts.documents, **facts.drafts}), guide
+            )
     except RoundCloseError:
         return (), None
-
-    def rank(item: tuple[str, str]) -> tuple[int, str]:
-        source = canonical_ref(_unquoted(_field(item[1], "Source report")) or "")
-        return roots.index(source) if source in roots else len(roots), item[0]
-
-    found: dict[str, str] = {}
-    heads = [
-        head
-        for prior, segment in zip(segments, segments[1:], strict=False)
-        if segment.source_outcome
-        for head in (
-            segment.source_head,
-            canonical_ref(prior.links[-1][0]) if prior.links else None,
-        )
-    ]
-    heads += [canonical_ref(verification)] * at_head
-    for head in dict.fromkeys(filter(None, heads)):  # chain order, then root order
-        found |= sorted(_committed_closing_outcomes(root, head).items(), key=rank)
-    if not found:
+    segments = []
+    for part in chain.segments:
+        segments.append(part)
+        if part.guide.ref == canonical_ref(guide):
+            break
+    if chain.faults or not segments or segments[-1].guide.ref != canonical_ref(guide):
         return (), None
-    from tools import cycle_fold
-
-    state = cycle_fold.fold(cycle_fold.read(root), package["Goal doc"])
-    accepted = {outcome.path for outcome in state.closing}
-    return tuple(path for path in found if path in accepted), None
+    if any(
+        not (round_cell := DELIVERY_ROUND_FIELD.search(check.text))
+        or int(round_cell[2]) > state.bound
+        for part in segments
+        for check in part.checks
+    ):
+        return (), None
+    heads = {
+        check.ref
+        for prior, part in zip(segments, segments[1:], strict=False)
+        if part.effect
+        for check in (*prior.checks[-1:], part.source)
+        if check
+    }
+    if at_head:
+        heads.add(canonical_ref(verification))
+    return tuple(
+        outcome.path
+        for outcome in state.closing
+        if outcome.record.closing_report in heads
+    ), None
 
 
 def _refuse_scoped_outcomes(
@@ -5305,15 +5291,14 @@ def prospective_replan_errors(
         if _package_field(text, "Goal doc") is None:
             return []
         package = _resume_package_tuple(text)
-        replan = _replan_source(root, canonical_ref(physical), text, package)
-        if replan is None:
+        if canonical_ref(physical) == package["First guide"]:
             return []
         first = _resume_package_tuple(_committed_text(root, package["First guide"])[1])
         if other := _other_package(first, package):
-            raise RoundCloseError(
+            return [
                 f"resume: guide {guide} names another {', '.join(other)} than "
                 f"{package['First guide']}; {next_step()}"
-            )
+            ]
         if ledger is None:
             parent = package["Parent cycle"]
             if parent.casefold() in inner_redispatch.STANDALONE_PARENTS:
@@ -5322,41 +5307,13 @@ def prospective_replan_errors(
             if len(ledgers) != 1:
                 return []
             ledger = root / ledgers[0]
-        facts = (
-            cycle_fold.read(root, ledger=ledger) if budget_amendments is None else None
-        )
-        if facts is not None:
-            budget_amendments = cycle_fold.fold(
-                facts, package["Goal doc"]
-            ).budget_amendments
-        if _unquoted(_package_field(replan[1], "Mode")) == "closing":
-            artifact, _ = report_preflight._guard()._artifact_from_text(physical, text)
-            contract = _phase_contract()
-            cycle_fold.check_effect_replan(
-                facts or cycle_fold.read(root, ledger=ledger),
-                guide=physical,
-                evidence=contract.EffectReplanEvidence(
-                    guide=canonical_ref(physical),
-                    source_report=canonical_ref(replan[0]),
-                    card_sources={
-                        card.key: frozenset(card.sources) for card in artifact.cards
-                    },
-                ),
-                package=package,
-                budget_amendments=budget_amendments or (),
-            )
-            return []
-        replay_chain(
-            root,
-            guide=physical,
-            verification=replan[0],
-            ledger=ledger,
-            budget_amendments=budget_amendments or (),
-            draft_guide=(physical, text),
-        )
-    except (RoundCloseError, _phase_contract().ContractViolation) as error:
+        facts = cycle_fold.read(root, ledger=ledger, draft={physical: text})
+        draft = facts.drafts[canonical_ref(physical)]
+        state = cycle_fold.replan_predecessor(facts, draft, budget_amendments)
+        reason = cycle_fold.replan_refusal(state, draft)
+        return [reason] if reason else []
+    except RoundCloseError as error:
         return [str(error)]
-    return []
 
 
 def _replan_source(
@@ -5721,7 +5678,17 @@ def _target_iv_replan(
 
 
 def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> Any:
-    """Type an adjudication IV carded by a replan from its own committed tables."""
+    source, card, closure = historical_target_iv(root, guard, ref)
+    return contract.HistoricalTargetIVProvenance(
+        adjudication_iv=ref,
+        source=source,
+        original_card=card,
+        historical_closure=closure,
+    )
+
+
+def historical_target_iv(root: Path, guard: Any, ref: str) -> tuple[str, str, str]:
+    """Read an adjudication IV's original source, card and closure attestation."""
     from tools.reader_adjudications import (
         HISTORICAL_ATTESTATION,
         ReaderAdjudicationError,
@@ -5753,12 +5720,7 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
             f"resume: historical target IV {ref} needs its reader adjudication and one closure attestation"
             f"; {next_step()}"
         )
-    return contract.HistoricalTargetIVProvenance(
-        adjudication_iv=ref,
-        source=binding["source"],
-        original_card=binding["card"],
-        historical_closure=canonical_ref(closures[0]),
-    )
+    return binding["source"], binding["card"], canonical_ref(closures[0])
 
 
 def _remeasured_cards(check: Any, attempted: frozenset[str]) -> frozenset[str]:
@@ -6821,13 +6783,22 @@ def resume_machine(
                         and _pending_attempt is None
                         and first_stop is None
                     ):
-                        cycle_fold.check_effect_replan(
-                            cycle_fold.read(root, ledger=ledger),
-                            guide=segment.physical,
-                            evidence=evidence,
-                            package=package,
-                            budget_amendments=budget_amendments,
+                        facts = cycle_fold.read(root, ledger=ledger)
+                        state = cycle_fold.replan_predecessor(
+                            facts,
+                            facts.documents[segment.guide_id],
+                            budget_amendments or None,
                         )
+                        reason = cycle_fold.check_effect_replan(
+                            state,
+                            evidence.source_report,
+                            {
+                                card: set(refs)
+                                for card, refs in evidence.card_sources.items()
+                            },
+                        )
+                        if reason:
+                            raise contract.ContractViolation(reason)
                     machine.accept_effect_guide(
                         evidence=evidence,
                         target_cards=frozenset(
@@ -7306,41 +7277,24 @@ def _launch_refusal(
     step: str,
     state: Any,
     ledger: Path,
-    given: Mapping[str, Any],
+    global_gate_resumption: str | None,
 ) -> str | None:
     """Why the check that guards the due launch refuses it, or None."""
-    from tools import cycle_fold, round_evidence, wave_driver
+    from tools import round_evidence, wave_driver
 
     root, guide = state.cycle.facts.root, state.guide.path
-    source = state.head or state.chain.segments[-1].source
-    if source is None and not state.chain.rounds and step != "repair":
-        return None  # no launch check replays the first attempt of a new package
-    head = source.path if source is not None else "none"
     amendments = state.budget_amendments
     try:
         if step == "repair":
-            cards = None
-            if state.head is not None or state.chain.segments[-1].source is None:
-                admission = cycle_fold.attempt_admission(state, guide, head)
-                if admission.reason is not None:
-                    return admission.reason
-                cards = sorted(admission.cards)
-            effect = state.head is None and state.chain.segments[-1].effect
-            outcomes = given["outcomes"] if effect else ()
-            if effect and not outcomes:
-                outcomes, _ = chain_closing_evidence(
-                    root, guide=guide, verification=head, budget_amendments=amendments
-                )
             checked = round_evidence.repair_preflight(
                 root,
                 guide,
-                head,
+                state.feedback,
                 ledger,
                 None,
-                cards,
+                sorted(state.attempt_selection) if state.begun else None,
                 recheck_readers=False,
-                outcomes=outcomes,
-                global_gate_resumption=given["global_gate_resumption"],
+                global_gate_resumption=global_gate_resumption,
                 budget_amendments=amendments,
             )
             return None if checked["launch_admitted"] else str(checked["reason"])
@@ -7359,24 +7313,6 @@ def _launch_refusal(
                 state=state,
             )
             return None
-        found, _ = chain_closing_evidence(
-            root,
-            guide=guide,
-            verification=head,
-            budget_amendments=amendments,
-            at_head=step == "replan" and not state.replan_due,
-        )
-        if step == "replan":
-            _, summary = resume_machine(
-                root=root,
-                guide=guide,
-                verification=head,
-                ledger=ledger,
-                outcomes=found,
-                budget_amendments=amendments,
-            )
-            stop = summary["stop_reason"]
-            return stop and f"the replay of this cycle stops: {stop}"
         return None
     except Exception as error:
         return str(error) or type(error).__name__
@@ -7413,7 +7349,7 @@ def cycle_state(
         goal = first.record.package.get("Goal doc")
     if goal is None:
         raise RoundCloseError(f"resume: {guide} names no Goal doc; {next_step()}")
-    return cycle_fold.fold(facts, goal, amendments=amendments, act=act)
+    return cycle_fold.fold(facts, goal, amendments=amendments or None, act=act)
 
 
 def verification_launch_refusal(
@@ -7496,6 +7432,12 @@ def resume(
         *("--ledger", ledger),
         *(part for outcome in outcomes for part in ("--outcome", outcome)),
     ) + _budget_flags(budget_amendments)
+    if (
+        step is None
+        and not state.begun
+        and state.guide.ref != state.package["First guide"]
+    ):
+        summary["next_attempt"] = None
     if step == "budget":
         if global_gate_resumption is not None:
             command += (
@@ -7504,28 +7446,13 @@ def resume(
         action += "; " + next_step(NEXT_BUDGET_AMENDMENT.format(command=command))
     elif step == "gate" or (step is None and state.contradictions and state.gated):
         action += "; " + next_step(_act_route(command, root, state.gate_report))
-    elif step is not None:
-        refusal = _launch_refusal(
-            step,
-            state,
-            ledger,
-            {
-                "outcomes": outcomes,
-                "global_gate_resumption": global_gate_resumption,
-                "budget_amendments": budget_amendments,
-            },
-        )
+    elif step in {"repair", "outcome", "effect"}:
+        refusal = _launch_refusal(step, state, ledger, global_gate_resumption)
         if refusal is not None:
             action = f"the next launch is refused: {_without_commands(refusal)}"
             summary["next_attempt"] = None
         elif step == "repair" and state.head and state.repair_selection:
-            summary["repair_invocation"] = _repair_command(
-                _phase_contract(),
-                root,
-                state.guide.path,
-                state.head.path,
-                state.repair_selection,
-            )
+            summary["repair_invocation"] = state.repair_command
     return {**summary, "next_action": action}
 
 

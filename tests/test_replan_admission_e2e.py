@@ -39,10 +39,7 @@ PROVENANCE_REFUSAL = (
     "target IV replan card sources must belong to its direct or typed "
     "transitive provenance reports"
 )
-BOUND_REFUSAL = (
-    "verification needs a Delivery round within its recorded bound "
-    "and the current package bound"
-)
+BOUND_REFUSAL = "BOUND: 1/1 rounds spent"
 
 
 def head_ivs(head: str, rows: tuple[tuple[str, str], ...]) -> dict[str, Any]:
@@ -235,7 +232,12 @@ Value at emission: stale
         return completed.returncode, failing
 
     def prepare_refusal(
-        self, path: str, guide: str, refusal: str, approvals: tuple[str, ...] = ()
+        self,
+        path: str,
+        guide: str,
+        head: str,
+        refusal: str,
+        approvals: tuple[str, ...] = (),
     ) -> None:
         """Prepare's first pass of ``guide`` refuses with exit 2 and ``refusal``."""
         budget = self.directory / "replan-execution-budget.json"
@@ -278,6 +280,29 @@ Value at emission: stale
             refusal=(2, f"wave driver: {refusal}"),
         )
         self.assertFalse((self.records / "replan-1").exists())
+
+        request = json.loads(budget.read_text())
+        request["feedback"] = head
+        budget.write_text(json.dumps(request))
+        before = base.git(self.root, "rev-parse", "HEAD")
+        direct = self.tool(
+            "inner_redispatch.py",
+            "--guide",
+            guide,
+            "--wave",
+            "1",
+            "--agent",
+            "Agent 1",
+            "--request",
+            str(budget),
+            "--reserve",
+        )
+        self.assertEqual(2, direct.returncode, direct.stderr)
+        self.assertEqual(
+            f"INNER_REDISPATCH: {untail(refusal.removeprefix(ORACLE_DISPATCH_REFUSAL))[0]}",
+            untail(self.last_line(direct))[0],
+        )
+        self.assertEqual(before, base.git(self.root, "rev-parse", "HEAD"))
 
     def assert_refused_before_its_round(
         self, path: str, guide: str, head: str, oracle: str
@@ -322,7 +347,7 @@ Value at emission: stale
         )
         # Prepare reads the oracle's admission of the whole first attempt
         # (`pragmatic-review-report-v154.md#CR-01`) before `admit` would.
-        self.prepare_refusal(path, guide, f"{ORACLE_DISPATCH_REFUSAL}{oracle}")
+        self.prepare_refusal(path, guide, head, f"{ORACLE_DISPATCH_REFUSAL}{oracle}")
 
 
 class RecardReplanCell(ReplanAdmissionFixture):
@@ -438,7 +463,11 @@ class RecardReplanCell(ReplanAdmissionFixture):
         self.assertEqual(resumed(approval), resumed())
         for named in ((approval,), ()):
             self.prepare_refusal(
-                path, guide, f"{ORACLE_DISPATCH_REFUSAL}{PROVENANCE_REFUSAL}", named
+                path,
+                guide,
+                head,
+                f"{ORACLE_DISPATCH_REFUSAL}{PROVENANCE_REFUSAL}",
+                named,
             )
 
 

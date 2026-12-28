@@ -2276,6 +2276,12 @@ def lost_observation(cycle: Cycle, ledger: Ledger) -> list[str]:
     named |= dict.fromkeys(ledger.targets(-1, *columns), path)
     analysis = facts.analysis
     emitted = {*map(canonical_ref, (*analysis.findings, *analysis.finding_aliases))}
+    drafted = {
+        ref
+        for ref, draft in facts.drafts.items()
+        if draft.record.role == GUIDE
+        and draft.record.package.get("Goal doc") in cycle.goals
+    }
     lost = [
         f"{path}: it has no row O({newest}) and HEAD retains {snapshot}; restore it"
     ]
@@ -2293,7 +2299,7 @@ def lost_observation(cycle: Cycle, ledger: Ledger) -> list[str]:
             for guide in map(
                 canonical_ref, OPENED.findall(row.get("Current guide", ""))
             )
-            if guide not in cycle.chain.guides
+            if guide not in cycle.chain.guides and guide not in drafted
         ),
     ]
 
@@ -2998,6 +3004,15 @@ class State:
         )
 
     @property
+    def repair_command(self) -> str | None:
+        if self.head is None or not self.repair_selection:
+            return None
+        cards = ",".join(
+            sorted(ref.rpartition("#")[2] for ref in self.repair_selection)
+        )
+        return f"/start-impl {self.guide.path} {cards} {self.head.path}"
+
+    @property
     def attempt_selection(self) -> frozenset[str]:
         if self.begun:
             return frozenset(self.repair_selection)
@@ -3093,6 +3108,18 @@ class State:
             and self.ledger.spent(-1) >= self.ledger.spent(0) + self.completed
         )
 
+    @property
+    def observation_due(self) -> str:
+        number = (
+            int(self.ledger.rows[-1]["Iter"]) + 1
+            if self.ledger and self.ledger.rows
+            else 0
+        )
+        return (
+            f"write O({number}): the newest ledger row does not describe this "
+            "state yet; observe records it"
+        )
+
     def next_step(self) -> tuple[str | None, str]:
         """The launch that is due, if one is, or the `budget` or `gate` act it waits
         for, and the next action in today's words."""
@@ -3142,11 +3169,7 @@ class State:
             waits = "the newest attempt waits for its independent verification"
             return None, waits + "".join(acts)
         if not self.described:
-            number = int(self.ledger.rows[-1]["Iter"]) + 1 if self.ledger else 0
-            return None, (
-                f"write O({number}): the newest ledger row does not describe this "
-                "state yet; observe records it"
-            )
+            return None, self.observation_due
         if self.gated:
             return "gate", (
                 f"GLOBAL GATE: {self.gate_report}: "
@@ -3166,10 +3189,12 @@ class State:
             return "budget", bound
         if not self.begun:
             part = self.chain.segments[-1]
-            if part.source is None:
-                attempt = attempt_admission(self, self.guide.path, self.feedback)
-                if attempt.reason is not None:
-                    return None, attempt.reason
+            attempt = attempt_admission(self, self.guide.path, self.feedback)
+            if attempt.reason is not None:
+                reason = attempt.reason
+                if part.source is not None:
+                    reason = f"the next launch is refused: {round_close._without_commands(reason)}"
+                return None, reason
             kind = (
                 "admitted EFF replan"
                 if part.effect is not None
@@ -3179,6 +3204,11 @@ class State:
             )
             return "repair", f"{kind}: first attempt of the new guide"
         if self.replan_due:
+            if self.cycle.unread_effect_roots:
+                return (
+                    None,
+                    "the original root outcomes are owed before continuing an effect",
+                )
             return "replan", (
                 "target-IV replan required: commit a new guide sourcing this "
                 "verification head, then prepare its first wave (resume with --guide "
@@ -3217,7 +3247,7 @@ class State:
                 "fresh independent closing outcome required for the verified effect "
                 "branch"
             )
-        if self.effect_pending:
+        if effect_replan_batch(self) is not None:
             return "replan", (
                 "plan the remaining emitted effects; success is not established"
             )
@@ -3540,9 +3570,19 @@ def attempt_admission(
     elif state.spent >= state.bound:
         reason = "BOUND"
     elif not state.described:
-        reason = "the newest ledger row does not describe this state yet; write O(n)"
+        reason = state.observation_due
     elif canonical_ref(latest.get("Current guide", "").strip("`")) not in known_guides:
         reason = "the newest ledger row names another guide"
+    elif not state.begun and state.guide.ref != state.package["First guide"]:
+        before = replan_predecessor(
+            state.cycle.facts, state.guide, state.budget_amendments
+        )
+        replan = replan_refusal(before, state.guide)
+        if replan and state.chain.segments[-1].effect:
+            replan = (
+                f"resume: effect replan {state.guide.path}: {replan}; {next_step()}"
+            )
+        reason = replan or reason
     elif state.begun and state.replan_due and not state.active_act:
         reason = "an open target IV requires its replanned guide before another implementation attempt"
     elif state.active_act and parked:
@@ -3590,7 +3630,7 @@ def fold(
     facts: Facts,
     goal: str,
     *,
-    amendments: Sequence[str] = (),
+    amendments: Sequence[str] | None = None,
     act: str | None = None,
 ) -> State:
     """The state of the package whose guides name ``goal`` as their Goal doc."""
@@ -3629,8 +3669,8 @@ def fold(
         )
     except round_close.RoundCloseError as error:
         wrong.append(f"{goal}: {untail(error)[0]}")
-    approved = [*approvals(facts, package, wrong if not amendments else None)]
-    if not amendments:
+    approved = [*approvals(facts, package, wrong if amendments is None else None)]
+    if amendments is None:
         # One approval follows another; a later one that lowers the bound is refused,
         # and one that repeats it changes nothing.
         amendments, last = [], bound
@@ -4054,37 +4094,139 @@ def effect_replan_batch(state: State) -> dict[str, Any] | None:
 
 
 def check_effect_replan(
-    facts: Facts,
-    *,
-    guide: str,
-    evidence: Any,
-    package: Mapping[str, str],
-    budget_amendments: Sequence[str],
-) -> None:
-    """Ask the committed predecessor about a draft or an as-yet unstarted replan."""
-    documents = dict(facts.documents)
-    documents.pop(evidence.guide, None)
-    state = fold(
-        replace(facts, documents=documents),
-        package["Goal doc"],
-        amendments=budget_amendments,
-    )
-    if state.package != package:
-        raise round_close.RoundCloseError(
-            f"resume: guide {guide} belongs to another Goal package; {next_step()}"
+    state: State, source: str, cards: Mapping[str, set[str]]
+) -> str | None:
+    batch = effect_replan_batch(state)
+    if batch is None:
+        return "effect guide requires the next queued branch"
+    if source != batch["source_report"]:
+        return (
+            "effect replan guide must be rooted only in the first queued outcome report"
         )
-    contract = round_close._phase_contract()
-    queued = effect_replan_batch(state)
-    contract.validate_effect_replan_scope(
-        evidence,
-        None
-        if queued is None
-        else contract.EffectBatch(
-            branch_origin=queued["branch_origin"],
-            source_report=queued["source_report"],
-            refs=tuple(queued["refs"]),
-        ),
+    refs = set(batch["refs"])
+    if any(not sources or sources - refs for sources in cards.values()):
+        return "effect replan card sources may name only the first queued EFF refs"
+    if set().union(*cards.values()) != refs:
+        return "effect replan target-card sources must cover every queued EFF ref"
+    return None
+
+
+def replan_predecessor(
+    facts: Facts, guide: Document, amendments: Sequence[str] | None
+) -> State:
+    """Read the cycle without the guide whose first admission is being checked."""
+    documents = dict(facts.documents)
+    documents.pop(guide.ref, None)
+    return fold(
+        replace(facts, documents=documents, drafts={guide.ref: guide}),
+        guide.record.package["Goal doc"],
+        amendments=amendments,
     )
+
+
+def replan_refusal(state: State, guide: Document) -> str | None:
+    """Check one proposed replacement against the state before its first attempt."""
+    package = state.package
+    if other := round_close._other_package(package, guide.record.package):
+        return f"resume: guide {guide.path} names another {', '.join(other)} than {package['First guide']}; {next_step()}"
+    if len(guide.record.sources) != 1:
+        return (
+            f"resume: replan guide {guide.path} lists {len(guide.record.sources)} Sources; "
+            "a replan guide in a Goal package names exactly one Source, its predecessor "
+            f"verification or closing outcome report; {next_step()}"
+        )
+    (source,) = guide.record.sources
+    sources = {
+        card: {state.cycle.finding(ref) for ref in refs}
+        for card, refs in guide.record.cards.items()
+    }
+    origin = state.cycle.facts.documents.get(source)
+    if state.bound and state.spent >= state.bound:
+        return f"BOUND: {state.spent}/{state.bound} rounds spent; no further attempt without an operator-approved budget"
+    if state.stop:
+        return f"{state.stop.upper()}: no further attempt is admitted"
+    if state.contradictions:
+        return "contradictions: " + "; ".join(state.contradictions)
+    if origin is not None and origin.record.mode == "closing":
+        reason = check_effect_replan(state, source, sources)
+        if reason is None and guide.ref in state.cycle.facts.history:
+            cycle = state.cycle
+            order = cycle.facts.order
+            if order(source) >= order(guide.ref) or any(
+                not any(
+                    order(outcome.ref) < order(guide.ref)
+                    for outcome in cycle.measuring(root, cycle.heads[0])
+                )
+                for root in cycle.roots
+            ):
+                reason = (
+                    "closing outcomes/effect guide contradicts committed history order"
+                )
+        return reason
+    if state.running or state.gated or not state.described:
+        return state.next_step()[1]
+    if state.head is None and state.feedback == source:
+        ends = ", ".join(sorted((state.guide.path, guide.path)))
+        return f"resume: the chain has more than one end: {ends}; {next_step()}"
+    if state.head is None or source != state.head.ref:
+        return "target IV guide sources must equal the exact dirty verification report"
+    planned = set().union(*sources.values())
+    permitted = {source, *(ref.partition("#")[0] for ref in state.historical)}
+    carried = {state.cycle.finding(ref) for ref in state.head.record.carried}
+    if any(ref.partition("#")[0] not in permitted for ref in planned - carried):
+        return "target IV replan card sources must belong to its direct or typed transitive provenance reports"
+    if state.cards.dirty:
+        detail = "repair the dirty cards on the current guide before this target IV replan; still dirty: "
+        detail += ", ".join(sorted(state.cards.dirty))
+        return (
+            f"resume: target-IV replan {guide.path} from {state.head.path}: "
+            f"{detail}; {next_step(state.repair_command)}"
+        )
+    if not state.replan_due:
+        return "target IV guide requires a dirty verification with emitted target IVs"
+    if state.cycle.unread_effect_roots:
+        return "target IV replan requires closing outcomes for all original roots before continuing an effect"
+    if carried - state.cycle.decided.keys() - state.below_floor != {
+        ref for ref in state.target_ivs if ref.partition("#")[0] != source
+    }:
+        return (
+            "target IV carry projection must equal the accepted original open IV refs"
+        )
+    current = {
+        state.cycle.finding(ref)
+        for refs in state.guide.record.cards.values()
+        for ref in refs
+    }
+    for ref in sorted(state.historical & planned):
+        try:
+            original, card, _ = round_close.historical_target_iv(
+                state.cycle.facts.clean, report_preflight._guard(), ref
+            )
+        except round_close.RoundCloseError as error:
+            return str(error)
+        if (
+            original.partition("#")[0] not in state.cycle.roots
+            or original in current
+            or card in state.guide.record.cards
+        ):
+            return "historical target IV must preserve original Goal acceptance outside the current cards and sources"
+    retained = state.target_ivs | state.historical
+    effects = {ref for _, refs in state.effects for ref in refs}
+    if state.open_targets - effects != retained:
+        return "a direct-only target-IV replan requires its IVs to be the only remaining target-open refs"
+    if any(refs & state.historical and len(refs) != 1 for refs in sources.values()):
+        return "a card sourcing a historical adjudication IV must name only that IV"
+    if any(not refs or refs - retained for refs in sources.values()):
+        return (
+            "target IV replan card sources may name only current emitted target IV refs"
+        )
+    if planned != retained:
+        route = f"/impl-guide {state.head.path} {package['Severity floor']} --goal"
+        return (
+            f"resume: target-IV replan {guide.path} from {state.head.path}: "
+            f"target IV replan target-card sources must cover every emitted target IV; {next_step(route)}"
+        )
+    return None
 
 
 def _owed_by(state: State, source: str) -> list[str]:

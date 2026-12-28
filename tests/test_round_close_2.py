@@ -1654,10 +1654,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                     guide = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
                     if case == "decision before observation":
                         expected = [
-                            "resume: O(4) cardinality/digest does not bind the reconstructed "
-                            "canonical set; the open set changed since O(4); write O(5) "
-                            "with round_close.py observe first"
-                            f"{tail(subject.NEXT_OBSERVE.replace('<n>', '5'))}"
+                            "write O(5): the newest ledger row does not describe "
+                            "this state yet; observe records it"
                         ]
                     else:
                         current_guide = (
@@ -1690,22 +1688,20 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                         root, guide, ledger=helper.ledger
                     )
                 helper.commit()
-                try:
-                    with patch.object(
-                        subject, "validate_record_bytes", return_value=[]
-                    ):
-                        subject.resume_machine(
-                            root=root,
-                            guide=guide,
-                            verification=paths["v5"],
-                            ledger=helper.ledger,
-                        )
-                except subject.RoundCloseError as error:
-                    committed = [str(error)]
-                else:
-                    committed = []
-                self.assertEqual(staged, committed)
+                with patch.object(subject, "validate_record_bytes", return_value=[]):
+                    admitted = round_evidence.repair_preflight(
+                        root,
+                        guide,
+                        paths["v5"],
+                        helper.ledger,
+                        None,
+                        None,
+                    )
                 self.assertEqual(staged, expected)
+                self.assertEqual(not staged, admitted["launch_admitted"], admitted)
+                if staged:
+                    reason = staged[0].removeprefix("resume: ").partition("; Next:")[0]
+                    self.assertIn(reason, admitted["reason"])
 
     def test_a_staged_guide_that_is_no_target_iv_replan_reads_no_ledger(self) -> None:
         paths = build_replan_history(self.helper, through_round_six=False)
@@ -1739,56 +1735,27 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
     def test_a_staged_replan_finds_its_one_ledger_through_its_parent_cycle(
         self,
     ) -> None:
-        helper = base.RoundCloseResumeTests()
-        helper.setUp()
-        self.addCleanup(helper.doCleanups)
-        paths = build_replan_history(helper, with_replan_guide=False)
-        root = helper.root
-        parent = "docs/impl-guides/cycle.md"
-        old_parent = "**Parent cycle:** `none — standalone goal`"
-        new_parent = f"**Parent cycle:** `{parent}`"
-        for path in root.rglob("*.md"):
-            text = path.read_text()
-            if old_parent in text:
-                path.write_text(text.replace(old_parent, new_parent))
-        package = "\n".join(
-            line
-            for line in (root / "docs/impl-guides/first-guide-goal.md")
-            .read_text()
-            .splitlines()
-            if line.startswith("**") and not line.startswith("**Source:")
-        )
-        (root / parent).write_text(f"# Cycle plan\n\n{package}\n")
-        helper.ledger.write_text(
-            helper.ledger.read_text().replace(
-                "**Cycle plan:** `none — standalone goal`",
-                f"**Cycle plan:** `{parent}`",
-            )
-        )
-        helper.commit()
+        from tests.test_round_close_effect_branch import InCycleEffectBranchFixture
 
-        guide = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
-        (root / guide).write_text(self.staged_replan_text(helper, paths))
-        git(root, "add", "--", guide)
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            explicit = subject.prospective_replan_errors(
-                root, guide, ledger=helper.ledger
-            )
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            discovered = subject.prospective_replan_errors(root, guide)
-        self.assertEqual(discovered, explicit)
-        self.assertEqual(
-            [
-                f"resume: target-IV replan {guide} from {paths['v5']}: "
-                "target IV replan target-card sources must cover every emitted target IV"
-                f"{tail(replan_route(paths['v5']))}"
-            ],
-            discovered,
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        fixture = InCycleEffectBranchFixture(Path(scratch.name))
+        root, guide = fixture.root, fixture.effect_guide
+        fixture.write(
+            guide,
+            fixture.guide_text({8: [fixture.effect, fixture.ref(0, 1)]}, effect=True),
         )
+        git(root, "add", "--", guide)
+        explicit = subject.prospective_replan_errors(root, guide, ledger=fixture.ledger)
+        self.assertEqual(
+            ["effect replan card sources may name only the first queued EFF refs"],
+            explicit,
+        )
+        self.assertEqual(explicit, subject.prospective_replan_errors(root, guide))
 
         second = root / "docs/cycle-state/duplicate-ledger.md"
         second.parent.mkdir(parents=True, exist_ok=True)
-        second.write_bytes(helper.ledger.read_bytes())
+        second.write_bytes(fixture.ledger.read_bytes())
         git(root, "add", "--", second.relative_to(root).as_posix())
         git(
             root,
@@ -1799,8 +1766,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             "--",
             second.relative_to(root).as_posix(),
         )
-        with patch.object(subject, "validate_record_bytes", return_value=[]):
-            self.assertEqual([], subject.prospective_replan_errors(root, guide))
+        self.assertEqual([], subject.prospective_replan_errors(root, guide))
 
     def replayed_stall_history(
         self,

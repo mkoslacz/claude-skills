@@ -927,7 +927,7 @@ def _attempt_feedback(
     """One reading of an attempt's execution feedback, for its dispatch and its grant.
 
     Returns the feedback, whether it is this guide's own verification head, and
-    whether it is a target-IV replan guide's first pass (fed by its replan
+    whether it is a replan guide's first pass (fed by its replan
     source). An EFF replan guide's first pass is fed by its closing outcome
     source, with no verification to check. A round a pre-verify act resumes is
     fed by that act, read as this guide's own head.
@@ -942,7 +942,7 @@ def _attempt_feedback(
             f"INNER_REDISPATCH: feedback is not committed; {next_step(RESERVE_COMMAND)}"
         )
     if eff_replan_feedback(root, guide_path, guide_text, feedback):
-        return feedback, False, False
+        return feedback, False, True
     from tools import round_close
     from tools.report_preflight import _guard
 
@@ -1624,21 +1624,6 @@ def admit(
                 "INNER_REDISPATCH: cycle has another execution ledger; retain its original record identity"
                 f"; {next_step(prepare_command())}"
             )
-        if replan_first_pass and _field(guide_text, "Goal doc") is not None:
-            # A target-IV replan's first dispatch spends a round: admit only what
-            # the phase oracle admits, by `resume`'s own reading of it.
-            try:
-                round_close.replay_chain(
-                    root,
-                    guide=guide_path,
-                    verification=str(feedback),
-                    ledger=root / record,
-                    budget_amendments=budget_amendments(request),
-                )
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                raise InnerRedispatchError(
-                    f"INNER_REDISPATCH: the phase oracle refuses this target-IV replan: {error}"
-                ) from error
     else:
         if not _mutable_standalone_record(record, committed):
             raise InnerRedispatchError(
@@ -1698,19 +1683,25 @@ def admit(
         _validate_abandonments(rows, abandonments)
         if (
             parent is not None
-            and own_head
+            and (own_head or replan_first_pass)
             and kind in {"planned", "repair"}
             and _field(guide_text, "Goal doc")
         ):
             from tools import round_evidence
 
             act = resumed_act(root, guide_path, feedback)
+            verification = (
+                attempt_identity.record_value(act, "feedback") if act else feedback
+            )
+            if replan_first_pass:
+                report = _committed_lifecycle_text(root, "HEAD", str(feedback))
+                verification = (
+                    round_close._unquoted(_field(report, "Closing report")) or feedback
+                )
             admission = round_evidence.repair_preflight(
                 root,
                 guide_path,
-                str(
-                    attempt_identity.record_value(act, "feedback") if act else feedback
-                ),
+                str(verification),
                 root / record,
                 None,
                 None,

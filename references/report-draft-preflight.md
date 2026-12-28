@@ -244,6 +244,10 @@ The staged guard calls `prospective_replan_errors` for a new guide. Keep the sam
 First guide and Parent cycle. A target-IV guide cites the current verification head and covers
 its open target IVs after dirty cards are repaired. An EFF guide cites the due closing outcome
 and covers its batch after all original roots have closing measurements.
+Draft publication, `resume`, and first-pass admission read the same cycle state.
+`repair-preflight` reads the committed outcomes in branch order. For an EFF first pass,
+`--verification` names the source outcome's Closing report. A first pass uses the same
+`--parked` decision entries as a repair, and names an unusable entry in its refusal.
 
 Closing outcome preflight checks the source and closing report against their cycle. Record
 one judgment with evidence per Goal criterion in Goal order. Add an EFF naming each unmet or

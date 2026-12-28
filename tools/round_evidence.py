@@ -3316,72 +3316,6 @@ def repair_preflight(
         act=global_gate_resumption,
     )
     selected = None if cards is None else _attempt_refs(root, guide, cards)
-    replan = round_close._replan_source(root, canonical_ref(guide), guide_text, package)
-    if (
-        not state.running
-        and replan is not None
-        and canonical_ref(verification)
-        in {
-            canonical_ref(replan[0]),
-            canonical_ref(
-                round_close._unquoted(
-                    round_close._package_field(replan[1], "Closing report")
-                )
-                or ""
-            ),
-        }
-    ):
-        # The replacement guide's first pass still uses the replan admission.
-        machine, replay = round_close.replay_chain(
-            root,
-            guide=guide,
-            verification=verification,
-            ledger=ledger,
-            outcomes=outcomes or None,
-            global_gate_resumption=global_gate_resumption,
-            budget_amendments=state.budget_amendments,
-            pending_attempt=pending_attempt,
-        )
-        reason = replay["stop_reason"]
-        if reason is not None or replay["spent_rounds"] >= replay["round_bound"]:
-            return {
-                "launch_admitted": False,
-                "reason": str(reason).upper() if reason is not None else "BOUND",
-                "state": replay,
-            }
-        planned, refusal = cycle_fold.attempt_scope(state, selected, wave=wave)
-        contract = round_close._phase_contract()
-        if refusal:
-            raise contract.ScopeViolation(refusal)
-        wanted = planned if selected is None else selected
-        measurements = (
-            repair_feasibility(
-                root,
-                guide,
-                verification,
-                supplement,
-                cards,
-                recheck_readers=recheck_readers,
-            )
-            if cards is not None
-            else ()
-        )
-        machine.begin_implementation_attempt(
-            guide=canonical_ref(guide),
-            attempted_cards=wanted,
-            changed_declared_scope=wanted,
-            measurement_corrections=tuple(
-                contract.RepairMeasurementCorrection(**row) for row in measurements
-            ),
-        )
-        return {
-            "launch_admitted": True,
-            "reason": None,
-            "state": replay,
-            "attempted_cards": sorted(wanted),
-            "measurement_corrections": measurements,
-            "inputs": inputs,
-        }
     for path in (
         package["Goal doc"],
         package["Parent cycle"],
@@ -3460,6 +3394,13 @@ def repair_preflight(
         parked=parked_cards,
         continuing=continuing,
     )
+    first_replan = not state.begun and state.guide.ref != package["First guide"]
+    if unparked and first_replan and admitted.reason is None:
+        return {
+            "launch_admitted": False,
+            "reason": "; ".join(unparked),
+            "state": summary,
+        }
     if admitted.reason is not None:
         if admitted.reason.startswith("implementation attempt must equal"):
             if not parked:
@@ -3501,11 +3442,13 @@ def repair_preflight(
         )
         _admit_measurement_corrections(state, selected, corrections)
     readers = immutable_readers(corrections)
+    if first_replan:
+        summary["next_attempt"] = admitted.round
     return {
         "launch_admitted": True,
         "reason": None,
         "state": summary,
-        "delivery_round": admitted.round,
+        **({} if first_replan else {"delivery_round": admitted.round}),
         "attempted_cards": sorted(selected),
         "measurement_corrections": corrections,
         **({"immutable_readers": readers} if readers else {}),

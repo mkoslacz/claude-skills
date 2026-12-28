@@ -29,6 +29,8 @@ from tools import attempt_identity
 from tools.durable_projection import (
     JSON_FENCE_RE,
     ProjectionRefused,
+    SEVERITY_ABBREVIATIONS,
+    SEVERITY_CELL_RE,
     _commit_is_ancestor,
     artifact_content_digest,
     extract_runtime_cost_receipt,
@@ -1958,6 +1960,32 @@ def _card_refs(value: str) -> set[str]:
     return refs
 
 
+def verification_iv_severities(
+    text: str, report: str, guard: Any
+) -> list[tuple[str, str]]:
+    """Read each emitted IV's Severity cell."""
+    from tools.round_close import RoundCloseError
+
+    artifact, _ = guard._artifact_from_text(report, text)
+    rows = []
+    for line in guard._finding_sections(_visible(text)):
+        cells = guard._cells(line)
+        if not cells or not re.fullmatch(r"IV-\d+", cells[0]):
+            continue
+        ref = f"{canonical_ref(report)}#{cells[0]}"
+        cell = artifact.severities.get(cells[0], "")
+        match = SEVERITY_CELL_RE.fullmatch(cell)
+        word = match.group("word").lower() if match else ""
+        word = SEVERITY_ABBREVIATIONS.get(word, word)
+        if word not in {"critical", "medium", "low"}:
+            raise RoundCloseError(
+                f"resume: {ref} Severity cell {cell!r} is not critical, medium or low"
+                f"; {next_step()}"
+            )
+        rows.append((ref, word))
+    return rows
+
+
 def remeasurement_declaration_errors(lines: list[str], artifact: Any) -> list[str]:
     """A card measured outside the attempted set is a declared re-measurement.
 
@@ -3366,10 +3394,7 @@ def draft_errors(
         from tools import round_close
 
         try:
-            contract = round_close._phase_contract()
-            round_close._verification_iv_severities(
-                contract, _guard(), text, artifact_path
-            )
+            verification_iv_severities(text, artifact_path, _guard())
         except round_close.RoundCloseError as error:
             errors.append(str(error))
         if getattr(artifact, "finding_carries", None):
