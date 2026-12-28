@@ -3949,9 +3949,19 @@ def fold(
     uncarded = [ref for ref in uncarded if ref not in limits]
     low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]
     head = links.head
+    gated_outcomes = (
+        head.record.outcomes
+        if head and head.ref not in cycle.acts and unpassed_checks(head)
+        else {}
+    )
     owed = [
         *(
-            f"{card}: no verification has measured it"
+            f"{card}: "
+            + (
+                "its verification did not pass all global checks"
+                if gated_outcomes.get(card, "not checked") != "not checked"
+                else "no verification has measured it"
+            )
             for card in sorted(cards.unmeasured)
         ),
         *(

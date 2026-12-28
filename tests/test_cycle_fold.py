@@ -367,6 +367,23 @@ class CompletionRuleTests(unittest.TestCase):
                 state = cycle.state()
                 owed = [] if word == "PASS" else owing(str(cycle.head), A)[1]
                 self.assertEqual((word == "PASS", owed, 0), verdict(state))
+                if word != "PASS":
+                    resumed = base.succeeds(
+                        self,
+                        "resume",
+                        "--root",
+                        str(cycle.root),
+                        "--guide",
+                        GUIDE,
+                        "--verification",
+                        str(cycle.head),
+                        "--ledger",
+                        str(cycle.ledger),
+                    )
+                    self.assertIn(
+                        f"{identity(A)}: its verification did not pass all global checks",
+                        resumed["owed"],
+                    )
                 self.assertEqual(
                     {identity(A)} if word == "PASS" else set(), state.cards.verified
                 )

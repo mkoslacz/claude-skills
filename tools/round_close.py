@@ -9140,6 +9140,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 global_gate_resumption=args.global_gate_resumption,
                 budget_amendments=args.budget_amendment,
             )
+            paths = [args.ledger, Path(result["snapshot"])]
+            if stage_row := result.get("stage_row"):
+                paths.append(Path(stage_row["stages"]["register"]))
+            files = [str(path.resolve()) for path in paths]
+            git_at_root = ["git", "-C", str(args.root.resolve())]
+            result["commit_command"] = (
+                shlex.join([*git_at_root, "add", "--", *files])
+                + " && "
+                + shlex.join(
+                    [
+                        *git_at_root,
+                        "commit",
+                        "-m",
+                        f"Record observation O({args.iter})",
+                        "--",
+                        *files,
+                    ]
+                )
+            )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]
         elif args.command == "progress":

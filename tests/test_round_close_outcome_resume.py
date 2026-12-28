@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import re
 import tempfile
 import unittest
@@ -2808,6 +2809,16 @@ class DecidedInCycleClosingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = DecidedInCycleFixture(Path(directory), ("rejected",))
             fixture.close(fixture.measuring((self.first,)))
+            ledger = fixture.root / "cycle-ledger-fixture.md"
+            git(fixture.root, "mv", str(fixture.ledger), str(ledger))
+            fixture.ledger = ledger
+            stages = fixture.root / "cycle-stages-fixture.md"
+            stages.write_text(
+                "**Cycle plan:** `none — standalone goal`\n\n"
+                + subject.STAGE_TABLE
+                + "\n"
+            )
+            fixture.commit("retain stages")
             previous = subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-1.json"
             status, out, err = drive(
                 *("observe", "--root", str(fixture.root)),
@@ -2819,7 +2830,26 @@ class DecidedInCycleClosingTests(unittest.TestCase):
                 *("--outcome", fixture.outcome, "--outcome", fixture.second_outcome),
             )
             row = fixture.ledger.read_text().partition("| 2 |")[2].split("\n")[0]
-        self.assertEqual(0, status, err)
+            self.assertEqual(0, status, err)
+            result = json.loads(out)
+            self.assertEqual("appended", result["stage_row"]["stages"]["state"])
+            paths = (fixture.ledger, stages, Path(result["snapshot"]))
+            subprocess.run(
+                result["commit_command"], shell=True, check=True, capture_output=True
+            )
+            self.assertEqual(
+                {path.relative_to(fixture.root).as_posix() for path in paths},
+                set(
+                    git(
+                        fixture.root,
+                        "diff-tree",
+                        "--no-commit-id",
+                        "--name-only",
+                        "-r",
+                        "HEAD",
+                    ).splitlines()
+                ),
+            )
         self.assertEqual("success", row.split("|")[-2].strip())
 
     def test_a_rejection_after_its_outcome_excuses_nothing(self):
