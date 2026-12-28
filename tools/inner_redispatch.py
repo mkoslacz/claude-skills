@@ -948,7 +948,8 @@ def _attempt_feedback(
         return (
             feedback,
             False,
-            round_close._unquoted(_field(report, "Closing report")) or "none",
+            round_close._unquoted(round_close._package_field(report, "Closing report"))
+            or "none",
         )
     from tools.report_preflight import _guard
 
