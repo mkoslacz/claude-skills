@@ -1280,7 +1280,7 @@ class SameStateTests(unittest.TestCase):
                 self.assertEqual([identity(iv)], cycle.resume_()[1][shown])
                 self.assertEqual(shown == "open_target_ivs", bool(state.open_targets))
                 self.assertEqual(
-                    "replan" if state.open_targets else "outcome", state.next_step()[0]
+                    None if state.open_targets else "outcome", state.next_step()[0]
                 )
 
     def test_visible_parent_plan_owns_only_its_iv_and_effect_findings(self) -> None:
@@ -3729,6 +3729,113 @@ class ResumeOutputTests(unittest.TestCase):
         self.assertEqual({C: "which one?"}, state["awaiting_decision"])
         self.assertEqual(cycle_fold.WAITING, state["next_action"])
         self.assertFalse(state["cycle_complete"])
+
+
+class ReplanAdmissionTests(unittest.TestCase):
+    """A replacement guide is judged by what stood when it was committed."""
+
+    IV = "| IV-01 | Gap | medium | holistic | src/1.py | broken | repair |\n"
+    REPLAN = "docs/impl-guides/replan-guide.md"
+    LATER = "docs/audits/reader-adjudication-20260101-1700.md"
+
+    def open_iv(self) -> tuple[Package, str]:
+        cycle = Package(self)
+        cycle.verify("verified", "verified", ivs=self.IV)
+        ref = f"{cycle.head}#IV-01"
+        cycle.row(ref)
+        return cycle, ref
+
+    def admitted(self, cycle: Package, guide: str) -> dict[str, Any]:
+        answer = round_evidence.repair_preflight(
+            cycle.root, guide, str(cycle.head), cycle.ledger, None, None
+        )
+        self.assertEqual(
+            answer["launch_admitted"],
+            cycle.state().next_step()[0] == "repair",
+            answer["reason"],
+        )
+        return answer
+
+    def test_an_iv_found_after_the_plan_waits_for_the_next_one(self) -> None:
+        cycle, ref = self.open_iv()
+        cycle.replan(str(cycle.head), ref, guide=self.REPLAN)
+        cycle.put(self.LATER, adjudication(GUIDE, self.LATER))
+        cycle.row(ref, f"{self.LATER}#IV-01", guide=self.REPLAN)
+        self.assertTrue(self.admitted(cycle, self.REPLAN)["launch_admitted"])
+
+    def test_a_plan_leaves_out_no_iv_that_stood_before_it(self) -> None:
+        cycle, ref = self.open_iv()
+        cycle.put(self.LATER, adjudication(GUIDE, self.LATER))
+        cycle.row(ref, f"{self.LATER}#IV-01")
+        cycle.replan(str(cycle.head), ref, guide=self.REPLAN)
+        answer = self.admitted(cycle, self.REPLAN)
+        self.assertFalse(answer["launch_admitted"])
+        self.assertIn(f"no card names {self.LATER}#IV-01;", answer["reason"])
+
+    def test_the_correction_of_a_plan_with_two_sources_is_admitted(self) -> None:
+        cycle, ref = self.open_iv()
+        cycle.replan(f"{cycle.head}`, `{GUIDE}", ref, guide=self.REPLAN)
+        self.assertFalse(self.admitted(cycle, self.REPLAN)["launch_admitted"])
+        second = "docs/impl-guides/second-replan-guide.md"
+        cycle.replan(str(cycle.head), ref, guide=second)
+        self.assertTrue(self.admitted(cycle, second)["launch_admitted"])
+
+    def test_a_second_version_with_the_same_facts_is_no_lost_document(self) -> None:
+        cycle, ref = self.open_iv()
+        cycle.replan(str(cycle.head), ref, guide=self.REPLAN)
+        title = "# Implementation guide\n"
+        cycle.rework(self.REPLAN, title, f"{title}\nOne sentence of prose.\n")
+        self.assertTrue(self.admitted(cycle, self.REPLAN)["launch_admitted"])
+
+    def test_an_iv_the_head_dropped_is_named_instead_of_a_plan_for_it(self) -> None:
+        cycle = Package(self)
+        cycle.verify("verified", "partial", ivs=self.IV)
+        ref, plain = f"{cycle.head}#IV-01", cycle.edit
+        cycle.row(OP_2, ref)
+        cycle.edit = plain
+        cycle.verify("not checked", "verified")
+        cycle.row(ref)
+        step, action = cycle.state().next_step()
+        self.assertEqual(
+            (
+                None,
+                f"{identity(ref)}: open, and {cycle.head} neither carries nor resolves "
+                "it, so no replan of it is admitted; an operator decision row closes it",
+            ),
+            (step, action),
+        )
+
+    def test_an_effect_read_at_the_head_goes_before_a_later_iv(self) -> None:
+        cycle = Package(self, {A: (OP_1,)})
+        cycle.verify("verified")
+        cycle.row()
+        outcome = cycle.measure(OP_1, effect=OP_1, classification="C")
+        effect, late = f"{outcome}#EFF-01", f"{self.LATER}#IV-01"
+        cycle.put(self.LATER, adjudication(GUIDE, self.LATER))
+        cycle.row(effect, late)
+        self.assertEqual(
+            (
+                "replan",
+                "plan the remaining emitted effects; success is not established",
+            ),
+            cycle.state().next_step(),
+        )
+        text = cycle.text(cycle.replan(str(cycle.head), late, guide=self.REPLAN))
+        git(cycle.root, "reset", "-q", "--hard", "HEAD~1")
+        cycle.write(self.REPLAN, text)
+        refused = subject.prospective_replan_errors(
+            cycle.root, self.REPLAN, ledger=cycle.ledger, text=text
+        )
+        self.assertEqual(
+            [
+                f"{identity(effect)}: this effect was read at {cycle.head} and comes "
+                "first; a replan of the IV would move that head"
+            ],
+            refused,
+        )
+        (cycle.root / self.REPLAN).unlink()
+        cycle.replan(outcome, effect)
+        self.assertTrue(self.admitted(cycle, EFFECT_GUIDE)["launch_admitted"])
 
 
 class ProgressStateTests(unittest.TestCase):

@@ -2207,7 +2207,9 @@ def lost_content(
     lost: dict[str, str] = {}
     for ref, changes in facts.history.items():
         last = next((change for change in reversed(changes) if change.after), None)
-        if last is None or ref in facts.documents or last.after in opened:
+        if last is None or last.after in opened:
+            continue
+        if ref in facts.documents or ref in facts.drafts:
             continue
         report = OPENED.fullmatch(last.path) is not None
         if ref in facts.tree and not report:
@@ -2951,6 +2953,18 @@ class State:
             self.cards.dirty or self.cards.unmeasured or self.awaiting_decision
         )
 
+    @property
+    def dropped_ivs(self) -> frozenset[str]:
+        """Open target IVs of an earlier verification that the head does not carry."""
+        if self.head is None:
+            return frozenset()
+        carried = {self.cycle.finding(ref) for ref in self.head.record.carried}
+        return frozenset(
+            ref
+            for ref in self.target_ivs - carried
+            if ref.partition("#")[0] != self.head.ref
+        )
+
     @cached_property
     def writer_cards(self) -> frozenset[str]:
         from tools import tier_honouring
@@ -3203,11 +3217,21 @@ class State:
                 else "admitted guide"
             )
             return "repair", f"{kind}: first attempt of the new guide"
+        if effect_replan_batch(self) is not None:
+            return "replan", (
+                "plan the remaining emitted effects; success is not established"
+            )
         if self.replan_due:
             if self.cycle.unread_effect_roots:
                 return (
                     None,
                     "the original root outcomes are owed before continuing an effect",
+                )
+            if self.dropped_ivs:
+                return None, (
+                    f"{', '.join(sorted(self.dropped_ivs))}: open, and {self.head.path} "  # type: ignore[union-attr]
+                    "neither carries nor resolves it, so no replan of it is admitted; "
+                    "an operator decision row closes it"
                 )
             return "replan", (
                 "target-IV replan required: commit a new guide sourcing this "
@@ -3246,10 +3270,6 @@ class State:
             return "effect", (
                 "fresh independent closing outcome required for the verified effect "
                 "branch"
-            )
-        if effect_replan_batch(self) is not None:
-            return "replan", (
-                "plan the remaining emitted effects; success is not established"
             )
         return None, "the entries of `owed` need a card or an operator decision"
 
@@ -4075,7 +4095,10 @@ def effect_replan_batch(state: State) -> dict[str, Any] | None:
     """The next effect that can be planned from committed reports."""
     if (
         state.outcome_pending
-        or state.dirty_work
+        or state.cards.dirty
+        or state.cards.unmeasured
+        or state.target_ivs
+        or unpassed_checks(state.head)
         or state.running
         or state.awaiting_decision
         or state.stop
@@ -4087,10 +4110,11 @@ def effect_replan_batch(state: State) -> dict[str, Any] | None:
     outcome = state.cycle.facts.documents[batch["source_report"]]
     source = outcome.record.source_report or ""
     if outcome not in state.cycle.measuring(
-        source, _measured_head(state.cycle, source)
+        source, head := _measured_head(state.cycle, source)
     ):
         return None
-    return batch
+    # A historical IV waits only where its replan would move the head of this reading.
+    return None if state.historical and head is not state.head else batch
 
 
 def check_effect_replan(
@@ -4115,10 +4139,22 @@ def replan_predecessor(
     facts: Facts, guide: Document, amendments: Sequence[str] | None
 ) -> State:
     """Read the cycle without the guide whose first admission is being checked."""
-    documents = dict(facts.documents)
-    documents.pop(guide.ref, None)
+    # An unstarted guide of several Sources gives way to this one (`guide_chain`).
+    aside = {
+        ref: other
+        for ref, other in facts.documents.items()
+        if other.record.role == GUIDE
+        and len(guide.record.sources) == 1
+        and len(other.record.sources) > 1
+        and other.record.package == guide.record.package
+        and guide.record.sources[0] in other.record.sources
+    }
+    aside[guide.ref] = guide
+    documents = {
+        ref: document for ref, document in facts.documents.items() if ref not in aside
+    }
     return fold(
-        replace(facts, documents=documents, drafts={guide.ref: guide}),
+        replace(facts, documents=documents, drafts=aside),
         guide.record.package["Goal doc"],
         amendments=amendments,
     )
@@ -4184,6 +4220,11 @@ def replan_refusal(state: State, guide: Document) -> str | None:
         )
     if not state.replan_due:
         return "target IV guide requires a dirty verification with emitted target IVs"
+    if batch := effect_replan_batch(state):
+        return (
+            f"{', '.join(batch['refs'])}: this effect was read at {state.head.path} and "
+            "comes first; a replan of the IV would move that head"
+        )
     if state.cycle.unread_effect_roots:
         return "target IV replan requires closing outcomes for all original roots before continuing an effect"
     if carried - state.cycle.decided.keys() - state.below_floor != {
@@ -4210,9 +4251,16 @@ def replan_refusal(state: State, guide: Document) -> str | None:
             or card in state.guide.record.cards
         ):
             return "historical target IV must preserve original Goal acceptance outside the current cards and sources"
-    retained = state.target_ivs | state.historical
+    # What a later adjudication found is the next replan's.
+    order = state.cycle.facts.order
+    later = {
+        ref
+        for ref in state.historical
+        if order(ref.partition("#")[0]) > order(guide.ref)
+    }
+    retained = (state.target_ivs | state.historical) - later
     effects = {ref for _, refs in state.effects for ref in refs}
-    if state.open_targets - effects != retained:
+    if state.open_targets - effects - later != retained:
         return "a direct-only target-IV replan requires its IVs to be the only remaining target-open refs"
     if any(refs & state.historical and len(refs) != 1 for refs in sources.values()):
         return "a card sourcing a historical adjudication IV must name only that IV"
@@ -4224,7 +4272,8 @@ def replan_refusal(state: State, guide: Document) -> str | None:
         route = f"/impl-guide {state.head.path} {package['Severity floor']} --goal"
         return (
             f"resume: target-IV replan {guide.path} from {state.head.path}: "
-            f"target IV replan target-card sources must cover every emitted target IV; {next_step(route)}"
+            "target IV replan target-card sources must cover every emitted target IV; "
+            f"no card names {', '.join(sorted(retained - planned))}; {next_step(route)}"
         )
     return None
 

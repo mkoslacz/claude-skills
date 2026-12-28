@@ -1586,7 +1586,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             staged(),
             [
                 f"resume: target-IV replan {paths['g1']} from {paths['v5']}: target IV "
-                "replan target-card sources must cover every emitted target IV"
+                "replan target-card sources must cover every emitted target IV; "
+                f"no card names {identity(paths['v4'])}#IV-01"
                 f"{tail(replan_route(paths['v5']))}"
             ],
         )
@@ -1625,7 +1626,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                         )
                         expected = [
                             f"resume: target-IV replan {guide} from {paths['v5']}: "
-                            "target IV replan target-card sources must cover every emitted target IV"
+                            "target IV replan target-card sources must cover every emitted target IV; "
+                            f"no card names {identity(paths['v4'])}#IV-01"
                             f"{tail(replan_route(paths['v5']))}"
                         ]
                     else:
