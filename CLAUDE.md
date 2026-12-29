@@ -506,7 +506,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.13.19`.
+- Version: `16.13.20`.
 - The release notes and delivery history this section carried until 16.12.26 are in
   `docs/current-state-history.md`; `CHANGELOG.md` records every release.
 - A repair verification closes a prior **card-bound** `IV-nn` directly when every card it names is
@@ -527,21 +527,16 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   newest-guide content readers of `tests/test_runtime_execution_contract.py` are `corpus-sweep`
   (16.12.79 had moved them to `whole-tree`, so a defective guide failed only after it was
   immutable); `test_the_newest_guide_readers_run_in_the_staged_gate` pins them (16.12.80).
-- A final `close-round` writes `handover.md` with `## Next command` and `## Post-close sequence` — the resolved
-  `report-kit` → signer Workflow (`args.launchedAt`) → `report-author` → `round_close.py report` →
-  `launch-verify` → verification commit → `observe`/`resume` → `launch-outcome` commands; follow it
-  rather than re-deriving them (16.12.79, extended in 16.12.84). In that sequence
-  the signer's facts skeleton carries `<...>` placeholders that `round_close.py draft` refuses
-  until filled; `report-author --decisions` names `signer_run_id` = the signer's Workflow agent id
-  (its `agent-<id>.jsonl`); `round_close.py report --facts` takes the signed facts plus key
-  `authorship` = `report-author`'s stdout JSON. `launch-outcome` needs `--collection` for every
-  close-round `collect.json` of the guide's waves plus `launch-verify/collect-final.json`, a
-  `--head` equal to the repository's HEAD (the committed post-verification observation) and a
-  required `--target`: a clean checkout of that head outside the repository (for a Claude
-  orchestrator only the owner's `canonical_cwd`; a plain clone outside the repository works), and
-  `package-preflight` runs its full check (`--ledger`/`--stages`) only after `ledger-init`.
-  `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
-  uncommitted declared path without `--message-file`) before any step (16.12.80).
+- A final `close-round` writes `handover.md` with `## Next command` and a three-step `## Post-close sequence`:
+  `report-kit` fills the implementation report from the run's records and writes its author's launch; the
+  author answers only the open values in `judgment.json` and runs `report_kit.py sign`; `wave_driver.py
+  publish <report-kit directory>` records the launch, commits the report and prepares the verifier's launch.
+  Each launch prints its own `publish`, which commits the returned report, writes `O(n)` and prepares the
+  next launch. After a refusal or a stop run the same command again. A new cycle is opened with
+  `round_close.py open-cycle` from the first guide and a Goal draft. `launch-verify` and `launch-outcome`
+  create a missing or empty `--target`. `close`/`close-round` refuse unpaired
+  `--integration-path`/`--integration-repair` (or an uncommitted declared path without `--message-file`)
+  before any step (16.12.80).
 - Both full code reviews run `tools/review_facts.py --root .` once (current tree only; stateless,
   stdlib-only, ≤ 16,000 B, `perf_hotspots` from `tools/review_perf_facts.py`, review limits as named
   constants); `redo-code-review` still reads no
@@ -558,8 +553,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   command first — it starts the executors, waits in Python and renders the real script — then launch
   that script. `collect`/close read `.out`/`.done` from disk (`launcher_model: direct-runner`),
   `executor_choice_proof` reads the session from `executor.integrator.jsonl`; a spec without
-  `runner` and a call carrying `launcher` keep the historical three-stage rules. Tests needing the
-  historical shape request it with `include_launcher=True`.
+  `runner` and a call carrying `launcher` are refused with `DELEGATED_LAUNCHER_REMOVED`: prepare
+  the wave again.
   A card the verifier keeps `partial` advances one calibrated Codex rung through `prepare
   --routing-retries <json>` (`{"Agent 1": {"record": "<prior run>/records/agent1-….jsonl", "reason": …}}`,
   the next calibrated rung of the same line); tier honouring rechecks it against the launch record's
@@ -572,7 +567,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (the re-derived target stops exceeding the 50,000 B hard cap).
 
 - Workflow transcripts may end with harness `attachment` rows (`prompt_snapshot`) after the final
-  reply; retain and the delegated launcher readers take the final reply through
+  reply; retain takes the final reply through
   `wave_driver._workflow_final_reply` (16.1.2), never the last row.
 - Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;

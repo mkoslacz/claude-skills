@@ -210,6 +210,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   known limitation (`G-493`). Recorded text sizes give way to four live limits in `families.json`.
   16.13.19: part two (`G-482`): the phase machine, `round_close.py terminal` and its owner are gone; the launches,
   the closes and the closing outcome read `tools/cycle_fold.py`. Both size limits of `G-482` are met.
+  16.13.20: a cycle takes fewer commands: `round_close.py open-cycle` opens it, `report-kit` fills the implementation report
+  and its author signs it with `report_kit.py sign`, `wave_driver.py publish` does every step after an agent returns.
+  The Workflow stage that waited for Codex (the "launcher") is gone.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

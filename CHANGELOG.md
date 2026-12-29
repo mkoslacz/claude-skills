@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [16.13.20] - 2026-12-29
 
 A cycle needs fewer commands from the session that runs it, and the tool writes down what it already knows. Who judges, how many agents judge and what makes a card verified did not change.
 
@@ -26,7 +26,22 @@ A cycle needs fewer commands from the session that runs it, and the tool writes 
 - `--collect` of `launch-verify` and `launch-outcome` for Antigravity; `publish` admits the collection.
 
 ### Updating during a cycle
-A cycle started on 16.13.19 can be finished with this version. A verification or outcome review launched by 16.13.19 is published by hand once; the refusal of `publish` prints the commands. An Antigravity judgment launched by 16.13.19 has to be launched again.
+A cycle started on 16.13.19 can be finished with this version. A verification or outcome review launched by 16.13.19 is published by hand once; the refusal of `publish` prints the commands. An Antigravity judgment launched by 16.13.19 has to be launched again. Close every wave that has started before you update: closing with this version a wave whose writers 16.13.19 started was not tried, and neither was going back in the middle of a cycle.
+
+### Known limits
+- After a verification that did not pass, the launch of the repair round is still put together by hand from several commands.
+- An `open-cycle` that was killed can leave files behind. The next call refuses and names them; delete them and run it again.
+- In a repository without `.plumbrule/integration-gate.json`, `close-round --final` needs `--gate-command`, and the printed template does not say so. Without `.plumbrule/full-gate-boundary.json` the verifier runs the tests again after the report commit.
+- The Antigravity steps were checked on recorded runs only.
+
+### Verification
+- The states of 197 recorded cycles are byte for byte those of 16.13.19, 527 recorded launches get the same answer, and none of 1,413 open findings is lost.
+- Seven live trials of one small task on copies of a small repository: two before the change, four during it, one on the final code (with Claude). To the first verified round the session that runs the cycle made 54 calls instead of 79 with Claude and 57 instead of 83 with Codex, in 30 and 29 minutes instead of 36. **A shorter whole cycle is not confirmed**: 46 minutes with two rounds against 39 with one (Claude), 35 against 40 (Codex), and the trials differ among themselves by more than that.
+- The trial on the final code met no refusal of a new command; every card was verified and every effect achieved. Its first verification found a real defect that the green tests had missed.
+- A second model read the change four times. The last small corrections were read only by their author and have tests.
+
+### Size
+- 43,953 statements against 43,619 in 16.13.19, both counted now in the same way; the instruction texts are about 6 kB smaller.
 
 ## [16.13.19] - 2026-12-28
 
