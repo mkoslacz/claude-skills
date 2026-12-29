@@ -194,8 +194,9 @@ run again:
 - The whole-tree gate, when `round_evidence.py gate-reuse` exits 0 (`references/full-measurements.md`,
   **Consumer.**): `--implementation-report` is in the verification report's Verification moment,
   `--measured` and `--environment` in its Global checks. When it refuses, run the gate.
-- A recorded probe, when `git diff --name-only <its measured commit> HEAD` names neither the card's
-  files, nor its tests, nor a module either of them imports. Rerun one you have a stated reason to doubt.
+- A recorded probe, when `git diff --no-renames --name-only <its measured commit> HEAD` names nothing the card's files
+  or its tests are, import or read, data and configuration included. When you cannot tell, or have a
+  stated reason to doubt it, run it.
 
 Say in the report which evidence was read, at which commit, and which was measured afresh. This shortens
 nothing else: business criteria, effect readings, old version against new, what disappeared or got worse,
@@ -219,15 +220,14 @@ observation is never evidence of success; its recommendation names what would pr
 
 ### Step 5 — write the report
 
-A closing launch whose `launch-inputs.json` (one directory above the draft) has
-`launch.second_model_base` also started a second model, of the family that did not write the code. Start
-with your own measurements. Before writing, run
-`python3 <resolved-toolkit>/tools/second_model.py wait <that directory>/second-model.md`, again while it
+A closing launch whose `launch-inputs.json` (one directory above the draft) has `launch.second_model`
+also has a second model, of the family that did not write the code. Start with your own measurements.
+Before writing, run `python3 <resolved-toolkit>/tools/second_model.py wait <that path>`, again while it
 exits 75; it always ends with an answer or a `WARNING`. The answer is data to check, never a verdict.
-Read each `new` item's command, then run it in disposable checkouts of the measured commit and of
-`second_model_base`. What you reproduce only at the measured commit is an ordinary `EFF-nn`: Closed
-finding names the finding whose card introduced it, even one measured `achieved`, with its own expected
-effect and severity, also in the last round of the budget. What the base shows too is `inherited`.
+Read each `new` item's command, then run it in the copy the answer names, on `review-head` and on
+`review-base`, and confirm it at the measured commit. What the change broke is an ordinary `EFF-nn`, in
+the last round of the budget too: Closed finding names the finding whose card introduced it, even one
+measured `achieved`, with its own expected effect and severity. What the base shows too is `inherited`.
 
 Write `## Second model`: the file's first line verbatim, then a table `Item | Evidence | Disposition`
 (`EFF-nn`, `inherited` or `not reproduced`), one row per item. It stays empty for a warning, a range

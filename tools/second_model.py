@@ -30,11 +30,14 @@ WAIT_SECONDS = 9 * 60  # one shell call of an agent ends after ten minutes
 PROBE_SECONDS = 8
 OFF = ".plumbrule/second-model-off"
 DISABLE = "PLUMBRULE_NO_SECOND_MODEL"
+# Plans, reports and registers, of this cycle and of older ones: the reader judges the
+# change, not what somebody wrote about it, and a private record stays here.
 CYCLE_DIRS = (
-    "docs/plumbrule/",
     "docs/audits/",
     "docs/impl-guides/",
     "docs/cycle-state/",
+    "docs/plumbrule/audits/",
+    "docs/plumbrule/impl-guides/",
 )
 INSTALL = {
     "codex": "Install Codex and put codex on PATH",
@@ -106,9 +109,15 @@ def switched_off(root: Path, *commits: str) -> str | None:
     for commit in dict.fromkeys(commits):
         if git("ls-tree", "--name-only", commit, "--", OFF).strip():
             return f"{OFF} is committed in {commit[:12]}"
-    listed = git("worktree", "list", "--porcelain", "-z").partition("\0")[0]
-    main = Path(listed.removeprefix("worktree "))
-    return f"{OFF} stands in {main}" if os.path.lexists(main / OFF) else None
+    listed = git("worktree", "list", "--porcelain", "-z").split("\0")
+    main = Path(listed[0].removeprefix("worktree "))
+    for checkout in (main, root):
+        if os.path.lexists(checkout / OFF):
+            return f"{OFF} stands in {checkout}"
+    if "bare" not in listed[:3] and not (main / ".git").exists():
+        # `git init --separate-git-dir`: Git names its own directory, not the checkout.
+        return f"the main checkout of {main}, where {OFF} may stand, cannot be found"
+    return None
 
 
 def opening_note(root: Path) -> str:
@@ -138,6 +147,7 @@ def start(
     started = time.monotonic()
     answer = answer.absolute()
     answer.parent.mkdir(parents=True, exist_ok=True)
+    answer.unlink(missing_ok=True)  # an answer to an earlier start is not this one
     try:
         if os.environ.get(DISABLE) == "1":
             _warn(answer, f"{DISABLE}=1 is set", f"Unset {DISABLE} and retry")
@@ -250,21 +260,10 @@ def _snapshot(work: Path, root: Path, base: str, since: str, head: str) -> Path:
         return _git(prep, *args, data=data, alternate=alternate).decode().strip()
 
     def filtered_tree(revision: str) -> str:
-        added = _git(
-            root,
-            "diff",
-            "--diff-filter=A",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            base,
-            revision,
-            "--",
-            *CYCLE_DIRS,
-        )
         prepare("read-tree", revision)
-        if added:
-            prepare("update-index", "--force-remove", "-z", "--stdin", data=added)
+        records = _git(prep, "ls-files", "-z", "--", *CYCLE_DIRS, alternate=alternate)
+        if records:
+            prepare("update-index", "--force-remove", "-z", "--stdin", data=records)
         return prepare("write-tree")
 
     author = (
@@ -275,7 +274,7 @@ def _snapshot(work: Path, root: Path, base: str, since: str, head: str) -> Path:
         "-c",
         "commit.gpgSign=false",
     )
-    before = prepare(*author, "commit-tree", base + "^{tree}", "-m", "Review base")
+    before = prepare(*author, "commit-tree", filtered_tree(base), "-m", "Review base")
     after = prepare(
         *author, "commit-tree", filtered_tree(head), "-p", before, "-m", "Review head"
     )
@@ -663,25 +662,35 @@ def _review(
         access=access,
         goal=json.dumps(goal_text, ensure_ascii=False),
     )
+    if off := switched_off(root, base, head):  # it may have come while this got ready
+        raise Unavailable(off, f"Remove {OFF} there to let it read the next change")
     findings, tokens = _answer(work, repo, runtime, binary, model, effort, prompt)
     return model, effort, findings, tokens
 
 
 ROW = re.compile(r"(?m)^\|[^|]*\|\s*`?(new|inherited)`?\s*\|")
-HEADER = re.compile(r"(?m)^\|\s*#\s*\|\s*new or inherited\s*\|")
+CASES = re.compile(r"(?m)^\W*Cases run\W+([1-9]\d*)\b")
+COUNTS = re.compile(r": (\d+) new, (\d+) inherited\b")
 
 
 def _reported(findings: str) -> str:
-    """What the answer reports; an answer without its table is no reading at all."""
-    if not HEADER.search(findings):
+    """What the answer reports; an answer that names no case it ran is no reading."""
+    cases = CASES.search(findings)
+    if not cases:
         raise Unavailable(
-            "the reader's answer has no findings table, so nobody can tell what it read",
-            RETRY,
+            "the reader's answer does not say how many cases it ran", RETRY
         )
     kinds = ROW.findall(findings)
-    if not kinds:
-        return "it reported no problem"
-    return f"{kinds.count('new')} new, {kinds.count('inherited')} inherited"
+    return (
+        f"{kinds.count('new')} new, {kinds.count('inherited')} inherited"
+        f"{'' if kinds else ', it reported no problem'}, {cases[1]} cases run"
+    )
+
+
+def reported(status: str) -> int:
+    """How many items the answer behind this first line holds."""
+    counts = COUNTS.search(status)
+    return sum(map(int, counts.groups())) if counts else 0
 
 
 def _untried(root: Path) -> str:
@@ -744,7 +753,7 @@ def wait(answer: Path) -> int:
     """
     log = answer.with_name(answer.name + ".log")
     pause = time.monotonic() + WAIT_SECONDS
-    while not answer.exists():
+    while not status_line(answer):
         try:
             lost = time.time() > log.stat().st_mtime + REVIEW_SECONDS + 60
         except FileNotFoundError:

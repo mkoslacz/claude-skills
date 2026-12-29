@@ -493,6 +493,7 @@ command writes that cell while it writes the observation. A read-back must inspe
 **Execution mode:** {mode}
 **Loop driver:** {driver}
 **Goal loop available:** {goal loop}
+**Second model:** {second model}
 
 ## Scope
 {scope}

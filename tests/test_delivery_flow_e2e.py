@@ -437,6 +437,7 @@ Value at emission: absent
 {guide_identity}
 **Round bound:** 2
 **Execution mode:** run
+**Second model:** the fixture says who reads the change
 """
     for relative, text in (
         (source_path, source),

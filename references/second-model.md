@@ -24,10 +24,12 @@ project instructions as evidence of how someone would use the change.
 
 Put verified omissions first in the prose. List the most severe findings first,
 using Critical, Medium or Low (the review lifecycle's severity vocabulary).
-Keep the table's header also when you found no problem: without it the answer counts as no reading.
 
 | # | new or inherited | severity | What goes wrong | Command | What it showed |
 |---|---|---|---|---|---|
+
+Under the table write the line `Cases run: <number>`, also when you found no problem:
+without it the answer counts as no reading.
 
 End with the cases that passed, including their commands. If a probe was
 unavailable, identify it separately and say what prevented it.

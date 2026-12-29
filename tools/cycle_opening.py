@@ -216,6 +216,7 @@ def open_cycle(
             if goal_loop
             else "direct phase driver",
             "goal loop": "yes" if goal_loop else "no",
+            "second model": second_model.opening_note(root),
             "sources": " ".join(roots),
             "profile suffix": " --runtime-profile promoted"
             if profile == "promoted"

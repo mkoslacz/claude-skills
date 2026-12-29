@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, replace
@@ -355,7 +356,7 @@ class PublishChainTests(base.DeliveryFlowFixture):
             since=prior_head,
             head=repair_head,
             goal=self.goal,
-            writer="claude",
+            writer="codex",
             answer=repair_launch / "second-model.md",
         )
         self.assertEqual(
@@ -385,7 +386,24 @@ class PublishChainTests(base.DeliveryFlowFixture):
         status = answer.read_text(encoding="utf-8").strip()
         self.assertIn(status, omitted["refusal"])
         self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
-        self.copy_second_reading()
+        # An item the report leaves out, or an EFF it names and never emits, would close
+        # the cycle over a reproduced regression.
+        draft = self.launch / "outcome" / "report.md"
+        written = draft.read_text(encoding="utf-8")
+        answer.write_text(
+            f"Second model: fixture read {head}..{head} in 1 min, 9 tokens: "
+            "1 new, 0 inherited, 11 cases run\n",
+            encoding="utf-8",
+        )
+        for disposition, said in ((None, "0 rows for 1"), ("EFF-01", "EFF-01 stands")):
+            draft.write_text(written, encoding="utf-8")
+            self.copy_second_reading(disposition)
+            code, dropped, _err = self.publish()
+            self.assertEqual(1, code)
+            self.assertIn(said, dropped["refusal"])
+        self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        draft.write_text(written, encoding="utf-8")
+        self.copy_second_reading("inherited")
         code, completed, err = self.publish()
         self.assertEqual((0, True), (code, completed["cycle_complete"]), err)
 
@@ -409,6 +427,36 @@ class PublishChainTests(base.DeliveryFlowFixture):
             err,
         )
 
+    def test_a_cycle_opened_before_the_step_sends_no_code_unannounced(self) -> None:
+        plan = self.root / self.plan
+        plan.write_text(
+            re.sub(r"(?m)^\*\*Second model:.*\n", "", plan.read_text(encoding="utf-8")),
+            encoding="utf-8",
+        )
+        base.git(self.root, "commit", "--amend", "-q", "-a", "--no-edit")
+        out = self.directory / "older-cycle"
+        out.mkdir()
+        launch: dict[str, Any] = {}
+        wave_driver._start_second_model(
+            self.root,
+            wave_driver.OutcomeLaunchInputs(
+                source=self.source,
+                verification="none",
+                guide=self.guide,
+                head=base.git(self.root, "rev-parse", "HEAD"),
+                model="opus",
+                effort="xhigh",
+                run_nonce="older",
+                target=None,
+                out=out,
+            ),
+            self.goal,
+            self.root / self.ledger,
+            launch,
+        )
+        self.second_start.assert_not_called()
+        self.assertIn("nobody was told", launch["second_model_warning"])
+
     def test_two_calls_take_a_clean_round_to_a_complete_cycle(self) -> None:
         verification = self.verified("publish_two")
         before = base.git(self.root, "rev-parse", "HEAD")
@@ -424,7 +472,7 @@ class PublishChainTests(base.DeliveryFlowFixture):
         (outcome_launch / "second-model.md").unlink()
         record = outcome_launch / "launch-inputs.json"
         recorded = json.loads(record.read_text(encoding="utf-8"))
-        del recorded["launch"]["second_model_base"]
+        del recorded["launch"]["second_model"]
         record.write_text(json.dumps(recorded), encoding="utf-8")
         self.outcome_returns("publish_two", verification, first["launch"]["workflow"])
         code, second, err = self.publish()

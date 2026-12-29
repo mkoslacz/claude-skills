@@ -1122,7 +1122,7 @@ def _arm_unread_tracking(root: Path, measured: str) -> dict[str, int] | None:
             if entry.split()[0] in _REGULAR_MODES
         )
         if not paths:
-            return {}
+            return None  # no document stood there, so the run says nothing about one
         # Git reads a file whose mtime shares the second of a fresh checkout's index;
         # an index written after that second ends the doubt before the gate starts.
         index = Path(

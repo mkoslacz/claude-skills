@@ -10443,9 +10443,10 @@ def publish(
         if held is None and given.get("agy_listing"):
             # The member's post is read again on every call until HEAD holds its report.
             _collect_judgment_for_cli(launch, toolkit=toolkit)
-        if role == "outcome":
+        if role == "outcome" and held is None:
             check_second_model(draft)
         if held is not None:
+            note_second_model()
             if held != draft.read_bytes():
                 raise WaveDriverError(
                     f"WAVE_DRIVER_PUBLICATION: HEAD holds {named} with other bytes than "
@@ -10482,34 +10483,60 @@ def publish(
             )
         return named
 
+    def note_second_model() -> str | None:
+        """The answer's first line; a missing reading is also said in the result."""
+        from tools import second_model
+
+        status = given.get("launch", {}).get(
+            "second_model_warning"
+        ) or second_model.status_line(launch / SECOND_MODEL_ANSWER)
+        if status and status.startswith("WARNING:"):
+            result["second_model_warning"] = status
+        return status
+
     def check_second_model(draft: Path) -> None:
+        """The report says what the second model read, and drops nothing it reported."""
+        from tools import second_model
+
+        if "second_model" not in given.get("launch", {}):
+            return  # launched before the step existed
         answer = launch / SECOND_MODEL_ANSWER
-        kept = given.get("launch", {})
-        try:
-            with answer.open(encoding="utf-8") as response:
-                status = response.readline().removesuffix("\n")
-        except FileNotFoundError:
-            if not kept.get("second_model_base"):
-                if warning := kept.get("second_model_warning"):
-                    result["second_model_warning"] = warning
-                return
-            status = ""
-        if not status.strip():
+        status = note_second_model()
+        if not status:
             raise WaveDriverError(
                 f"WAVE_DRIVER_PUBLICATION: {answer} is not there yet; its first line "
                 f"belongs verbatim in {SECOND_MODEL_HEADING} of {draft}; "
                 + next_step(f"{_tool('second_model.py')} wait {answer}")
             )
-        if status.startswith("WARNING:"):
-            result["second_model_warning"] = status
+        text = draft.read_text(encoding="utf-8")
         section = report_preflight._section(
-            report_preflight._visible(draft.read_text(encoding="utf-8")),
-            SECOND_MODEL_HEADING,
+            report_preflight._visible(text), SECOND_MODEL_HEADING
         )
-        if status not in section:
+        rows = [
+            line
+            for line in section
+            if line.startswith("|") and not re.match(r"\|\s*(?:Item\b|:?-)", line)
+        ]
+        found = {
+            ref.rpartition("#")[2]
+            for ref in report_preflight._guard()
+            ._artifact_from_text("outcome.md", text)[0]
+            .findings
+        }
+        lost = {ref for row in rows for ref in re.findall(r"EFF-\d+", row)} - found
+        items = second_model.reported(status)
+        problem = (
+            f"add {SECOND_MODEL_HEADING} with the first line of {answer} verbatim: {status}"
+            if status not in section
+            else f"{SECOND_MODEL_HEADING} has {len(rows)} rows for {items} reported items"
+            if len(rows) < items
+            else f"{', '.join(sorted(lost))} stands in {SECOND_MODEL_HEADING} and not in ## Findings"
+            if lost
+            else ""
+        )
+        if problem:
             raise WaveDriverError(
-                f"WAVE_DRIVER_PUBLICATION: add {SECOND_MODEL_HEADING} to {draft} "
-                f"with the first line of {answer} verbatim: {status}; " + next_step()
+                f"WAVE_DRIVER_PUBLICATION: {draft}: {problem}; " + next_step()
             )
 
     def sign_and_verify() -> str:
@@ -11828,9 +11855,11 @@ def _start_second_model(
     ledger: Path | None,
     launch: dict[str, Any],
 ) -> None:
+    """Start the other family's reading beside this review; a problem is a warning."""
     from tools import report_preflight, round_close, second_model
 
     answer = inputs.out / SECOND_MODEL_ANSWER
+    launch["second_model"] = str(answer)
     try:
         state = round_close.cycle_state(
             root, inputs.guide, ledger=ledger, amendments=inputs.budget_amendments
@@ -11839,19 +11868,22 @@ def _start_second_model(
         plan = _committed_artifact_path(
             root, inputs.head, state.package["Parent cycle"]
         )
-        base = _git(
+        if not round_close._visible_fields(
+            _committed_artifact_text(root, inputs.head, plan), "Second model"
+        ):
+            raise ValueError(
+                "this cycle was opened before the step existed, so nobody was told who "
+                "gets the code; the next cycle says it at its opening"
+            )
+        # The oldest line: a plan moved to another folder was added once.
+        added = _git(
             root,
-            "log",
-            "--reverse",
-            "--diff-filter=A",
-            "--format=%H",
-            inputs.head,
-            "--",
-            plan,
-        ).partition("\n")[0]
-        if not base:
-            raise ValueError(f"no commit added the cycle plan {plan}; " + next_step())
-        since = base
+            *("log", "--follow", "--diff-filter=A", "--format=%H"),
+            *(inputs.head, "--", plan),
+        ).split()
+        if not added:
+            raise ValueError(f"no commit added the cycle plan {plan}")
+        base = since = launch["second_model_base"] = added[-1]
         for outcome in sorted(
             state.closing, key=lambda report: facts.order(report.ref), reverse=True
         ):
@@ -11870,32 +11902,26 @@ def _start_second_model(
                 )
                 return
             break
-        writer = (
-            "codex"
-            if inputs.runtime == "codex"
-            else _second_model_writer(root, base, inputs.head)
-        )
         second_model.start(
             root=root,
             base=base,
             since=since,
             head=inputs.head,
             goal=goal,
-            writer=writer,
+            writer="codex"
+            if inputs.runtime == "codex"
+            else _second_model_writer(root, since, inputs.head),
             answer=answer,
         )
-        launch["second_model_base"] = base
-        launch["second_model"] = second_model.opening_note(root)
     except Exception as error:
         reason = " ".join(untail(error)[0].split()) or type(error).__name__
         warning = (
             f"WARNING: the second model did not read this change: {reason}. "
-            "See references/second-model.md to enable it."
+            "See references/second-model.md."
         )
-        try:
+        launch["second_model_warning"] = warning
+        with suppress(OSError):
             answer.write_text(warning + "\n", encoding="utf-8")
-        except OSError:
-            launch["second_model_warning"] = warning
 
 
 def _second_model_writer(root: Path, base: str, head: str) -> str:

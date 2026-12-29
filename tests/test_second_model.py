@@ -71,6 +71,9 @@ if args[0] in ('auth', 'login'):
         time.sleep(60)
     if mode == 'login':
         sys.exit(1)
+    if mode == 'late-switch':
+        (Path(os.environ['FAKE_SOURCE']) / '.plumbrule').mkdir()
+        (Path(os.environ['FAKE_SOURCE']) / '.plumbrule/second-model-off').touch()
     print(json.dumps({"loggedIn": True}))
     sys.exit(0)
 if args == ["--version"]:
@@ -130,9 +133,9 @@ print("ran real stand-in", file=sys.stderr)
 TABLE = "| # | new or inherited | severity | What goes wrong | Command | What it showed |\n|---|---|---|---|---|---|"
 answer = {
     "empty": "",
-    "refusal": "I cannot help with that.",
-    "clean": TABLE + "\nNothing went wrong.",
-}.get(mode, TABLE + "\n| 1 | new | Medium | row | true | reproduced |")
+    "refusal": TABLE + "\nI cannot help with that.",
+    "clean": TABLE + "\nCases run: 12",
+}.get(mode, TABLE + "\n| 1 | new | Medium | row | true | reproduced |\n\nCases run: 11")
 if runtime == "claude":
     print(json.dumps({"result": answer, "usage": {"input_tokens": 7, "output_tokens": 3,
          "cache_read_input_tokens": 4, "cache_creation_input_tokens": 1}}))
@@ -172,6 +175,7 @@ class SecondModelTests(unittest.TestCase):
         (self.repo / "app.py").write_text("verified\n")
         for directory in second_model.CYCLE_DIRS:
             self.write(directory + "secret.md", "cycle author material")
+        self.write("docs/plumbrule/critical-paths.md", "a project document")
         self.goal = "docs/impl-guides/example-goal.md"
         self.write(
             self.goal,
@@ -208,6 +212,7 @@ private scope
             "PATH": str(self.bin),
             "FAKE_OUTPUT": str(self.output),
             "FAKE_ORIGINAL": self.original,
+            "FAKE_SOURCE": str(self.repo),
             "PLUMBRULE_CODEX_BINARY": str(self.bin / "codex"),
             "CLAUDE_CONFIG_DIR": str(self.directory / "claude-config"),
         }
@@ -359,6 +364,35 @@ private scope
         self.assertFalse(Path(f"{self.answer}.log").exists())
         self.assertIn("is off", second_model.opening_note(linked))
 
+    def test_a_switch_that_comes_while_the_reading_gets_ready_still_stops_it(
+        self,
+    ) -> None:
+        self.launch("late-switch")
+        self.assertIn(second_model.OFF + " stands in", self.result())
+        self.assertFalse((self.output / "prompt").exists())
+
+    def test_a_main_checkout_nobody_can_find_stops_the_reading(self) -> None:
+        main = self.directory / "separate"
+        subprocess.run(
+            [
+                "git",
+                "init",
+                "-q",
+                "--separate-git-dir",
+                str(self.directory / "meta"),
+                str(main),
+            ],
+            check=True,
+        )
+        self.repo = main
+        (main / "app.py").write_text("x\n")
+        for name, value in (("user.name", "f"), ("user.email", "f@localhost")):
+            self.git("config", name, value)
+        self.commit("One")
+        linked = self.directory / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(linked))
+        self.assertIn("cannot be found", str(second_model.switched_off(linked, "HEAD")))
+
     def test_opening_note_says_who_gets_the_code_and_how_to_stop_it(self) -> None:
         with patch.dict(os.environ):
             os.environ.pop(second_model.DISABLE, None)
@@ -366,21 +400,23 @@ private scope
         for part in ("OpenAI", "Anthropic", second_model.OFF):
             self.assertIn(part, note)
 
-    def test_an_answer_without_its_table_is_no_reading(self) -> None:
+    def test_an_answer_that_names_no_case_it_ran_is_no_reading(self) -> None:
         self.launch("refusal")
         self.assertIn("WARNING", self.result())
-        self.assertIn("no findings table", self.result())
+        self.assertIn("does not say how many cases it ran", self.result())
 
     def test_a_reading_that_found_nothing_differs_from_no_reading(self) -> None:
         self.launch("clean")
         self.assertTrue(
             self.result().endswith(
-                "tokens: it reported no problem; tests that need node_modules or .venv were not run"
+                "tokens: 0 new, 0 inherited, it reported no problem, 12 cases run; tests that need node_modules or .venv were not run"
             )
         )
 
     def test_wait_returns_the_answer_or_ends_a_lost_reading(self) -> None:
         self.answer.write_text("Second model: read\n")
+        self.assertEqual(3, second_model.reported("x: 1 new, 2 inherited, 9 cases run"))
+        self.assertEqual(0, second_model.reported("WARNING: nothing was read"))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(0, second_model.main(["wait", str(self.answer)]))
         self.assertEqual("Second model: read\n", out.getvalue())
@@ -462,7 +498,7 @@ private scope
             ["refs/heads/review-base", "refs/heads/review-head"],
         )
         self.assertEqual(
-            facts["files"].splitlines(), ["app.py", "docs/audits/existing.md"]
+            facts["files"].splitlines(), ["app.py", "docs/plumbrule/critical-paths.md"]
         )
         self.assertEqual((facts["base"], facts["head"]), ("before\n", "verified\n"))
         self.assertNotEqual(facts["original"], 0)
@@ -474,9 +510,11 @@ private scope
         self.assertIn("criteria content", prompt)
         self.assertNotIn("Private title", prompt)
         self.assertNotIn("private scope", prompt)
-        self.assertTrue(
-            self.answer.read_text().endswith("| row | true | reproduced |\n")
-        )
+        answer = self.answer.read_text()
+        self.assertTrue(answer.endswith("reproduced |\n\nCases run: 11\n"))
+        # The copy stays beside the answer, so each command can be run again.
+        (kept,) = self.answer.parent.glob("second-model-*/repo")
+        self.assertIn(f"`{kept.resolve()}`", answer)
         return facts
 
     def test_claude_answer_and_copy_survive_the_launcher(self) -> None:
@@ -486,7 +524,7 @@ private scope
         status = self.result()
         self.assertRegex(
             status,
-            rf"^Second model: {MODEL} {EFFORT} read {self.since}\.\.{self.head} in \d+ min, 15 tokens: 1 new, 0 inherited; tests that need node_modules or \.venv were not run$",
+            rf"^Second model: {MODEL} {EFFORT} read {self.since}\.\.{self.head} in \d+ min, 15 tokens: 1 new, 0 inherited, 11 cases run; tests that need node_modules or \.venv were not run$",
         )
         facts = self.assert_copy()
         self.assertIn("-prior change", facts["diff"])
@@ -498,7 +536,7 @@ private scope
         self.assertTrue(status.startswith("Second model:"), status)
         self.assertTrue(
             status.endswith(
-                "10 tokens: 1 new, 0 inherited; tests that need node_modules or .venv were not run"
+                "10 tokens: 1 new, 0 inherited, 11 cases run; tests that need node_modules or .venv were not run"
             ),
             status,
         )
