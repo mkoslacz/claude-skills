@@ -352,7 +352,9 @@ python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --me
 
 exits 0. That requires three things. No gate input changed between the committed trees (see
 **Boundary**). `<I>` is committed and holds exactly one exit-0 `<check>` record at `<R>` with the same
-argv. Re-probing the recorded executables, interpreters and environment selectors returns identical
+argv. When no record there names `<check>`, a run of that same argv answers it, for `full regression` and
+`quality gates` only: a repository whose one command is both gates runs it once. A second command needs
+its own record. Re-probing the recorded executables, interpreters and environment selectors returns identical
 values: `gate-run` writes the producer's selector values beside its log as `<log>.environment.json`,
 the launch hands that file over, and `--environment <file>` makes `gate-reuse` check each value against
 the record's digest and re-probe under exactly those values, so a session with another `PATH`, such as

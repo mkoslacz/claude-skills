@@ -10155,10 +10155,63 @@ class FullGateIdentityReuseTests(GateRunFixture, unittest.TestCase):
             f"run at {self.measured}",
         )
         self.assert_refused(
-            self.reuse(gate="quality gates"),
+            self.reuse(gate="quality gates", command="sh lint.sh"),
             "records no `quality gates` run",
         )
         self.assert_refused(self.reuse(gate="smoke"), "gate 'smoke' is not one of")
+
+    def test_one_command_that_is_both_gates_is_reused_for_both(self) -> None:
+        # A live round recorded its one command as `full regression` only, and its
+        # verifier ran the same 371 s suite again for `quality gates`.
+        from tools import report_preflight
+
+        self.assertEqual(["full regression"], self.record["gates"])
+        result = self.reuse(gate="quality gates")
+        self.assertTrue(result["reusable"], result["reasons"])
+        self.assertEqual(self.record, result["identity"]["record"])
+        self.assertIsNone(
+            report_preflight.full_gate_currency_error(
+                self.root,
+                self.head,
+                "`sh check.sh` exit 0; stages 1/1; reused from "
+                f"`{self.measured[:7]}` per gate-reuse",
+                name="quality gates",
+                implementation_report=FULL_GATE_REPORT,
+            )
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    def test_a_run_never_answers_for_a_gate_with_its_own_command(self) -> None:
+        lint = {**self.record, "argv": ["sh", "lint.sh"], "gates": ["quality gates"]}
+        head = self.publish(full_gate_section(self.record, lint))
+        self.assert_refused(
+            self.reuse(head=head, gate="quality gates"),
+            "command `sh check.sh` differs from the recorded argv `sh lint.sh`",
+        )
+        self.assert_refused(
+            self.reuse(head=head, command="sh lint.sh"),
+            "command `sh lint.sh` differs from the recorded argv `sh check.sh`",
+        )
+
+    def test_a_run_reused_under_another_name_keeps_every_other_check(self) -> None:
+        cases = {
+            "red": ({**self.record, "exit": 1}, "exited 1"),
+            "other commit": (
+                {**self.record, "measured": "0" * 40},
+                "records no `quality gates` run",
+            ),
+        }
+        for case, (record, message) in cases.items():
+            with self.subTest(case=case):
+                head = self.publish(full_gate_section(record))
+                self.assert_refused(
+                    self.reuse(head=head, gate="quality gates"), message
+                )
+        head = self.publish(full_gate_section(self.record, self.record))
+        self.assert_refused(
+            self.reuse(head=head, gate="quality gates"),
+            "the reused run is ambiguous",
+        )
 
     def test_two_matching_records_are_ambiguous(self) -> None:
         head = self.publish(full_gate_section(self.record, self.record))

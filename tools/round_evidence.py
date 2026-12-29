@@ -756,7 +756,8 @@ FULL_GATE_RUN_SCHEMA = "full-gate-run-v1"
 FULL_GATE_RUNS_HEADING = "## Full-gate runs"
 # The verification report's two Global checks gate names, plus a project's
 # whole-set acceptance command.
-FULL_GATE_NAMES = ("full regression", "quality gates", "acceptance sweep")
+ACCEPTANCE_SWEEP = "acceptance sweep"
+FULL_GATE_NAMES = ("full regression", "quality gates", ACCEPTANCE_SWEEP)
 # Non-secret selectors that change gate results. Recorded only as digests.
 FULL_GATE_ENVIRONMENT = (
     "CI",
@@ -1772,11 +1773,12 @@ def full_gate_reuse(
     reasons.extend(
         f"implementation report {implementation_report}: {e}" for e in errors
     )
-    matching = [
-        record
-        for record in records
-        if gate in record["gates"] and record["measured"] == result["measured"]
-    ]
+    measured_records = [r for r in records if r["measured"] == result["measured"]]
+    matching = [record for record in measured_records if gate in record["gates"]]
+    if not matching and gate != ACCEPTANCE_SWEEP:
+        # One command that is both whole-tree gates runs once, under one name. A
+        # record that names this gate itself stays the only one that answers it.
+        matching = [r for r in measured_records if r["argv"] == identity["argv"]]
     if not matching:
         reasons.append(
             f"implementation report {implementation_report} records no `{gate}` run "
