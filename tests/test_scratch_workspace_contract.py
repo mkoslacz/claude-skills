@@ -2563,6 +2563,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             )
         )
 
+    @unittest.skipUnless(sys.platform == "darwin", "the managed child is macOS-only")
     def test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean(
         self,
     ) -> None:
@@ -2685,6 +2686,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             _ScratchWorkspace._kill_child_group(_WedgedDrain())
         self.assertEqual(closed, ["stdout", "stderr"])
 
+    @unittest.skipUnless(sys.platform == "darwin", "the managed child is macOS-only")
     def test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout(
         self,
     ) -> None:
@@ -5292,6 +5294,7 @@ with ScratchWorkspace(
                 checkout_alias,
             )
 
+    @unittest.skipUnless(sys.platform == "darwin", "the managed child is macOS-only")
     def test_external_temp_is_capacity_counted_and_removed_with_its_lease(self) -> None:
         """The owned resource contributes bytes before another owner is admitted."""
         workspace = ScratchWorkspace(
@@ -6082,10 +6085,15 @@ class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
             self.assertTrue(
                 observed.startswith(("proc-start:", "ps-lstart:")), observed
             )
-            with mock.patch.object(
-                scratch_workspace.subprocess,
-                "run",
-                side_effect=subprocess.TimeoutExpired(["ps"], 1.0),
+            with (
+                mock.patch.object(
+                    scratch_workspace.Path, "read_text", side_effect=OSError("no /proc")
+                ),
+                mock.patch.object(
+                    scratch_workspace.subprocess,
+                    "run",
+                    side_effect=subprocess.TimeoutExpired(["ps"], 1.0),
+                ),
             ):
                 self.assertIsNone(
                     scratch_workspace._process_start_identity(os.getpid())

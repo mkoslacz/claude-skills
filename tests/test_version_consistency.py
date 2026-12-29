@@ -57,7 +57,9 @@ BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
 # is what keeps the runner step bound to the docs — a command the pattern does not
 # match is a command no copy has to publish.
 WORKFLOW_RUN = re.compile(
-    rf"^\s*run: (python (?:-m coverage|{re.escape(GATE_RUNNER)})[^\n]*)$",
+    rf"^\s*run: (python3? (?:-m coverage|{re.escape(GATE_RUNNER)})[^\n]*?)"
+    # How many modules run at once is the runner host's own; it selects no test.
+    r"(?: --jobs \d+)?$",
     re.MULTILINE,
 )
 NODE_22_COVERAGE_PRECONDITION = (
@@ -843,9 +845,8 @@ class VersionConsistencyTests(unittest.TestCase):
             )
 
     def test_ci_runs_the_coverage_commands_the_docs_publish(self) -> None:
-        # The workflow is the fourth copy, but it is not byte-identical by construction:
-        # CI calls `python`, the docs call `python3`. The invariant is that the commands
-        # themselves match, so compare after normalising only the interpreter name.
+        # The workflow is the fourth copy. It says `python3` like the docs: a brief names
+        # the interpreter that wrote it, and `tools/codex` starts under `python3`.
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         ci_commands = WORKFLOW_RUN.findall(workflow)
         self.assertTrue(ci_commands, "workflow runs no coverage command")
@@ -853,7 +854,7 @@ class VersionConsistencyTests(unittest.TestCase):
         for command in ci_commands:
             with self.subTest(command=command):
                 self.assertIn(
-                    command.replace("python ", "python3 ", 1),
+                    command,
                     documented,
                     f"CI runs a coverage command the docs do not publish: {command}",
                 )
@@ -884,7 +885,7 @@ class VersionConsistencyTests(unittest.TestCase):
         documented = read_gate_blocks(ROOT)["CLAUDE.md"]
         for command in runner_commands:
             with self.subTest(command=command):
-                self.assertIn(command.replace("python ", "python3 ", 1), documented)
+                self.assertIn(command, documented)
 
     def test_a_drifted_gate_block_copy_is_detected(self) -> None:
         # Non-vacuity, derived from the rule rather than from today's matching copies:

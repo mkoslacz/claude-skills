@@ -16,11 +16,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import tests
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import reader_fence, second_model
+from tools import reader_fence, round_close, second_model, wave_driver
 
 PROJECT = Path(__file__).resolve().parents[1]
 MODEL = "claude-opus-5-6"
@@ -324,9 +325,17 @@ private scope
                 self.assertFalse(
                     self.answer.with_name(self.answer.name + ".part").exists()
                 )
+                if "could not be started or its result" in line:
+                    log = self.answer.with_name(self.answer.name + ".log")
+                    self.fail(f"{line}\n{log.read_text(errors='replace')}")
                 return line
             time.sleep(0.02)
         self.fail(f"No answer, log: {(self.output / 'answer.md.log').read_text()}")
+
+    def test_a_finished_descendant_does_not_lose_the_reading(self) -> None:
+        with patch.object(second_model.os, "killpg", side_effect=PermissionError(1)):
+            result = second_model._run([sys.executable, "-c", "print('read')"])
+        self.assertEqual((0, b"read\n"), (result.returncode, result.stdout))
 
     def test_missing_program_warns(self) -> None:
         (self.bin / "codex").unlink()
@@ -404,6 +413,38 @@ private scope
             note = second_model.opening_note(self.repo)
         for part in ("OpenAI", "Anthropic", "Goal and Business", second_model.OFF):
             self.assertIn(part, note)
+
+    def test_the_reading_starts_at_its_own_plan_not_at_a_similar_older_one(
+        self,
+    ) -> None:
+        steps = "".join(f"{step}. one step of every cycle\n" for step in range(20))
+        plans = "docs/impl-guides/review-cycle-delivery-{}.md"
+        for name in ("one", "two"):
+            self.write(plans.format(name), f"**Second model:** on\n{steps}{name}\n")
+            opened = self.commit(f"open {name}")
+        state = SimpleNamespace(
+            cycle=SimpleNamespace(facts=None),
+            package={"Parent cycle": plans.format("two")},
+            closing=(),
+        )
+        inputs = SimpleNamespace(
+            out=self.output,
+            guide="",
+            budget_amendments=(),
+            head=opened,
+            runtime="codex",
+        )
+        launch: dict[str, object] = {}
+        with (
+            patch.object(round_close, "cycle_state", return_value=state),
+            patch.object(second_model, "start") as start,
+        ):
+            wave_driver._start_second_model(self.repo, inputs, "", None, launch)
+        self.assertNotIn("second_model_warning", launch)
+        self.assertEqual(
+            (opened, opened),
+            (launch["second_model_base"], start.call_args.kwargs["since"]),
+        )
 
     def test_an_answer_that_names_no_case_it_ran_is_no_reading(self) -> None:
         self.launch("refusal")

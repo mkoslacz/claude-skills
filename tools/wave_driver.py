@@ -11873,17 +11873,11 @@ def _start_second_model(
                 "gets the code",
                 "The next cycle says it at its opening",
             )
-        # The oldest line: a plan moved to another folder was added once.
-        added = _git(
-            root,
-            *("log", "--follow", "--diff-filter=A", "--format=%H"),
-            *(inputs.head, "--", plan),
-        ).split()
-        if not added:
-            raise second_model.Unavailable(
-                f"no commit added the cycle plan {plan}", "Commit the plan"
-            )
-        base = since = launch["second_model_base"] = added[-1]
+        # Plans share a template: Git's default similarity reads one as a copy of an
+        # earlier cycle's, so only an exact move leads to an older commit.
+        base = since = launch["second_model_base"] = round_close._adding_commit(
+            root, inputs.head, plan
+        )
         for outcome in sorted(
             state.closing, key=lambda report: facts.order(report.ref), reverse=True
         ):

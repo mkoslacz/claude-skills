@@ -191,7 +191,9 @@ def history(
     `--follow` walks forward only; with `--reverse` Git drops the history beyond
     a rename. `-M100%` follows an exact move (a lifecycle root migration) and
     never a near-copy such as a successor ledger, a merge lists what it brings
-    in against its first parent, and paths stay unquoted.
+    in against its first parent, and paths stay unquoted. Git 2.56 also lists
+    commits of a merged branch that touch only other files, so an entry counts
+    only where it names the path followed so far.
     """
     listed = _git_text(
         root,
@@ -202,16 +204,19 @@ def history(
         "-M100%",
         "--diff-merges=first-parent",
         "--format=%x00%H",
-        "--name-only",
+        "--name-status",
         head,
         "--",
         path,
     )
     entries = []
     for chunk in listed.split("\0"):
-        lines = [line for line in chunk.splitlines() if line]
-        if len(lines) >= 2:
-            entries.append((lines[0], PhysicalPath(lines[-1])))
+        commit, *lines = [line for line in chunk.splitlines() if line] or [""]
+        for names in (line.split("\t")[1:] for line in lines):
+            if names[-1] == path:
+                entries.append((commit, path))
+                path = PhysicalPath(names[0])  # a move goes on under its old name
+                break
     return entries[::-1]
 
 

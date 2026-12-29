@@ -480,6 +480,21 @@ class SinkTests(unittest.TestCase):
             round_close._history(self.root, head, TOOLKIT),
         )
 
+    def test_history_drops_the_other_files_git_2_56_lists(self) -> None:
+        """What Git 2.56 prints for the older act once a branch with a newer one is merged."""
+        old, new, other = "docs/audits/old.md", "docs/plumbrule/audits/old.md", BARE
+        listed = (
+            f"\0merge\n\nA\t{other}\n\0move\n\nR100\t{old}\t{new}\n"
+            f"\0branch\n\nA\t{other}\n\0first\n\nA\t{old}\n\0before\n\nA\t{other}"
+        )
+        with mock.patch.object(lifecycle_paths, "_git_text", return_value=listed):
+            self.assertEqual(
+                lifecycle_paths.history(
+                    self.root, "HEAD", lifecycle_paths.PhysicalPath(new)
+                ),
+                [("first", old), ("move", new)],
+            )
+
     def test_read_artifact_keeps_each_sites_decoding(self) -> None:
         _repository(self.root, {BARE: b"one\r\ntwo \xff\r\n"})
         path = lifecycle_paths.physical_path(self.root, BARE)

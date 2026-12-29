@@ -219,8 +219,9 @@ def _run(
             stdout, stderr = process.communicate(data, timeout=timeout)
             return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
         finally:
-            # Descendants may still hold the pipes or ignore SIGTERM.
-            with contextlib.suppress(ProcessLookupError):
+            # Descendants may still hold the pipes or ignore SIGTERM. macOS answers
+            # EPERM, not ESRCH, while only an already finished one is left.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
 
 

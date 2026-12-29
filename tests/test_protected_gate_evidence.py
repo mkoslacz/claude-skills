@@ -486,6 +486,7 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
             self.assertEqual(1, subject.main(arguments))
         self.assertIn("actual broker-owned admission", errors.getvalue())
 
+    @unittest.skipUnless(sys.platform == "darwin", "needs a native macOS sandbox")
     def test_native_read_only_shell_reads_full_evidence_without_temp_writes(
         self,
     ) -> None:

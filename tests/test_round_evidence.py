@@ -2269,6 +2269,11 @@ class RoundEvidenceTests(unittest.TestCase):
             "maintenance.auto=true",
             "-c",
             "maintenance.autoDetach=false",
+            # Git's own strategy and threshold differ between versions.
+            "-c",
+            "maintenance.strategy=gc",
+            "-c",
+            "gc.auto=1",
             "commit",
             "-q",
             "--allow-empty",
@@ -2279,8 +2284,8 @@ class RoundEvidenceTests(unittest.TestCase):
             line.split(": ", 1)
             for line in evidence.git(root, "count-objects", "-v").decode().splitlines()
         )
-        expected_in_pack = {"legacy": "20", "new": "22"}[ARTIFACT_LAYOUT]
-        self.assertEqual(("2", expected_in_pack), (counts["packs"], counts["in-pack"]))
+        expected_in_pack = {"legacy": "18", "new": "20"}[ARTIFACT_LAYOUT]
+        self.assertEqual(("1", expected_in_pack), (counts["packs"], counts["in-pack"]))
 
     def test_an_unadmitted_recovery_refuses_outside_its_decision_range_scope_and_role(
         self,

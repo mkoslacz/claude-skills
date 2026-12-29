@@ -186,6 +186,7 @@ class SuiteGitFailSoftTests(unittest.TestCase):
             ),
             mock.patch.object(tempfile, "mkdtemp", side_effect=recording_mkdtemp),
             mock.patch.object(os, "symlink", side_effect=OSError("denied")),
+            mock.patch.object(sys, "platform", "darwin"),
         ):
             self.assert_untouched(tests.install_developer_git_on_path())
         self.assertEqual(len(created), 1)

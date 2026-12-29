@@ -421,7 +421,7 @@ def child_environment(layout: str | None) -> dict[str, str]:
     environ = {
         key: value
         for key, value in os.environ.items()
-        if key not in {SELECTOR, "PYTHONDONTWRITEBYTECODE"}
+        if key not in {SELECTOR, "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX"}
     }
     if layout is not None:
         environ[SELECTOR] = layout

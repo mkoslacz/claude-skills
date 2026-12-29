@@ -38,7 +38,6 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/round_evidence.py:_arm_unread_tracking": "Reads one byte of a path Git printed, to see whether access times move here.",
     "tools/second_model.py:switched_off": "Looks for the owner's switch file, never a lifecycle artifact.",
     "tools/second_model.py:_goal": "Reads the Goal document at the physical path launch-outcome resolved.",
-    "tools/wave_driver.py:_start_second_model": "Finds the commit that added the cycle plan at its resolved physical path.",
     "tools/report_kit.py:sign": "Reads the kit's own launch inputs, outside the lifecycle artifact roots.",
     "tools/report_kit.py:signed": "Reads the kit's own launch inputs, outside the lifecycle artifact roots.",
     "tools/review_evidence.py:_blob": "Reads a submodule gitlink payload while building review-evidence identity data.",

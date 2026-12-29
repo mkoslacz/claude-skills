@@ -423,6 +423,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             self.base_sha,
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_cli_resolves_installed_runner_and_preserves_foreign_source(self) -> None:
         """The fixed CLI works outside the toolkit and leaves source/Git bytes stable."""
         script = Path(scratch_workspace.__file__).resolve()
@@ -1021,6 +1022,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             )
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_run_probes_branch_runs_in_process_and_returns_json_evidence(self) -> None:
         """`main()`'s run-probes branch, driven without a child interpreter."""
         status_before = self._git(
@@ -1101,6 +1103,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertIn("managed probe worktree audit: error:", stderr)
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_foreign_git_hooks_cannot_escape_helper_materialization(self) -> None:
         """Per-command hook suppression prevents target hooks from writing anywhere."""
         hooks = self.repository / ".git" / "hooks"
@@ -1159,6 +1162,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         )
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_repeated_prepare_removes_live_attributes_before_reset(self) -> None:
         """A prior live `.gitattributes` leaf cannot activate a reset-time filter."""
         marker = self.root / "hostile-reset-filter-ran"
@@ -1243,6 +1247,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_probe_created_attributes_are_sanitized_before_next_reset(self) -> None:
         """An undeclared child-created attribute file cannot arm the next reset."""
         marker = self.root / "probe-created-attributes-filter-ran"
@@ -1325,6 +1330,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_external_attributes_are_neutralized_for_estimate_and_mutation(
         self,
     ) -> None:
@@ -1391,6 +1397,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_cli_preallocation_refusal_reports_clean_owner_closeout(self) -> None:
         """An oversized live spec is budgeted and refused with exact zero-state JSON."""
         script = Path(scratch_workspace.__file__).resolve()
@@ -1650,6 +1657,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             source_before["worktrees"],
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_cli_rejects_semantic_probe_failures_before_allocation(self) -> None:
         """Pinned blobs plus live snapshots prove every runnable semantic precondition."""
         tests = self.repository / "tests"
@@ -2362,6 +2370,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             )
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_cli_duplicate_owner_refusal_preserves_live_exact_owner(self) -> None:
         """A colliding invocation proves only its nonce absent and leaves the owner live."""
         owner = "worker:cli-duplicate-live"
