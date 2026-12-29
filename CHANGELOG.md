@@ -36,7 +36,7 @@ A cycle started on 16.13.19 can be finished with this version. A verification or
 
 ### Verification
 - The states of 197 recorded cycles are byte for byte those of 16.13.19, 527 recorded launches get the same answer, and none of 1,413 open findings is lost.
-- Seven live trials of one small task on copies of a small repository: two before the change, four during it, one on the final code (with Claude). To the first verified round the session that runs the cycle made 54 calls instead of 79 with Claude and 57 instead of 83 with Codex, in 30 and 29 minutes instead of 36. **A shorter whole cycle is not confirmed**: 46 minutes with two rounds against 39 with one (Claude), 35 against 40 (Codex), and the trials differ among themselves by more than that.
+- Seven live trials on copies of a small repository, with two small tasks, one for Claude and another for Codex, each the same before and after: two trials before the change, four during it, one on the final code (with Claude). To the first verified round the session that runs the cycle made 54 calls instead of 79 with Claude and 57 instead of 83 with Codex, in 30 and 29 minutes instead of 36. **A shorter whole cycle is not confirmed**: 46 minutes with two rounds against 39 with one (Claude), 35 against 40 (Codex), and the trials differ among themselves by more than that.
 - The trial on the final code met no refusal of a new command; every card was verified and every effect achieved. Its first verification found a real defect that the green tests had missed.
 - A second model read the change four times. The last small corrections were read only by their author and have tests.
 
