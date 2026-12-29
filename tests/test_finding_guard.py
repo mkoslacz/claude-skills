@@ -5441,6 +5441,20 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_cache_reuses_parse_and_isolates_results(self) -> None:
+        document = "cached ~~hidden~~ text\n\n```\nquoted\n```\n"
+        same_text = document.encode().decode()
+        with patch.object(GUARD, "_read_markdown", wraps=GUARD._read_markdown) as parse:
+            source, visible, quoted = GUARD._reader_visible(document)
+            expected = source.copy(), visible.copy(), quoted.copy()
+            source[0] = "changed source"
+            visible[0] = "changed visible line"
+            quoted.clear()
+
+            self.assertEqual(GUARD._reader_visible(same_text), expected)
+            self.assertEqual(parse.call_count, 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_reader_visible_masking_preserves_every_source_line(self) -> None:
         """Inline comments and strikes disappear without moving later lines.
 

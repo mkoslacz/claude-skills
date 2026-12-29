@@ -187,6 +187,19 @@ If the observable cannot be read now — the system is unreachable, the procedur
 access is missing — the value is `not read` plus the reason. It is recorded and carried forward, not
 resolved by assumption in either direction.
 
+At closing, conformance evidence the verification chain already holds for unchanged code is read, not
+run again:
+
+- The whole-tree gate, when `round_evidence.py gate-reuse` exits 0 (`references/full-measurements.md`,
+  **Consumer.**): `--implementation-report` is in the verification report's Verification moment,
+  `--measured` and `--environment` in its Global checks. When it refuses, run the gate.
+- A recorded probe, when `git diff --name-only <its measured commit> HEAD` names neither the card's
+  files, nor its tests, nor a module either of them imports. Rerun one you have a stated reason to doubt.
+
+Say in the report which evidence was read, at which commit, and which was measured afresh. This shortens
+nothing else: business criteria, effect readings, old version against new, what disappeared or got worse,
+behaviour nobody probed and a record that looks wrong are measured here.
+
 ### Step 4 — classify
 
 Each measured finding gets exactly one class. Three are the detection classes; `achieved` and

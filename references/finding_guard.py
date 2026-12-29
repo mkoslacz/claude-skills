@@ -22,6 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import lru_cache
 from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
@@ -510,12 +511,7 @@ _GATE_ORDER = tuple(GateId)
 
 
 class MarkdownReaderRoute(StrEnum):
-    """The one process-local Markdown reader revision, kept as a named value.
-
-    The memoized revision that once sat beside it was measured and deleted:
-    -5.3% parse CPU against +174% peak RSS. The uncached reader is now the sole
-    route, so this enum names a fact rather than offering a choice.
-    """
+    """The one Markdown reader revision; the spelling is the CLI's and stays."""
 
     FULL_NO_CACHE_V2 = "full-no-cache-v2"
 
@@ -556,10 +552,6 @@ def _disable_inline(parser: MarkdownIt) -> None:
 _BLOCK_ONLY = MarkdownIt(PRESET)
 _disable_inline(_BLOCK_ONLY)
 
-# The uncached reader is the executed reader, and the only one.  A memoizing
-# revision was measured beside it and deleted rather than enabled: -5.3% parse
-# CPU bought +174% peak RSS, so retaining the content map was the worse trade
-# on the corpus this guard actually reads.
 _MARKDOWN_READER_ROUTE = MarkdownReaderRoute.FULL_NO_CACHE_V2
 
 
@@ -633,6 +625,16 @@ def _reader_visible(content: str) -> tuple[list[str], list[str], dict[int, int]]
     through a table parser while the visible ref beside it remains, and `_naming_mentions` reuses it instead
     of keeping a second masking rule.
     """
+    source, visible, quoted = _cached_reader_visible(content)
+    # Report preflight restores fenced output in its visible lines.
+    raw = source.copy()
+    return raw, raw if source is visible else visible.copy(), quoted.copy()
+
+
+# A map of the whole corpus was measured and deleted: -5.3% CPU for +174% peak RSS.
+# Repeated reads of one text cluster together, so the last few texts are enough.
+@lru_cache(maxsize=16)
+def _cached_reader_visible(content: str) -> tuple[list[str], list[str], dict[int, int]]:
     needs_inline_mask = "<!--" in content or "~~" in content
     inline_blocks: list[tuple[int, int]] | None = [] if needs_inline_mask else None
     source, quoted = _read_markdown(content, inline_blocks)
