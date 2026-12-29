@@ -10484,13 +10484,13 @@ def publish(
         return named
 
     def note_second_model() -> str | None:
-        """The answer's first line; a missing reading is also said in the result."""
+        """The answer's first line; a missing or unclear reading is also said in the result."""
         from tools import second_model
 
         status = given.get("launch", {}).get(
             "second_model_warning"
         ) or second_model.status_line(launch / SECOND_MODEL_ANSWER)
-        if status and status.startswith("WARNING:"):
+        if status and (status.startswith("WARNING:") or "INCOMPLETE" in status):
             result["second_model_warning"] = status
         return status
 
@@ -10520,12 +10520,17 @@ def publish(
             .findings
         }
         lost = {ref for row in rows for ref in re.findall(r"EFF-\d+", row)} - found
-        items = second_model.reported(status)
+        items = (
+            second_model.unsettled(answer.read_text(encoding="utf-8"), section)
+            if answer.is_file()
+            else []
+        )
         problem = (
             f"add {SECOND_MODEL_HEADING} with the first line of {answer} verbatim: {status}"
             if status not in section
-            else f"{SECOND_MODEL_HEADING} has {len(rows)} rows for {items} reported items"
-            if len(rows) < items
+            else f"{SECOND_MODEL_HEADING} has no row for item {', '.join(map(str, items))} of {answer}: "
+            "give each item one row, and start its Item cell with the item's number"
+            if items
             else f"{', '.join(sorted(lost))} stands in {SECOND_MODEL_HEADING} and not in ## Findings: "
             "add it there or correct the Disposition of its row"
             if lost

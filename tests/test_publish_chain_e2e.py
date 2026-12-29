@@ -63,7 +63,7 @@ class PublishChainTests(base.DeliveryFlowFixture):
             draft.write("| Item | Evidence | Disposition |\n|---|---|---|\n")
             if disposition:
                 draft.write(
-                    f"| fixture regression | reproduced on the measured commit | {disposition} |\n"
+                    f"| 1 — fixture regression | reproduced on the measured commit | {disposition} |\n"
                 )
 
     def stub_implementation_report(
@@ -392,10 +392,14 @@ class PublishChainTests(base.DeliveryFlowFixture):
         written = draft.read_text(encoding="utf-8")
         answer.write_text(
             f"Second model: fixture read {head}..{head} in 1 min, 9 tokens: "
-            "1 new, 0 inherited, 11 cases run\n",
+            "1 new, 0 inherited, 11 cases run\n\n"
+            "| # | new or inherited | severity |\n|---|---|---|\n| 1 | new | Low |\n",
             encoding="utf-8",
         )
-        for disposition, said in ((None, "0 rows for 1"), ("EFF-01", "EFF-01 stands")):
+        for disposition, said in (
+            (None, "no row for item 1"),
+            ("EFF-01", "EFF-01 stands"),
+        ):
             draft.write_text(written, encoding="utf-8")
             self.copy_second_reading(disposition)
             code, dropped, _err = self.publish()

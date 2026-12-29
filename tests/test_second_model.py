@@ -461,8 +461,6 @@ private scope
 
     def test_wait_returns_the_answer_or_ends_a_lost_reading(self) -> None:
         self.answer.write_text("Second model: read\n")
-        self.assertEqual(3, second_model.reported("x: 1 new, 2 inherited, 9 cases run"))
-        self.assertEqual(0, second_model.reported("WARNING: nothing was read"))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(0, second_model.main(["wait", str(self.answer)]))
         self.assertEqual("Second model: read\n", out.getvalue())
@@ -480,6 +478,65 @@ private scope
         self.assertIn(
             "ended without an answer", str(second_model.status_line(self.answer))
         )
+
+    def test_no_way_of_writing_an_item_makes_it_disappear(self) -> None:
+        head = "| # | new or inherited | severity |\n|---|---|---|\n"
+        other = "\n| Command | Result |\n|---|---|\n| `x` | passed |\n\nCases run: 12\n"
+
+        def said(*kinds: str) -> str:
+            rows = "".join(f"| {n} | {k} | Low |\n" for n, k in enumerate(kinds, 1))
+            return second_model._reported(head + rows + other)
+
+        for new, inherited in (
+            ("new", "inherited"),
+            ("`new`", "`inherited`"),
+            ("**new**", "**Inherited**"),
+            ("**`New`**", "_inherited_"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(
+                    "1 new, 1 inherited, 12 cases run", said(new, inherited)
+                )
+        self.assertEqual(
+            "1 new, 0 inherited, INCOMPLETE: 1 neither new nor inherited, so settle "
+            "each, 12 cases run",
+            said("new", "regression"),
+        )
+        self.assertIn("it reported no problem", said())
+        rows = [f"| {n} | {k} | Low |" for n, k in ((1, "new"), (2, "inherited"))]
+        for label, answer in {
+            "no first bar": head + "\n".join(row[2:] for row in rows),
+            "an empty line before a row": head + "\n" + "\n\n".join(rows),
+            "a table for each": f"{head}{rows[0]}\n\n{head}{rows[1]}",
+            "another header": f"| Nr | New or inherited | S |\n|---|---|---|\n{rows[0]}\n{rows[1]}",
+            "no header": "\n".join(rows),
+            "a dash for a number": head + "\n".join(rows).replace("| 2 |", "| - |"),
+        }.items():
+            with self.subTest(label):
+                self.assertEqual(
+                    "1 new, 1 inherited, 12 cases run",
+                    second_model._reported(answer + "\n" + other),
+                )
+                self.assertEqual([1, 2], second_model.unsettled(answer + other, []))
+        self.assertIn("INCOMPLETE: it has no table", second_model._reported(other))
+
+    def test_each_item_is_settled_by_its_own_number(self) -> None:
+        answer = "".join(
+            f"| {n} | {kind} | Low |\n"
+            for n, kind in (("**1**", "new"), ("2", "odd"), ("3", "inherited"))
+        )
+        answer = f"| # | new or inherited | severity |\n|---|---|---|\n{answer}"
+        header = ["| Item | Evidence | Disposition |", "|---|---|---|"]
+
+        def left(*items: str) -> list[int]:
+            rows = [f"  | {item} | probe 7 | inherited |" for item in items]
+            return second_model.unsettled(answer, [*header, *rows])
+
+        self.assertEqual([], left("3 — c", "Item 1 — loses 2 rows", "**02** — b"))
+        self.assertEqual([2], left("1 — a", "1 — a", "3 — c"))
+        self.assertEqual([1, 2, 3], left())
+        self.assertEqual([1, 3], left("2 — a", "a regression", "loses 3 rows"))
+        self.assertEqual([], second_model.unsettled("WARNING: nothing was read", []))
 
     def test_only_the_disposition_says_where_an_item_went(self) -> None:
         # A live closing review was thrown away: its Evidence named the earlier

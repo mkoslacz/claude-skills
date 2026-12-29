@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -684,9 +685,37 @@ def _review(
     return model, effort, findings, tokens
 
 
-ROW = re.compile(r"(?m)^\|[^|]*\|\s*`?(new|inherited)`?\s*\|")
 CASES = re.compile(r"(?m)^\W*Cases run\W+([1-9]\d*)\b")
-COUNTS = re.compile(r": (\d+) new, (\d+) inherited\b")
+KINDS = ("new", "inherited")
+RULE = re.compile(r"\s*:?-+:?\s*")
+# "2", "**02**", "#2", "Item 2 — ...", but not the 2 of "loses 2 rows".
+NUMBER = re.compile(r"[\W_]*(?:[^\W\d_]{1,4}[\W_]*)?(\d+)")
+
+
+def _cells(line: str) -> list[str]:
+    return line.strip().strip("|").split("|")
+
+
+def _items(findings: str) -> list[tuple[int, str]] | None:
+    """The number and kind of each problem in the answer, or None where it has no
+    table of problems. Any row of that table is one, whatever its kind says, and so is
+    a row of a known kind anywhere else."""
+    items: list[tuple[int, str]] = []
+    seen = inside = False
+    lines = findings.splitlines()
+    for line, after in zip(lines, [*lines[1:], ""], strict=True):
+        cells = [cell.strip(" *_`").casefold() for cell in _cells(line)]
+        if len(cells) < 2:
+            inside = inside and not line.strip()
+        elif all(map(RULE.fullmatch, _cells(line))):
+            continue
+        elif len(_cells(after)) > 1 and all(map(RULE.fullmatch, _cells(after))):
+            inside = "new or inherited" in cells[1]
+            seen = seen or inside
+        elif inside or cells[1] in KINDS:
+            number = NUMBER.match(cells[0])
+            items.append((int(number[1]) if number else len(items) + 1, cells[1]))
+    return items if seen or items else None
 
 
 def _reported(findings: str) -> str:
@@ -696,17 +725,36 @@ def _reported(findings: str) -> str:
         raise Unavailable(
             "the reader's answer does not say how many cases it ran", RETRY
         )
-    kinds = ROW.findall(findings)
-    return (
-        f"{kinds.count('new')} new, {kinds.count('inherited')} inherited"
-        f"{'' if kinds else ', it reported no problem'}, {cases[1]} cases run"
+    items = _items(findings)
+    kinds = [kind for _, kind in items or ()]
+    new, inherited = kinds.count("new"), kinds.count("inherited")
+    said = f"{new} new, {inherited} inherited"
+    if items is None:
+        said += ", INCOMPLETE: it has no table of problems, so read the answer itself"
+    elif unknown := len(kinds) - new - inherited:
+        said += f", INCOMPLETE: {unknown} neither new nor inherited, so settle each"
+    elif not kinds:
+        said += ", it reported no problem"
+    return f"{said}, {cases[1]} cases run"
+
+
+def unsettled(answer: str, section: Sequence[str]) -> list[int]:
+    """The numbers of the answer's items that have no row of their own in the report."""
+    named = Counter(
+        int(number[1])
+        for row in _rows(section)[1]
+        if (number := NUMBER.match(row.partition("|")[0]))
     )
+    left = Counter(number for number, _ in _items(answer) or ()) - named
+    return sorted(left.elements())
 
 
-def reported(status: str) -> int:
-    """How many items the answer behind this first line holds."""
-    counts = COUNTS.search(status)
-    return sum(map(int, counts.groups())) if counts else 0
+def _rows(section: Sequence[str]) -> tuple[str, list[str]]:
+    """The header and the rows of the report's table."""
+    table = [x.strip().strip("|") for x in section if x.lstrip().startswith("|")]
+    header = next((row for row in table if re.match(r"\s*Item\b", row)), "")
+    rows = [r for r in table if r != header and not re.match(r"\s*:?-", r)]
+    return header, rows
 
 
 def dispositions(section: Sequence[str]) -> list[str]:
@@ -715,14 +763,9 @@ def dispositions(section: Sequence[str]) -> list[str]:
     Only the Disposition cell decides: Evidence may name an effect of an earlier
     round. A table without that last column, or an empty cell, is read whole.
     """
-    table = [line.strip().strip("|") for line in section if line.startswith("|")]
-    header = next((row for row in table if re.match(r"\s*Item\b", row)), "")
+    header, rows = _rows(section)
     decided = header.rpartition("|")[2].strip() == "Disposition"
-    return [
-        (row.rpartition("|")[2].strip() if decided else "") or row
-        for row in table
-        if row != header and not re.match(r"\s*:?-", row)
-    ]
+    return [(row.rpartition("|")[2].strip() if decided else "") or row for row in rows]
 
 
 def _untried(root: Path) -> str:

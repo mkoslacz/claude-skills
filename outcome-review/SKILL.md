@@ -230,8 +230,9 @@ the last round of the budget too: Closed finding names the finding whose card in
 measured `achieved`, with its own expected effect and severity. What the base shows too is `inherited`.
 
 Write `## Second model`: the file's first line verbatim, then a table `Item | Evidence | Disposition`
-(`EFF-nn`, `inherited` or `not reproduced`), one row per item. It stays empty for a warning, a range
-already read and a reading that reported no problem; the first line says which.
+(`EFF-nn`, `inherited` or `not reproduced`), one row per item, whose Item cell
+starts with the item's number. It stays empty for a warning, a range already read and a reading that
+reported no problem; the first line says which.
 
 Write the sections below, apply `references/runtime-execution.md` → `### Draft report preflight`
 while the report is editable, run the lossless check, and present the report. Every `EFF-nn` row appears
