@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.14.2] - 2026-12-29
+
+Repairs only. The second model reads the right range, and the test suite runs to its end on GitHub.
+
+### Fixed
+- **The second model could start at another cycle's plan.** Cycle plans share a template, and `git log --follow` reads a similar file as a copy, so the reading could begin at an older cycle and send and pay for its changes too. 47 of 102 real plans would have started too early. Only an exact move of the plan now leads to an older commit.
+- **A reading could be lost on macOS** with "the reader could not be started or its result could not be read": ending a process group that had already finished can answer "Operation not permitted". Measured: 2 of 1,800 commands before, 0 of 1,800 now.
+- **History on Git 2.56.** After a merge, `git log --follow` there also lists commits that touch only other files, and one of them could stand for the first write of an operator act. An entry now counts only where it names the file.
+- **The tests on GitHub.** The job stopped at its 15-minute limit; the suite needs about an hour there. It now runs four modules at once and has 90 minutes. Tests that need the macOS sandbox are skipped on Linux with their reason.
+
+### No longer done
+- GitHub does not check the coverage floor of `references/scratch_workspace.py`. The tests that cover its sandbox need macOS, and without them it reads 77% against a floor of 83%. The local release gate still checks it.
+- A cycle plan that one commit both moved and edited gets a warning instead of a reading by the second model. None of the 102 plans was moved that way.
+
+### Known and still open
+- An exact, unchanged copy of an older cycle's plan, edited only in a later commit, still leads the second model to the older cycle.
+
 ## [16.14.1] - 2026-12-29
 
 A repair of 16.14.0. A good closing review could be refused at its publication.

@@ -464,10 +464,10 @@ The full `python3 tools/concurrent_test_run.py` run includes the layout-differen
 Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration
 commit's block before trusting an unchanged count — a count is not a reading.
 
-**The published local block is the permanent release gate.** No CI run has
-executed this block: from 2026-07-30 GitHub refused `.github/workflows/tests.yml` itself, with zero
-jobs, because its job `env` read `runner.temp` (run 52483898988). That is repaired; no run has read
-the repaired file yet.
+**The published local block is the permanent release gate.** GitHub runs the same suite on Linux
+since 16.14.2, four modules at once within 90 minutes. There the tests that need the macOS sandbox
+are skipped, and so is the `references/scratch_workspace.py` floor they cover: only this block, run
+on macOS, answers for both.
 The Python-matrix and force-push-exemption questions have no executing CI subject under this policy.
 Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.yml/runs`,
 never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this
@@ -507,7 +507,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.14.1`.
+- Version: `16.14.2`.
 - The release notes and delivery history this section carried until 16.12.26 are in
   `docs/current-state-history.md`; `CHANGELOG.md` records every release.
 - A repair verification closes a prior **card-bound** `IV-nn` directly when every card it names is
