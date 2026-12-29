@@ -1713,6 +1713,17 @@ class Cards(NamedTuple):
     downgrades: frozenset[str]
 
 
+def _attempted(part: Segment, named: Set[str]) -> frozenset[str] | None:
+    """The cards of the attempt a verification reads: every report of the newest round
+    it names one of, never those of an older attempt it names beside them."""
+    for item in reversed(part.rounds):
+        if named & {report.ref for report in item.reports}:
+            return frozenset(
+                card for report in item.reports for card in report.record.results
+            )
+    return None
+
+
 def _unbacked_verdict(
     card: str, attempted: Set[str] | None, previously_verified: Set[str]
 ) -> str | None:
@@ -1734,20 +1745,13 @@ def card_states(cycle: Cycle, gaps: list[str]) -> Cards:
     wiped: set[str] = set()
     parts = cycle.chain.segments
     for part in parts:
-        reports = {
-            report.ref: report for item in part.rounds for report in item.reports
-        }
         for check in part.checks:
             act = cycle.acts.get(check.ref)
             failed_checks = unpassed_checks(check)
             if check is cycle.chain.head and act is None and failed_checks:
                 continue
-            # A later report of the same attempt cannot back an earlier verdict.
-            named = check.record.reports & reports.keys()
             attempted = (
-                {card for ref in named for card in reports[ref].record.results}
-                if named and not failed_checks
-                else None
+                None if failed_checks else _attempted(part, check.record.reports)
             )
             was = {
                 card
@@ -4516,7 +4520,7 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
             if admitted.reason:
                 yield f"{event.path}: {admitted.reason}"
             elif not unpassed_checks(event):
-                attempted = admitted.cards
+                attempted = _attempted(cycle.chain.segments[-1], record.reports)
     yield from report_preflight.remeasurement_declaration_errors(
         report_preflight._visible(event.text), event.artifact
     )

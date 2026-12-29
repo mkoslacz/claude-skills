@@ -4267,6 +4267,26 @@ class VerificationDraftTests(unittest.TestCase):
         self.assertEqual(state.spent, cycle.state().spent)
         self.assertEqual(frozenset(), cycle.state().cards.dirty)
 
+    def test_an_older_attempt_named_beside_the_newest_backs_no_verdict(self) -> None:
+        cycle = Package(self)
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+        head = cycle.verify("not checked", "verified")
+        cycle.put(
+            head,
+            cycle.text(head)
+            .replace("not checked", "verified")
+            .replace(
+                "**Source:**",
+                f"**Implementation report:** `{closures.IMPL_1}`\n**Source:**",
+                1,
+            ),
+        )
+        resumed = cycle.resume_()[1]
+        self.assertEqual(
+            (False, [identity(A)]), (resumed["cycle_complete"], resumed["dirty"])
+        )
+
     def test_a_split_attempt_reads_the_cards_from_both_named_reports(self) -> None:
         cycle = Package(self)
         head = cycle.verify("verified", "verified")
