@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.14.3] - 2026-12-29
+
+Repairs only. No item the second model reports can disappear by the way it is written or counted.
+
+### Fixed
+- **An item could vanish by its spelling.** The kinds `new` and `inherited` were read in one exact form. Bold, a capital or another word gave "it reported no problem", and an empty account passed `publish`. Emphasis and case no longer matter. A row of an unknown kind counts as an item, and it, or an answer without its table, is called `INCOMPLETE` in the first line and in the result of `publish`.
+- **One item written twice stood for two.** `publish` compared the number of rows. Each item now needs a row of its own, found by its number, and the refusal names the missing numbers.
+
+### No longer accepted
+- A `## Second model` table whose Item cells do not start with the item's number. A report written before the update is refused once, with the numbers it lacks; add them and run the same `publish` again.
+
+### Known and still open
+- Two closing reviews launched for the same commit, before either is published, each start a reading of their own.
+
 ## [16.14.2] - 2026-12-29
 
 Repairs only. The second model reads the right range, and the test suite runs to its end on GitHub.

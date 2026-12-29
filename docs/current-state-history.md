@@ -219,6 +219,7 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.14.1: `publish` reads where a second-model item went from its Disposition cell only.
   16.14.2: the second model starts at its own cycle's plan, history reads only entries that name the file (Git 2.56),
   and the suite runs to its end on GitHub.
+  16.14.3: `publish` settles each item of the second model by its number, and an unclear answer is `INCOMPLETE`.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
