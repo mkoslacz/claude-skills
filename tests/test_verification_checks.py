@@ -362,6 +362,9 @@ class FullGateCurrencyTests(unittest.TestCase):
 
     def declare_reports_unread(self):
         """The target gate's owner commits that its full gate reads no guide."""
+        self.commit(
+            "docs/impl-guides/standing.md", "# A document the gate leaves alone\n"
+        )
         self.measured = self.commit(
             BOUNDARY,
             json.dumps(

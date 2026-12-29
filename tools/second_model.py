@@ -63,11 +63,12 @@ def _atomic(answer: Path, text: str) -> None:
     part.replace(answer)
 
 
+def warning(reason: str, action: str) -> str:
+    return f"WARNING: the second model did not read this change: {reason}. {action}."
+
+
 def _warn(answer: Path, reason: str, action: str) -> None:
-    _atomic(
-        answer,
-        f"WARNING: the second model did not read this change: {reason}. {action}.",
-    )
+    _atomic(answer, warning(reason, action))
 
 
 def status_line(answer: Path) -> str | None:

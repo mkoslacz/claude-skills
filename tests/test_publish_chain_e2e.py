@@ -455,7 +455,10 @@ class PublishChainTests(base.DeliveryFlowFixture):
             launch,
         )
         self.second_start.assert_not_called()
-        self.assertIn("nobody was told", launch["second_model_warning"])
+        self.assertEqual(
+            (str(out / "second-model.md"), launch["second_model_warning"]),
+            (launch["second_model"], (out / "second-model.md").read_text().strip()),
+        )
 
     def test_two_calls_take_a_clean_round_to_a_complete_cycle(self) -> None:
         verification = self.verified("publish_two")

@@ -11871,9 +11871,10 @@ def _start_second_model(
         if not round_close._visible_fields(
             _committed_artifact_text(root, inputs.head, plan), "Second model"
         ):
-            raise ValueError(
+            raise second_model.Unavailable(
                 "this cycle was opened before the step existed, so nobody was told who "
-                "gets the code; the next cycle says it at its opening"
+                "gets the code",
+                "The next cycle says it at its opening",
             )
         # The oldest line: a plan moved to another folder was added once.
         added = _git(
@@ -11882,7 +11883,9 @@ def _start_second_model(
             *(inputs.head, "--", plan),
         ).split()
         if not added:
-            raise ValueError(f"no commit added the cycle plan {plan}")
+            raise second_model.Unavailable(
+                f"no commit added the cycle plan {plan}", "Commit the plan"
+            )
         base = since = launch["second_model_base"] = added[-1]
         for outcome in sorted(
             state.closing, key=lambda report: facts.order(report.ref), reverse=True
@@ -11914,11 +11917,15 @@ def _start_second_model(
             answer=answer,
         )
     except Exception as error:
-        reason = " ".join(untail(error)[0].split()) or type(error).__name__
-        warning = (
-            f"WARNING: the second model did not read this change: {reason}. "
-            "See references/second-model.md."
+        reason, action = (
+            error.args
+            if isinstance(error, second_model.Unavailable)
+            else (
+                " ".join(untail(error)[0].split()) or type(error).__name__,
+                "See references/second-model.md",
+            )
         )
+        warning = second_model.warning(reason, action)
         launch["second_model_warning"] = warning
         with suppress(OSError):
             answer.write_text(warning + "\n", encoding="utf-8")

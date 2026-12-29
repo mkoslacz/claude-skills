@@ -58,6 +58,8 @@ CLASSIFIED: dict[str, str] = {
     "references/review-cycle-phase-contract.py:_require_attempt_selection": (
         "Compares one attempt's exact cards with the selection it owes."
     ),
+    "tools/cycle_fold.py:_attempted": "Reads which cards one round's reports attempted.",
+    "tools/report_kit.py:_attempted_blocks": "Quotes the attempted cards' text from the guide.",
     "tools/cycle_fold.py:attempt_scope": "Checks the scope of one wave or of the whole attempt.",
     "tools/cycle_fold.py:attempt_selection": "Projects selectable cards from cycle state.",
     "tools/cycle_fold.py:attempt_admission": (

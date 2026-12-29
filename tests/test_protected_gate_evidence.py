@@ -41,6 +41,8 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
             )
         )
         (self.root / "input.md").write_bytes(b"original\n")
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        (self.root / "docs/impl-guides/standing.md").write_text("# Unread\n")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
         self.head = self.git("rev-parse", "HEAD")

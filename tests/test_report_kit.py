@@ -1528,9 +1528,11 @@ class ReportKitTests(unittest.TestCase):
             json.dumps({"command": "close", "steps": [{**gate, "detail": ""}]})
         )
         silent, _ = report_kit._wave_gate_evidence(self.run_dir, handover, prefill=True)
-        self.assertIn(
-            "blocked",
-            report_facts._gate_status({self.run_dir: silent}, [1], 1, repair=False),
+        self.assertEqual(
+            "wave 1: blocked",
+            report_facts._gate_status(
+                {self.run_dir: silent}, [1], 1, repair=False
+            ).partition(" — ")[0],
         )
         close.write_text(json.dumps({"steps": []}))
         unread, _ = report_kit._wave_gate_evidence(self.run_dir, handover, prefill=True)

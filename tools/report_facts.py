@@ -180,7 +180,7 @@ def prefilled(
 ) -> dict[str, Any]:
     """*template* with every value the records of *runs* hold."""
     runs, launches = list(launches_by_run), list(launches_by_run.values())
-    numbers = [launch.get("wave") for launch in launches]
+    numbers = [attempt_identity.record_value(launch, "wave") for launch in launches]
     writers = [row for row in receipts if attempt_identity.record_value(row, "cards")]
     owners = [row["owner"] for row in receipts if row not in writers]
     tiers = [

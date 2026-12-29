@@ -8957,6 +8957,7 @@ class GateRunFixture:
                 "fail.sh": count + "echo FAILED\nexit 1\n",
                 "dirty.sh": count + "touch left-behind.txt\n",
                 "src/app.py": "x = 1\n",
+                "docs/impl-guides/standing.md": "# A document the gate leaves alone\n",
                 BOUNDARY: boundary("docs/impl-guides/"),
             }
         )

@@ -568,6 +568,10 @@ def _repair_evidence(
     return evidence
 
 
+class _Unquotable(Exception):
+    """A writer's record the kit names with its state and path instead of quoting it."""
+
+
 def _writer_reports(
     root: Path,
     launches: Mapping[Path, Mapping[str, Any]],
@@ -607,7 +611,7 @@ def _writer_reports(
                     for path, receipt in matched
                     if receipt.get("terminal_state") != "complete"
                 ]:
-                    raise ValueError(", ".join(failures))
+                    raise _Unquotable(", ".join(failures))
                 integration = None
                 terminal: str | None
                 if agent.get("agy_member"):
@@ -631,7 +635,7 @@ def _writer_reports(
                         or Path(spec["prefix"]).resolve() != Path(prefix).resolve()
                         or spec["cards"] != cards
                     ):
-                        raise ValueError("executor specification differs from launch")
+                        raise _Unquotable("executor specification differs from launch")
                     try:
                         returned = workflow_codex.completed(spec, bind_record=False)
                     except ValueError as error:
@@ -645,7 +649,7 @@ def _writer_reports(
                             if source.is_file()
                             else []
                         )
-                        raise ValueError(
+                        raise _Unquotable(
                             "failed: " + ", ".join([str(error), *codes])
                         ) from error
                     terminal, statuses = (
@@ -665,7 +669,7 @@ def _writer_reports(
                             state or "PASS", integration_rows, []
                         )
                     ):
-                        raise ValueError(
+                        raise _Unquotable(
                             f"failed remeasurement in `{prefix}.integration.md`"
                         )
                     if integration_rows:
@@ -682,7 +686,7 @@ def _writer_reports(
                             row["terminal_state"]
                             for row in _codex_rollout_writers(bound)
                         ] != ["complete"]:
-                            raise ValueError("blocked: native turn did not complete")
+                            raise _Unquotable("blocked: native turn did not complete")
                         report = (
                             codex_native.final_message(Path(rows[0]["child_record"]))
                             or ""
@@ -690,7 +694,7 @@ def _writer_reports(
                     elif wave_driver._workflow_transcript_complete(rows):
                         report = wave_driver._workflow_final_text(rows)
                     else:
-                        raise ValueError("no completed reply")
+                        raise _Unquotable("no completed reply")
                     statuses, terminal = workflow_codex._executor_report_lines(
                         report, cards, require_complete=False
                     )
@@ -700,14 +704,21 @@ def _writer_reports(
                     if status == "FAILED"
                 ]
                 if terminal == "blocked" or failed:
-                    raise ValueError(
+                    raise _Unquotable(
                         ", ".join(
                             ["blocked" if terminal == "blocked" else "failed", *failed]
                         )
                     )
                 if not report.strip():
-                    raise ValueError("empty reply")
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                    raise _Unquotable("empty reply")
+            except (
+                _Unquotable,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as error:
                 evidence.append(
                     f"{name} ({', '.join(cards)}), source `{_display(source, root)}`: report unavailable ({untail(error)[0]})."
                 )
@@ -1106,14 +1117,14 @@ def generate(
             round_close.canonical_ref(f"{guide_ref}#{name}")
             for agent in _agents(launch)
             if agent.get("files") != []
-            for card in agent.get("cards") or ()
+            for card in attempt_identity.record_value(agent, "cards") or ()
             if isinstance(card, str)
             and (name := _guide_card(card, guide_ref, receipt_spellings))
         )
-        wave = launch.get("wave")
+        wave = attempt_identity.record_value(launch, "wave")
         if type(wave) is int:
             wave_numbers[run_path] = wave
-        context = launch.get("attempt_context")
+        context = attempt_identity.record_value(launch, "attempt_context")
         if context is not None:
             if not isinstance(context, str) or not context:
                 raise round_close.RoundCloseError(
@@ -1208,7 +1219,9 @@ def generate(
                 continue
             all_receipts.append(receipt)
             state = receipt.get("terminal_state")
-            if receipt.get("cards") and (owner := receipt.get("owner")):
+            if attempt_identity.record_value(receipt, "cards") and (
+                owner := receipt.get("owner")
+            ):
                 writer_receipts.append((path, names.get(owner) or owner, receipt))
             for card in attempt_identity.record_value(receipt, "cards") or ():
                 name = _guide_card(str(card), guide_ref, receipt_spellings)
