@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.14.0] - 2026-12-29
+
+A second model reads every verified change before a cycle closes, and work already done on the same code is not paid for again. No check, edge case or comparison with the old version was dropped.
+
+### Added
+- **A reading by a model of the other family, on by default.** When every card is verified, the closing review starts it beside itself: Codex reads what Claude wrote, Claude reads what Codex wrote. It looks for lost behaviour, untested cases and problems between the parts, and reports only what it reproduced. The review repeats each new item; a confirmed one is an ordinary `EFF` that opens the next round, also when the budget is spent, and an inherited one stays in the report.
+  - **It sends the tracked files of the change's base and head to OpenAI or Anthropic**, and the Goal and Business acceptance criteria sections of the Goal document, without history, untracked files, plans or reports. `open-cycle` says so before anything is sent. The file `.plumbrule/second-model-off`, committed or only in the main checkout, turns it off.
+  - A missing program, login, subscription, limit, sandbox or answer, or 40 minutes without one, is a warning in the report and in `publish`; the cycle goes on and the report never calls it a reading.
+- `gate-run` records under `unread_reads` which documents declared unread the gate opened. One such document refuses reuse of the run.
+- `open-cycle` prints `full_gate_boundary`: `declared`, `missing` or `malformed`.
+
+### Changed
+- **A green gate survives a commit of cycle documents** in a repository whose tests do not read them. The planner of the first guide settles that with two searches and returns the declaration; it used to be left to the operator and was usually missing.
+- **One command that is both the tests and the quality gates runs once.** Its run was recorded as `full regression` only, so the verifier was refused for `quality gates` and ran it again. The same command now answers for both; a separate quality command still needs its own run.
+- **The author of the implementation report** gets the round's evidence in one file, quoted: the attempted cards, the verifier's words, the writers' reports and the diff, and the shape of each answer.
+- **The closing review** reads the whole-tree gate and the recorded probes of unchanged code instead of running them again. Its own questions stay whole.
+- One Markdown text is parsed once while a check reads it again and again: the check of a closing report took 31 s instead of 55 s.
+
+### Fixed
+- A card called `verified` that its attempt did not cover counted in a committed report and was refused in a draft. One rule answers both, and `resume` names the card.
+- Code, a manifest such as `package.json`, a link, an executable or a removed document under a declared directory no longer passes as an unread document.
+- The GitHub workflow: since 2026-07-30 GitHub refused the file for `runner.temp` in a job's `env`, so no test has run there since. The documents blamed unpaid billing of a private repository; the repository is public.
+
+### Updating during a cycle
+- A cycle opened before this version sends no code, because nobody was told; it gets a warning instead.
+- A gate run recorded before this version is not reused across documents declared `unread`; the gate runs once more.
+- Going back in the middle of a cycle was not tried. The older version refuses a run record that has `unread_reads` and runs the gate again.
+
+### Known limits
+- The second model has no installed packages of your project (`node_modules`, `.venv`), so tests that need them do not run in its copy. Its first line says so.
+- It needs macOS: elsewhere there is no native sandbox and the step ends with a warning.
+- The measurement sees opened files, not a listing of names, a test of existence or a read through Git. Those rest on the planner's searches.
+- A confirmed new problem opens a round also when it is below the severity floor of the cycle, as every `EFF` does.
+- Whether GitHub now runs the workflow is known only after the first push of this version.
+
 ## [16.13.20] - 2026-12-29
 
 A cycle needs fewer commands from the session that runs it, and the tool writes down what it already knows. Who judges, how many agents judge and what makes a card verified did not change.

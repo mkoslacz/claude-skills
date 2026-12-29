@@ -213,6 +213,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.13.20: a cycle takes fewer commands: `round_close.py open-cycle` opens it, `report-kit` fills the implementation report
   and its author signs it with `report_kit.py sign`, `wave_driver.py publish` does every step after an agent returns.
   The Workflow stage that waited for Codex (the "launcher") is gone.
+  16.14.0: a second model of the other family reads the verified change beside the closing review (`tools/second_model.py`,
+  off with `.plumbrule/second-model-off`); a green gate survives cycle documents the tests do not read, and one command
+  that is both whole-tree gates is reused for both; the report author reads one evidence file of the round.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
