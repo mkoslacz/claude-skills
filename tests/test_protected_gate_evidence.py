@@ -244,7 +244,7 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
                 identity,
             )
             report = self.root / "docs/impl-guides/evidence-report.md"
-            report.parent.mkdir(parents=True)
+            report.parent.mkdir(parents=True, exist_ok=True)
             report.write_text(full_gate_section(self.record))
             self.git("add", "docs/impl-guides/evidence-report.md")
             self.git("commit", "-qm", "bind fixture gate report")

@@ -286,7 +286,7 @@ private scope
         mode: str = "ok",
         *,
         writer: str = "codex",
-        limit: float = 15,
+        limit: float = 90,
         admission: str = "stub",
         since: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
@@ -313,12 +313,12 @@ private scope
             env=self.env,
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=30,
             check=True,
         )
 
     def result(self) -> str:
-        deadline = time.monotonic() + 16
+        deadline = time.monotonic() + 95
         while time.monotonic() < deadline:
             if line := second_model.status_line(self.answer):
                 self.assertFalse(

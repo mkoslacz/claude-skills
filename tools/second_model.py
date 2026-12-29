@@ -28,7 +28,7 @@ from tools import reader_fence  # noqa: E402
 
 REVIEW_SECONDS = 40 * 60
 WAIT_SECONDS = 9 * 60  # one shell call of an agent ends after ten minutes
-PROBE_SECONDS = 8
+PROBE_SECONDS = 30  # each answers in a second; a busy host may need many more
 OFF = ".plumbrule/second-model-off"
 DISABLE = "PLUMBRULE_NO_SECOND_MODEL"
 # Plans, reports and registers, of this cycle and of older ones: the reader judges the
@@ -746,6 +746,9 @@ def _worker(options: argparse.Namespace, started: float, deadline: float) -> Non
         action = "Retry with the reader and local tools available"
     except Unavailable as error:
         reason, action = error.args
+    except subprocess.TimeoutExpired as error:
+        reason = f"{Path(error.cmd[0]).name} did not answer in {PROBE_SECONDS} s"
+        action = RETRY
     except Exception as error:
         print(error, file=sys.stderr)
         reason, action = (
