@@ -7745,6 +7745,10 @@ RECEIPT_ROLE_EXEMPTIONS = {
     "test_the_newest_stamped_guide_carries_distinct_card_headings": (
         "selects the newest name `GUIDE_STAMP` matches, a guide and never a report"
     ),
+    "tests/test_report_kit.py::CollectionCoverageTests": (
+        "generates its kit in a temporary repository, so the only verification or "
+        "report it can quote is the fixture's"
+    ),
     "tests/test_probe_runner.py::CommandLineTests": (
         "the probe runner started with the live root reads its spec's target file, "
         "never a lifecycle path"
@@ -9202,7 +9206,9 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
         self.assertEqual((0, ""), (status, error))
         record = json.loads(output)
         self.assertEqual(evidence.canonical_json(record), output)
-        self.assertEqual(set(evidence.FULL_GATE_RUN_KEYS), set(record))
+        self.assertEqual(
+            {*evidence.FULL_GATE_RUN_KEYS, evidence.FULL_GATE_UNREAD_READS}, set(record)
+        )
         self.assertEqual(1, self.gate_runs())
         self.assertEqual(self.fixture_git("rev-parse", "HEAD"), record["measured"])
         self.assertEqual(self.measured, record["measured"])
@@ -10242,7 +10248,10 @@ class GateEnvironmentHandoverTests(GateRunFixture, unittest.TestCase):
     def test_gate_run_writes_every_recorded_selector_value_beside_its_log(
         self,
     ) -> None:
-        self.assertEqual(set(evidence.FULL_GATE_RUN_KEYS), set(self.record))
+        self.assertEqual(
+            {*evidence.FULL_GATE_RUN_KEYS, evidence.FULL_GATE_UNREAD_READS},
+            set(self.record),
+        )
         data = json.loads(self.values.read_text(encoding="ascii"))
         self.assertEqual({"schema", "measured", "environment"}, set(data))
         self.assertEqual("full-gate-environment-v1", data["schema"])

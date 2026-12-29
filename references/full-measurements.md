@@ -391,9 +391,12 @@ does, the planner returns the ready file beside the Goal draft: `schema`
 `plumbrule-full-gate-boundary-v2`, `unread` (the exact directories, each ending in `/`) and `reason`
 naming the command and tests read. The coordinator commits it alone before `open-cycle`, whose
 `full_gate_boundary` field prints `declared`, `missing` or `malformed`. If the gate uses those documents
-or the planner cannot tell, there is no file and the gate runs again. `gate-run` checks the claim: it
-records under `unread_reads` each declared file the gate opened, and one such file refuses reuse. It
-cannot see a listing of names or a read through Git, so those rest on the planner's check.
+or the planner cannot tell, there is no file and the gate runs again. It is never a blanket `docs/`
+exemption. It covers the Markdown of those directories and the data under their `evidence/`, written or
+extended, never removed. `gate-run` checks the claim: `unread_reads` names each such file the gate
+opened, and one such file, or a run that could not measure it, refuses reuse. It cannot see a listing of
+names, a test of existence, a cloned copy (`cp -c`) or a read through Git, so those rest on the
+planner's check. Run the gate in its own clean clone, as `close-round` does: a reader beside it counts.
 This toolkit uses `receipt_roles` because its gate reads reports and `ReceiptRoleCensusTests` pins
 their whole-tree readers to the staged gates for `implementation` and `verification`. A boundary
 changed during a wave enters through the integration owner's `--integration-path`/`--integration-repair`.

@@ -328,15 +328,16 @@ class FullGateRecordContractTests(unittest.TestCase):
         boundary = reference.split("**Boundary.**", 1)[1].split(
             "**What it does not prove.**", 1
         )[0]
-        self.assertIn(
-            "A consumer whose reports are committed by "
-            "`lifecycle_gate_dispatch.py --execute --then-commit` declares a v2 "
-            "`receipt_roles` boundary (`implementation`, `verification`) and "
-            "commits it before its first `prepare`; a boundary committed during a "
-            "wave enters through the integration owner's `--integration-path`/"
-            "`--integration-repair`.",
-            " ".join(boundary.split()),
-        )
+        collapsed_boundary = " ".join(boundary.split())
+        for required in (
+            "the planner of the first guide",
+            "The coordinator commits it alone before `open-cycle`",
+            "the planner cannot tell, there is no file and the gate runs again",
+            "A boundary changed during a wave enters through the integration owner's "
+            "`--integration-path`/`--integration-repair`.",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, collapsed_boundary)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_block_that_runs_the_sweep_is_recorded_and_reused_as_one_command(

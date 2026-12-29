@@ -223,7 +223,9 @@ LIFECYCLE_ROOTS = (
     "docs/plumbrule/",
     "docs/cycle-state/",
 )
-_DOCUMENT_SUFFIXES = {".md", ".json", ".jsonl", ".txt", ".patch", ".diff", ".log"}
+# Beside Markdown a cycle writes data only as retained evidence; elsewhere the same
+# suffix may be a manifest a tool obeys (`package.json`, `requirements.txt`).
+_EVIDENCE_SUFFIXES = {".json", ".jsonl", ".txt", ".patch", ".diff", ".log"}
 FULL_GATE_BOUNDARY = ".plumbrule/full-gate-boundary.json"
 FULL_GATE_BOUNDARY_SCHEMA = "plumbrule-full-gate-boundary-v1"
 FULL_GATE_BOUNDARY_KEYS = ("schema", "unread", "reason")
@@ -641,6 +643,22 @@ def _receipt_exemptions(root: Path, comparison: Mapping[str, Any]) -> frozenset[
         return frozenset()
 
 
+def _cycle_document(path: str, old: str | None, new: str | None) -> bool:
+    """A plain document written or extended; a removed one may be what a test looks for."""
+    name = PurePosixPath(path)
+    return (
+        new is not None
+        and all(
+            entry is None or entry.startswith("100644 blob ") for entry in (old, new)
+        )
+        and (
+            name.suffix == ".md"
+            or name.suffix in _EVIDENCE_SUFFIXES
+            and "evidence" in name.parts[:-1]
+        )
+    )
+
+
 def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any]:
     """The committed-tree half of ``full_gate_reuse``."""
     result: dict[str, Any] = {
@@ -690,14 +708,7 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
         old, new = before.get(path), after.get(path)
         if old == new:
             continue
-        if (
-            path.startswith(unread)
-            and PurePosixPath(path).suffix in _DOCUMENT_SUFFIXES
-            and all(
-                entry is None or entry.startswith("100644 blob ")
-                for entry in (old, new)
-            )
-        ):
+        if path.startswith(unread) and _cycle_document(path, old, new):
             result["changed_declared_unread"].append(path)
             continue
         if path.startswith(LIFECYCLE_ROOTS):
@@ -714,7 +725,7 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
             )
         elif path.startswith(unread):
             reasons.append(
-                f"gate input changed: {path} (unread exempts only non-executable documents)"
+                f"gate input changed: {path} (unread exempts only cycle documents that still stand)"
             )
         elif path.startswith(LIFECYCLE_ROOTS):
             undeclared_lifecycle = True
@@ -1077,10 +1088,9 @@ def _rewind_atimes(root: Path, paths: Sequence[str]) -> dict[str, int]:
     """Set the access times back so that the next read of a file moves its own.
 
     `os.utime` always sets both times, and the new ctime makes the gate's own
-    `git status` read every file; `touch -a` leaves the ctime alone on APFS.
-    Where it does not, nothing can be measured.
+    `git status` read every file; `touch -a` leaves the ctime alone on APFS. Where
+    it does not, such a gate reads as one that opened them and runs again.
     """
-    before = [(root / path).lstat().st_ctime_ns for path in paths]
     for start in range(0, len(paths), 500):
         subprocess.run(
             ["touch", "-a", "-t", "200001010000", "--", *paths[start : start + 500]],
@@ -1088,10 +1098,7 @@ def _rewind_atimes(root: Path, paths: Sequence[str]) -> dict[str, int]:
             check=True,
             capture_output=True,
         )
-    after = [(root / path).lstat() for path in paths]
-    if [info.st_ctime_ns for info in after] != before:
-        return {}
-    return dict(zip(paths, (info.st_atime_ns for info in after), strict=True))
+    return {path: (root / path).lstat().st_atime_ns for path in paths}
 
 
 def _read_since(root: Path, armed: Mapping[str, int]) -> list[str]:
@@ -1102,16 +1109,16 @@ def _read_since(root: Path, armed: Mapping[str, int]) -> list[str]:
     ]
 
 
-def _arm_unread_tracking(root: Path, measured: str) -> dict[str, int]:
-    """The declared-unread files and their access times, or nothing to compare."""
+def _arm_unread_tracking(root: Path, measured: str) -> dict[str, int] | None:
+    """The declared-unread files and their access times; None when unmeasurable."""
     try:
         boundary = full_gate_boundary(root, tree(root, measured, FULL_GATE_BOUNDARY))
         prefixes = boundary["unread"]
+        if not prefixes:
+            return None
         paths = sorted(
             path
-            for path, entry in (
-                tree(root, measured, *prefixes) if prefixes else {}
-            ).items()
+            for path, entry in tree(root, measured, *prefixes).items()
             if entry.split()[0] in _REGULAR_MODES
         )
         if not paths:
@@ -1123,22 +1130,23 @@ def _arm_unread_tracking(root: Path, measured: str) -> dict[str, int]:
             .decode()
             .removesuffix("\n")
         )
-        time.sleep(max(0, index.stat().st_mtime_ns // 10**9 + 1 - time.time()))
+        time.sleep(min(1, max(0, index.stat().st_mtime_ns // 10**9 + 1 - time.time())))
         git(
             root,
             *("update-index", "--refresh", "--ignore-submodules"),
             "--force-write-index",
         )
         probe = _rewind_atimes(root, paths[:1])
-        (root / paths[0]).read_bytes()
-        return _rewind_atimes(root, paths) if _read_since(root, probe) else {}
+        with (root / paths[0]).open("rb") as stream:
+            stream.read(1)
+        return _rewind_atimes(root, paths) if _read_since(root, probe) else None
     except (
         OSError,
         subprocess.CalledProcessError,
         RoundEvidenceError,
-        UnicodeDecodeError,
+        ValueError,
     ):
-        return {}
+        return None
 
 
 def _inside(root: Path, directory: Path) -> bool:
@@ -1292,7 +1300,7 @@ def full_gate_run(
             ) from error
         ended_at = _utc_instant()
         observed: dict[str, list[str]] = {}
-        if watched:
+        if watched is not None:
             with contextlib.suppress(OSError):
                 read = _read_since(root, watched)
                 observed[FULL_GATE_UNREAD_READS] = read[:FULL_GATE_UNREAD_READS_KEPT]
@@ -1786,21 +1794,21 @@ def full_gate_reuse(
         reasons.append(
             f"the recorded `{gate}` run at {result['measured']} exited {record['exit']}"
         )
-    if result["changed_declared_unread"]:
-        prefixes = tuple(result["boundary"]["unread"])
-        first_read = next(
-            (
-                path
-                for path in record.get(FULL_GATE_UNREAD_READS, [])
-                if path.startswith(prefixes)
-            ),
-            None,
-        )
-        if first_read and not _receipt_exemptions(root, result).issuperset(
-            result["changed_declared_unread"]
-        ):
+    unproven = set(result["changed_declared_unread"]) - (
+        _receipt_exemptions(root, result)
+        if result["changed_declared_unread"]
+        else set()
+    )
+    if unproven:
+        read = record.get(FULL_GATE_UNREAD_READS)
+        if read is None:
             reasons.append(
-                f"the recorded `{gate}` run read {first_read}, which the boundary declares unread"
+                f"the recorded `{gate}` run does not say whether it read the documents "
+                "the boundary declares unread"
+            )
+        elif read:
+            reasons.append(
+                f"the recorded `{gate}` run read {read[0]}, which the boundary declares unread"
             )
     if identity["argv"] is not None and identity["argv"] != record["argv"]:
         reasons.append(
