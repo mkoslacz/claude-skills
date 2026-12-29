@@ -10512,11 +10512,7 @@ def publish(
         section = report_preflight._section(
             report_preflight._visible(text), SECOND_MODEL_HEADING
         )
-        rows = [
-            line
-            for line in section
-            if line.startswith("|") and not re.match(r"\|\s*(?:Item\b|:?-)", line)
-        ]
+        rows = second_model.dispositions(section)
         found = {
             ref.rpartition("#")[2]
             for ref in report_preflight._guard()
@@ -10530,7 +10526,8 @@ def publish(
             if status not in section
             else f"{SECOND_MODEL_HEADING} has {len(rows)} rows for {items} reported items"
             if len(rows) < items
-            else f"{', '.join(sorted(lost))} stands in {SECOND_MODEL_HEADING} and not in ## Findings"
+            else f"{', '.join(sorted(lost))} stands in {SECOND_MODEL_HEADING} and not in ## Findings: "
+            "add it there or correct the Disposition of its row"
             if lost
             else ""
         )

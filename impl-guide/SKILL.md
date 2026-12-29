@@ -219,7 +219,7 @@ When a card implements a package-derived OP finding, follow Rule 17 in
 `references/impl-guide-areas-10-18.md`.
 
 A card quoting a gate-run record admits its base by `python3 <toolkit>/tools/round_evidence.py
-gate-reuse --measured <record's measured> --head HEAD` exiting 0, not commit equality; the consumer
+gate-reuse --root <repo> --measured <record's measured> --head HEAD` exiting 0, not commit equality; the consumer
 declares lifecycle roots unread in `.plumbrule/full-gate-boundary.json`.
 
 A card whose fixture binds a Unix socket names, in its DoD, the bytes the kernel is handed measured

@@ -708,6 +708,22 @@ def reported(status: str) -> int:
     return sum(map(int, counts.groups())) if counts else 0
 
 
+def dispositions(section: Sequence[str]) -> list[str]:
+    """Where each row of the report's table says its item went.
+
+    Only the Disposition cell decides: Evidence may name an effect of an earlier
+    round. A table without that last column, or an empty cell, is read whole.
+    """
+    table = [line.strip().strip("|") for line in section if line.startswith("|")]
+    header = next((row for row in table if re.match(r"\s*Item\b", row)), "")
+    decided = header.rpartition("|")[2].strip() == "Disposition"
+    return [
+        (row.rpartition("|")[2].strip() if decided else "") or row
+        for row in table
+        if row != header and not re.match(r"\s*:?-", row)
+    ]
+
+
 def _untried(root: Path) -> str:
     """Only tracked files are copied, so tests on installed packages did not run."""
     found = [n for n in ("node_modules", ".venv", "venv") if (root / n).is_dir()]

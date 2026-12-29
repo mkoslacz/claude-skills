@@ -440,6 +440,24 @@ private scope
             "ended without an answer", str(second_model.status_line(self.answer))
         )
 
+    def test_only_the_disposition_says_where_an_item_went(self) -> None:
+        # A live closing review was thrown away: its Evidence named the earlier
+        # round's EFF-01, and publication took it for a finding it had left out.
+        row = "| 6 — a false warning | a | b, which EFF-01 asked for | inherited |"
+        header, rule = "| Item | Evidence | Disposition |", "|---|---|---|"
+        read = second_model.dispositions
+        self.assertEqual(["inherited"], read(["line", "", header, rule, row]))
+        self.assertEqual(["EFF-02"], read([header, rule, "| 1 | probe 3 | EFF-02 |"]))
+        # Without a decided last cell the whole row is read, as before.
+        for section in (
+            ["| Item | Disposition | Evidence |", rule, "| 1 | EFF-02 | probe 3 |"],
+            [header, rule, "| 1 | EFF-02 | |"],
+            ["| 1 | EFF-02 | probe 3 |"],
+        ):
+            with self.subTest(section=section):
+                (left,) = read(section)
+                self.assertRegex(left, "EFF-02")
+
     def test_preflight_sandbox_refusal(self) -> None:
         self.launch(admission="missing")
         self.assertIn("no native command sandbox", self.result())
