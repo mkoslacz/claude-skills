@@ -155,6 +155,7 @@ def prefilled(
     guide_text: str,
     runs: Sequence[Path],
     collections: Sequence[Path],
+    captured_gates: Mapping[Path, dict[str, Any]],
     probe_owed: bool,
     report_path: str,
 ) -> dict[str, Any]:
@@ -175,9 +176,7 @@ def prefilled(
         for agent in _json(run / "tier-resolution.json")["agents"]
     ]
     final, gates = _final_tests(runs[-1])
-    wave_gates = {
-        wave: _wave_gate(run) for wave, run in zip(numbers, runs, strict=True)
-    }
+    wave_gates = dict(zip(numbers, map(captured_gates.__getitem__, runs), strict=True))
     modes = {
         wave: gate["argv"][gate["argv"].index("--workspace-mode") + 1]
         for wave, gate in wave_gates.items()

@@ -179,6 +179,184 @@ class ReportKitTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def generate_kit(self, output: Path | None = None) -> Path:
+        destination = output or self.output
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide,
+            run_dirs=[self.run_dir],
+            collections=[self.collection],
+            output_dir=destination,
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+        return destination
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_round_evidence_copies_every_attempted_card_and_names_missing_report(
+        self,
+    ) -> None:
+        cards = ["IMPL-1", "IMPL-2", "IMPL-3"]
+        self._write_receipt(cards)
+        guide_text = self.guide.read_text()
+        self.guide.write_text(
+            f"## Cards\n\n{guide_text}## Execution plan\n\nUnrelated launch prose.\n"
+        )
+        record = self.run_dir / "records" / "agent-1.jsonl"
+        record.parent.mkdir()
+        returned = "IMPL-1: OK\nIMPL-2: OK\n\nTerminal state: complete"
+        record.write_text(json.dumps({"role": "assistant", "content": returned}) + "\n")
+        missing = record.with_name("agent-2.jsonl")
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps(
+                {
+                    "agents": [
+                        {"name": "Agent 1", "cards": cards[:2], "record": str(record)},
+                        {"name": "Agent 2", "cards": cards[2:], "record": str(missing)},
+                    ]
+                }
+            )
+        )
+        evidence = (self.generate_kit() / "round-evidence.md").read_text()
+        for card in round_close.CARD_BLOCK.finditer(guide_text):
+            self.assertIn(card[0].rstrip(), evidence)
+        self.assertNotIn("Unrelated launch prose.", evidence)
+        self.assertIn(str(record.relative_to(self.root)), evidence)
+        self.assertIn(returned, evidence)
+        self.assertIn(str(missing.relative_to(self.root)), evidence)
+        self.assertIn("report unavailable", evidence)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_repair_evidence_copies_the_selected_row_section_and_open_iv(self) -> None:
+        self._write_receipt(["IMPL-2"])
+        guide = self.guide.relative_to(self.root).as_posix()
+        feedback = self.guide.with_name("fixture-verify-report-20261207-1300.md")
+        prior = "docs/impl-guides/fixture-impl-report-20261207-1200.md"
+        row = f"| `{guide}#IMPL-2` | partial | The reading said **old value**. |"
+        iv = "| IV-02 | Probe defect | IMPL-2 | Re-run the exact command. |"
+        detail = (
+            "### IMPL-2 — Retry\n\nThe verifier recorded `value = 0`.\n\n"
+            "```text\n## Output from the command\nvalue = 0\n```"
+        )
+        feedback.write_text(
+            f"**Source:** `{guide}`, `{prior}`, `none`\n\n"
+            "## Card verification\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide}#IMPL-1` | verified | Other card. |\n{row}\n\n"
+            "## Per-card verification\n\n### IMPL-1 — Other card\n\nOther prose.\n\n"
+            f"{detail}\n\n"
+            "## Findings\n\n| ID | Type | Location | Recommendation |\n"
+            "|---|---|---|---|\n"
+            f"| IV-01 | Probe defect | IMPL-2 | Already closed. |\n{iv}\n"
+        )
+        context = self.root / "attempt.json"
+        feedback_ref = feedback.relative_to(self.root).as_posix()
+        context.write_text(
+            json.dumps(
+                {
+                    "attempted_cards": [f"{guide}#IMPL-2"],
+                    "state": {"open_target_ivs": [f"{feedback_ref}#IV-02"]},
+                }
+            )
+        )
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"verification": feedback_ref, "attempt_context": str(context)})
+        )
+        evidence = (self.generate_kit() / "round-evidence.md").read_text()
+        for present in ("### IMPL-2: card 2", row, detail, iv, feedback_ref, prior):
+            self.assertIn(present, evidence)
+        for absent in ("IMPL-1", "IMPL-3", "Other prose.", "IV-01"):
+            self.assertNotIn(absent, evidence)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_brief_gives_open_values_the_published_template_shapes(self) -> None:
+        self._write_receipt(["IMPL-1"])
+        brief = (self.generate_kit() / "signer-brief.md").read_text()
+        template = round_close.report_template(ROOT / "start-impl" / "SKILL.md")
+        self.assertNotIn("start-impl/SKILL.md", brief)
+        self.assertIn("round-evidence.md", brief)
+        for sample in (
+            "- **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)",
+            "  to — both named; requested coordinates and any decision ref under Delegated routing authority;",
+            "[cards that differed from the guide, and why]",
+            "- State: `implemented | partial | blocked`",
+            "| `{exact guide path}#IMPL-01` | implemented | commit + strongest test + reading |",
+        ):
+            with self.subTest(sample=sample):
+                self.assertIn(sample, template)
+                self.assertIn(sample, brief)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_round_diff_and_comment_are_literal_or_have_a_full_diff_command(
+        self,
+    ) -> None:
+        def git(*args: str) -> str:
+            return subprocess.check_output(
+                ["git", "-C", str(self.root), *args], text=True
+            ).strip()
+
+        git("init", "--quiet")
+        git("config", "user.name", "Report Kit")
+        git("config", "user.email", "kit@example.test")
+        source = self.root / "fixture.py"
+        source.write_text("# Retain the import order.\nanswer = 0\n")
+        git("add", source.name)
+        git("commit", "--quiet", "-m", "Record the base")
+        base = git("rev-parse", "HEAD")
+        self._write_receipt(["IMPL-1"])
+        collection = json.loads(self.collection.read_text())
+        collection["receipts"][0].update(
+            actual_changed_paths=[source.name],
+            expected_base=base,
+            workspace_closeout="ok",
+        )
+        self.collection.write_text(json.dumps(collection))
+        guide_text = self.guide.read_text()
+        self.guide.write_text(
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1\n\n"
+            "- **Agent 1** — IMPL-1 — reasoning: standard\n\n"
+            f"## Cards\n\n{guide_text}"
+        )
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"base": base, "wave": 1})
+        )
+        close = self.run_dir / "close-round"
+        close.mkdir()
+        (close / "handover.md").write_text(
+            "## Steps\n\n| # | Step | Status | Exit | Detail |\n"
+            "|---|---|---|---|---|\n| 2 | close | ok | 0 | done |\n"
+        )
+        (close / "02-close.out").write_text(
+            json.dumps(
+                {
+                    "command": "close",
+                    "steps": [{"step": "gate", "exit": 0, "detail": "ą" * 363}],
+                }
+            )
+        )
+        for name, value in (("short", "2"), ("long", repr("x" * 100_000))):
+            with self.subTest(diff=name):
+                source.write_text(f"# Retain the import order.\nanswer = {value}\n")
+                git("add", source.name)
+                git("commit", "--quiet", "-m", f"Record the {name} diff")
+                destination = self.generate_kit(self.root / name)
+                facts = json.loads((destination / "facts-draft.json").read_text())
+                brief = (destination / "signer-brief.md").read_text()
+                gate = facts["sections"]["Summary"]["fields"]["Wave gate exit status"]
+                self.assertEqual("wave 1: 0 (marker present, log 726B)", gate)
+                self.assertIn(gate, brief)
+                self.assertNotIn("gate exit 0, log unavailable", brief)
+                evidence = (destination / "round-evidence.md").read_text()
+                self.assertIn("# Retain the import order.\n", evidence)
+                head = git("rev-parse", "HEAD")
+                if name == "short":
+                    self.assertIn(git("diff", base, head), evidence)
+                else:
+                    self.assertIn(f"{base} {head}", evidence)
+                    self.assertIn(f"M\t{source.name}\n", evidence)
+                    self.assertIn("full diff", evidence)
+                    self.assertNotIn("x" * 10_000, evidence)
+
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_report_kit_cli_writes_the_single_authors_brief_hash_and_route_script(
         self,
@@ -221,6 +399,7 @@ class ReportKitTests(unittest.TestCase):
                 "facts-draft.json",
                 "required-readings.json",
                 "diff.json",
+                "round-evidence.md",
                 "artifact-path.txt",
                 "launch-inputs.json",
             },
@@ -243,7 +422,10 @@ class ReportKitTests(unittest.TestCase):
         self.assertIn(f"tools/report_kit.py sign {self.output.resolve()}", brief)
         # The signer never has to find the toolkit that wrote its brief.
         self.assertNotIn("<resolved-toolkit>", brief)
-        self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
+        self.assertNotRegex(
+            brief.partition("The published examples follow.")[0],
+            r"\{[A-Z][A-Z0-9_]*\}",
+        )
         self.assertIn(str(self.run_dir.relative_to(self.root)), brief)
         self.assertIn(str(self.collection.relative_to(self.root)), brief)
         for number in range(1, 4):

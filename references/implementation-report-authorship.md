@@ -29,9 +29,12 @@ section. Before signing or committing the editable draft, run
 by the signer below. The author's last preflight before returning adds `--staged-gate`, per
 `references/report-draft-preflight.md`; the signer brief carries that step.
 
-Run `round_close.py report-kit` after the final close. From the guide, run directories and collections
-it fills every value the records hold into `facts-draft.json` and writes the single author's brief and
-route-bound launch script. The author answers only the open values, in `judgment.json`, and runs
+Run `round_close.py report-kit` after the final close. It writes the author's brief, route-bound launch
+script, `facts-draft.json`, and `round-evidence.md`. The round evidence quotes the attempted cards,
+their prior verification evidence on repair, the writer returns, and the complete diff or its file
+list and exact command. The brief supplies the published answer shapes. Read the round evidence and
+filled facts first, and open the underlying records for a specific missing detail. In
+`judgment.json`, answer open values and explain any correction to a filled value. Then run
 `report_kit.py sign`, which refuses an unanswered value, renders the report and runs its publication
 gate. `wave_driver.py publish <report-kit directory>` then records the native launch, commits the report
 and launches the verifier. The steps below are what those commands run.
