@@ -6763,13 +6763,9 @@ class FullGateReuseTests(unittest.TestCase):
                     result["reasons"],
                 )
 
-    def test_a_declared_prefix_the_gate_does_read_is_the_owner_s_defect(
+    def test_tree_only_reuse_cannot_see_what_the_gate_reads(
         self,
     ) -> None:
-        # The committed declaration is the owner's claim about their own gate and
-        # the only justification read; no content scanner second-guesses it. A
-        # false one reuses a stale PASS, which is why it is committed, reviewable,
-        # and itself a gate input whose every change reruns.
         measured = self.commit(
             {
                 "check.sh": STALE_GATE,
@@ -7542,6 +7538,7 @@ class FullGateReuseTests(unittest.TestCase):
             "src/app.py",
             "tests/test_app.py",
             "check.sh",
+            "pyproject.toml",
             "requirements-dev.lock",
             "acceptance/probe.py",
             "docs/reference/design/spec.md",
@@ -7556,6 +7553,99 @@ class FullGateReuseTests(unittest.TestCase):
                 self.assertEqual([path], result["changed_gate_inputs"])
                 self.assertEqual([f"gate input changed: {path}"], result["reasons"])
                 self.git("reset", "-q", "--hard", self.measured)
+
+    def test_an_unread_prefix_never_exempts_code_symlinks_or_executable_documents(
+        self,
+    ) -> None:
+        self.measured = self.commit({BOUNDARY: boundary("docs/plumbrule/")})
+        for path, mode in (
+            ("docs/plumbrule/conftest.py", "code"),
+            ("docs/plumbrule/linked.md", "symlink"),
+            ("docs/plumbrule/script.md", "executable"),
+        ):
+            with self.subTest(mode=mode):
+                self.restart()
+                file = self.root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                if mode == "symlink":
+                    file.symlink_to("../../src/app.py")
+                else:
+                    file.write_text("x = 2\n")
+                    if mode == "executable":
+                        file.chmod(0o755)
+                added = self.commit({})
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(1, status)
+                self.assert_refused_for(result, path)
+                file.unlink()
+                self.commit({path: "# Ordinary document\n"})
+                status, result = self.run_cli("--measured", added)
+                self.assertEqual(1, status)
+                self.assert_refused_for(result, path)
+                if mode != "code":
+                    self.git("reset", "-q", "--hard", added)
+                    self.git("rm", "-q", path)
+                    self.commit({})
+                    status, result = self.run_cli("--measured", added)
+                    self.assertEqual(1, status)
+                    self.assert_refused_for(result, path)
+
+    def test_a_receipt_cannot_exempt_code_shaped_like_a_report_or_executable_markdown(
+        self,
+    ) -> None:
+        self.declare_receipt_roles("implementation")
+        for path, executable in (
+            ("docs/plumbrule/conftest.py", False),
+            (RECEIPTED_REPORT, True),
+        ):
+            with self.subTest(path=path):
+                self.restart()
+                file = self.root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(REPORT_TEXT)
+                if executable:
+                    file.chmod(0o755)
+                self.receipted_commit({})
+                status, result = self.run_cli("--measured", self.measured)
+                self.assertEqual(1, status)
+                self.assert_refused_for(result, path)
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "APFS alone moves an atime by itself"
+    )
+    def test_a_read_does_not_invalidate_an_independently_receipted_report(self) -> None:
+        document = "docs/impl-guides/budget.md"
+        measured = self.commit(
+            {
+                BOUNDARY: boundary_v2(
+                    "docs/impl-guides/", receipt_roles=["implementation"]
+                ),
+                document: "bound=18\n",
+                "check.sh": f"grep -qx bound=18 '{document}'\n",
+            }
+        )
+        with tempfile.TemporaryDirectory() as outside:
+            record = evidence.full_gate_run(
+                self.root,
+                ["full regression"],
+                ["sh", "check.sh"],
+                log=Path(outside) / "run.log",
+            )
+        self.assertEqual([document], record["unread_reads"])
+        self.receipted_commit(
+            {RECEIPTED_REPORT: f"{REPORT_TEXT}\n{full_gate_section(record)}"}
+        )
+        status, result = self.run_cli(
+            "--measured",
+            measured,
+            "--implementation-report",
+            RECEIPTED_REPORT,
+            "--gate",
+            "full regression",
+            "--command",
+            "sh check.sh",
+        )
+        self.assertEqual(0, status, result["reasons"])
 
     def test_a_measured_commit_off_the_head_line_is_never_reusable(self) -> None:
         self.git("checkout", "-q", "-b", "side")
@@ -8941,6 +9031,87 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
     def setUp(self) -> None:
         self.build_gate_fixture()
 
+    def reuse_recorded_gate(self, record: dict) -> tuple[int, dict]:
+        self.publish(full_gate_section(record))
+        status, output, error = self.reuse_cli(
+            "--measured",
+            record["measured"],
+            "--implementation-report",
+            FULL_GATE_REPORT,
+            "--gate",
+            "full regression",
+            "--command",
+            "sh check.sh",
+        )
+        self.assertEqual("", error)
+        return status, json.loads(output)
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "APFS alone moves an atime by itself"
+    )
+    def test_a_fresh_clone_measures_no_document_reads_during_git_status(self) -> None:
+        existing = "docs/impl-guides/existing.md"
+        self.fixture_commit(
+            {
+                existing: "# Existing document\n",
+                BOUNDARY: boundary_v2("docs/impl-guides/", "docs/cycle-state/"),
+                "check.sh": (
+                    f"printf 'run\\n' >> '{self.counter}'\n"
+                    # A real suite sets these itself, so nothing may be handed to it here.
+                    "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto\n"
+                    "export GIT_CONFIG_VALUE_0=false\n"
+                    'status=$(git status --porcelain) && test -z "$status" || exit 1\n'
+                    f"test -f {existing} && echo OK\n"
+                ),
+            }
+        )
+        clone = self.root.with_name("clone")
+        self.fixture_git("clone", "-q", str(self.root), str(clone))
+        self.root = clone
+        self.fixture_git("config", "user.email", "test@example.invalid")
+        self.fixture_git("config", "user.name", "fixture")
+        mtime = (clone / existing).stat().st_mtime_ns
+        record = self.recorded_run()
+        self.assertEqual(mtime, (clone / existing).stat().st_mtime_ns)
+        self.assertEqual([], record["unread_reads"])
+        ledger = "docs/cycle-state/ledger.md"
+        reading = "docs/cycle-state/evidence/round-1/reading.json"
+        self.publish("# Ledger\n", ledger)
+        self.publish("{}\n", reading)
+        status, result = self.reuse_recorded_gate(record)
+        self.assertEqual(0, status, result)
+        self.assertEqual(
+            sorted([ledger, reading, FULL_GATE_REPORT]),
+            result["changed_declared_unread"],
+        )
+        self.assertEqual(1, self.gate_runs())
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "APFS alone moves an atime by itself"
+    )
+    def test_a_record_refuses_reuse_after_a_direct_or_symlinked_document_read(
+        self,
+    ) -> None:
+        document = "docs/impl-guides/budget.md"
+        link = self.root / "tests/budget.md"
+        link.parent.mkdir()
+        link.symlink_to(f"../{document}")
+        for source in (document, "tests/budget.md"):
+            with self.subTest(source=source):
+                self.fixture_commit(
+                    {
+                        document: "bound=18\n",
+                        "check.sh": f"grep -qx bound=18 '{source}'\n",
+                    }
+                )
+                record = self.recorded_run()
+                if source != document:
+                    self.publish("bound=19\n", document)
+                status, result = self.reuse_recorded_gate(record)
+                self.assertEqual(1, status, result["reasons"])
+                self.assertEqual([document], record["unread_reads"])
+                self.assertIn(document, "\n".join(result["reasons"]))
+
     def declare(self, **fields: object) -> str:
         """Commit a declaration of this fixture's gate, `sh check.sh`."""
         return self.fixture_commit(
@@ -9593,6 +9764,10 @@ class FullGateRecordTests(unittest.TestCase):
         environment = dict.fromkeys(evidence.FULL_GATE_ENVIRONMENT)
         cases = {
             "extra key": (full_gate_record(extra=1), "unexpected extra"),
+            "invalid atime observation": (
+                full_gate_record(unread_reads=[1]),
+                "unread_reads",
+            ),
             "missing key": (
                 {k: v for k, v in full_gate_record().items() if k != "exit"},
                 "missing exit",

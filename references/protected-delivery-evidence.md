@@ -81,9 +81,15 @@ run at the implementation's result commit (`Final tests:` count and commit), rec
 `round_evidence.py gate-run` in the report's `## Full-gate runs`; a writer's worktree run never is. Input: every tracked path. One under `docs/audits/`, `docs/impl-guides/`,
 `docs/plumbrule/` or `docs/cycle-state/` is outside it only under a prefix the gate's owner declares
 unread in `.plumbrule/full-gate-boundary.json`, a committed regular file unchanged since the run.
+`unread` exempts only non-executable `.md`, `.json`, `.jsonl`, `.txt`, `.patch`, `.diff` and `.log` files
+on both sides. A recorded `unread_reads` path under any such prefix blocks reuse that depends on
+`unread`. `gate-run` omits this field when it cannot measure access times.
 v1 has exactly `schema` `plumbrule-full-gate-boundary-v1`, `unread` (a non-empty list of unique
 canonical directories ending `/` at or below one of those roots) and a non-empty `reason`.
-A lifecycle path is also outside it when every commit after the run that touches it changes only those roots and carries one `Gate-Receipt` trailer, written by `lifecycle_gate_dispatch.py --execute --then-commit` and never by `--commit-index`: its digest re-derives from the commit's own diff and blobs, it names exactly the changed paths, and its gates include every gate each path's role selects. A merge, hand or mixed commit admits nothing. A receipt keeps a path out only for a role the committed boundary lists in `receipt_roles` (a v2 boundary).
+A non-executable lifecycle Markdown path is also outside it when every touching commit changes only
+those roots and carries one `Gate-Receipt` from `lifecycle_gate_dispatch.py --execute --then-commit`.
+Its digest re-derives from the exact diff and blobs, and its gates cover each path's role. Merges,
+hand or mixed commits admit nothing. The committed v2 boundary must list the role in `receipt_roles`.
 
 Without `--implementation-report`, `gate-reuse` compares committed trees only. The verifier reuses
 the run whenever `python3 <resolved-toolkit>/tools/round_evidence.py gate-reuse --root <repo> --measured <R>`

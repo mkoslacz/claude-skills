@@ -27,9 +27,6 @@ When the target has no lifecycle Markdown in either root and `docs/plumbrule/rep
 Legacy-form paths inside fenced templates are compatibility examples; replace their new-output
 occurrences with those resolved directories before saving.
 
-Without a committed `.plumbrule/full-gate-boundary.json`, a report commit ends gate reuse: the
-verifier reruns the gate.
-
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.
 
@@ -381,7 +378,9 @@ No byte ceiling: the floor and round bound constrain scope.
 4. Validate the baseline with `git cat-file -t {SHA}` = `commit`.
 5. Invoke `/impl-guide ... --goal` in both modes and on every host with Parent cycle; this and every
    later plan comes after `references/judgment-routing.md` → `## Triage before a plan`. The planner returns
-   the guide and a Goal draft.
+   the guide and a Goal draft and, when HEAD has no `.plumbrule/full-gate-boundary.json`, that file or why
+   there is none (`references/full-measurements.md` → **Boundary.**). Commit it alone before step 6:
+   without it every report commit reruns the whole gate.
 6. Run `round_close.py open-cycle` (`references/execution-cost-controls.md` → `## Pre-close sequence`): it
    writes this plan, reserved as `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`,
    embedding that same condition, never a second one, with the Goal doc and ledger, and commits them. `plan-only` prints the

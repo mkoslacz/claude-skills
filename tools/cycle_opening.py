@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tools import inner_redispatch, report_preflight, round_close
+from tools import inner_redispatch, report_preflight, round_close, round_evidence
 from tools import tier_honouring as tier
 from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path
 from tools.refusal_route import next_step, untail
@@ -328,6 +328,9 @@ def opened_package(
     root, first = scope["root"], min(agent.wave for agent in planned)
     condition, plan_only = package_condition(root, scope["plan"])
     head = round_close.git(root, "open-cycle/head", "rev-parse", "HEAD").strip()
+    boundary = round_evidence.full_gate_boundary(
+        root, round_evidence.tree(root, head, round_evidence.FULL_GATE_BOUNDARY)
+    )
     tool = str(TOOLKIT_ROOT / "tools" / "wave_driver.py")
     prepare = ["python3", tool, "prepare", scope["guide"], str(first), head]
     return {
@@ -336,6 +339,11 @@ def opened_package(
         "cycle_plan": scope["plan"],
         "ledger": ledger,
         "condition": condition,
+        "full_gate_boundary": "declared"
+        if boundary["declared"]
+        else "malformed"
+        if boundary["error"] is not None
+        else "missing",
         "prepare": None
         if plan_only
         else shlex.join([*prepare, "--root", str(root), "--run-id", f"r1w{first}"]),

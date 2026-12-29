@@ -377,7 +377,8 @@ Only with `--goal`, **follow `references/goal-loop.md` (relative to this skill)*
 2. **Extract goal-level business acceptance criteria** (BC-1…), never per-card DoD.
 3. **Create or reuse the stable goal-doc** at the exact path resolved above. Create it only when
    absent. For a parent Review Cycle,
-   return a Goal draft (`references/goal-loop.md` → Outputs); `open-cycle` renders the goal-doc and the
+   return a Goal draft (`references/goal-loop.md` → Outputs) and, when HEAD declares none, the gate
+   boundary (`references/full-measurements.md` → **Boundary.**); `open-cycle` renders the goal-doc and the
    condition from it and the guide's header, so that header names all five identity values.
    On resume, validate and reuse it and its embedded condition; never overwrite, duplicate, or silently fork it.
 4. **Emit the activation-ready `/goal` condition** in a fenced block: standalone, the user pastes it;

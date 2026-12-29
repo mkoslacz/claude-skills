@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests import test_delivery_flow_e2e as base
 from tools import cycle_opening, cycle_fold, round_close, wave_driver
 from tools.refusal_route import untail
+from tools.round_evidence import FULL_GATE_BOUNDARY, FULL_GATE_BOUNDARY_SCHEMA_V2
 
 DRAFT = """# Goal — fixture delivery flow
 
@@ -57,6 +58,7 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         code, out, err = self.open_cycle("--trailer", "Trailer: fixture")
         self.assertEqual(0, code, err)
         opened = json.loads(out)
+        self.assertEqual("missing", opened["full_gate_boundary"])
         self.assertEqual("", base.git(self.root, "status", "--porcelain"))
         self.assertEqual(
             sorted(
@@ -163,6 +165,35 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         self.assertEqual((0, None), (code, json.loads(out)["prepare"]), err)
         code, again, err = self.open_cycle()
         self.assertEqual((0, json.loads(out)), (code, json.loads(again)), err)
+
+    def test_open_cycle_reads_the_boundary_committed_at_head(self) -> None:
+        code, out, err = self.open_cycle("--plan-only")
+        self.assertEqual(
+            (0, "missing"), (code, json.loads(out)["full_gate_boundary"]), err
+        )
+        path = self.root / FULL_GATE_BOUNDARY
+        path.parent.mkdir(exist_ok=True)
+        for contents, state in (
+            ("{}", "malformed"),
+            (
+                json.dumps(
+                    {
+                        "schema": FULL_GATE_BOUNDARY_SCHEMA_V2,
+                        "unread": ["docs/cycle-state/"],
+                        "reason": "the fixture gate does not read the ledger",
+                    }
+                ),
+                "declared",
+            ),
+        ):
+            with self.subTest(state=state):
+                path.write_text(contents, encoding="utf-8")
+                base.git(self.root, "add", "--", FULL_GATE_BOUNDARY)
+                base.git(self.root, "commit", "-q", "-m", state)
+                code, out, err = self.open_cycle("--plan-only")
+                self.assertEqual(
+                    (0, state), (code, json.loads(out)["full_gate_boundary"]), err
+                )
 
     def test_a_section_nobody_wrote_stops_the_package(self) -> None:
         for name in cycle_opening.JUDGED_SECTIONS:

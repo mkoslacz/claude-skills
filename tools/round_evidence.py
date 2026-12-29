@@ -25,6 +25,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -191,12 +192,21 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
     return result.stdout
 
 
-def tree(root: Path, ref: str) -> dict[str, str]:
+def tree(root: Path, ref: str, *paths: str) -> dict[str, str]:
     if not FULL_SHA.fullmatch(ref):
         raise RoundEvidenceError(f"commit must be a full lowercase SHA; {next_step()}")
     return {
         path.decode(): entry.decode()
-        for token in git(root, "ls-tree", "-rz", "--full-tree", ref).split(b"\0")
+        for token in git(
+            root,
+            "--literal-pathspecs",
+            "ls-tree",
+            "-rz",
+            "--full-tree",
+            ref,
+            "--",
+            *paths,
+        ).split(b"\0")
         if token
         for entry, path in [token.split(b"\t", 1)]
     }
@@ -213,6 +223,7 @@ LIFECYCLE_ROOTS = (
     "docs/plumbrule/",
     "docs/cycle-state/",
 )
+_DOCUMENT_SUFFIXES = {".md", ".json", ".jsonl", ".txt", ".patch", ".diff", ".log"}
 FULL_GATE_BOUNDARY = ".plumbrule/full-gate-boundary.json"
 FULL_GATE_BOUNDARY_SCHEMA = "plumbrule-full-gate-boundary-v1"
 FULL_GATE_BOUNDARY_KEYS = ("schema", "unread", "reason")
@@ -309,8 +320,11 @@ def _receipted_role_holds(
     if change == "D":
         return False
     try:
+        planner = _staged_gate_planner()
+        if not planner._lifecycle_path(path):
+            return False
         text = git(root, "cat-file", "blob", blob).decode("utf-8")
-        derived = _staged_gate_planner()._classify_lifecycle(path, text)[0]
+        derived = planner._classify_lifecycle(path, text)[0]
     except Exception:  # the planner refuses an unparseable blob, and so does this
         return False
     return str(derived.value) == role
@@ -326,12 +340,15 @@ def _staged_gate_commit_proof(
         *("-z", "--raw", commit),
     ).split(b"\0")
     changes: dict[str, tuple[str, str]] = {}
+    nonexecutable: set[str] = set()
     lifecycle_only = True
     for meta, name in zip(tokens[0::2], tokens[1::2], strict=False):
-        _old_mode, new_mode, _old, blob, change = meta.decode().lstrip(":").split()
+        old_mode, new_mode, _old, blob, change = meta.decode().lstrip(":").split()
         path = name.decode()
         deleted = change == "D"
         changes[path] = (change, "" if deleted else blob)
+        if new_mode == "100644" and old_mode in {"000000", "100644"}:
+            nonexecutable.add(path)
         lifecycle_only = lifecycle_only and (
             path.startswith(LIFECYCLE_ROOTS)
             and (deleted or (change in {"A", "M"} and new_mode in _REGULAR_MODES))
@@ -380,7 +397,8 @@ def _staged_gate_commit_proof(
     return paths, {
         path
         for path, change, blob, role in rows
-        if role in receipt_roles
+        if path in nonexecutable
+        and role in receipt_roles
         and _receipted_role_holds(root, path, change, blob, role)
     }
 
@@ -611,8 +629,20 @@ def _run_declaration(
     return declared
 
 
+def _receipt_exemptions(root: Path, comparison: Mapping[str, Any]) -> frozenset[str]:
+    try:
+        return staged_gate_receipted_paths(
+            root,
+            comparison["measured"],
+            comparison["head"],
+            frozenset(comparison["boundary"]["receipt_roles"]),
+        )
+    except RoundEvidenceError:
+        return frozenset()
+
+
 def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any]:
-    """The committed-tree half of ``full_gate_reuse``, unchanged since v2."""
+    """The committed-tree half of ``full_gate_reuse``."""
     result: dict[str, Any] = {
         "schema": "full-gate-reuse-v2",
         "reusable": False,
@@ -653,24 +683,26 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
     before, after = tree(root, result["measured"]), tree(root, result["head"])
     boundary = result["boundary"] = full_gate_boundary(root, after)
     unread = tuple(boundary["unread"])
-    receipt_roles = frozenset(boundary["receipt_roles"])
     reasons: list[str] = []
     undeclared_lifecycle = False
     receipted: frozenset[str] | None = None
     for path in sorted(before.keys() | after.keys()):
-        if before.get(path) == after.get(path):
+        old, new = before.get(path), after.get(path)
+        if old == new:
             continue
-        if path != FULL_GATE_BOUNDARY and unread and path.startswith(unread):
+        if (
+            path.startswith(unread)
+            and PurePosixPath(path).suffix in _DOCUMENT_SUFFIXES
+            and all(
+                entry is None or entry.startswith("100644 blob ")
+                for entry in (old, new)
+            )
+        ):
             result["changed_declared_unread"].append(path)
             continue
         if path.startswith(LIFECYCLE_ROOTS):
             if receipted is None:
-                try:
-                    receipted = staged_gate_receipted_paths(
-                        root, result["measured"], result["head"], receipt_roles
-                    )
-                except RoundEvidenceError:
-                    receipted = frozenset()
+                receipted = _receipt_exemptions(root, result)
             if path in receipted:
                 result["changed_receipted"].append(path)
                 continue
@@ -679,6 +711,10 @@ def _full_gate_tree_reuse(root: Path, measured: str, head: str) -> dict[str, Any
             reasons.append(
                 f"gate input changed: {path} (the committed full-gate boundary "
                 "is always a gate input)"
+            )
+        elif path.startswith(unread):
+            reasons.append(
+                f"gate input changed: {path} (unread exempts only non-executable documents)"
             )
         elif path.startswith(LIFECYCLE_ROOTS):
             undeclared_lifecycle = True
@@ -748,6 +784,8 @@ FULL_GATE_RUN_KEYS = frozenset(
         "environment",
     }
 )
+FULL_GATE_UNREAD_READS = "unread_reads"
+FULL_GATE_UNREAD_READS_KEPT = 10  # one is enough to refuse; a report holds the record
 FULL_GATE_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # A guard, not a guarantee: a declared selector is digested into a committed
 # report, so a name that usually holds a credential is refused outright.
@@ -1035,6 +1073,74 @@ def _clean_head(root: Path, gitlinks: Sequence[str] = ()) -> str:
     )
 
 
+def _rewind_atimes(root: Path, paths: Sequence[str]) -> dict[str, int]:
+    """Set the access times back so that the next read of a file moves its own.
+
+    `os.utime` always sets both times, and the new ctime makes the gate's own
+    `git status` read every file; `touch -a` leaves the ctime alone on APFS.
+    Where it does not, nothing can be measured.
+    """
+    before = [(root / path).lstat().st_ctime_ns for path in paths]
+    for start in range(0, len(paths), 500):
+        subprocess.run(
+            ["touch", "-a", "-t", "200001010000", "--", *paths[start : start + 500]],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+    after = [(root / path).lstat() for path in paths]
+    if [info.st_ctime_ns for info in after] != before:
+        return {}
+    return dict(zip(paths, (info.st_atime_ns for info in after), strict=True))
+
+
+def _read_since(root: Path, armed: Mapping[str, int]) -> list[str]:
+    return [
+        path
+        for path, atime in armed.items()
+        if (root / path).lstat().st_atime_ns > atime
+    ]
+
+
+def _arm_unread_tracking(root: Path, measured: str) -> dict[str, int]:
+    """The declared-unread files and their access times, or nothing to compare."""
+    try:
+        boundary = full_gate_boundary(root, tree(root, measured, FULL_GATE_BOUNDARY))
+        prefixes = boundary["unread"]
+        paths = sorted(
+            path
+            for path, entry in (
+                tree(root, measured, *prefixes) if prefixes else {}
+            ).items()
+            if entry.split()[0] in _REGULAR_MODES
+        )
+        if not paths:
+            return {}
+        # Git reads a file whose mtime shares the second of a fresh checkout's index;
+        # an index written after that second ends the doubt before the gate starts.
+        index = Path(
+            git(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+            .decode()
+            .removesuffix("\n")
+        )
+        time.sleep(max(0, index.stat().st_mtime_ns // 10**9 + 1 - time.time()))
+        git(
+            root,
+            *("update-index", "--refresh", "--ignore-submodules"),
+            "--force-write-index",
+        )
+        probe = _rewind_atimes(root, paths[:1])
+        (root / paths[0]).read_bytes()
+        return _rewind_atimes(root, paths) if _read_since(root, probe) else {}
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        RoundEvidenceError,
+        UnicodeDecodeError,
+    ):
+        return {}
+
+
 def _inside(root: Path, directory: Path) -> bool:
     """Whether ``directory`` lies in ``root``, by file identity rather than spelling."""
     target = os.stat(root)
@@ -1171,6 +1277,7 @@ def full_gate_run(
         started_at = _utc_instant()
         try:
             with log.open("xb") as stream:
+                watched = _arm_unread_tracking(root, measured)
                 returncode = host_gate_lock.spawn(
                     command,
                     cwd=root,
@@ -1184,6 +1291,11 @@ def full_gate_run(
                 f"gate {command[0]!r} did not start: {error}; {next_step(ROUTE_GATE_RUN)}"
             ) from error
         ended_at = _utc_instant()
+        observed: dict[str, list[str]] = {}
+        if watched:
+            with contextlib.suppress(OSError):
+                read = _read_since(root, watched)
+                observed[FULL_GATE_UNREAD_READS] = read[:FULL_GATE_UNREAD_READS_KEPT]
         changed = f"the gate (exit {returncode}) changed the checkout; its run does not measure {measured}"
         try:
             after = _clean_head(root, gitlinks)
@@ -1227,6 +1339,7 @@ def full_gate_run(
             "log_bytes": len(output),
             "last_line": lines[-1][:FULL_GATE_LAST_LINE].rstrip() if lines else "",
             **identity,
+            **observed,
         }
 
 
@@ -1253,9 +1366,10 @@ def _full_gate_record(data: object) -> dict[str, Any]:
     """Validate one parsed record's exact keys and value shapes."""
     if not isinstance(data, dict):
         raise ValueError("is not a JSON object")
-    if set(data) != FULL_GATE_RUN_KEYS:
-        missing = sorted(FULL_GATE_RUN_KEYS - set(data))
-        extra = sorted(set(data) - FULL_GATE_RUN_KEYS)
+    keys = set(data) - {FULL_GATE_UNREAD_READS}
+    if keys != FULL_GATE_RUN_KEYS:
+        missing = sorted(FULL_GATE_RUN_KEYS - keys)
+        extra = sorted(keys - FULL_GATE_RUN_KEYS)
         raise ValueError(
             "must hold exactly the full-gate-run-v1 keys"
             + (f"; missing {', '.join(missing)}" if missing else "")
@@ -1263,6 +1377,19 @@ def _full_gate_record(data: object) -> dict[str, Any]:
         )
     if data["schema"] != FULL_GATE_RUN_SCHEMA:
         raise ValueError(f"schema must be {FULL_GATE_RUN_SCHEMA}")
+    if FULL_GATE_UNREAD_READS in data:
+        reads = data[FULL_GATE_UNREAD_READS]
+        if not (
+            isinstance(reads, list)
+            and all(
+                isinstance(path, str) and path.startswith(LIFECYCLE_ROOTS)
+                for path in reads
+            )
+            and reads == sorted(set(reads))
+        ):
+            raise ValueError(
+                f"{FULL_GATE_UNREAD_READS} must be a sorted unique list of lifecycle paths"
+            )
     gates = data["gates"]
     if (
         not isinstance(gates, list)
@@ -1553,7 +1680,7 @@ def full_gate_reuse(
     verifier would run.
 
     Reusable only when both resolve to commits, ``measured`` is ``head`` or its
-    ancestor, and every differing path lies under a prefix the committed full-gate
+    ancestor, and every differing path is a document under a prefix the full-gate
     boundary at ``head`` declares unread or was changed only by commits receipted
     for a role in its ``receipt_roles``. The boundary is itself a gate input, so
     reuse admits only a declaration unchanged since the run. Without
@@ -1563,7 +1690,8 @@ def full_gate_reuse(
     With all three, the ``implementation_report`` committed at ``head`` must hold
     exactly one exit-0 full-gate-run-v1 record of ``gate`` at ``measured`` whose argv
     equals ``command`` and binds each file outside the repository it names, and whose
-    executables, pythons and environment selectors re-probe identically now. The
+    executables, pythons and environment selectors re-probe identically now. A
+    recorded read under an unread prefix defeats reuse that relies on unread. The
     recorded argv is never executed. With ``environment`` (the run's
     ``<log>.environment.json``) the re-probe runs under the recorded selector values,
     once every value re-derives the record's digest; a refused file re-probes nothing.
@@ -1658,6 +1786,22 @@ def full_gate_reuse(
         reasons.append(
             f"the recorded `{gate}` run at {result['measured']} exited {record['exit']}"
         )
+    if result["changed_declared_unread"]:
+        prefixes = tuple(result["boundary"]["unread"])
+        first_read = next(
+            (
+                path
+                for path in record.get(FULL_GATE_UNREAD_READS, [])
+                if path.startswith(prefixes)
+            ),
+            None,
+        )
+        if first_read and not _receipt_exemptions(root, result).issuperset(
+            result["changed_declared_unread"]
+        ):
+            reasons.append(
+                f"the recorded `{gate}` run read {first_read}, which the boundary declares unread"
+            )
     if identity["argv"] is not None and identity["argv"] != record["argv"]:
         reasons.append(
             f"command `{shlex.join(identity['argv'])}` differs from the recorded "

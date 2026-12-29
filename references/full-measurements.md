@@ -383,19 +383,20 @@ The same record answers `--gate "full regression"` and `--gate "quality gates"` 
 refused, and so is the sweep's reuse from a block record that lacks the `acceptance sweep` label. A
 red block is reused for none of its gates.
 
-**Boundary.** A report commit after `<R>` changes a gate input until the gate's owner commits
-`.plumbrule/full-gate-boundary.json` — an `unread` prefix, or in v2 a `receipt_roles` list whose
-receipted commits leave the inputs — which is done only after checking what the gate actually reads.
-It is never a blanket `docs/` exemption. Without it no run can be reused: record `none — no committed
-boundary` and name the one-time declaration as operator-side work instead of expecting reuse. This
-toolkit's own gate reads its corpus, so its v2 boundary declares only `receipt_roles` `implementation`
-and `verification`, after `ReceiptRoleCensusTests` in `tests/test_round_evidence.py` pinned every
-whole-tree reader of report paths inside those roles' staged gates; here the verifier reuses the run
-across a receipted report commit.
-A consumer whose reports are committed by `lifecycle_gate_dispatch.py --execute --then-commit` declares
-a v2 `receipt_roles` boundary (`implementation`, `verification`) and commits it before its first
-`prepare`; a boundary committed during a wave enters through the integration owner's
-`--integration-path`/`--integration-repair`.
+**Boundary.** A commit of cycle documents ends reuse unless the committed
+`.plumbrule/full-gate-boundary.json` says the gate does not read them. When HEAD has no such file, the
+planner of the first guide, who reads the gate command and its tests anyway, checks whether any of them
+opens, lists or asks Git for files in the cycle's artifact directories or `docs/cycle-state/`. If none
+does, the planner returns the ready file beside the Goal draft: `schema`
+`plumbrule-full-gate-boundary-v2`, `unread` (the exact directories, each ending in `/`) and `reason`
+naming the command and tests read. The coordinator commits it alone before `open-cycle`, whose
+`full_gate_boundary` field prints `declared`, `missing` or `malformed`. If the gate uses those documents
+or the planner cannot tell, there is no file and the gate runs again. `gate-run` checks the claim: it
+records under `unread_reads` each declared file the gate opened, and one such file refuses reuse. It
+cannot see a listing of names or a read through Git, so those rest on the planner's check.
+This toolkit uses `receipt_roles` because its gate reads reports and `ReceiptRoleCensusTests` pins
+their whole-tree readers to the staged gates for `implementation` and `verification`. A boundary
+changed during a wave enters through the integration owner's `--integration-path`/`--integration-repair`.
 
 **What it does not prove.** The record is the producer's claim that a completed run produced it: the
 consumer re-checks the tree and the identity, not the log, and a hand-edited record is a reporting
