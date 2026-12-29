@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.14.1] - 2026-12-29
+
+A repair of 16.14.0. A good closing review could be refused at its publication.
+
+### Fixed
+- `wave_driver.py publish` refused a closing review with `EFF-01 stands in ## Second model and not in ## Findings` when the Evidence of an item merely mentioned an effect of an earlier round. Only the Disposition column now says where an item went. A table without that column is still read whole, and an effect named in Disposition and missing from Findings is still refused.
+- That refusal says what to correct. It used to say that no repair existed.
+- `impl-guide` prints the `gate-reuse` command with `--root`, which it requires.
+
+### Updating during a cycle
+- A cycle stopped by this refusal goes on after the update: run the same `publish` command again. The report does not have to change and no new review is needed.
+
 ## [16.14.0] - 2026-12-29
 
 A second model reads every verified change before a cycle closes, and work already done on the same code is not paid for again. No check, edge case or comparison with the old version was dropped.
