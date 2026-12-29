@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import weakref
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, fields, replace
 from functools import cached_property, partial
 from hashlib import sha256
@@ -1713,7 +1713,15 @@ class Cards(NamedTuple):
     downgrades: frozenset[str]
 
 
-def card_states(cycle: Cycle) -> Cards:
+def _unbacked_verdict(
+    card: str, attempted: Set[str] | None, previously_verified: Set[str]
+) -> str | None:
+    if attempted is None or card in attempted or card in previously_verified:
+        return None
+    return f"{card}: was neither attempted nor previously verified"
+
+
+def card_states(cycle: Cycle, gaps: list[str]) -> Cards:
     """R5, R6: which cards are verified, dirty or measured by nobody.
 
     A card that failed again after a `verified` is open until every IV of that
@@ -1724,22 +1732,42 @@ def card_states(cycle: Cycle) -> Cards:
     downgrades: set[str] = set()
     dirty: set[str] = set()
     wiped: set[str] = set()
-    for check in cycle.chain.checks:
-        act = cycle.acts.get(check.ref)
-        if check is cycle.chain.head and act is None and unpassed_checks(check):
-            continue
-        for card, outcome in check.record.outcomes.items():
-            if act is not None and not act.kept:
-                wiped.add(card)
-                continue
-            if outcome == "not checked":
-                continue
-            newest[card] = (outcome, check)
-            if outcome == "verified":
-                verified.add(card)
-            elif card in verified:
-                downgrades |= naming_ivs(cycle, check, card)
     parts = cycle.chain.segments
+    for part in parts:
+        reports = {
+            report.ref: report for item in part.rounds for report in item.reports
+        }
+        for check in part.checks:
+            act = cycle.acts.get(check.ref)
+            failed_checks = unpassed_checks(check)
+            if check is cycle.chain.head and act is None and failed_checks:
+                continue
+            # A later report of the same attempt cannot back an earlier verdict.
+            named = check.record.reports & reports.keys()
+            attempted = (
+                {card for ref in named for card in reports[ref].record.results}
+                if named and not failed_checks
+                else None
+            )
+            was = {
+                card
+                for card in part.guide.record.cards.keys() & newest.keys()
+                if newest[card][0] == "verified"
+            }
+            for card, outcome in check.record.outcomes.items():
+                if act is not None and not act.kept:
+                    wiped.add(card)
+                    continue
+                if outcome == "not checked":
+                    continue
+                if outcome == "verified":
+                    if reason := _unbacked_verdict(card, attempted, was):
+                        gaps.append(f"{check.path}: {reason}")
+                        continue
+                    verified.add(card)
+                elif card in verified:
+                    downgrades |= naming_ivs(cycle, check, card)
+                newest[card] = (outcome, check)
     unmeasured: set[str] = set()
     for part in parts:
         waiting = [check.ref for check in part.checks[-1:]] + [
@@ -3966,7 +3994,7 @@ def fold(
         for error in refused_here(cycle, unsaid)
         if error.partition(": ")[2].rpartition("; ")[0] not in told
     ]
-    cards = card_states(cycle)
+    cards = card_states(cycle, unsaid)
     target_ivs, below_floor = open_ivs(cycle, cards)
     historical = frozenset(
         cycle.finding(f"{report.ref}#{name}")
@@ -4504,15 +4532,14 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
             "commit an operator decision first"
         )
     was = state.cards.verified - state.cards.failing
+    was_here = was & state.guide.record.cards.keys()
     for card, word in outcomes.items():
-        if attempted is not None:
-            if card in attempted and word == "not checked":
-                yield f"{card}: attempted by this report; give it a verdict"
-            if (
-                card not in attempted | (was & state.guide.record.cards.keys())
-                and word != "not checked"
-            ):
-                yield f"{card}: was neither attempted nor previously verified"
+        if attempted is not None and card in attempted and word == "not checked":
+            yield f"{card}: attempted by this report; give it a verdict"
+        if word != "not checked" and (
+            reason := _unbacked_verdict(card, attempted, was_here)
+        ):
+            yield reason
         if (
             card in was
             and word not in {"verified", "not checked"}

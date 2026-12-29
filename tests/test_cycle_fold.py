@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr
 from dataclasses import fields, replace
 from functools import partial
 from pathlib import Path
@@ -4112,6 +4113,57 @@ class VerificationDraftTests(unittest.TestCase):
     def asked(self, cycle: Package, text: str) -> list[str]:
         return cycle_fold.draft_refusals(cycle.root, self.SECOND, text)
 
+    def test_a_verified_card_needs_attempt_or_prior_verification(self) -> None:
+        def shape(path: str, text: str) -> str:
+            if path != closures.IMPL_2:
+                return text
+            return (
+                text.replace(
+                    "\n## Card results",
+                    (
+                        f"\n## Summary\n\n- **Invocation mode:** repair\n"
+                        f"- **Attempted card subset:** `{B}`\n\n## Card results"
+                    ),
+                )
+                .replace(f"| `{A}` | implemented | product change |\n", "")
+                .replace(f"`{A}`, `{B}`", f"`{B}`")
+            )
+
+        cycle = Package(self, edit=shape)
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+        head = cycle.verify("verified", "partial")
+        draft = cycle.text(head)
+        implementation = cycle.text(closures.IMPL_2)
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+        cycle.put(closures.IMPL_2, implementation)
+        reason = f"{identity(A)}: was neither attempted nor previously verified"
+        self.assertIn(
+            reason,
+            subject.report_preflight.draft_errors(
+                draft, artifact_path=head, role="verification", root=cycle.root
+            ),
+        )
+        cycle.put(head, draft)
+        cycle.row(OP_2)
+        status, resumed, err = cycle.resume_()
+        self.assertEqual(0, status, err)
+        with redirect_stderr(io.StringIO()) as output:
+            refused = round_evidence.main(
+                cycle.argv("repair-preflight", "--cards", "IMPL-2")
+            )
+        self.assertEqual(
+            ([identity(A), identity(B)], [], 1),
+            (resumed["dirty"], resumed["contradictions"], refused),
+        )
+        self.assertIn(reason, "\n".join(resumed["gaps"]))
+        self.assertIn(identity(A), output.getvalue())
+
+        cycle.verify("verified", "verified")
+        resumed = cycle.resume_()[1]
+        self.assertEqual([identity(A), identity(B)], resumed["verified"])
+        self.assertIn(reason, "\n".join(resumed["gaps"]))
+
     def launch_fixture(self, edit: Callable[[str, str], str] | None = None) -> Package:
         from tests.test_round_evidence import guide
 
@@ -4215,6 +4267,32 @@ class VerificationDraftTests(unittest.TestCase):
         self.assertEqual(state.spent, cycle.state().spent)
         self.assertEqual(frozenset(), cycle.state().cards.dirty)
 
+    def test_a_split_attempt_reads_the_cards_from_both_named_reports(self) -> None:
+        cycle = Package(self)
+        head = cycle.verify("verified", "verified")
+        draft = cycle.text(head)
+        implementation = cycle.text(closures.IMPL_1)
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~1")
+        first = closures.IMPL_1.replace("-1100.md", "-1050.md")
+        for path, omitted in ((first, B), (closures.IMPL_1, A)):
+            cycle.put(
+                path,
+                implementation.replace(
+                    f"| `{omitted}` | implemented | product change |\n", ""
+                ).replace(f"`{A}`, " if omitted == A else f", `{B}`", ""),
+            )
+        cycle.put(
+            head,
+            draft.replace(
+                "**Source:**", f"**Implementation report:** `{first}`\n**Source:**", 1
+            ),
+        )
+        resumed = cycle.resume_()[1]
+        self.assertEqual(
+            (1, [identity(A), identity(B)], []),
+            (resumed["spent_rounds"], resumed["verified"], resumed["gaps"]),
+        )
+
     def test_verifier_cannot_start_with_an_unreadable_measurement_supplement(
         self,
     ) -> None:
@@ -4280,13 +4358,8 @@ class VerificationDraftTests(unittest.TestCase):
             ],
             [reason for reason in published if "Re-measured set" in reason],
         )
-        self.assertEqual(
-            [],
-            self.asked(
-                cycle,
-                remeasured + f"\n## Verification chain\n- Re-measured set: `{A}`\n",
-            ),
-        )
+        remeasured += f"\n## Verification chain\n- Re-measured set: `{A}`\n"
+        self.assertEqual([], self.asked(cycle, remeasured))
         foreign_package = draft.replace(
             f"`{GOAL}`", "`docs/impl-guides/foreign-goal.md`"
         )
@@ -4315,6 +4388,11 @@ class VerificationDraftTests(unittest.TestCase):
                 "neither attempted nor previously verified" in reason
                 for reason in self.asked(cycle, foreign)
             )
+        )
+        cycle.put(head, remeasured)
+        resumed = cycle.resume_()[1]
+        self.assertEqual(
+            ([identity(A), identity(B)], []), (resumed["verified"], resumed["gaps"])
         )
 
     def test_each_defect_has_one_reason_and_a_committed_copy_leaves_it_open(
