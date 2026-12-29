@@ -577,6 +577,12 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - `resume` reads every committed closing outcome itself. `launch-outcome` asks the same reader
   which source is due. A committed report's wrong value is printed as a contradiction (exit 1) and
   what is missing as `owed` (exit 0). An open effect still forbids success even with budget left.
+- `launch-outcome` starts a second model beside the closing review: the family that did not write the code
+  reads the verified change on a fenced copy (`tools/second_model.py`, `tools/reader_fence.py`,
+  `references/second-model.md`). The reviewer reproduces its items; a reproduced one is an ordinary `EFF-nn`.
+  A problem is a `WARNING` first line, never a stop. `.plumbrule/second-model-off` turns it off; the suite sets
+  `PLUMBRULE_NO_SECOND_MODEL=1`. A fake program proves nothing about the fence or the CLI: both have a test on
+  the real sandbox.
 - Observation admission now validates target retention before writing, using the same committed cycle state as resume; post-bootstrap findings must come from committed lifecycle bytes. Both paths
   accept counted, source-backed zero and refuse malformed or absent-source reads.
 - Two heavy gate blocks never overlap on one host: `tools/host_gate_lock.py` keeps a FIFO pool
@@ -681,6 +687,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   verification). See the
   [first repair](docs/diagnostics/20260925-0122-gate-reuse-and-committed-report-repair.md) and the
   [identity repair](docs/diagnostics/20260925-1315-full-measurement-ownership-and-gate-identity.md).
+  `gate-run` also records `unread_reads`, the declared documents the gate opened; one of them, or a run that
+  could not measure, refuses reuse. The planner of the first guide settles a consumer's boundary
+  (`references/full-measurements.md` → **Boundary.**). Never measure through `GIT_CONFIG_*`: a consumer's suite
+  sets it itself.
 - A target's whole-set acceptance sweep has one owner per round, the verifier by default:
   `references/full-measurements.md` owns the rule and is cited only conditionally. `start-impl` and
   its workers run targeted reproductions, the tests their change reaches and the `Final tests:` run
@@ -967,3 +977,5 @@ provenance resolves.
   error codes and behaviour instead. Internal self-delivery friction below 15 min / 50M tokens per
   cycle closes as `wontfix — below cost threshold`. Consumer repositories run the lightweight
   consumer-core validation profile rather than toolkit self-audit test suites.
+- **`touch -a` moves only a file's access time on APFS; `os.utime` also moves its ctime**, after which every
+  `git status` reads the file again.
