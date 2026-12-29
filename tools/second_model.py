@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 TOOLKIT = Path(__file__).resolve().parents[1]
 if __package__ in {None, ""}:
@@ -128,7 +129,8 @@ def opening_note(root: Path) -> str:
         return f"The second-model review is off: {DISABLE}=1 is set."
     return (
         "When every card is verified, a second model reads the finished change: the tracked "
-        "files of its base and its head go to OpenAI (Codex) when Claude wrote the code and to "
+        "files of its base and its head, and the Goal and Business acceptance criteria "
+        "sections of the Goal document, go to OpenAI (Codex) when Claude wrote the code and to "
         f"Anthropic (Claude) when Codex did. To stop it, add the file {OFF}, "
         "committed or only in the main checkout."
     )
@@ -498,7 +500,7 @@ def _answer(
     model: str,
     effort: str,
     prompt: str,
-) -> tuple[str, int]:
+) -> tuple[str, str]:
     output = work / "last-message.md"
     if runtime == "codex":
         command = [
@@ -536,39 +538,51 @@ def _answer(
         env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
         env.pop("CLAUDE_EFFORT", None)
     result = _run(command, cwd=repo, env=env, data=prompt.encode())
-    detail = (result.stdout + result.stderr).decode(errors="replace")
-    print(detail, flush=True)
-    if result.returncode:
-        raise _run_failed(runtime, detail)
-    counters: tuple[str, ...] = ("input_tokens", "output_tokens")
-    usage: Mapping[str, int]
+    print((result.stdout + result.stderr).decode(errors="replace"), flush=True)
+    events = _events(result.stdout)
+    failed = [e for e in events if e.get("type") == "turn.failed" or e.get("is_error")]
+    if result.returncode or failed:
+        # The program's own words only: the rest quotes the repository it read.
+        notices = [e for e in events if e.get("type") == "error"]
+        said = [
+            *map(json.dumps, [*notices, *failed]),
+            result.stderr.decode(errors="replace"),
+        ]
+        raise _run_failed(runtime, "\n".join(said))
     if runtime == "codex":
         answer = output.read_text(encoding="utf-8") if output.is_file() else ""
-        events = [
-            json.loads(line) for line in result.stdout.splitlines() if line.strip()
+        used = [
+            event["usage"] for event in events if event.get("type") == "turn.completed"
         ]
-        usage = next(
-            (
-                event["usage"]
-                for event in reversed(events)
-                if event["type"] == "turn.completed"
-            ),
-            {},
-        )
-        if any(event["type"] == "turn.failed" for event in events):
-            raise _run_failed(runtime, detail)
+        cached = "cached_input_tokens"
     else:
-        response = json.loads(result.stdout or b"{}")
-        if response.get("is_error"):
-            raise _run_failed(runtime, detail)
-        answer = response.get("result") or ""
-        usage = response.get("usage") or {}
-        counters += ("cache_read_input_tokens", "cache_creation_input_tokens")
+        answer = "".join(event.get("result") or "" for event in events)
+        used = [event["usage"] for event in events if "usage" in event]
+        cached = "cache_read_input_tokens"
     if not answer.strip():
         raise Unavailable(f"{runtime} returned an empty answer", RETRY)
-    if not all(name in usage for name in counters[:2]):
+    if not used or not {"input_tokens", "output_tokens"} <= used[-1].keys():
         raise Unavailable(f"{runtime} did not report token usage", RETRY)
-    return answer.strip(), sum(int(usage.get(name, 0)) for name in counters)
+    usage = used[-1]
+    held = int(usage.get(cached, 0))
+    new = int(usage["input_tokens"]) + int(usage["output_tokens"])
+    # Codex counts the cached part inside its input, Claude beside it.
+    new += (
+        -held
+        if runtime == "codex"
+        else int(usage.get("cache_creation_input_tokens", 0))
+    )
+    return answer.strip(), f"{new} new and {held} cached tokens"
+
+
+def _events(output: bytes) -> list[dict[str, Any]]:
+    """The JSON objects a program printed, one a line; other lines are not its events."""
+    events = []
+    for line in output.splitlines():
+        with contextlib.suppress(ValueError):
+            if isinstance(event := json.loads(line), dict):
+                events.append(event)
+    return events
 
 
 def _sandbox_available() -> bool:
@@ -584,7 +598,7 @@ def _review(
     head: str,
     goal: str | None,
     writer: str,
-) -> tuple[str, str, str, int]:
+) -> tuple[str, str, str, str]:
     runtime = {"claude": "codex", "codex": "claude"}[writer]
     binary = shutil.which(runtime)
     if binary is None:
@@ -720,7 +734,7 @@ def _worker(options: argparse.Namespace, started: float, deadline: float) -> Non
             minutes = (time.monotonic() - started) / 60
             text = (
                 f"Second model: {model} {effort} read {options.since}..{options.head} in "
-                f"{minutes:.0f} min, {tokens} tokens: {_reported(findings)}{_untried(options.root)}\n\n"
+                f"{minutes:.0f} min, {tokens}: {_reported(findings)}{_untried(options.root)}\n\n"
                 f"Its commands run from `{work / 'repo'}`; its scripts are in `{work / 'home'}`."
                 f"\n\n{findings}"
             )

@@ -102,6 +102,11 @@ with (out / "child.lock").open("w") as lock:
     time.sleep(60)
 ''', str(out)])
     time.sleep(60)
+if mode == "talkative":
+    # What a reader prints on its way: the repository's words, then an ordinary failure.
+    print(json.dumps({"type": "item.completed", "item": {"text": "billing.py: no active subscription, quota 429"}}))
+    print(json.dumps({"type": "turn.failed", "error": {"message": "the stream broke"}}))
+    sys.exit(1)
 if mode in ("error", "quota", "subscription"):
     print({"error": "failed to launch", "quota": "You have hit your usage limit",
            "subscription": "No active subscription"}[mode], file=sys.stderr)
@@ -397,7 +402,7 @@ private scope
         with patch.dict(os.environ):
             os.environ.pop(second_model.DISABLE, None)
             note = second_model.opening_note(self.repo)
-        for part in ("OpenAI", "Anthropic", second_model.OFF):
+        for part in ("OpenAI", "Anthropic", "Goal and Business", second_model.OFF):
             self.assertIn(part, note)
 
     def test_an_answer_that_names_no_case_it_ran_is_no_reading(self) -> None:
@@ -409,7 +414,7 @@ private scope
         self.launch("clean")
         self.assertTrue(
             self.result().endswith(
-                "tokens: 0 new, 0 inherited, it reported no problem, 12 cases run; tests that need node_modules or .venv were not run"
+                "cached tokens: 0 new, 0 inherited, it reported no problem, 12 cases run; tests that need node_modules or .venv were not run"
             )
         )
 
@@ -462,6 +467,10 @@ private scope
     def test_failed_run_warns(self) -> None:
         self.launch("error")
         self.assertIn("failed to complete the review", self.result())
+
+    def test_words_of_the_repository_do_not_name_the_reason(self) -> None:
+        self.launch("talkative", writer="claude")
+        self.assertIn("codex failed to complete the review", self.result())
 
     def test_empty_answer_warns(self) -> None:
         self.launch("empty")
@@ -524,7 +533,7 @@ private scope
         status = self.result()
         self.assertRegex(
             status,
-            rf"^Second model: {MODEL} {EFFORT} read {self.since}\.\.{self.head} in \d+ min, 15 tokens: 1 new, 0 inherited, 11 cases run; tests that need node_modules or \.venv were not run$",
+            rf"^Second model: {MODEL} {EFFORT} read {self.since}\.\.{self.head} in \d+ min, 11 new and 4 cached tokens: 1 new, 0 inherited, 11 cases run; tests that need node_modules or \.venv were not run$",
         )
         facts = self.assert_copy()
         self.assertIn("-prior change", facts["diff"])
@@ -536,7 +545,7 @@ private scope
         self.assertTrue(status.startswith("Second model:"), status)
         self.assertTrue(
             status.endswith(
-                "10 tokens: 1 new, 0 inherited, 11 cases run; tests that need node_modules or .venv were not run"
+                "6 new and 4 cached tokens: 1 new, 0 inherited, 11 cases run; tests that need node_modules or .venv were not run"
             ),
             status,
         )
