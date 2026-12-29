@@ -44,55 +44,7 @@ mkdir "$work/home" "$work/bin"
 ln -s "$(/usr/bin/xcrun -f git 2>/dev/null || command -v git)" "$work/bin/git"
 echo "triage copy: $work"
 
-cat >"$work/profile.sb" <<PROFILE
-(version 1)
-(allow default)
-(deny network*)
-(deny file-write*)
-(allow file-write* (subpath "$work/home") (literal "/dev/null") (literal "/dev/tty"))
-(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
-(allow file-read* (subpath "$work"))
-(deny mach-lookup)
-(deny job-creation)
-PROFILE
-# The one fence: the CLI hands every shell command to it as one line. The end of that line, which
-# notes the directory in a file outside, is dropped. The pipe keeps output from a log file there.
-cat >"$work/fence" <<FENCE
-#!/bin/bash
-set -o pipefail
-/usr/bin/sandbox-exec -f "$work/profile.sb" /usr/bin/env -i HOME="$work/home" TMPDIR="$work/home" \\
-	PATH="$work/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 LANG=en_US.UTF-8 \\
-	/bin/bash -c "\${1% && pwd -P >| *}" 2>&1 | /bin/cat
-FENCE
-# The only command the agent is allowed beyond the CLI's own read-only ones. It runs nothing
-# outside the fence, so a CLI that stops using the fence stops the trials too.
-cat >"$work/probe" <<PROBE
-#!/bin/bash
-if /bin/ls /Users >/dev/null 2>&1; then
-	echo "TRIAGE_NOT_FENCED: this command runs only inside the sandbox" >&2
-	exit 1
-fi
-exec "\$@"
-PROBE
-# The second reader, started by hand after the answer. Codex keeps its login and its network; its
-# commands get a closed profile instead: the copy and the system's tools to read, nothing to write,
-# no network. No saved rule, approval or connected service leads around it. `--sandbox` would
-# switch the profile off. A fence around Codex as a whole does not hold: Codex may read its login,
-# so its own patch tool could move that file into the copy.
-cat >"$work/second-reader" <<READER
-#!/bin/bash
-# Usage: second-reader <codex binary> <model> <effort> <answer file> [codex options] <question
-set -euo pipefail
-run=("\$1" exec --model "\$2" -c "model_reasoning_effort=\$3" --output-last-message "\$4")
-shift 4
-PLUMBRULE_DELEGATED_SESSION=1 exec "\${run[@]}" --cd "$work/repo" --ignore-user-config --ignore-rules \\
-	-c approval_policy=never -c web_search=disabled -c project_doc_max_bytes=0 -c allow_login_shell=false \\
-	-c default_permissions=reader -c 'permissions.reader.filesystem={":minimal"="read","/opt/homebrew"="read","$(/usr/bin/xcode-select -p)"="read","/tmp"="deny","/private/tmp"="deny","/private/var/folders"="deny","$work"="read"}' \\
-	-c 'shell_environment_policy={inherit="none",set={HOME="$work/home",PATH="$work/bin:/opt/homebrew/bin:/usr/bin:/bin",LANG="en_US.UTF-8"}}' \\
-	--no-subagents --disable multi_agent_v2 --disable apps --disable plugins --disable hooks \\
-	--disable image_generation --disable browser_use --disable computer_use "\$@" -
-READER
-chmod +x "$work/fence" "$work/probe" "$work/second-reader"
+"${PLUMBRULE_PYTHON:-python3}" -I "$tools/reader_fence.py" "$work"
 # Asked of the live sandbox, never assumed: it starts, and it keeps the home directories shut.
 if ! "$work/fence" "$work/probe /usr/bin/true" >/dev/null; then
 	refuse "TRIAGE_SANDBOX_MISSING: the native sandbox does not start or does not hold here"

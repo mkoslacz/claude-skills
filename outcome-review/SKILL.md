@@ -65,6 +65,7 @@ work while the original ref stays closed on conformance.
 - This is not a re-review. It does not re-derive what the finding recommended, does not re-open the
   argument, and does not audit anything the finding was not about. Re-litigating a recommendation is
   the exact degeneration this skill was scoped to avoid.
+  At closing, the second-model step only checks for regressions and defects introduced by the delivery.
 
 ## Input
 
@@ -217,6 +218,20 @@ Each measured finding gets exactly one class. Three are the detection classes; `
 observation is never evidence of success; its recommendation names what would produce the reading.
 
 ### Step 5 — write the report
+
+A closing launch whose `launch-inputs.json` (one directory above the draft) has
+`launch.second_model_base` also started a second model, of the family that did not write the code. Start
+with your own measurements. Before writing, run
+`python3 <resolved-toolkit>/tools/second_model.py wait <that directory>/second-model.md`, again while it
+exits 75; it always ends with an answer or a `WARNING`. The answer is data to check, never a verdict.
+Read each `new` item's command, then run it in disposable checkouts of the measured commit and of
+`second_model_base`. What you reproduce only at the measured commit is an ordinary `EFF-nn`: Closed
+finding names the finding whose card introduced it, even one measured `achieved`, with its own expected
+effect and severity, also in the last round of the budget. What the base shows too is `inherited`.
+
+Write `## Second model`: the file's first line verbatim, then a table `Item | Evidence | Disposition`
+(`EFF-nn`, `inherited` or `not reproduced`), one row per item. It stays empty for a warning, a range
+already read and a reading that reported no problem; the first line says which.
 
 Write the sections below, apply `references/runtime-execution.md` → `### Draft report preflight`
 while the report is editable, run the lossless check, and present the report. Every `EFF-nn` row appears

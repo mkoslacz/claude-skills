@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests import test_delivery_flow_e2e as base
-from tools import cycle_opening, cycle_fold, round_close, wave_driver
+from tools import cycle_opening, cycle_fold, round_close, second_model, wave_driver
 from tools.refusal_route import untail
 from tools.round_evidence import FULL_GATE_BOUNDARY, FULL_GATE_BOUNDARY_SCHEMA_V2
 
@@ -41,6 +41,11 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         self.head = base.git(self.root, "rev-parse", "HEAD")
         self.draft = self.directory / "goal-draft.md"
         self.draft.write_text(DRAFT, encoding="utf-8")
+        self.enterContext(patch.object(second_model, "opening_note", self.opening_note))
+
+    def opening_note(self, root: Path) -> str:
+        self.assertEqual(self.root, root)
+        return "The other model may read the change. See its settings to disable it."
 
     def open_cycle(self, *extra: str) -> tuple[int, str, str]:
         out, err = StringIO(), StringIO()
@@ -58,6 +63,7 @@ class OpenCycleTests(base.DeliveryFlowFixture):
         code, out, err = self.open_cycle("--trailer", "Trailer: fixture")
         self.assertEqual(0, code, err)
         opened = json.loads(out)
+        self.assertEqual(self.opening_note(self.root), opened["opening_note"])
         self.assertEqual("missing", opened["full_gate_boundary"])
         self.assertEqual("", base.git(self.root, "status", "--porcelain"))
         self.assertEqual(

@@ -109,6 +109,13 @@ Typical cycle:
 Use `/merge-reviews` only when several explicitly selected reports should feed one plan.
 `/latest-changes-review` stays chat-only when clean and saves a small report when it finds work.
 
+**Your code goes to a second provider.** When every card of a review cycle is verified, a model of the
+family that did not write the code looks for edge cases and regressions before the cycle closes: OpenAI
+(Codex) reads what Claude wrote, Anthropic (Claude) reads what Codex wrote. It gets the tracked files of
+the change's base and head, without history, untracked files or the cycle's own reports, and runs its
+trials in a sandbox. To stop it, add the file `.plumbrule/second-model-off`, committed or only in the
+main checkout. A missing program, login, subscription or limit is a warning in the report, never a stop.
+
 These two code reviews include Ponytail's complexity lens by default: `ponytail-audit` for the
 full review and `ponytail-review` for the selected diff. `/start-impl` uses Ponytail's minimal
 implementation ladder within its accepted cards. The three upstream skills are bundled as

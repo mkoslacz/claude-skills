@@ -5,16 +5,24 @@ from __future__ import annotations
 import json
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from tests import test_admission_parity_e2e as parity
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
-from tools import cycle_fold, report_facts, review_evidence, wave_driver
+from tools import (
+    cycle_fold,
+    report_facts,
+    review_evidence,
+    round_close,
+    second_model,
+    wave_driver,
+)
 
 
 class PublishChainTests(base.DeliveryFlowFixture):
@@ -25,6 +33,37 @@ class PublishChainTests(base.DeliveryFlowFixture):
         super().setUp()
         self.launch: Path | None = None
         self.kill_report_steps = False
+        self.second_start = Mock(side_effect=self.write_second_reading)
+        self.enterContext(
+            patch.multiple(
+                second_model,
+                start=self.second_start,
+                opening_note=lambda root: "who reads",
+            )
+        )
+
+    @staticmethod
+    def write_second_reading(
+        *, answer: Path, since: str, head: str, **_inputs: Any
+    ) -> None:
+        answer.write_text(
+            f"Second model: fixture read {since}..{head} successfully.\n",
+            encoding="utf-8",
+        )
+
+    def copy_second_reading(self, disposition: str | None = None) -> None:
+        assert self.launch is not None
+        answer = self.launch / "second-model.md"
+        line = answer.read_text(encoding="utf-8").splitlines()[0]
+        with (self.launch / "outcome" / "report.md").open(
+            "a", encoding="utf-8"
+        ) as draft:
+            draft.write(f"\n## Second model\n\n{line}\n\n")
+            draft.write("| Item | Evidence | Disposition |\n|---|---|---|\n")
+            if disposition:
+                draft.write(
+                    f"| fixture regression | reproduced on the measured commit | {disposition} |\n"
+                )
 
     def stub_implementation_report(
         self, path: str, run_ids: tuple[str, ...], **options: Any
@@ -187,6 +226,188 @@ class PublishChainTests(base.DeliveryFlowFixture):
     def outcome_returns(self, path: str, verification: str, launch: str) -> None:
         self.launch = Path(launch).parent
         self.publish_outcome(path, verification)
+        if (self.launch / "second-model.md").is_file():
+            self.copy_second_reading()
+
+    def test_achieved_measurement_can_open_an_effect_repair(self) -> None:
+        verification = self.verified("publish_effect")
+        verifier = self.launch
+        code, first, err = self.publish()
+        self.assertEqual((0, "ok"), (code, first["status"]), err)
+        self.launch = Path(first["launch"]["workflow"]).parent
+        prior_head = base.git(self.root, "rev-parse", "HEAD")
+        package_base = base.git(self.root, "log", "-1", "--format=%H", "--", self.plan)
+        self.second_start.assert_called_once_with(
+            root=self.root,
+            base=package_base,
+            since=package_base,
+            head=prior_head,
+            goal=self.goal,
+            writer="claude",
+            answer=self.launch / "second-model.md",
+        )
+        self.launch = verifier
+        code, kept, err = self.publish()
+        self.assertEqual((0, first["launch"]), (code, kept["launch"]), err)
+        self.assertEqual(1, self.second_start.call_count)
+        self.launch = Path(first["launch"]["workflow"]).parent
+        outcome = self.publish_outcome("publish_effect", verification)
+        draft = self.launch / "outcome" / "report.md"
+        ref = f"{self.source}#{self.package_cards[0].finding}"
+        card = f"{self.guide}#{self.package_cards[0].card}"
+        effect = f"{outcome}#EFF-01"
+        written = draft.read_text(encoding="utf-8").replace(
+            "## Handoff",
+            f"""## Findings
+
+| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |
+|---|---|---|---|---|---|---|
+| EFF-01 | A | ⚠️ med. | `{ref}` | `{card}` | The change introduces a regression | Restore the previous behavior |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `{effect}` | fixture output | `python3 -c "print('fixture')"` | absent |
+
+## Handoff""",
+        )
+        draft.write_text(
+            written.replace("- Scope: none", "- Scope: EFF-01"),
+            encoding="utf-8",
+        )
+        self.copy_second_reading("EFF-01")
+        code, result, err = self.publish()
+        self.assertEqual((0, "ok"), (code, result["status"]), err)
+        self.assertFalse(result["cycle_complete"])
+        state = round_close.cycle_state(
+            self.root, self.guide, ledger=self.root / self.ledger
+        )
+        self.assertEqual(
+            [base.alias(self.artifact_root, effect)], state.effect_pending[0]["refs"]
+        )
+
+        # Found in the last round of the budget it stays open: the operator
+        # decides about another round, and nothing calls the cycle complete.
+        last = replace(state, bound=state.spent)
+        self.assertEqual((False, "budget"), (last.complete, last.next_step()[0]))
+        self.assertIsNone(last.due_outcome)
+        self.assertEqual(state.effect_pending, last.effect_pending)
+
+        # A second source can be read after another report and observation were committed.
+        another = self.directory / "another-source-launch"
+        another.mkdir()
+        inputs = wave_driver.OutcomeLaunchInputs(
+            source="docs/plumbrule/audits/another-source.md",
+            verification=verification,
+            guide=self.guide,
+            head=base.git(self.root, "rev-parse", "HEAD"),
+            model="opus",
+            effort="xhigh",
+            run_nonce="another-source",
+            target=None,
+            out=another,
+        )
+        self.second_start.reset_mock()
+        wave_driver._start_second_model(
+            self.root, inputs, self.goal, self.root / self.ledger, {}
+        )
+        self.second_start.assert_not_called()
+        self.assertIn(
+            outcome, (another / "second-model.md").read_text(encoding="utf-8")
+        )
+
+        repair = parity.AdmissionParityFixture.effect_guide(self, outcome, (effect,))
+        admitted = self.step(
+            "publish_effect",
+            "repair-preflight",
+            "round_evidence.py",
+            *("repair-preflight", "--root", str(self.root), "--guide", repair),
+            *("--verification", verification, "--ledger", str(self.root / self.ledger)),
+            *("--cards", "IMPL-1"),
+        )
+        self.assertTrue(admitted["launch_admitted"])
+        self.assertEqual(2, admitted["state"]["next_attempt"])
+        product = self.root / "src/e.py"
+        product.write_text("print('fixture')\n", encoding="utf-8")
+        base.git(self.root, "add", "--", "src/e.py")
+        base.git(
+            self.root,
+            "commit",
+            "-m",
+            "repair regression",
+            "-m",
+            "Executed-by: codex fixture high",
+        )
+        repair_head = base.git(self.root, "rev-parse", "HEAD")
+        repair_launch = self.directory / "repair-launch"
+        repair_launch.mkdir()
+        wave_driver._start_second_model(
+            self.root,
+            replace(inputs, head=repair_head, guide=repair, out=repair_launch),
+            self.goal,
+            self.root / self.ledger,
+            {},
+        )
+        self.second_start.assert_called_once_with(
+            root=self.root,
+            base=package_base,
+            since=prior_head,
+            head=repair_head,
+            goal=self.goal,
+            writer="claude",
+            answer=repair_launch / "second-model.md",
+        )
+        self.assertEqual(
+            "codex",
+            wave_driver._second_model_writer(self.root, prior_head, repair_head),
+        )
+
+    def test_publish_waits_and_requires_the_status_line_in_its_section(self) -> None:
+        self.second_start.side_effect = None
+        verification = self.verified("publish_second_wait")
+        code, first, err = self.publish()
+        self.assertEqual((0, "ok"), (code, first["status"]), err)
+        self.outcome_returns(
+            "publish_second_wait", verification, first["launch"]["workflow"]
+        )
+        assert self.launch is not None
+        answer = self.launch / "second-model.md"
+        head = base.git(self.root, "rev-parse", "HEAD")
+        code, pending, _err = self.publish()
+        self.assertEqual(1, code)
+        self.assertIn(str(answer), pending["refusal"])
+        self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        self.write_second_reading(answer=answer, since=head, head=head)
+        code, omitted, _err = self.publish()
+        self.assertEqual(1, code)
+        self.assertIn(wave_driver.SECOND_MODEL_HEADING, omitted["refusal"])
+        status = answer.read_text(encoding="utf-8").strip()
+        self.assertIn(status, omitted["refusal"])
+        self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        self.copy_second_reading()
+        code, completed, err = self.publish()
+        self.assertEqual((0, True), (code, completed["cycle_complete"]), err)
+
+    def test_start_failure_warns_and_the_cycle_still_closes(self) -> None:
+        problem = "subscription unavailable"
+        self.second_start.side_effect = RuntimeError(problem)
+        verification = self.verified("publish_second_warning")
+        code, first, err = self.publish()
+        self.assertEqual((0, "ok"), (code, first["status"]), err)
+        self.outcome_returns(
+            "publish_second_warning", verification, first["launch"]["workflow"]
+        )
+        assert self.launch is not None
+        status = (self.launch / "second-model.md").read_text(encoding="utf-8").strip()
+        self.assertEqual("WARNING", status.partition(":")[0])
+        self.assertIn(problem, status)
+        code, completed, err = self.publish()
+        self.assertEqual(
+            (0, True, status),
+            (code, completed["cycle_complete"], completed["second_model_warning"]),
+            err,
+        )
 
     def test_two_calls_take_a_clean_round_to_a_complete_cycle(self) -> None:
         verification = self.verified("publish_two")
@@ -198,9 +419,18 @@ class PublishChainTests(base.DeliveryFlowFixture):
             + ["launch-outcome"],
             sorted(first["steps"], key=wave_driver.PUBLISH_STEPS["verification"].index),
         )
+        # The same clean cycle with a launch recorded before second-model support.
+        outcome_launch = Path(first["launch"]["workflow"]).parent
+        (outcome_launch / "second-model.md").unlink()
+        record = outcome_launch / "launch-inputs.json"
+        recorded = json.loads(record.read_text(encoding="utf-8"))
+        del recorded["launch"]["second_model_base"]
+        record.write_text(json.dumps(recorded), encoding="utf-8")
         self.outcome_returns("publish_two", verification, first["launch"]["workflow"])
         code, second, err = self.publish()
         self.assertEqual((0, "ok"), (code, second["status"]), err)
+        self.assertIs(second["cycle_complete"], True)
+        self.assertIsNone(second.get("second_model_warning"))
         self.assertEqual(
             "cycle complete: clean verification chain and achieved closing outcomes",
             second["next_action"],

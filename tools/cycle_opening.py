@@ -18,7 +18,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tools import inner_redispatch, report_preflight, round_close, round_evidence
+from tools import (
+    inner_redispatch,
+    report_preflight,
+    round_close,
+    round_evidence,
+    second_model,
+)
 from tools import tier_honouring as tier
 from tools.lifecycle_paths import blob_at, canonical_ref, committed_physical_path
 from tools.refusal_route import next_step, untail
@@ -339,6 +345,7 @@ def opened_package(
         "cycle_plan": scope["plan"],
         "ledger": ledger,
         "condition": condition,
+        "opening_note": second_model.opening_note(root),
         "full_gate_boundary": "declared"
         if boundary["declared"]
         else "malformed"

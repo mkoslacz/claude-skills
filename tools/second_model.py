@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+"""Run the other model family once on the verified change's isolated Git trees."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+TOOLKIT = Path(__file__).resolve().parents[1]
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(TOOLKIT))
+
+from tools import reader_fence  # noqa: E402
+
+REVIEW_SECONDS = 40 * 60
+WAIT_SECONDS = 9 * 60  # one shell call of an agent ends after ten minutes
+PROBE_SECONDS = 8
+OFF = ".plumbrule/second-model-off"
+DISABLE = "PLUMBRULE_NO_SECOND_MODEL"
+CYCLE_DIRS = (
+    "docs/plumbrule/",
+    "docs/audits/",
+    "docs/impl-guides/",
+    "docs/cycle-state/",
+)
+INSTALL = {
+    "codex": "Install Codex and put codex on PATH",
+    "claude": "Install Claude Code and put claude on PATH",
+}
+LOGIN = {"codex": "Run codex login", "claude": "Run claude auth login"}
+SANDBOX_FIX = "Run on macOS with a working native command sandbox"
+RETRY = "Read the adjacent .log and retry"
+
+
+class Unavailable(Exception):
+    """The reason and the operator's next action for a non-blocking result."""
+
+
+class ReviewTimeout(Exception):
+    """The detached review's wall-clock budget expired."""
+
+
+def _atomic(answer: Path, text: str) -> None:
+    part = answer.with_name(answer.name + ".part")
+    part.write_text(text.rstrip() + "\n", encoding="utf-8")
+    part.replace(answer)
+
+
+def _warn(answer: Path, reason: str, action: str) -> None:
+    _atomic(
+        answer,
+        f"WARNING: the second model did not read this change: {reason}. {action}.",
+    )
+
+
+def status_line(answer: Path) -> str | None:
+    try:
+        with answer.open(encoding="utf-8") as file:
+            return file.readline().rstrip("\r\n")
+    except FileNotFoundError:
+        return None
+
+
+def _git_env() -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
+def _git_args(root: Path, *args: str) -> list[str]:
+    return ["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", *args]
+
+
+def switched_off(root: Path, *commits: str) -> str | None:
+    """Where the owner's switch stands: a commit, or the repository's main checkout.
+
+    A cycle runs in a linked worktree, where a switch nobody has committed yet
+    cannot appear, so the main checkout is read as it is on disk.
+    """
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            _git_args(root, *args),
+            env=_git_env(),
+            capture_output=True,
+            timeout=PROBE_SECONDS,
+            check=True,
+        ).stdout.decode()
+
+    for commit in dict.fromkeys(commits):
+        if git("ls-tree", "--name-only", commit, "--", OFF).strip():
+            return f"{OFF} is committed in {commit[:12]}"
+    listed = git("worktree", "list", "--porcelain", "-z").partition("\0")[0]
+    main = Path(listed.removeprefix("worktree "))
+    return f"{OFF} stands in {main}" if os.path.lexists(main / OFF) else None
+
+
+def opening_note(root: Path) -> str:
+    """Said before anything is sent: who gets the code, and how to stop it."""
+    if off := switched_off(root, "HEAD"):
+        return f"The second-model review is off: {off}."
+    if os.environ.get(DISABLE) == "1":
+        return f"The second-model review is off: {DISABLE}=1 is set."
+    return (
+        "When every card is verified, a second model reads the finished change: the tracked "
+        "files of its base and its head go to OpenAI (Codex) when Claude wrote the code and to "
+        f"Anthropic (Claude) when Codex did. To stop it, add the file {OFF}, "
+        "committed or only in the main checkout."
+    )
+
+
+def start(
+    *,
+    root: Path,
+    base: str,
+    since: str,
+    head: str,
+    goal: str | None,
+    writer: str,
+    answer: Path,
+) -> None:
+    started = time.monotonic()
+    answer = answer.absolute()
+    answer.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.environ.get(DISABLE) == "1":
+            _warn(answer, f"{DISABLE}=1 is set", f"Unset {DISABLE} and retry")
+            return
+        if off := switched_off(root, base, head):
+            _warn(answer, off, f"Remove {OFF} there to let it read the next change")
+            return
+        argv = [
+            sys.executable,
+            "-I",
+            str(Path(__file__).resolve()),
+            "_worker",
+            str(started),
+            str(started + REVIEW_SECONDS),
+            "--root",
+            str(root.resolve()),
+            "--base",
+            base,
+            "--since",
+            since,
+            "--head",
+            head,
+            "--writer",
+            writer,
+            "--answer",
+            str(answer),
+        ]
+        if goal is not None:
+            argv.extend(("--goal", goal))
+        with answer.with_name(answer.name + ".log").open("w", encoding="utf-8") as log:
+            child = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+        threading.Thread(target=child.wait, daemon=True).start()
+    except (OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        _warn(
+            answer,
+            "the reader could not be started",
+            "Check the output directory and repository commits, then retry",
+        )
+
+
+def _run(
+    argv: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    data: bytes | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    with subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(data, timeout=timeout)
+            return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+        finally:
+            # Descendants may still hold the pipes or ignore SIGTERM.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+
+
+def _git(
+    root: Path,
+    *args: str,
+    data: bytes | None = None,
+    alternate: str | None = None,
+) -> bytes:
+    env = _git_env()
+    if alternate is not None:
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = alternate
+    result = _run(_git_args(root, *args), env=env, data=data)
+    result.check_returncode()
+    return result.stdout
+
+
+def _revision(root: Path, revision: str) -> str:
+    return (
+        _git(root, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
+        .decode()
+        .strip()
+    )
+
+
+def _snapshot(work: Path, root: Path, base: str, since: str, head: str) -> Path:
+    prep, repo = work / "prepare", work / "repo"
+    for path in (prep, repo):
+        _git(work, "init", "-q", "--template=", str(path))
+    alternate = json.dumps(
+        os.fsdecode(
+            _git(
+                root, "rev-parse", "--path-format=absolute", "--git-path", "objects"
+            ).rstrip(b"\n")
+        ),
+        ensure_ascii=False,
+    )
+
+    def prepare(*args: str, data: bytes | None = None) -> str:
+        return _git(prep, *args, data=data, alternate=alternate).decode().strip()
+
+    def filtered_tree(revision: str) -> str:
+        added = _git(
+            root,
+            "diff",
+            "--diff-filter=A",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            base,
+            revision,
+            "--",
+            *CYCLE_DIRS,
+        )
+        prepare("read-tree", revision)
+        if added:
+            prepare("update-index", "--force-remove", "-z", "--stdin", data=added)
+        return prepare("write-tree")
+
+    author = (
+        "-c",
+        "user.name=Review snapshot",
+        "-c",
+        "user.email=review@localhost",
+        "-c",
+        "commit.gpgSign=false",
+    )
+    before = prepare(*author, "commit-tree", base + "^{tree}", "-m", "Review base")
+    after = prepare(
+        *author, "commit-tree", filtered_tree(head), "-p", before, "-m", "Review head"
+    )
+    if since != base:
+        diff = _git(
+            prep,
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            filtered_tree(since),
+            after,
+            "--",
+            alternate=alternate,
+        )
+        (work / "scope.diff").write_bytes(diff)
+    prepare(
+        "pack-objects",
+        "--revs",
+        str(repo / ".git/objects/pack/pack"),
+        data=f"{after}\n".encode(),
+    )
+    _git(repo, "update-ref", "refs/heads/review-base", before)
+    # A fresh config has no LFS filter or Git hooks, even when the source has both.
+    _git(repo, "checkout", "-q", "--no-track", "-b", "review-head", after)
+    shutil.rmtree(prep)
+    return repo
+
+
+def _goal(root: Path, head: str, goal: str | None) -> str:
+    if goal is None:
+        return "No Goal document was supplied."
+    from markdown_it import MarkdownIt
+
+    path = Path(goal)
+    if path.is_absolute():
+        path = path.relative_to(root)
+    text = _git(root, "show", f"{head}:{path.as_posix()}").decode()
+    lines = text.splitlines()
+    headings = [
+        token.map[0]
+        for token in MarkdownIt("commonmark").parse(text)
+        if token.type == "heading_open"
+        and token.level == 0
+        and token.tag in ("h1", "h2")
+        and token.map
+    ]
+    sections = {
+        lines[start].rstrip(): "\n".join(lines[start:end]).strip()
+        for start, end in zip(headings, [*headings[1:], len(lines)], strict=False)
+    }
+    return "\n\n".join(
+        sections[heading] for heading in ("## Goal", "## Business acceptance criteria")
+    )
+
+
+def _interpreter(work: Path) -> tuple[Path, ...]:
+    """The directories of the Python on PATH, which runs the project's tests."""
+    python = _run(
+        [
+            "python3",
+            "-I",
+            "-c",
+            "import json, sys; print(json.dumps([sys.prefix, sys.base_prefix, sys.executable, sys._base_executable]))",
+        ],
+        cwd=work,
+        timeout=PROBE_SECONDS,
+    )
+    python.check_returncode()
+    return tuple(
+        dict.fromkeys(Path(path).resolve() for path in json.loads(python.stdout))
+    )
+
+
+def _pair(binary: str, runtime: str, work: Path) -> tuple[str, str]:
+    """The calibrated `semantic review` pair this installation offers now."""
+    from tools import launch_preconditions as routing
+    from tools.codex_runtime import FreshAppServer, require_catalogue_runtime
+
+    listing = None
+    try:
+        if runtime == "codex":
+            # The same offline model/list and validation used by codex-preflight and rung.
+            with contextlib.closing(
+                FreshAppServer(Path(binary), PROBE_SECONDS)
+            ) as server:
+                server.initialize()
+                identity = server.runtime_identity()
+                catalogue = server.collect_catalogue()
+                require_catalogue_runtime(catalogue, identity)
+            listing = work / "catalogue.json"
+            listing.write_text(
+                json.dumps(
+                    {
+                        "status": "ready",
+                        "version": identity["version"],
+                        "catalogue": catalogue,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        selected = routing.resolve_cardless_rung(
+            routing.RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
+            task_class="semantic review",
+            runtime="codex" if runtime == "codex" else "claude-code",
+            selectors="model,effort",
+            catalogue=listing,
+        )["resolved"]
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        raise Unavailable(
+            f"{runtime} offers no model calibrated for a semantic review",
+            f"Update {runtime} or enable that model",
+        ) from error
+    return str(selected["model"]), str(selected["effort"])
+
+
+_FENCE_CHECK = """
+import os, pathlib, sys
+root, host_home, repo = map(pathlib.Path, sys.argv[1:])
+try:
+    with os.scandir(host_home) as files:
+        next(files, None)
+except PermissionError:
+    pass
+else:
+    sys.exit('host home is readable')
+try:
+    fd = os.open(root, os.O_WRONLY)
+except PermissionError:
+    pass
+else:
+    os.close(fd)
+    sys.exit('source repository is writable')
+try:
+    (repo.parent / '.second-model-probe').touch()
+except PermissionError:
+    pass
+else:
+    sys.exit('the folder around the copy is writable')
+for folder in (pathlib.Path.home(), repo):
+    check = folder / '.second-model-probe'
+    with check.open('x') as file:
+        file.write('ok')
+    check.unlink()
+"""
+
+
+def _check_fence(work: Path, root: Path, repo: Path, binary: str, runtime: str) -> None:
+    source = next(
+        (
+            path
+            for name in _git(root, "ls-files", "-z").split(b"\0")
+            if name and not name.startswith(b".")
+            if (path := root / os.fsdecode(name)).is_file()
+            and path.resolve() == path
+            and os.access(path, os.W_OK)
+        ),
+        None,
+    )
+    if source is None:
+        raise Unavailable(
+            "the sandbox probe found no writable source file to test", SANDBOX_FIX
+        )
+    probe = [
+        "python3",
+        "-I",
+        "-c",
+        _FENCE_CHECK,
+        str(source),
+        str(Path.home().resolve()),
+        str(repo),
+    ]
+    try:
+        shell = shlex.join([str(work / "probe"), *probe])
+        command = (
+            [str(work / "second-reader"), binary, "--probe", *probe]
+            if runtime == "codex"
+            else [str(work / "fence"), shell]
+        )
+        result = _run(command, cwd=repo, timeout=PROBE_SECONDS)
+        if result.returncode:
+            print(os.fsdecode(result.stdout + result.stderr), file=sys.stderr)
+            raise Unavailable(
+                "the native command sandbox did not start or did not hold", SANDBOX_FIX
+            )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
+        raise Unavailable(
+            "the native command sandbox could not run its probe", SANDBOX_FIX
+        ) from error
+
+
+def _run_failed(runtime: str, detail: str) -> Unavailable:
+    if re.search(
+        r"usage.?limit|rate.?limit|hit your limit|quota|too many requests|\b429\b",
+        detail,
+        re.I,
+    ):
+        return Unavailable(
+            f"{runtime} reported an exhausted usage limit",
+            "Wait for the limit to reset or restore the account's quota and retry",
+        )
+    if re.search(
+        r"subscription|credit balance|billing|payment required|\b402\b|upgrade your plan",
+        detail,
+        re.I,
+    ):
+        return Unavailable(
+            f"{runtime} reported no active subscription or credits",
+            "Enable the account's subscription or billing and retry",
+        )
+    return Unavailable(f"{runtime} failed to complete the review", RETRY)
+
+
+def _answer(
+    work: Path,
+    repo: Path,
+    runtime: str,
+    binary: str,
+    model: str,
+    effort: str,
+    prompt: str,
+) -> tuple[str, int]:
+    output = work / "last-message.md"
+    if runtime == "codex":
+        command = [
+            str(work / "second-reader"),
+            binary,
+            model,
+            effort,
+            str(output),
+            "--json",
+            "--ephemeral",
+        ]
+        env = os.environ.copy()
+    else:
+        command = [
+            binary,
+            "-p",
+            "--safe-mode",
+            "--restricted",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "dontAsk",
+            "--model",
+            model,
+            "--effort",
+            effort,
+            "--tools",
+            "Bash",
+            "--allowedTools",
+            f"Bash({shlex.quote(str(work / 'probe'))} *)",
+            "--no-session-persistence",
+            "--output-format",
+            "json",
+        ]
+        env = {**os.environ, "CLAUDE_CODE_SHELL_PREFIX": str(work / "fence")}
+        env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+        env.pop("CLAUDE_EFFORT", None)
+    result = _run(command, cwd=repo, env=env, data=prompt.encode())
+    detail = (result.stdout + result.stderr).decode(errors="replace")
+    print(detail, flush=True)
+    if result.returncode:
+        raise _run_failed(runtime, detail)
+    counters: tuple[str, ...] = ("input_tokens", "output_tokens")
+    usage: Mapping[str, int]
+    if runtime == "codex":
+        answer = output.read_text(encoding="utf-8") if output.is_file() else ""
+        events = [
+            json.loads(line) for line in result.stdout.splitlines() if line.strip()
+        ]
+        usage = next(
+            (
+                event["usage"]
+                for event in reversed(events)
+                if event["type"] == "turn.completed"
+            ),
+            {},
+        )
+        if any(event["type"] == "turn.failed" for event in events):
+            raise _run_failed(runtime, detail)
+    else:
+        response = json.loads(result.stdout or b"{}")
+        if response.get("is_error"):
+            raise _run_failed(runtime, detail)
+        answer = response.get("result") or ""
+        usage = response.get("usage") or {}
+        counters += ("cache_read_input_tokens", "cache_creation_input_tokens")
+    if not answer.strip():
+        raise Unavailable(f"{runtime} returned an empty answer", RETRY)
+    if not all(name in usage for name in counters[:2]):
+        raise Unavailable(f"{runtime} did not report token usage", RETRY)
+    return answer.strip(), sum(int(usage.get(name, 0)) for name in counters)
+
+
+def _sandbox_available() -> bool:
+    return sys.platform == "darwin" and os.access(reader_fence.SANDBOX, os.X_OK)
+
+
+def _review(
+    work: Path,
+    *,
+    root: Path,
+    base: str,
+    since: str,
+    head: str,
+    goal: str | None,
+    writer: str,
+) -> tuple[str, str, str, int]:
+    runtime = {"claude": "codex", "codex": "claude"}[writer]
+    binary = shutil.which(runtime)
+    if binary is None:
+        raise Unavailable(f"{runtime} is missing from PATH", INSTALL[runtime])
+    if not _sandbox_available():
+        raise Unavailable("this host has no native command sandbox", SANDBOX_FIX)
+    if runtime == "codex":
+        from tools.launch_preconditions import resolved_codex_path
+
+        try:
+            binary = str(resolved_codex_path())
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            raise Unavailable(
+                "Codex could not resolve an executable installation", INSTALL[runtime]
+            ) from error
+    try:
+        auth = _run(
+            [
+                binary,
+                *(
+                    ("login", "status")
+                    if runtime == "codex"
+                    else ("auth", "status", "--json")
+                ),
+            ],
+            cwd=work,
+            timeout=PROBE_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise Unavailable(
+            f"{runtime} did not answer its login status check", LOGIN[runtime]
+        ) from error
+    if auth.returncode or (
+        runtime == "claude" and not json.loads(auth.stdout)["loggedIn"]
+    ):
+        raise Unavailable(f"{runtime} is not logged in", LOGIN[runtime])
+    model, effort = _pair(binary, runtime, work)
+
+    base, since, head = (_revision(root, revision) for revision in (base, since, head))
+    goal_text = _goal(root, head, goal)
+    repo = _snapshot(work, root, base, since, head)
+    (work / "home").mkdir()
+    (work / "bin").mkdir()
+    toolchain = ""
+    if sys.platform == "darwin":
+        developer = _run(["/usr/bin/xcode-select", "-p"], timeout=PROBE_SECONDS)
+        if not developer.returncode:
+            toolchain = os.fsdecode(developer.stdout.strip())
+            git = Path(toolchain) / "usr/bin/git"
+            # Apple's git shim writes to a developer cache outside the fence.
+            if git.is_file():
+                (work / "bin/git").symlink_to(git)
+    reader_fence.install(
+        work,
+        toolchain=toolchain,
+        trial_path=os.environ.get("PATH", os.defpath),
+        dependencies=_interpreter(work),
+    )
+    _check_fence(work, root, repo, binary, runtime)
+    scope = (
+        "Read the difference from `review-base` to `review-head`."
+        if since == base
+        else f"Read only the changes in the diff at `{work / 'scope.diff'}` and the code they affect."
+    )
+    access = (
+        f"Use the workdir `{repo}` for repository commands."
+        if runtime == "codex"
+        else f"Start each command with `{work / 'probe'}` (use that with `/bin/bash -c` for pipelines or redirections)."
+    )
+    template = (TOOLKIT / "references/second-model.md").read_text(encoding="utf-8")
+    prompt = template.format(
+        repo=repo,
+        scope=scope,
+        access=access,
+        goal=json.dumps(goal_text, ensure_ascii=False),
+    )
+    findings, tokens = _answer(work, repo, runtime, binary, model, effort, prompt)
+    return model, effort, findings, tokens
+
+
+ROW = re.compile(r"(?m)^\|[^|]*\|\s*`?(new|inherited)`?\s*\|")
+HEADER = re.compile(r"(?m)^\|\s*#\s*\|\s*new or inherited\s*\|")
+
+
+def _reported(findings: str) -> str:
+    """What the answer reports; an answer without its table is no reading at all."""
+    if not HEADER.search(findings):
+        raise Unavailable(
+            "the reader's answer has no findings table, so nobody can tell what it read",
+            RETRY,
+        )
+    kinds = ROW.findall(findings)
+    if not kinds:
+        return "it reported no problem"
+    return f"{kinds.count('new')} new, {kinds.count('inherited')} inherited"
+
+
+def _untried(root: Path) -> str:
+    """Only tracked files are copied, so tests on installed packages did not run."""
+    found = [n for n in ("node_modules", ".venv", "venv") if (root / n).is_dir()]
+    return f"; tests that need {' or '.join(found)} were not run" if found else ""
+
+
+def _timeout(_number: int, _frame: object) -> None:
+    raise ReviewTimeout
+
+
+def _worker(options: argparse.Namespace, started: float, deadline: float) -> None:
+    args = vars(options).copy()
+    answer = args.pop("answer")
+    work: Path | None = None
+    text = ""
+    signal.signal(signal.SIGALRM, _timeout)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, max(deadline - time.monotonic(), 0.000001))
+        try:
+            # Beside the answer, and kept: the commands of the answer run in this copy.
+            work = Path(
+                tempfile.mkdtemp(prefix="second-model-", dir=answer.parent)
+            ).resolve()
+            model, effort, findings, tokens = _review(work, **args)
+            minutes = (time.monotonic() - started) / 60
+            text = (
+                f"Second model: {model} {effort} read {options.since}..{options.head} in "
+                f"{minutes:.0f} min, {tokens} tokens: {_reported(findings)}{_untried(options.root)}\n\n"
+                f"Its commands run from `{work / 'repo'}`; its scripts are in `{work / 'home'}`."
+                f"\n\n{findings}"
+            )
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except ReviewTimeout:
+        reason = "the time limit expired"
+        action = "Retry with the reader and local tools available"
+    except Unavailable as error:
+        reason, action = error.args
+    except Exception as error:
+        print(error, file=sys.stderr)
+        reason, action = (
+            "the reader could not be started or its result could not be read",
+            RETRY,
+        )
+    if text:
+        _atomic(answer, text)
+    else:
+        _warn(answer, reason, action)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def wait(answer: Path) -> int:
+    """Print the answer, or exit 75 after some minutes while it is still being read.
+
+    A reader killed from outside leaves nothing, so past the limit this writes the
+    warning itself: whoever waits always gets a first line to copy.
+    """
+    log = answer.with_name(answer.name + ".log")
+    pause = time.monotonic() + WAIT_SECONDS
+    while not answer.exists():
+        try:
+            lost = time.time() > log.stat().st_mtime + REVIEW_SECONDS + 60
+        except FileNotFoundError:
+            lost = True
+        if lost:
+            _warn(answer, "the reader ended without an answer", RETRY)
+        elif time.monotonic() > pause:
+            print(f"still reading; run the same command again: {answer}")
+            return 75
+        else:
+            time.sleep(1)
+    print(answer.read_text(encoding="utf-8"), end="")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["wait"] and len(argv) == 2:
+        return wait(Path(argv[1]))
+    worker = argv[:1] == ["_worker"]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--since", required=True)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--goal")
+    parser.add_argument("--writer", choices=("claude", "codex"), required=True)
+    parser.add_argument("--answer", type=Path, required=True)
+    options = parser.parse_args(argv[3:] if worker else argv)
+    if worker:
+        _worker(options, float(argv[1]), float(argv[2]))
+    else:
+        start(**vars(options))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

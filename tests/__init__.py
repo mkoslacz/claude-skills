@@ -38,6 +38,8 @@ from collections.abc import Iterator
 
 from tests.artifact_layout import install_selected_layout
 
+os.environ["PLUMBRULE_NO_SECOND_MODEL"] = "1"
+
 _git_config_count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
 os.environ[f"GIT_CONFIG_KEY_{_git_config_count}"] = ".".join(("maintenance", "auto"))
 os.environ[f"GIT_CONFIG_VALUE_{_git_config_count}"] = "false"

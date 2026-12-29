@@ -385,6 +385,7 @@ No byte ceiling: the floor and round bound constrain scope.
    writes this plan, reserved as `{implementation-guide-directory}/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`,
    embedding that same condition, never a second one, with the Goal doc and ledger, and commits them. `plan-only` prints the
    package and stops before `/start-impl`.
+   Say its `opening_note` to the operator at once, and any `second_model_warning` of `publish` in the cycle's summary.
 7. `run` activates Goal or follows `resume` directly through outcome and IV/EFF work. Commit
    the authoritative report or ledger row before returning its eight-field compact projection.
    End at `cycle_complete`, or report `BLOCKED` with the reason and route from `next_action`.

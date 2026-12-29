@@ -249,6 +249,11 @@ OUTCOME_PUBLICATION = (
 )
 #: The draft each protected report owner leaves in its scratch directory.
 REPORT_DRAFT_NAME = "report.md"
+SECOND_MODEL_ANSWER = "second-model.md"
+SECOND_MODEL_HEADING = "## Second model"
+SECOND_MODEL_RANGE = re.compile(
+    r"^Second model: .*?\bread `?[0-9a-f]{7,40}\.\.([0-9a-f]{7,40})\b"
+)
 
 #: IV-01: an agy judgment member's admission record exists only once `retain`
 #: has copied its records after `kill`, so the member cannot admit itself before
@@ -10383,7 +10388,7 @@ def publish(
     *options* are the command's own flags; a refusal prints them again.
     """
 
-    from tools import round_close, round_evidence
+    from tools import report_preflight, round_close, round_evidence
 
     try:
         given = json.loads(
@@ -10434,7 +10439,13 @@ def publish(
         )
         if given.get("agy_listing"):
             draft = scratch / AGY_BOUND_REPORT_NAME
-        if named and (held := committed(named)) is not None:
+        held = committed(named) if named else None
+        if held is None and given.get("agy_listing"):
+            # The member's post is read again on every call until HEAD holds its report.
+            _collect_judgment_for_cli(launch, toolkit=toolkit)
+        if role == "outcome":
+            check_second_model(draft)
+        if held is not None:
             if held != draft.read_bytes():
                 raise WaveDriverError(
                     f"WAVE_DRIVER_PUBLICATION: HEAD holds {named} with other bytes than "
@@ -10443,9 +10454,6 @@ def publish(
                 )
             done("commit-report", f"HEAD holds {named}")
             return named
-        if given.get("agy_listing"):
-            # The member's post is read again on every call until HEAD holds its report.
-            _collect_judgment_for_cli(launch, toolkit=toolkit)
         named = read_publication_artifact_path(
             draft, root=root, role=role, returned_artifact_path=named
         )
@@ -10473,6 +10481,36 @@ def publish(
                 cwd=root,
             )
         return named
+
+    def check_second_model(draft: Path) -> None:
+        answer = launch / SECOND_MODEL_ANSWER
+        kept = given.get("launch", {})
+        try:
+            with answer.open(encoding="utf-8") as response:
+                status = response.readline().removesuffix("\n")
+        except FileNotFoundError:
+            if not kept.get("second_model_base"):
+                if warning := kept.get("second_model_warning"):
+                    result["second_model_warning"] = warning
+                return
+            status = ""
+        if not status.strip():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_PUBLICATION: {answer} is not there yet; its first line "
+                f"belongs verbatim in {SECOND_MODEL_HEADING} of {draft}; "
+                + next_step(f"{_tool('second_model.py')} wait {answer}")
+            )
+        if status.startswith("WARNING:"):
+            result["second_model_warning"] = status
+        section = report_preflight._section(
+            report_preflight._visible(draft.read_text(encoding="utf-8")),
+            SECOND_MODEL_HEADING,
+        )
+        if status not in section:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_PUBLICATION: add {SECOND_MODEL_HEADING} to {draft} "
+                f"with the first line of {answer} verbatim: {status}; " + next_step()
+            )
 
     def sign_and_verify() -> str:
         """The author's record, the report's own commit, then the verifier's launch."""
@@ -10687,7 +10725,7 @@ def publish(
             artifact=resumed,
             parse=True,
         )
-        for key in ("next_action", "repair_invocation"):
+        for key in ("next_action", "repair_invocation", "cycle_complete"):
             if key in answer:
                 result[key] = answer[key]
         if log.stopped():
@@ -11783,6 +11821,105 @@ def _outcome_collections_with_gaps(
         raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
+def _start_second_model(
+    root: Path,
+    inputs: OutcomeLaunchInputs,
+    goal: str,
+    ledger: Path | None,
+    launch: dict[str, Any],
+) -> None:
+    from tools import report_preflight, round_close, second_model
+
+    answer = inputs.out / SECOND_MODEL_ANSWER
+    try:
+        state = round_close.cycle_state(
+            root, inputs.guide, ledger=ledger, amendments=inputs.budget_amendments
+        )
+        facts = state.cycle.facts
+        plan = _committed_artifact_path(
+            root, inputs.head, state.package["Parent cycle"]
+        )
+        base = _git(
+            root,
+            "log",
+            "--reverse",
+            "--diff-filter=A",
+            "--format=%H",
+            inputs.head,
+            "--",
+            plan,
+        ).partition("\n")[0]
+        if not base:
+            raise ValueError(f"no commit added the cycle plan {plan}; " + next_step())
+        since = base
+        for outcome in sorted(
+            state.closing, key=lambda report: facts.order(report.ref), reverse=True
+        ):
+            section = report_preflight._section(
+                report_preflight._visible(outcome.text), SECOND_MODEL_HEADING
+            )
+            reading = next((line for line in section if line.strip()), "")
+            match = SECOND_MODEL_RANGE.match(reading)
+            if not match or not facts.ancestor(match[1], inputs.head):
+                continue
+            since = _git(root, "rev-parse", match[1])
+            if worker_terminal_record.lifecycle_apart(root, since, inputs.head):
+                answer.write_text(
+                    f"Second model: reading already recorded in {outcome.path}.\n",
+                    encoding="utf-8",
+                )
+                return
+            break
+        writer = (
+            "codex"
+            if inputs.runtime == "codex"
+            else _second_model_writer(root, base, inputs.head)
+        )
+        second_model.start(
+            root=root,
+            base=base,
+            since=since,
+            head=inputs.head,
+            goal=goal,
+            writer=writer,
+            answer=answer,
+        )
+        launch["second_model_base"] = base
+        launch["second_model"] = second_model.opening_note(root)
+    except Exception as error:
+        reason = " ".join(untail(error)[0].split()) or type(error).__name__
+        warning = (
+            f"WARNING: the second model did not read this change: {reason}. "
+            "See references/second-model.md to enable it."
+        )
+        try:
+            answer.write_text(warning + "\n", encoding="utf-8")
+        except OSError:
+            launch["second_model_warning"] = warning
+
+
+def _second_model_writer(root: Path, base: str, head: str) -> str:
+    commits = _git(
+        root,
+        "log",
+        "--full-history",
+        "-z",
+        "--format=%H%x09%(trailers:key=Executed-by,valueonly,separator=%x1f)",
+        f"{base}..{head}",
+        "--",
+        *(f":(exclude){path}" for path in worker_terminal_record.INTEGRATION_BOUNDARY),
+    )
+    if commits and all(
+        any(
+            trailer.split()[:1] == ["codex"]
+            for trailer in commit.partition("\t")[2].split("\x1f")
+        )
+        for commit in commits.rstrip("\0").split("\0")
+    ):
+        return "codex"
+    return "claude"
+
+
 def launch_outcome(
     *, root: Path, inputs: OutcomeLaunchInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -12760,6 +12897,8 @@ def launch_outcome(
             )
     failed = next((step for step in log.steps if step.status == "failed"), None)
     if failed is None:
+        if goal:
+            _start_second_model(root, inputs, goal, ledger, launch)
         _record_launch("launch-outcome", root, inputs, launch)
     return {
         "command": "launch-outcome",

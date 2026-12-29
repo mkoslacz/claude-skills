@@ -98,6 +98,9 @@ Once the guide is committed, the coordinator removes each copy by the path the s
 Known limitation: the agent tends to reject a finding about an ordinary edit of a template that no test
 guards.
 
+After implementation verification confirms every card, the closing second reader uses
+`references/second-model.md` for one regression pass by the other model family.
+
 ## Native protected launch inputs
 
 The selected call names its runtime (or uses `execution_context.execution_runtime`); Codex also

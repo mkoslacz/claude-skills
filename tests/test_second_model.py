@@ -1,0 +1,548 @@
+"""Measure detached reviews with real child processes and no provider calls."""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import io
+import json
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import tests
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tools import reader_fence, second_model
+
+PROJECT = Path(__file__).resolve().parents[1]
+MODEL = "claude-opus-5-6"
+EFFORT = "high"
+BOOTSTRAP = """
+import subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from tools import second_model as review
+"""
+WORKER = (
+    BOOTSTRAP
+    + """
+from unittest.mock import patch
+answer = Path(sys.argv[sys.argv.index('--answer') + 1])
+admission = (answer.parent / 'admission').read_text()
+with patch.object(review, '_sandbox_available', return_value=admission != 'missing'):
+    if admission == 'stub':
+        review._check_fence = lambda *args: None
+    elif admission == 'broken':
+        review.reader_fence.SANDBOX = '/usr/bin/false'
+    sys.exit(review.main())
+"""
+)
+HARNESS = (
+    BOOTSTRAP
+    + f"worker = {WORKER!r}\n"
+    + """
+review.REVIEW_SECONDS = float(sys.argv.pop(1))
+popen = subprocess.Popen
+def spawn(argv, **kwargs):
+    if argv[0] == sys.executable and '_worker' in argv:
+        argv = [sys.executable, '-I', '-c', worker, str(review.TOOLKIT), *argv[3:]]
+    return popen(argv, **kwargs)
+subprocess.Popen = spawn
+sys.exit(review.main())
+"""
+)
+FAKE = r"""
+import json, os, signal, subprocess, sys, time
+from pathlib import Path
+out = Path(os.environ["FAKE_OUTPUT"])
+mode = (out / "mode").read_text()
+runtime = Path(sys.argv[0]).name
+args = sys.argv[1:]
+if args[0] in ('auth', 'login'):
+    if mode == 'prepare-timeout':
+        time.sleep(60)
+    if mode == 'login':
+        sys.exit(1)
+    print(json.dumps({"loggedIn": True}))
+    sys.exit(0)
+if args == ["--version"]:
+    print("codex-cli 0.177.3")
+    sys.exit(0)
+if args[0] == "app-server":
+    for line in sys.stdin:
+        request = json.loads(line)
+        if "id" not in request:
+            continue
+        if request["method"] == "initialize":
+            result = {"userAgent": "codex-cli/0.177.3", "platformFamily": "unix", "platformOs": "macos"}
+        else:
+            result = {"data": json.loads((out / "models").read_text()), "nextCursor": None}
+        print(json.dumps({"id": request["id"], "result": result}), flush=True)
+    sys.exit(0)
+if mode == "timeout":
+    subprocess.Popen([sys.executable, "-c", '''
+import fcntl, os, signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+out = Path(sys.argv[1])
+with (out / "child.lock").open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    (out / "pid").write_text(str(os.getpid()))
+    time.sleep(60)
+''', str(out)])
+    time.sleep(60)
+if mode in ("error", "quota", "subscription"):
+    print({"error": "failed to launch", "quota": "You have hit your usage limit",
+           "subscription": "No active subscription"}[mode], file=sys.stderr)
+    sys.exit(1)
+if mode == "detached":
+    while not (out / "release").exists():
+        time.sleep(0.01)
+repo = Path.cwd()
+if runtime == "codex":
+    repo = Path(args[args.index("--cd") + 1]) / "repo"
+(out / "prompt").write_text(sys.stdin.read())
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True)
+facts = {
+    "count": git("rev-list", "--count", "--all"),
+    "refs": git("for-each-ref", "--format=%(refname)"),
+    "files": git("ls-tree", "-r", "--name-only", "HEAD"),
+    "base": git("show", "review-base:app.py"),
+    "head": git("show", "HEAD:app.py"),
+    "original": subprocess.run(["git", "-C", str(repo), "cat-file", "-e",
+        os.environ["FAKE_ORIGINAL"]], stderr=subprocess.DEVNULL).returncode,
+    "leaked_doc": git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)"),
+    "links": [name for name in (".venv", "node_modules") if os.path.lexists(repo / name)],
+    "diff": (repo.parent / "scope.diff").read_text() if (repo.parent / "scope.diff").is_file() else "",
+    "args": args,
+}
+(out / "facts").write_text(json.dumps(facts))
+print("ran real stand-in", file=sys.stderr)
+TABLE = "| # | new or inherited | severity | What goes wrong | Command | What it showed |\n|---|---|---|---|---|---|"
+answer = {
+    "empty": "",
+    "refusal": "I cannot help with that.",
+    "clean": TABLE + "\nNothing went wrong.",
+}.get(mode, TABLE + "\n| 1 | new | Medium | row | true | reproduced |")
+if runtime == "claude":
+    print(json.dumps({"result": answer, "usage": {"input_tokens": 7, "output_tokens": 3,
+         "cache_read_input_tokens": 4, "cache_creation_input_tokens": 1}}))
+else:
+    Path(args[args.index("--output-last-message") + 1]).write_text(answer)
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 7,
+        "output_tokens": 3, "cached_input_tokens": 4}}))
+"""
+
+
+# Each reason for a missing reading has its own sentence, and the sentence is the subject.
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
+class SecondModelTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name).resolve()
+        self.repo = self.directory / "source"
+        self.repo.mkdir()
+        self.bin = self.directory / "bin"
+        self.bin.mkdir()
+        self.output = self.directory / "out"
+        self.output.mkdir()
+        self.answer = self.output / "answer.md"
+        self.git("init", "--template=")
+        self.git("config", "user.name", "Reviewer fixture")
+        self.git("config", "user.email", "review@localhost")
+        self.git("config", "commit.gpgSign", "false")
+        (self.repo / "app.py").write_text("ancestor\n")
+        self.commit("Ancestor")
+        self.original = self.git("rev-parse", "HEAD")
+        (self.repo / "app.py").write_text("before\n")
+        self.write("docs/audits/existing.md", "old audit")
+        self.base = self.commit("Original base")
+        (self.repo / "app.py").write_text("prior change\n")
+        self.since = self.commit("Since")
+        (self.repo / "app.py").write_text("verified\n")
+        for directory in second_model.CYCLE_DIRS:
+            self.write(directory + "secret.md", "cycle author material")
+        self.goal = "docs/impl-guides/example-goal.md"
+        self.write(
+            self.goal,
+            """# Private title
+
+## Goal
+criteria context
+
+\x60\x60\x60text
+## Example heading inside goal
+\x60\x60\x60
+
+## Business acceptance criteria
+criteria content
+
+## Scope
+private scope
+""",
+        )
+        self.head = self.commit("Verified head")
+        self.document = self.git("rev-parse", f"{self.head}:docs/audits/secret.md")
+        for name in (".venv", "node_modules"):
+            (self.repo / name).mkdir()
+            (self.repo / name / "untracked").write_text("not for the reader")
+        # Keep host model programs off PATH so absence is measurable.
+        for program in ("git", "python3"):
+            (self.bin / program).symlink_to(shutil.which(program))
+        for runtime in ("claude", "codex"):
+            stub = self.bin / runtime
+            stub.write_text(f"#!{sys.executable}\n{FAKE}")
+            stub.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": str(self.bin),
+            "FAKE_OUTPUT": str(self.output),
+            "FAKE_ORIGINAL": self.original,
+            "PLUMBRULE_CODEX_BINARY": str(self.bin / "codex"),
+            "CLAUDE_CONFIG_DIR": str(self.directory / "claude-config"),
+        }
+        self.env.pop(second_model.DISABLE, None)
+        self.write_models()
+
+    def write_models(self) -> None:
+        from tools import launch_preconditions as routing
+
+        contract = routing.RUNTIME_EXECUTION_CONTRACT.read_text()
+        arms = routing._advisory_codex_routes(contract)
+        models: dict[str, list[dict[str, str]]] = {}
+        for tier in arms.values():
+            for model, effort in tier:
+                models.setdefault(model, []).append({"reasoningEffort": effort})
+        (self.output / "models").write_text(
+            json.dumps(
+                [
+                    {"model": model, "supportedReasoningEfforts": efforts}
+                    for model, efforts in models.items()
+                ]
+            )
+        )
+        cache = Path(self.env["CLAUDE_CONFIG_DIR"]) / "cache/model-catalog/models.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "fetchedAt": time.time() * 1000 - 1000,
+                    "staleAt": time.time() * 1000 + 300_000,
+                    "catalog": {
+                        "config": {
+                            "models": [
+                                {
+                                    "id": MODEL,
+                                    "thinking": {
+                                        "type": "effort",
+                                        "effort_options": [{"id": EFFORT}],
+                                    },
+                                }
+                            ]
+                        }
+                    },
+                }
+            )
+        )
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(self.repo), *args], text=True
+        ).strip()
+
+    def commit(self, title: str) -> str:
+        self.git("add", "app.py", *(["docs"] if (self.repo / "docs").exists() else []))
+        self.git("commit", "-qm", title)
+        return self.git("rev-parse", "HEAD")
+
+    def write(self, name: str, content: str) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def launch(
+        self,
+        mode: str = "ok",
+        *,
+        writer: str = "codex",
+        limit: float = 15,
+        admission: str = "stub",
+        since: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        (self.output / "admission").write_text(admission)
+        (self.output / "mode").write_text(mode)
+        args = [
+            "--root",
+            str(self.repo),
+            "--base",
+            self.base,
+            "--since",
+            since or self.since,
+            "--head",
+            self.head,
+            "--goal",
+            self.goal,
+            "--writer",
+            writer,
+            "--answer",
+            str(self.answer),
+        ]
+        return subprocess.run(
+            [sys.executable, "-I", "-c", HARNESS, str(PROJECT), str(limit), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=True,
+        )
+
+    def result(self) -> str:
+        deadline = time.monotonic() + 16
+        while time.monotonic() < deadline:
+            if line := second_model.status_line(self.answer):
+                self.assertFalse(
+                    self.answer.with_name(self.answer.name + ".part").exists()
+                )
+                return line
+            time.sleep(0.02)
+        self.fail(f"No answer, log: {(self.output / 'answer.md.log').read_text()}")
+
+    def test_missing_program_warns(self) -> None:
+        (self.bin / "codex").unlink()
+        self.launch(writer="claude")
+        self.assertIn("codex is missing from PATH. Install Codex", self.result())
+
+    def test_missing_login_warns(self) -> None:
+        self.launch("login")
+        self.assertIn("claude is not logged in. Run claude auth login", self.result())
+
+    def test_ephemeral_disable_warns_from_start(self) -> None:
+        self.env[second_model.DISABLE] = "1"
+        self.launch()
+        self.assertIn("PLUMBRULE_NO_SECOND_MODEL=1 is set", self.result())
+        self.assertFalse((self.output / "answer.md.log").exists())
+
+    def test_committed_switch_warns_from_start(self) -> None:
+        self.write(second_model.OFF, "")
+        self.git("add", second_model.OFF)
+        self.head = self.commit("Opt out")
+        (self.repo / second_model.OFF).unlink()
+        self.assertTrue(second_model.switched_off(self.repo, self.head))
+        self.assertFalse(second_model.switched_off(self.repo, self.base))
+        self.assertIn("is off", second_model.opening_note(self.repo))
+        self.launch()
+        self.assertIn(second_model.OFF + " is committed", self.result())
+        self.assertFalse((self.output / "answer.md.log").exists())
+
+    def test_a_switch_only_in_the_main_checkout_stops_a_cycle_in_a_worktree(
+        self,
+    ) -> None:
+        linked = self.directory / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(linked), self.head)
+        self.write(second_model.OFF, "")
+        self.assertFalse((linked / second_model.OFF).exists())
+        main, self.repo = self.repo, linked
+        self.launch()
+        self.assertIn(f"{second_model.OFF} stands in {main.resolve()}", self.result())
+        self.assertFalse((self.output / "prompt").exists())
+        self.assertFalse(Path(f"{self.answer}.log").exists())
+        self.assertIn("is off", second_model.opening_note(linked))
+
+    def test_opening_note_says_who_gets_the_code_and_how_to_stop_it(self) -> None:
+        with patch.dict(os.environ):
+            os.environ.pop(second_model.DISABLE, None)
+            note = second_model.opening_note(self.repo)
+        for part in ("OpenAI", "Anthropic", second_model.OFF):
+            self.assertIn(part, note)
+
+    def test_an_answer_without_its_table_is_no_reading(self) -> None:
+        self.launch("refusal")
+        self.assertIn("WARNING", self.result())
+        self.assertIn("no findings table", self.result())
+
+    def test_a_reading_that_found_nothing_differs_from_no_reading(self) -> None:
+        self.launch("clean")
+        self.assertTrue(
+            self.result().endswith(
+                "tokens: it reported no problem; tests that need node_modules or .venv were not run"
+            )
+        )
+
+    def test_wait_returns_the_answer_or_ends_a_lost_reading(self) -> None:
+        self.answer.write_text("Second model: read\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(0, second_model.main(["wait", str(self.answer)]))
+        self.assertEqual("Second model: read\n", out.getvalue())
+        self.answer.unlink()
+        log = Path(f"{self.answer}.log")
+        log.touch()
+        with (
+            patch.object(second_model, "WAIT_SECONDS", 0),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(75, second_model.main(["wait", str(self.answer)]))
+            self.assertFalse(self.answer.exists())
+            os.utime(log, (0, 0))
+            self.assertEqual(0, second_model.main(["wait", str(self.answer)]))
+        self.assertIn(
+            "ended without an answer", str(second_model.status_line(self.answer))
+        )
+
+    def test_preflight_sandbox_refusal(self) -> None:
+        self.launch(admission="missing")
+        self.assertIn("no native command sandbox", self.result())
+
+    def test_failed_live_probe_never_starts_review(self) -> None:
+        self.launch(admission="broken")
+        self.assertIn(
+            "native command sandbox did not start or did not hold", self.result()
+        )
+        self.assertFalse((self.output / "facts").exists())
+
+    def test_missing_model_catalogue_warns(self) -> None:
+        (self.output / "models").write_text("[]")
+        self.launch(writer="claude")
+        self.assertIn("offers no model calibrated for a semantic review", self.result())
+
+    def test_quota_warns(self) -> None:
+        self.launch("quota", writer="claude")
+        self.assertIn("usage limit", self.result())
+
+    def test_subscription_warns(self) -> None:
+        self.launch("subscription")
+        self.assertIn("no active subscription or credits", self.result())
+
+    def test_failed_run_warns(self) -> None:
+        self.launch("error")
+        self.assertIn("failed to complete the review", self.result())
+
+    def test_empty_answer_warns(self) -> None:
+        self.launch("empty")
+        self.assertIn("returned an empty answer", self.result())
+
+    def test_timeout_includes_preparation(self) -> None:
+        self.launch("prepare-timeout", limit=1)
+        self.assertIsNone(second_model.status_line(self.answer))
+        self.assertIn("time limit expired", self.result())
+
+    def test_timeout_kills_the_run_group(self) -> None:
+        self.launch("timeout", limit=4)
+        self.assertIsNone(second_model.status_line(self.answer))
+        self.assertIn("time limit expired", self.result())
+        pid = int((self.output / "pid").read_text())
+        with (self.output / "child.lock").open("r+") as lock:
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    time.sleep(0.02)
+                else:
+                    return
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+            self.fail(f"timeout left the SIGTERM-resistant child alive: {pid}")
+
+    def assert_copy(self) -> dict[str, object]:
+        facts = json.loads((self.output / "facts").read_text())
+        self.assertEqual(facts["count"], "2\n")
+        self.assertEqual(
+            facts["refs"].splitlines(),
+            ["refs/heads/review-base", "refs/heads/review-head"],
+        )
+        self.assertEqual(
+            facts["files"].splitlines(), ["app.py", "docs/audits/existing.md"]
+        )
+        self.assertEqual((facts["base"], facts["head"]), ("before\n", "verified\n"))
+        self.assertNotEqual(facts["original"], 0)
+        self.assertNotIn(self.document, facts["leaked_doc"])
+        self.assertEqual(facts["links"], [])
+        prompt = (self.output / "prompt").read_text()
+        self.assertIn("criteria context", prompt)
+        self.assertIn("Example heading inside goal", prompt)
+        self.assertIn("criteria content", prompt)
+        self.assertNotIn("Private title", prompt)
+        self.assertNotIn("private scope", prompt)
+        self.assertTrue(
+            self.answer.read_text().endswith("| row | true | reproduced |\n")
+        )
+        return facts
+
+    def test_claude_answer_and_copy_survive_the_launcher(self) -> None:
+        self.launch("detached")
+        self.assertIsNone(second_model.status_line(self.answer))
+        (self.output / "release").touch()
+        status = self.result()
+        self.assertRegex(
+            status,
+            rf"^Second model: {MODEL} {EFFORT} read {self.since}\.\.{self.head} in \d+ min, 15 tokens: 1 new, 0 inherited; tests that need node_modules or \.venv were not run$",
+        )
+        facts = self.assert_copy()
+        self.assertIn("-prior change", facts["diff"])
+        self.assertNotIn("cycle author material", facts["diff"])
+
+    def test_codex_uses_the_semantic_review_rung(self) -> None:
+        self.launch(writer="claude", since=self.base)
+        status = self.result()
+        self.assertTrue(status.startswith("Second model:"), status)
+        self.assertTrue(
+            status.endswith(
+                "10 tokens: 1 new, 0 inherited; tests that need node_modules or .venv were not run"
+            ),
+            status,
+        )
+        facts = self.assert_copy()
+        self.assertIn("model_reasoning_effort=" + status.split()[3], facts["args"])
+        self.assertEqual(facts["diff"], "")
+
+    def fenced(self) -> tuple[Path, Path]:
+        """A copy behind the generated fences, under /private/tmp where a leak would show."""
+        temporary = tempfile.TemporaryDirectory(dir="/private/tmp")
+        self.addCleanup(temporary.cleanup)
+        work = Path(temporary.name)
+        for name in ("repo", "home", "bin"):
+            (work / name).mkdir()
+        reader_fence.install(
+            work,
+            toolchain="",
+            trial_path=os.environ["PATH"],
+            dependencies=second_model._interpreter(work),
+        )
+        return work, work / "repo"
+
+    def assert_fence_holds(self, runtime: str, binary: str) -> None:
+        work, repo = self.fenced()
+        second_model._check_fence(work, self.repo, repo, binary, runtime)
+        outside = Path("/private/tmp") / f"{work.name}-outside"
+        self.addCleanup(outside.unlink, missing_ok=True)
+        touch = ["/usr/bin/touch", str(outside)]
+        second_model._run(
+            [str(work / "second-reader"), binary, "--probe", *touch]
+            if runtime == "codex"
+            else [str(work / "fence"), shlex.join([str(work / "probe"), *touch])],
+            cwd=repo,
+        )
+        self.assertFalse(outside.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs a native macOS sandbox")
+    def test_claude_s_fence_starts_and_holds(self) -> None:
+        self.assert_fence_holds("claude", "claude")
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs a native macOS sandbox")
+    def test_codex_s_own_fence_starts_and_holds(self) -> None:
+        # The installed program's sandbox, no model and no login: a stub proves nothing here.
+        binary = self.enterContext(tests.native_agent_cli("codex"))
+        if binary is None:
+            self.skipTest("no Codex on this host")
+        self.assert_fence_holds("codex", os.path.realpath(binary))
