@@ -18,10 +18,12 @@ jobs:
   markdown-toolkit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
-      COVERAGE_FILE: ${{ runner.temp }}/.coverage
     steps:
+      # GitHub refuses the whole file when a job's `env` reads the `runner` context.
+      - name: Keep caches and coverage out of the checkout
+        run: |
+          echo "PYTHONPYCACHEPREFIX=$RUNNER_TEMP/pycache" >> "$GITHUB_ENV"
+          echo "COVERAGE_FILE=$RUNNER_TEMP/.coverage" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

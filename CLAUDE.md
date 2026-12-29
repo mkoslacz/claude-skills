@@ -464,9 +464,10 @@ The full `python3 tools/concurrent_test_run.py` run includes the layout-differen
 Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration
 commit's block before trusting an unchanged count — a count is not a reading.
 
-**The published local block is the permanent release gate.** The operator confirmed on
-2026-09-09 that GitHub Actions billing for this private repository is unpaid. No CI run has
-executed this block: recorded `.github/workflows/tests.yml` runs fail immediately with zero jobs.
+**The published local block is the permanent release gate.** No CI run has
+executed this block: from 2026-07-30 GitHub refused `.github/workflows/tests.yml` itself, with zero
+jobs, because its job `env` read `runner.temp` (run 52483898988). That is repaired; no run has read
+the repaired file yet.
 The Python-matrix and force-push-exemption questions have no executing CI subject under this policy.
 Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.yml/runs`,
 never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this

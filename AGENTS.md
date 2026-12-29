@@ -74,9 +74,10 @@ python3 -m mypy
 git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
 ```
 
-**The published local block is the permanent release gate.** The operator confirmed on
-2026-09-09 that GitHub Actions billing for this private repository is unpaid. No CI run has
-executed this block: recorded `.github/workflows/tests.yml` runs fail immediately with zero jobs.
+**The published local block is the permanent release gate.** No CI run has
+executed this block: from 2026-07-30 GitHub refused `.github/workflows/tests.yml` itself, with zero
+jobs, because its job `env` read `runner.temp` (run 52483898988). That is repaired; no run has read
+the repaired file yet.
 The Python-matrix and force-push-exemption questions have no executing CI subject under this policy.
 Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.yml/runs`,
 never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this

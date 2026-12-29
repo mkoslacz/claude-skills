@@ -858,6 +858,14 @@ class VersionConsistencyTests(unittest.TestCase):
                     f"CI runs a coverage command the docs do not publish: {command}",
                 )
 
+    def test_the_workflow_reads_the_runner_context_only_inside_steps(self) -> None:
+        # GitHub refuses the whole file, with zero jobs, for `runner` in a job's own
+        # keys; no local gate starts the workflow, so nobody saw it for five months.
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        outside = re.sub(r"(?m)^    steps:\n(?:(?: {6}.*)?\n)+", "", workflow)
+        self.assertNotEqual(outside, workflow)
+        self.assertEqual(re.findall(r"\$\{\{[^}]*\brunner\b[^}]*\}\}", outside), [])
+
     def test_ci_starts_the_suite_through_the_published_concurrent_runner(self) -> None:
         # Non-vacuity for the widened pattern above: it can only bind the runner
         # step to the docs while a runner step exists. A workflow that went back to
