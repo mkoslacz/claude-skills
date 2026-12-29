@@ -192,6 +192,154 @@ class ReportKitTests(unittest.TestCase):
         )
         return destination
 
+    def writer_evidence(self, agents: list[Any], **launch: Any) -> str:
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"agents": agents, **launch})
+        )
+        return (self.generate_kit() / "round-evidence.md").read_text()
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_codex_excerpt_requires_completed_wrapper_and_includes_integration(
+        self,
+    ) -> None:
+        for defect in ("digest", "codex exit", "wrapper exit", "none"):
+            with self.subTest(defect=defect):
+                self._check_codex_excerpt(defect)
+
+    def _check_codex_excerpt(self, defect: str) -> None:
+        from tests.test_delegated_pipeline_integrity import _close_fixture
+
+        case = self.root / defect
+        case.mkdir()
+        agent, table = _close_fixture(
+            case, "IMPL-1: OK\nTerminal state: complete", cards=("IMPL-1",)
+        )
+        self._write_receipt(["IMPL-1"])
+        self.output = case / "kit"
+        spec = json.loads(Path(str(agent["workflow_executor"])).read_text())
+        out = Path(spec["prefix"] + ".out")
+        done = out.with_suffix(".done")
+        data = out.read_text()
+        if defect == "digest":
+            done.write_text(
+                hashlib.sha256(data.replace("OK", "FAILED").encode()).hexdigest()
+            )
+        if defect in {"codex exit", "wrapper exit"}:
+            code = "CODEX-EXIT" if defect == "codex exit" else "WRAPPER-EXIT"
+            out.write_text(data.replace(f"{code}=0", f"{code}=7"))
+            done.write_text(hashlib.sha256(out.read_bytes()).hexdigest())
+        evidence = self.writer_evidence([agent])
+        if defect == "none":
+            self.assertIn("IMPL-1: OK", evidence)
+            self.assertIn(table, evidence)
+        else:
+            self.assertNotIn("IMPL-1: OK", evidence)
+            self.assertIn(out.name, evidence)
+            self.assertIn(
+                "digest differs" if defect == "digest" else f"{code}=7", evidence
+            )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_unfinished_claude_reply_after_a_tool_error_is_not_a_report(self) -> None:
+        self._write_receipt(["IMPL-1"])
+        record = self.run_dir / "tool-error.jsonl"
+        record.write_text(
+            "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        {
+                            "type": "assistant",
+                            "message": {
+                                "content": [{"type": "text", "text": "IMPL-1: OK"}],
+                                "stop_reason": "tool_use",
+                            },
+                        },
+                        {
+                            "type": "user",
+                            "message": {
+                                "content": [
+                                    {
+                                        "type": "tool_result",
+                                        "is_error": True,
+                                        "content": "test FAILED",
+                                    }
+                                ]
+                            },
+                        },
+                    ],
+                )
+            )
+        )
+        evidence = self.writer_evidence([{"cards": ["IMPL-1"], "record": str(record)}])
+        self.assertNotIn("IMPL-1: OK", evidence)
+        self.assertIn("no completed reply", evidence)
+        self.assertIn(record.name, evidence)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_agy_blocked_status_wins_over_the_text_of_the_post(self) -> None:
+        from tests.test_agy_native_records import AgyFixture, edit_step
+
+        fixture = AgyFixture()
+        self.addCleanup(fixture.doCleanups)
+        post = "@coordinator [blocked] IMPL-1: OK"
+
+        def board(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            for row in rows:
+                if row["agent"] == "alpha":
+                    row["text"] = post
+            return rows
+
+        def transcript(step: dict[str, Any]) -> None:
+            step["tool_calls"][0]["args"]["text"] = post
+
+        source = fixture.stage(
+            "alpha", edits={"transcript": edit_step(6, transcript), "board": board}
+        )
+        shutil.copytree(source.parent, self.run_dir / "alpha")
+        self._write_receipt(["IMPL-1"])
+        evidence = self.writer_evidence(
+            [{"cards": ["IMPL-1"], "agy_member": "alpha"}],
+            agy={"records_dir": str(self.run_dir)},
+        )
+        self.assertIn("blocked", evidence)
+        self.assertNotIn("IMPL-1: OK", evidence)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_collection_only_writer_still_has_a_named_state_and_source(self) -> None:
+        self.collection.write_text(
+            json.dumps(
+                {
+                    "receipts": [
+                        {
+                            "cards": ["IMPL-1"],
+                            "owner": "first",
+                            "terminal_state": "complete",
+                        },
+                        {
+                            "cards": ["IMPL-2"],
+                            "owner": "second",
+                            "terminal_state": "failed",
+                        },
+                    ]
+                }
+            )
+        )
+        evidence = self.writer_evidence([{"cards": ["IMPL-1"], "name": "first"}])
+        self.assertIn("second (IMPL-2)", evidence)
+        self.assertIn("failed", evidence)
+        self.assertIn(str(self.collection.relative_to(self.root)), evidence)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_unrecognized_writer_metadata_leaves_the_kit_readable(self) -> None:
+        self._write_receipt(["IMPL-1"])
+        evidence = self.writer_evidence(
+            [None, {"cards": ["IMPL-1"], "agy_member": "alpha"}],
+            agy={"plan": "missing"},
+        )
+        self.assertIn("records_dir", evidence)
+        self.assertIn("launch-input.json", evidence)
+
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_round_evidence_copies_every_attempted_card_and_names_missing_report(
         self,
@@ -205,7 +353,18 @@ class ReportKitTests(unittest.TestCase):
         record = self.run_dir / "records" / "agent-1.jsonl"
         record.parent.mkdir()
         returned = "IMPL-1: OK\nIMPL-2: OK\n\nTerminal state: complete"
-        record.write_text(json.dumps({"role": "assistant", "content": returned}) + "\n")
+        record.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "text", "text": returned}],
+                        "stop_reason": "end_turn",
+                    },
+                }
+            )
+            + "\n"
+        )
         missing = record.with_name("agent-2.jsonl")
         (self.run_dir / "launch-input.json").write_text(
             json.dumps(
@@ -274,34 +433,118 @@ class ReportKitTests(unittest.TestCase):
         template = round_close.report_template(ROOT / "start-impl" / "SKILL.md")
         self.assertNotIn("start-impl/SKILL.md", brief)
         self.assertIn("round-evidence.md", brief)
+        self.assertIn("`Card results` is generated from the card answers", brief)
+        self.assertNotIn("\n`Card results`\n", brief)
         for sample in (
             "- **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)",
             "  to — both named; requested coordinates and any decision ref under Delegated routing authority;",
             "[cards that differed from the guide, and why]",
             "- State: `implemented | partial | blocked`",
-            "| `{exact guide path}#IMPL-01` | implemented | commit + strongest test + reading |",
         ):
             with self.subTest(sample=sample):
                 self.assertIn(sample, template)
                 self.assertIn(sample, brief)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_round_diff_and_comment_are_literal_or_have_a_full_diff_command(
-        self,
-    ) -> None:
-        def git(*args: str) -> str:
-            return subprocess.check_output(
-                ["git", "-C", str(self.root), *args], text=True
-            ).strip()
+    def test_card_source_selects_each_earlier_iv_on_a_replan(self) -> None:
+        self._write_receipt(["IMPL-1"])
+        refs = []
+        for minute, item in (("1200", "IV-01"), ("1300", "IV-02")):
+            feedback = self.guide.with_name(
+                f"fixture-verify-report-20261207-{minute}.md"
+            )
+            feedback.write_text(
+                "**Source:** `docs/impl-guides/previous.md`\n\n"
+                "## Findings\n\n| ID | Type | Location | Recommendation |\n"
+                f"|---|---|---|---|\n| {item} | Reader defect | IMPL-9 | Measure {minute}. |\n"
+            )
+            refs.append(f"`{feedback.relative_to(self.root)}#{item}`")
+        self.guide.write_text(
+            self.guide.read_text().replace(
+                "### IMPL-1: card 1\n\n",
+                f"### IMPL-1: card 1\n\n**Source:** {', '.join(refs)}\n\n",
+            )
+        )
+        evidence = self.writer_evidence(
+            [], verification=refs[-1].strip("`").partition("#")[0]
+        )
+        for item, minute in (("IV-01", "1200"), ("IV-02", "1300")):
+            self.assertIn(
+                f"| {item} | Reader defect | IMPL-9 | Measure {minute}. |", evidence
+            )
 
-        git("init", "--quiet")
-        git("config", "user.name", "Report Kit")
-        git("config", "user.email", "kit@example.test")
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_conflicting_verification_paths_are_named_without_a_verdict(self) -> None:
+        self._write_receipt(["IMPL-2"])
+        guide = self.guide.relative_to(self.root)
+        paths = [
+            self.guide.with_name(f"fixture-verify-report-20261207-{minute}.md")
+            for minute in ("1200", "1300")
+        ]
+        for path, state in zip(paths, ("verified", "partial"), strict=True):
+            path.write_text(
+                f"**Source:** `{guide}`\n\n## Card verification\n\n"
+                f"| Card | Outcome | Evidence |\n|---|---|---|\n| `{guide}#IMPL-2` | {state} | verdict |\n"
+            )
+        context = self.root / "attempt.json"
+        context.write_text(
+            json.dumps(
+                {
+                    "attempted_cards": [f"{guide}#IMPL-2"],
+                    "inputs": {"verification": str(paths[1].relative_to(self.root))},
+                }
+            )
+        )
+        evidence = self.writer_evidence(
+            [],
+            verification=str(paths[0].relative_to(self.root)),
+            attempt_context=str(context),
+        )
+        self.assertIn("conflict", evidence)
+        for path in paths:
+            self.assertIn(str(path.relative_to(self.root)), evidence)
+        self.assertNotIn("| verified | verdict |", evidence)
+
+    def test_the_verification_keeps_the_path_its_repository_has(self) -> None:
+        written = "docs/plumbrule/impl-guides/fixture-verify-report-20261207-1300.md"
+        old = "docs/impl-guides/fixture-verify-report-20261207-1300.md"
+        self.assertEqual(
+            [written],
+            report_kit._verification_heads([None, "none", written, old, written]),
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_legacy_iv_defect_does_not_refuse_to_build_the_kit(self) -> None:
+        self._write_receipt(["IMPL-1"])
+        guide = self.guide.relative_to(self.root)
+        feedback = self.guide.with_name("fixture-verify-report-20261207-1300.md")
+        row = f"| `{guide}#IMPL-1` | partial | Read the prior result. |"
+        feedback.write_text(
+            f"**Source:** `{guide}`\n\n## Card verification\n\n"
+            f"| Card | Outcome | Evidence |\n|---|---|---|\n{row}\n\n"
+            "## Findings\n\n| ID | Type | Severity | Source | Location | Problem | Recommendation |\n|---|---|---|---|---|---|---|\n"
+            "| IV-04 | Legacy binding | medium | IMPL-2, IMPL-3, holistic | contract | Old finding. | Re-read. |\n"
+        )
+        evidence = self.writer_evidence(
+            [], verification=str(feedback.relative_to(self.root))
+        )
+        self.assertIn(row, evidence)
+        self.assertIn("names no target card", evidence)
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(self.root), *args], text=True
+        ).strip()
+
+    def prepare_prefilled_kit(self) -> tuple[Path, Path, str]:
+        self.git("init", "--quiet")
+        self.git("config", "user.name", "Report Kit")
+        self.git("config", "user.email", "kit@example.test")
         source = self.root / "fixture.py"
         source.write_text("# Retain the import order.\nanswer = 0\n")
-        git("add", source.name)
-        git("commit", "--quiet", "-m", "Record the base")
-        base = git("rev-parse", "HEAD")
+        self.git("add", source.name)
+        self.git("commit", "--quiet", "-m", "Record the base")
+        base = self.git("rev-parse", "HEAD")
         self._write_receipt(["IMPL-1"])
         collection = json.loads(self.collection.read_text())
         collection["receipts"][0].update(
@@ -334,11 +577,65 @@ class ReportKitTests(unittest.TestCase):
                 }
             )
         )
+        return source, close, base
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_prefilled_wave_gate_reads_the_handover_step_and_keeps_repeats(
+        self,
+    ) -> None:
+        _, close, _ = self.prepare_prefilled_kit()
+        green = (close / "02-close.out").read_text()
+        failure = json.loads(green)
+        failure["steps"][0]["exit"] = 7
+        (close / "02-close.out").write_text(json.dumps(failure))
+        handover = close / "handover.md"
+        handover.write_text(
+            handover.read_text().replace(
+                "ok | 0 | done", "failed | 1 | close:gate refused"
+            )
+        )
+        (close / "99-close.out").write_text(green)
+        repeat = self.run_dir.with_name("repeat")
+        shutil.copytree(self.run_dir, repeat)
+        (repeat / "close-round" / "02-close.out").write_text(green)
+        (repeat / "close-round" / "handover.md").write_text(
+            handover.read_text().replace(
+                "failed | 1 | close:gate refused", "ok | 0 | done"
+            )
+        )
+        for runs in ([self.run_dir], [self.run_dir, repeat]):
+            with self.subTest(runs=len(runs)):
+                output = self.root / f"kit-{len(runs)}"
+                report_kit.generate(
+                    root=self.root,
+                    guide=self.guide,
+                    run_dirs=runs,
+                    collections=[self.collection],
+                    output_dir=output,
+                    runtime="codex",
+                    catalogue=self.catalogue,
+                )
+                facts = json.loads((output / "facts-draft.json").read_text())
+                value = facts["sections"]["Summary"]["fields"]["Wave gate exit status"]
+                brief = (output / "signer-brief.md").read_text()
+                self.assertIn("wave 1: 7", value)
+                self.assertIn(value, brief)
+                self.assertEqual(value.count("wave 1:"), 1)
+                if len(runs) == 2:
+                    self.assertIn("runs/repeat", value)
+                    self.assertIn("runs/repeat` exit 0", value)
+                    self.assertIn("runs/wave-1` exit 7", value)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_round_diff_and_comment_are_literal_or_have_a_full_diff_command(
+        self,
+    ) -> None:
+        source, _, base = self.prepare_prefilled_kit()
         for name, value in (("short", "2"), ("long", repr("x" * 100_000))):
             with self.subTest(diff=name):
                 source.write_text(f"# Retain the import order.\nanswer = {value}\n")
-                git("add", source.name)
-                git("commit", "--quiet", "-m", f"Record the {name} diff")
+                self.git("add", source.name)
+                self.git("commit", "--quiet", "-m", f"Record the {name} diff")
                 destination = self.generate_kit(self.root / name)
                 facts = json.loads((destination / "facts-draft.json").read_text())
                 brief = (destination / "signer-brief.md").read_text()
@@ -348,9 +645,9 @@ class ReportKitTests(unittest.TestCase):
                 self.assertNotIn("gate exit 0, log unavailable", brief)
                 evidence = (destination / "round-evidence.md").read_text()
                 self.assertIn("# Retain the import order.\n", evidence)
-                head = git("rev-parse", "HEAD")
+                head = self.git("rev-parse", "HEAD")
                 if name == "short":
-                    self.assertIn(git("diff", base, head), evidence)
+                    self.assertIn(self.git("diff", base, head), evidence)
                 else:
                     self.assertIn(f"{base} {head}", evidence)
                     self.assertIn(f"M\t{source.name}\n", evidence)
@@ -1201,17 +1498,25 @@ class ReportKitTests(unittest.TestCase):
 
         close = self.run_dir / "close-round" / "06-close.out"
         close.parent.mkdir()
+        handover = (
+            "## Steps\n\n| # | Step | Status | Exit | Detail |\n"
+            "|---|---|---|---|---|\n| 6 | close | ok | 0 | done |\n"
+        )
         gate = {"step": "gate", "exit": 0, "detail": "zażółć"}
-        close.write_text(json.dumps({"steps": [gate], "padding": "x" * 500}))
-        self.assertEqual(gate, report_facts._wave_gate(self.run_dir))
-        runs = {2: gate}
-        first = report_facts._gate_status(runs, 2, repair=False)
+        close.write_text(
+            json.dumps({"command": "close", "steps": [gate], "padding": "x" * 500})
+        )
+        captured, _ = report_kit._wave_gate_evidence(
+            self.run_dir, handover, prefill=True
+        )
+        runs = {self.run_dir: captured}
+        first = report_facts._gate_status(runs, [2], 2, repair=False)
         self.assertEqual(report_facts.OPEN, first.split("; ")[0])
-        repaired = report_facts._gate_status(runs, 2, repair=True).split("; ")
+        repaired = report_facts._gate_status(runs, [2], 2, repair=True).split("; ")
         self.assertEqual("wave 1: not attempted", repaired[0])
         skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         field = report_preflight.published_wave_gate_field(skill)
-        filled = report_facts._gate_status({1: gate}, 1, repair=False)
+        filled = report_facts._gate_status(runs, [1], 1, repair=False)
         self.assertEqual("wave 1: 0 (marker present, log 10B)", filled)
         self.assertEqual(
             [],
@@ -1219,14 +1524,22 @@ class ReportKitTests(unittest.TestCase):
                 f"- **{field}:** {filled}", 1, field
             ),
         )
-        silent = {"steps": [{**gate, "detail": ""}]}
-        close.write_text(json.dumps(silent))
-        self.assertEqual({}, report_facts._wave_gate(self.run_dir))
+        close.write_text(
+            json.dumps({"command": "close", "steps": [{**gate, "detail": ""}]})
+        )
+        silent, _ = report_kit._wave_gate_evidence(self.run_dir, handover, prefill=True)
+        self.assertIn(
+            "blocked",
+            report_facts._gate_status({self.run_dir: silent}, [1], 1, repair=False),
+        )
         close.write_text(json.dumps({"steps": []}))
-        unread = {1: report_facts._wave_gate(self.run_dir)}
+        unread, _ = report_kit._wave_gate_evidence(self.run_dir, handover, prefill=True)
         for repair in (False, True):
             self.assertEqual(
-                report_facts.OPEN, report_facts._gate_status(unread, 1, repair=repair)
+                f"wave 1: blocked — gate exit or log unavailable; `{self.run_dir}` exit unavailable, close exit 0, gate unavailable in `06-close.out`",
+                report_facts._gate_status(
+                    {self.run_dir: unread}, [1], 1, repair=repair
+                ),
             )
 
     def test_final_tests_are_filled_only_from_one_stated_count(self) -> None:
@@ -1448,11 +1761,19 @@ class CollectionCoverageTests(unittest.TestCase):
                 .splitlines()
             )
             self.assertEqual(["  - `runs/wave-1`", "  - `runs/wave-2`"], run_rows)
+            section = brief.split("## Wave gate evidence\n\n")[1].split("\n\n")[0]
+            facts = json.loads(
+                (self.root / destination / "facts-draft.json").read_text()
+            )
+            self.assertEqual(
+                facts["sections"]["Summary"]["fields"]["Wave gate exit status"],
+                section.splitlines()[0],
+            )
             self.assertEqual(
                 "- `runs/wave-1` — gate exit 7, log 6 B; "
                 "target-gate exit 0, log 0 B; full-gate exit 0, log 4 B\n"
                 "- `runs/wave-2` — exit unavailable, log unavailable",
-                brief.split("## Wave gate evidence\n\n")[1].split("\n\n")[0],
+                "\n".join(section.splitlines()[1:]),
             )
 
     def test_receipt_cards_order_close_only_runs_without_readable_handover(
@@ -1505,11 +1826,11 @@ class CollectionCoverageTests(unittest.TestCase):
         self.assertEqual(
             "gate exit unavailable, log 0 B; target-gate exit 0, log unavailable; "
             "full-gate exit unavailable, log unavailable",
-            report_kit._wave_gate_evidence(run, f"## Steps\n\n{table}"),
+            report_kit._wave_gate_evidence(run, f"## Steps\n\n{table}")[1],
         )
         self.assertEqual(
             "exit unavailable, log unavailable",
-            report_kit._wave_gate_evidence(run, f"## Other\n\n{table}"),
+            report_kit._wave_gate_evidence(run, f"## Other\n\n{table}")[1],
         )
 
     def test_wave_gate_evidence_reads_the_captured_close_substep(self) -> None:
@@ -1534,13 +1855,13 @@ class CollectionCoverageTests(unittest.TestCase):
             "| 2 | close | failed | 1 | close:gate refused |\n"
         )
         self.assertEqual(
-            "gate exit 7, log unavailable",
-            report_kit._wave_gate_evidence(run, handover),
+            "gate exit 7, log unavailable, close exit 1 in `02-close.out`",
+            report_kit._wave_gate_evidence(run, handover)[1],
         )
         (close / "02-close.out").unlink()
         self.assertEqual(
-            "exit unavailable, log unavailable",
-            report_kit._wave_gate_evidence(run, handover),
+            "close exit 1, gate unavailable in `02-close.out`",
+            report_kit._wave_gate_evidence(run, handover)[1],
         )
 
     def test_padded_and_unpadded_receipts_use_the_exact_guide_spelling(self) -> None:

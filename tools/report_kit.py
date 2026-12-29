@@ -98,68 +98,86 @@ def _read_handover(run_path: Path) -> str:
         return ""
 
 
-def _close_gate_exit(directory: Path, number: str) -> int | None:
+def _close_gate(path: Path) -> dict[str, Any]:
     try:
-        result = json.loads(
-            (directory / f"{number.zfill(2)}-close.out").read_text(encoding="utf-8")
+        result = json.loads(path.read_text(encoding="utf-8"))
+        (gate,) = [step for step in result["steps"] if step.get("step") == "gate"]
+        return (
+            gate
+            if result.get("command") == "close" and type(gate.get("exit")) is int
+            else {}
         )
-    except (OSError, UnicodeError, ValueError):
-        return None
-    if not isinstance(result, dict) or result.get("command") != "close":
-        return None
-    steps = result.get("steps")
-    if not isinstance(steps, list):
-        return None
-    gates = [
-        step.get("exit")
-        for step in steps
-        if isinstance(step, dict) and step.get("step") == "gate"
-    ]
-    return gates[0] if len(gates) == 1 and type(gates[0]) is int else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
 
 
 def _wave_gate_evidence(
-    run_path: Path, handover: str, *, captured: bool = False
-) -> str:
+    run_path: Path, handover: str, *, prefill: bool = False
+) -> tuple[dict[str, Any], str]:
     rows = re.findall(
         r"(?m)^## Steps[ \t]*\n\s*\| # \| Step \| Status \| Exit \| Detail \|"
         r"\n\|(?:[ :\-]+\|){5}[ \t]*\n((?:\|[^\n]*\n?)+)",
         handover,
     )
-    gates: dict[str, list[tuple[str, str]]] = {}
-    close_steps = []
+    steps: dict[str, list[tuple[str, str]]] = {}
     if len(rows) == 1:
         for number, name, exit_code in re.findall(
             r"(?m)^\|[ \t]*([0-9]+)\s*\|\s*(gate|target-gate|full-gate|close)\s*\|"
             r"[^|\n]*\|([^|\n]*)\|[^\n]*\|[ \t]*$",
             rows[0],
         ):
-            if captured and name in {"gate", "close"}:
-                continue
-            if name == "close":
-                close_steps.append(number)
-            else:
-                gates.setdefault(name, []).append((number, exit_code.strip()))
-    evidence = []
-    if "gate" not in gates and len(close_steps) == 1:
-        exit_code = _close_gate_exit(run_path / "close-round", close_steps[0])
-        if exit_code is not None:
-            evidence.append(f"gate exit {exit_code}, log unavailable")
-    for name, entries in gates.items():
+            steps.setdefault(name, []).append((number.zfill(2), exit_code.strip()))
+    evidence, gate = [], {}
+    directory = run_path / "close-round"
+    for name, entries in steps.items():
         if len(entries) != 1:
             evidence.append(f"{name} exit unavailable, log unavailable")
             continue
         number, raw_exit = entries[0]
         exit_code = raw_exit if re.fullmatch(r"-?[0-9]+", raw_exit) else "unavailable"
-        log_name = f"{number.zfill(2)}-gate.log" if name == "gate" else f"{name}.log"
-        log = run_path / "close-round" / log_name
+        if name == "close":
+            path = directory / f"{number}-close.out"
+            gate = _close_gate(path)
+            if gate:
+                code = gate["exit"]
+                gate["bytes"] = (
+                    len(str(gate["detail"]).encode("utf-8"))
+                    if gate.get("detail")
+                    else None
+                )
+                if exit_code != "0" or code:
+                    gate["reason"] = f", close exit {exit_code} in `{path.name}`"
+                if code == 0 and exit_code != "0":
+                    gate.pop("exit")
+                if not prefill:
+                    evidence.append(
+                        f"gate exit {code}, log unavailable" + gate.get("reason", "")
+                    )
+            else:
+                gate["reason"] = (
+                    f", close exit {exit_code}, gate unavailable in `{path.name}`"
+                )
+                evidence.append(
+                    f"close exit {exit_code}, gate unavailable in `{path.name}`"
+                )
+            continue
+        log_name = f"{number}-gate.log" if name == "gate" else f"{name}.log"
+        log = directory / log_name
         try:
-            size = f"{log.stat().st_size} B" if log.is_file() else "unavailable"
+            log_bytes = log.stat().st_size if log.is_file() else None
         except OSError:
-            size = "unavailable"
-        evidence.append(f"{name} exit {exit_code}, log {size}")
-    return "; ".join(evidence) or (
-        "" if captured else "exit unavailable, log unavailable"
+            log_bytes = None
+        size = f"{log_bytes} B" if log_bytes is not None else "unavailable"
+        reading = f"{name} exit {exit_code}, log {size}"
+        if name == "gate" and exit_code != "unavailable":
+            gate = {"exit": int(exit_code), "bytes": log_bytes}
+            if prefill and log_bytes is not None:
+                continue
+        evidence.append(reading)
+    return gate, "; ".join(evidence) or (
+        ""
+        if gate.get("exit") is not None and prefill
+        else "exit unavailable, log unavailable"
     )
 
 
@@ -199,61 +217,55 @@ def verify_collections_cover_runs(
     guide_names = round_close.CARD_HEADING.findall(
         guide_path.read_text(encoding="utf-8")
     )
-    receipt_spellings = _receipt_spellings(guide_names)
-    guide_cards = {
-        round_close.canonical_ref(f"{guide_ref}#{card}"): card for card in guide_names
+    spellings = _receipt_spellings(guide_names)
+    expected = [
+        card
+        for run in run_paths
+        for agent in _agents(_json_if_present(run / "launch-input.json", {}))
+        for card in agent.get("cards") or ()
+    ] + [
+        row.get("card")
+        for run in run_paths
+        for row in _json_if_present(run / "close-round" / "required-readings.json", [])
+        if isinstance(row, dict)
+    ]
+    covered = {
+        _guide_card(card, guide_ref, spellings)
+        for path in collection_paths
+        for receipt in json.loads(path.read_text(encoding="utf-8")).get("receipts")
+        or ()
+        if isinstance(receipt, dict)
+        for card in receipt.get("cards") or ()
+        if isinstance(card, str)
     }
-
-    def card_ref(value: object) -> str | None:
-        if isinstance(value, str) and (
-            name := _guide_card(value, guide_ref, receipt_spellings)
-        ):
-            return round_close.canonical_ref(f"{guide_ref}#{name}")
-        return None
-
-    expected: set[str] = set()
-
-    def expect(card: object) -> None:
-        ref = card_ref(card)
-        if ref is not None and (
-            attempt_context_cards is None or ref in attempt_context_cards
-        ):
-            expected.add(ref)
-
-    for run_path in run_paths:
-        launch_path = run_path / "launch-input.json"
-        if launch_path.is_file():
-            launch = json.loads(launch_path.read_text(encoding="utf-8"))
-            agents = launch.get("agents") if isinstance(launch, dict) else ()
-            for agent in agents or ():
-                if isinstance(agent, dict):
-                    for card in attempt_identity.record_value(agent, "cards") or ():
-                        expect(card)
-
-        readings_path = run_path / "close-round" / "required-readings.json"
-        if readings_path.is_file():
-            for reading in json.loads(readings_path.read_text(encoding="utf-8")):
-                if isinstance(reading, dict):
-                    expect(reading.get("card"))
-
-    covered: set[str] = set()
-    for collection_path in collection_paths:
-        collection = json.loads(collection_path.read_text(encoding="utf-8"))
-        for receipt in collection.get("receipts") or ():
-            if not isinstance(receipt, dict):
-                continue
-            for card in attempt_identity.record_value(receipt, "cards") or ():
-                ref = card_ref(card)
-                if ref is not None:
-                    covered.add(ref)
-
-    missing = [card for card in guide_cards if card in expected and card not in covered]
-    if missing:
-        names = ", ".join(guide_cards[card] for card in missing)
+    needed = {
+        name
+        for card in expected
+        if isinstance(card, str)
+        if (name := _guide_card(card, guide_ref, spellings))
+        and (
+            attempt_context_cards is None
+            or round_close.canonical_ref(f"{guide_ref}#{name}") in attempt_context_cards
+        )
+    }
+    if missing := needed - covered:
+        names = ", ".join(card for card in guide_names if card in missing)
         raise round_close.RoundCloseError(
             f"report-kit: collections do not cover cards {names}; pass every wave's "
             f"--collection <run-dir>/collect.json; {next_step(KIT_COMMAND)}"
         )
+
+
+def _json_if_present(path: Path, default: Any) -> Any:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
+
+
+def _agents(launch: object) -> Sequence[Mapping[str, Any]]:
+    return (
+        [agent for agent in launch.get("agents") or () if isinstance(agent, Mapping)]
+        if isinstance(launch, Mapping)
+        else []
+    )
 
 
 NO_REMEASUREMENT_RULE = (
@@ -266,11 +278,9 @@ NO_REMEASUREMENT_RULE = (
 
 def _probe_owed(guide_text: str) -> bool:
     for match in round_close.CARD_BLOCK.finditer(guide_text):
-        section = match.group(0)
-        start = section.find("#### Definition of Done")
-        if start < 0:
-            continue
-        definition = section[start:].split("\n#### ", 1)[0]
+        definition = (
+            match[0].partition("#### Definition of Done")[2].split("\n#### ", 1)[0]
+        )
         definition = re.sub(r"`[^`]*`", "", definition)
         if re.search(r"\bprobe\b", definition, re.IGNORECASE):
             return True
@@ -288,16 +298,14 @@ def _facts_template(
 ) -> dict[str, Any]:
     """The `mechanical-report-v1` skeleton `report_facts.py` fills from the records."""
     effective_cards = list(card_ids) if card_ids else [f"{guide}#IMPL-1"]
-    summary_fields: dict[str, str] = {}
-    for label in summary_labels:
-        if label == "Source guide":
-            summary_fields[label] = f"`{guide}`"
-        elif label == "Attempted card subset":
-            summary_fields[label] = ", ".join(f"`{card}`" for card in effective_cards)
-        elif label == "Total cards":
-            summary_fields[label] = str(len(effective_cards))
-        else:
-            summary_fields[label] = "<value>"
+    held = {
+        "Source guide": f"`{guide}`",
+        "Attempted card subset": ", ".join(f"`{card}`" for card in effective_cards),
+        "Total cards": str(len(effective_cards)),
+    }
+    summary_fields = {
+        label: held.get(label, report_facts.OPEN) for label in summary_labels
+    }
     rows = [f"| `{card}` | <outcome> | <evidence> |" for card in effective_cards]
     section_map: dict[str, Any] = {
         "Summary": {"fields": summary_fields},
@@ -312,16 +320,18 @@ def _facts_template(
         "Runtime cost receipt",
         "Protected independent admission",
     }
-    for heading in sections:
-        if heading in reserved:
-            continue
-        if heading == "Card walk":
-            section_map[heading] = f"{card_walk_table[0]}\n{card_walk_table[1]}"
-        elif heading == "Probe results":
-            section_map[heading] = f"{probe_table[0]}\n{probe_table[1]}"
-        else:
-            section_map[heading] = "<section body>"
-    template = {
+    tables = {
+        "Card walk": "\n".join(card_walk_table),
+        "Probe results": "\n".join(probe_table),
+    }
+    section_map.update(
+        {
+            heading: tables.get(heading, "<section body>")
+            for heading in sections
+            if heading not in reserved
+        }
+    )
+    return {
         "schema": "mechanical-report-v1",
         "role": "implementation",
         "title": f"Implementation Report — {Path(guide).name}",
@@ -331,7 +341,6 @@ def _facts_template(
         "cost": {"artifact_commit": "<40-hex commit>", "events": [], "local": {}},
         "handoff": {"State": "<state>", "Evidence": "<evidence>", "Next": "<next>"},
     }
-    return template
 
 
 def _literal(body: str, language: str = "text") -> str:
@@ -355,19 +364,17 @@ def _source_lines(text: str) -> tuple[list[str], list[str]]:
 
 
 def _attempted_blocks(guide: str, text: str, cards: Sequence[str]) -> dict[str, str]:
-    guard = report_preflight._guard()
     raw, live = _source_lines(text)
     starts = [
-        (index, f"{guide}#{match[1]}")
+        (index, f"{guide}#{match[1]}" if match else "")
         for index, line in enumerate(live)
-        if (match := round_close.CARD_HEADING.match(line))
+        if (match := round_close.CARD_HEADING.match(line)) or line.startswith("## ")
     ]
-    blocks = {}
-    for (start, card), (next_card, _) in pairwise([*starts, (len(raw), "")]):
-        if card in cards:
-            end = min(next_card, guard._raw_section(live, start).stop)
-            blocks[card] = "\n".join(raw[start:end])
-    return blocks
+    return {
+        card: "\n".join(raw[start:end])
+        for (start, card), (end, _) in pairwise([*starts, (len(raw), "")])
+        if card in cards
+    }
 
 
 def _diff_questions(diff: Mapping[str, Any]) -> list[str]:
@@ -413,78 +420,111 @@ def _round_diff(root: Path, diff: Mapping[str, Any]) -> list[str]:
         blob = review_evidence._blob(root, head, path)
         # Python's tokenizer counts physical lines. The other comment reader uses splitlines().
         if Path(path).suffix.lower() in review_evidence.PYTHON_SUFFIXES:
-            stream = io.BytesIO(blob)
-            encoding, _ = tokenize.detect_encoding(stream.readline)
-            stream.seek(0)
-            source = [line.decode(encoding) for line in stream]
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(blob).readline)
+            quote = "\n".join(
+                blob.decode(encoding).split("\n")[start - 1 : start + count - 1]
+            )
         else:
-            source = blob.decode("utf-8", "backslashreplace").splitlines(keepends=True)
+            quote = "".join(
+                blob.decode("utf-8", "backslashreplace").splitlines(keepends=True)[
+                    start - 1 : start + count - 1
+                ]
+            )
         lines.extend(
             (
                 f"### Comment block from `{head}:{path}`, lines {start}–{start + count - 1}",
-                _literal("".join(source[start - 1 : start + count - 1])),
+                _literal(quote),
             )
         )
     return lines
 
 
+def _verification_heads(named: Sequence[object]) -> list[str]:
+    """Each verification once, as first written: a report has an old and a new spelling."""
+    heads: dict[str, str] = {}
+    for ref in named:
+        if isinstance(ref, str) and ref not in ("", "none"):
+            heads.setdefault(round_close.canonical_ref(ref), ref)
+    return list(heads.values())
+
+
 def _repair_evidence(
     root: Path,
-    verification: str,
+    heads: Sequence[str],
     card_blocks: Mapping[str, str],
     context: Mapping[str, Any],
 ) -> list[str]:
+    if len(heads) > 1:
+        return [
+            "Verification paths conflict: "
+            + ", ".join(f"`{ref}`" for ref in heads)
+            + ". Read both sources."
+        ]
+    heads = [round_close.canonical_ref(ref) for ref in heads]
     guard = report_preflight._guard()
-    cards = {round_close.canonical_ref(card) for card in card_blocks}
+    cards = set(map(round_close.canonical_ref, card_blocks))
     sources = {
-        ref
+        round_close.canonical_ref(ref)
         for block in card_blocks.values()
         for ref in guard._card_source_refs(report_preflight._visible(block), [])
+        if "#IV-" in ref
     }
-    state = context.get("state") or {}
+    state = context.get("state")
+    state = state if isinstance(state, Mapping) else {}
     groups = ("open_target_ivs", "open_below_floor_ivs", "open_historical_ivs")
     open_ivs = {
         round_close.canonical_ref(ref)
         for group in groups
         for ref in state.get(group, ())
     }
-    prior_ref = round_close.canonical_ref(verification)
     origins = dict.fromkeys(
-        [prior_ref, *(ref.partition("#")[0] for ref in sorted(open_ivs))]
+        [*heads, *(ref.partition("#")[0] for ref in sorted(sources | open_ivs))]
     )
     evidence = []
     for origin in origins:
         try:
             path = round_close.artifact_file(root, origin)
-            report = path.read_bytes().decode("utf-8")
-        except (OSError, UnicodeError, round_close.RoundCloseError):
-            evidence.append(f"Verification evidence unavailable: `{origin}`.")
+            report = path.read_text(encoding="utf-8")
+        except (OSError, ValueError) as error:
+            evidence.append(
+                f"Verification evidence unavailable from `{origin}`: {untail(error)[0]}."
+            )
             continue
         physical = _display(path, root)
         refs = round_close.source_field(report)
         source_guide = refs[0] if refs else next(iter(card_blocks)).rpartition("#")[0]
-        bindings = round_close._verification_ivs(guard, report, physical, source_guide)
+        try:
+            bindings = round_close._verification_ivs(
+                guard, report, physical, source_guide
+            )
+        except round_close.RoundCloseError as error:
+            evidence.append(
+                f"Finding evidence unavailable from `{physical}`: {untail(error)[0]}."
+            )
+            bindings = {}
         selected_ivs = {
             ref
             for ref, bound in bindings.items()
             if ref.partition("#")[0] == origin
-            and (bound & cards or ref in sources)
-            and (ref in open_ivs or not any(group in state for group in groups))
+            and (
+                ref in sources
+                or bound & cards
+                and (ref in open_ivs or not state.keys() & set(groups))
+            )
         }
         raw, live = _source_lines(report)
         raw_line = dict(zip(live, raw, strict=True))
         excerpts = []
-        if origin == prior_ref:
+        if origin in heads:
             earlier = round_close._unquoted(
                 round_close._field(report, "Implementation report")
-            )
-            if earlier is None and len(refs) > 1:
-                earlier = refs[1]
+            ) or next(iter(refs[1:]), None)
             if earlier and earlier != "none":
                 evidence.append(
                     f"Previous implementation report (for cards outside this round): `{earlier}`."
                 )
-            related = cards | {card for ref in selected_ivs for card in bindings[ref]}
+        if origin in heads or selected_ivs:
+            related = cards.union(*(bindings[ref] for ref in selected_ivs))
             table = guard._section(live, "## Card verification")
             verdicts = [
                 raw_line[line]
@@ -493,13 +533,12 @@ def _repair_evidence(
                 and related.intersection(guard._extract_refs(cells[0]))
             ]
             if verdicts:
-                headers = round_close._table_header_rows(table)
                 excerpts.append(
                     "\n".join(
                         (
                             "## Card verification",
                             "",
-                            *next(iter(headers), ()),
+                            *next(iter(round_close._table_header_rows(table)), ()),
                             *verdicts,
                         )
                     )
@@ -529,55 +568,167 @@ def _repair_evidence(
     return evidence
 
 
-def _writer_reports(root: Path, run: Path, launch: Mapping[str, Any]) -> list[str]:
-    from tools import wave_driver
-    from tools.protected_runtime_record import agy_member_return
-    from tools.workflow_codex import completion_prefix
+def _writer_reports(
+    root: Path,
+    launches: Mapping[Path, Mapping[str, Any]],
+    receipts: Sequence[tuple[Path, str, Mapping[str, Any]]],
+) -> list[str]:
+    from tools import codex_native, wave_driver, workflow_codex
+    from tools.delegated_routing import _pipeline_spec, remeasured
+    from tools.protected_runtime_record import _codex_rollout_writers, agy_member_return
 
-    evidence = [f"### `{_display(run, root)}`"]
-    for agent in launch.get("agents") or ():
-        cards = attempt_identity.record_value(agent, "cards")
-        if not cards:
-            continue
-        name = agent.get("name") or ", ".join(cards)
-        source = root / (agent.get("record") or run / "launch-input.json")
-        report = ""
-        try:
-            if agent.get("agy_member") and launch.get("agy"):
-                source = (
-                    root
-                    / launch["agy"]["records_dir"]
-                    / agent["agy_member"]
-                    / "collection.json"
+    evidence = ["## Writer reports"]
+    seen: set[tuple[Path, str]] = set()
+    for run, launch in launches.items():
+        evidence.append(f"### `{_display(run, root)}`")
+        launch_path = run / "launch-input.json"
+        start = len(evidence)
+        for agent in launch.get("agents") or ():
+            if not isinstance(agent, Mapping):
+                evidence.append(
+                    f"Writer report unavailable from `{_display(launch_path, root)}`: unrecognized agent entry."
                 )
-                report = agy_member_return(source)["text"]
-            elif agent.get("workflow_executor"):
-                source = root / (
-                    completion_prefix(Path(agent["workflow_executor"])) + ".out"
+                continue
+            cards = agent.get("cards")
+            if not cards:
+                continue
+            name = agent.get("name") or ", ".join(cards)
+            source = launch_path
+            matched = [
+                (path, receipt)
+                for path, label, receipt in receipts
+                if label == name and (path.parent == run or path.parent not in launches)
+            ]
+            seen.update((path, receipt["owner"]) for path, receipt in matched)
+            try:
+                source = root / (agent.get("record") or launch_path)
+                if failures := [
+                    f"{receipt.get('terminal_state')} in `{_display(path, root)}`"
+                    for path, receipt in matched
+                    if receipt.get("terminal_state") != "complete"
+                ]:
+                    raise ValueError(", ".join(failures))
+                integration = None
+                terminal: str | None
+                if agent.get("agy_member"):
+                    source = launch_path
+                    source = (
+                        root
+                        / (launch.get("agy") or {})["records_dir"]
+                        / agent["agy_member"]
+                        / "collection.json"
+                    )
+                    post = agy_member_return(source)
+                    terminal, report = post["terminal_state"], post["text"]
+                    statuses: dict[str, str] = {}
+                elif agent.get("workflow_executor"):
+                    source = spec_path = root / agent["workflow_executor"]
+                    prefix = workflow_codex.completion_prefix(spec_path)
+                    spec = _pipeline_spec(str(spec_path))
+                    source = Path(prefix + ".out")
+                    if (
+                        spec.get("schema") != workflow_codex.SCHEMA
+                        or Path(spec["prefix"]).resolve() != Path(prefix).resolve()
+                        or spec["cards"] != cards
+                    ):
+                        raise ValueError("executor specification differs from launch")
+                    try:
+                        returned = workflow_codex.completed(spec, bind_record=False)
+                    except ValueError as error:
+                        codes = (
+                            re.findall(
+                                r"(?m)^(?:CODEX|WRAPPER)-EXIT=-?\d+$",
+                                source.read_text(
+                                    encoding="utf-8", errors="replace"
+                                ).partition("CODEX-FINAL-BEGIN\n")[0],
+                            )
+                            if source.is_file()
+                            else []
+                        )
+                        raise ValueError(
+                            "failed: " + ", ".join([str(error), *codes])
+                        ) from error
+                    terminal, statuses = (
+                        returned["terminal_state"],
+                        returned["card_statuses"],
+                    )
+                    report = (
+                        returned["stdout"]
+                        .split("CODEX-FINAL-BEGIN\n", 1)[1]
+                        .removesuffix("\nCODEX-FINAL-END\n")
+                    )
+                    state, integration_rows = remeasured(str(spec_path))
+                    if (
+                        state == "FAIL"
+                        or integration_rows
+                        and not workflow_codex.cleared(
+                            state or "PASS", integration_rows, []
+                        )
+                    ):
+                        raise ValueError(
+                            f"failed remeasurement in `{prefix}.integration.md`"
+                        )
+                    if integration_rows:
+                        table = Path(prefix + ".integration.md")
+                        integration = (
+                            f"Integrator readings from `{_display(table, root)}`",
+                            _literal(table.read_text(encoding="utf-8"), "markdown"),
+                        )
+                else:
+                    rows = wave_driver._jsonl_rows(source)
+                    if len(rows) == 1 and rows[0].get("schema") == codex_native.BINDING:
+                        bound = codex_native.binding_records(rows[0])
+                        if [
+                            row["terminal_state"]
+                            for row in _codex_rollout_writers(bound)
+                        ] != ["complete"]:
+                            raise ValueError("blocked: native turn did not complete")
+                        report = (
+                            codex_native.final_message(Path(rows[0]["child_record"]))
+                            or ""
+                        )
+                    elif wave_driver._workflow_transcript_complete(rows):
+                        report = wave_driver._workflow_final_text(rows)
+                    else:
+                        raise ValueError("no completed reply")
+                    statuses, terminal = workflow_codex._executor_report_lines(
+                        report, cards, require_complete=False
+                    )
+                failed = [
+                    f"{card}: FAILED"
+                    for card, status in statuses.items()
+                    if status == "FAILED"
+                ]
+                if terminal == "blocked" or failed:
+                    raise ValueError(
+                        ", ".join(
+                            ["blocked" if terminal == "blocked" else "failed", *failed]
+                        )
+                    )
+                if not report.strip():
+                    raise ValueError("empty reply")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                evidence.append(
+                    f"{name} ({', '.join(cards)}), source `{_display(source, root)}`: report unavailable ({untail(error)[0]})."
                 )
-                _, marker, body = (
-                    source.read_bytes().decode("utf-8").partition("CODEX-FINAL-BEGIN\n")
+            else:
+                evidence.extend(
+                    (
+                        f"{name} ({', '.join(cards)}), source `{_display(source, root)}`",
+                        _literal(report),
+                    )
                 )
-                if marker and body.endswith("\nCODEX-FINAL-END\n"):
-                    report = body.removesuffix("\nCODEX-FINAL-END\n")
-            elif agent.get("record"):
-                rows = wave_driver._jsonl_rows(source)
-                report = (
-                    wave_driver._workflow_final_text(rows)
-                    if wave_driver._workflow_transcript_complete(rows)
-                    else wave_driver._extract_native_return_text(source)
-                )
-        except (OSError, ValueError):
-            pass
-        reference = f"{name} ({', '.join(cards)}), source `{_display(source, root)}`"
-        if report.strip():
-            evidence.extend((reference, _literal(report)))
-        else:
-            evidence.append(f"{reference}: report unavailable.")
-    if len(evidence) == 1:
-        evidence.append(
-            f"Writer reports unavailable: no card-carrying writers in `{_display(run / 'launch-input.json', root)}`."
-        )
+                if integration:
+                    evidence.extend(integration)
+        if len(evidence) == start:
+            evidence.append(
+                f"Writer reports unavailable: no card-carrying writers in `{_display(launch_path, root)}`."
+            )
+    evidence.extend(
+        f"{receipt['owner']} ({', '.join(receipt['cards'])}), source `{_display(path, root)}`: {receipt.get('terminal_state')}, report unavailable (no launch entry)."
+        for path, _, receipt in receipts
+        if (path, receipt["owner"]) not in seen
+    )
     return evidence
 
 
@@ -604,8 +755,9 @@ def _judgment_examples(
         if line.startswith(("- State:", "- Evidence:", "- Next:"))
     )
     result = [_literal("\n".join(examples), "markdown")]
-    _, sections = round_close.template_shape(template)
-    for heading in ("Card results", *sections):
+    for heading in (
+        name for name in facts["sections"] if name not in {"Summary", "Card results"}
+    ):
         if (
             f"sections → {heading}" in open_places
             and not (diff and heading == "Diff review evidence")
@@ -681,7 +833,8 @@ def _brief(
         "## Output: `judgment.json`",
         "",
         f"Write `{output / 'judgment.json'}`, one flat JSON object. Use each open Summary label, section heading "
-        "or Handoff label as a key and its Markdown value as a JSON string. The published examples follow.",
+        "or Handoff label as a key and its Markdown value as a JSON string. The published examples follow. "
+        "`Card results` is generated from the card answers.",
         "",
         '- each attempted card, `"IMPL-n": {"outcome": …, "evidence": …}`: `implemented`, `failed`, `skipped` or `blocked`, with the commit and the strongest test, or the exact blocker;',
         '- `"State"`: `implemented`, `partial` or `blocked`;',
@@ -927,7 +1080,7 @@ def generate(
     wave_numbers = {}
     # One attempt reads one context, identified by its content, never its path
     # (`pragmatic-review-report-v163.md#CR-01`).
-    attempt_contexts: dict[str, set[Path]] = {}
+    attempt_contexts: dict[str, dict[Path, Any]] = {}
     launched_cards: set[str] = set()
     attempt_context_cards: set[str] | None = None
     attempt_context: Mapping[str, Any] = {}
@@ -946,28 +1099,21 @@ def generate(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
             ) from error
-        if isinstance(launch, dict):
-            launches_by_run[run_path] = launch
-            launched_cards.update(
-                round_close.canonical_ref(f"{guide_ref}#{name}")
-                for agent in launch.get("agents") or ()
-                if isinstance(agent, dict) and agent.get("files") != []
-                for card in attempt_identity.record_value(agent, "cards") or ()
-                if isinstance(card, str)
-                and (name := _guide_card(card, guide_ref, receipt_spellings))
-            )
-        wave = (
-            attempt_identity.record_value(launch, "wave")
-            if isinstance(launch, dict)
-            else None
+        if not isinstance(launch, dict):
+            continue
+        launches_by_run[run_path] = launch
+        launched_cards.update(
+            round_close.canonical_ref(f"{guide_ref}#{name}")
+            for agent in _agents(launch)
+            if agent.get("files") != []
+            for card in agent.get("cards") or ()
+            if isinstance(card, str)
+            and (name := _guide_card(card, guide_ref, receipt_spellings))
         )
+        wave = launch.get("wave")
         if type(wave) is int:
             wave_numbers[run_path] = wave
-        context = (
-            attempt_identity.record_value(launch, "attempt_context")
-            if isinstance(launch, dict)
-            else None
-        )
+        context = launch.get("attempt_context")
         if context is not None:
             if not isinstance(context, str) or not context:
                 raise round_close.RoundCloseError(
@@ -976,7 +1122,7 @@ def generate(
                 )
             context_path = _input_path(root, Path(context), directory=False)
             try:
-                json.loads(context_path.read_text(encoding="utf-8"))
+                context_data = json.loads(context_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as error:
                 raise round_close.RoundCloseError(
                     "report-kit: attempt context is not readable JSON: "
@@ -984,7 +1130,7 @@ def generate(
                     f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
                 ) from error
             digest = attempt_identity.attempt_context_digest(context_path)
-            attempt_contexts.setdefault(str(digest), set()).add(context_path)
+            attempt_contexts.setdefault(str(digest), {})[context_path] = context_data
     if len(attempt_contexts) > 1:
         raise round_close.RoundCloseError(
             "report-kit: run directories name attempt contexts with different "
@@ -1000,14 +1146,9 @@ def generate(
             + f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
         )
     if attempt_contexts:
-        context_path = min(next(iter(attempt_contexts.values())))
-        try:
-            context = json.loads(context_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise round_close.RoundCloseError(
-                f"report-kit: attempt context is not readable JSON: {context_path}: {error}"
-                f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
-            ) from error
+        copies = next(iter(attempt_contexts.values()))
+        context_path = min(copies)
+        context = copies[context_path]
         attempted = (
             context.get("attempted_cards") if isinstance(context, dict) else None
         )
@@ -1039,6 +1180,7 @@ def generate(
         if (wave := round_close.WAVE_FIELD.search(block.group(0)))
     }
     receipt_waves: dict[Path, set[int | None]] = {}
+    writer_receipts, all_receipts = [], []
     for path in collection_paths:
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
@@ -1052,10 +1194,22 @@ def generate(
                 f"report-kit: collection must be a JSON object: {path}"
                 f"; {next_step(KIT_COMMAND)}"
             )
+        manifest = value.get("manifest")
+        names = {
+            worker.get("owner"): worker.get("agent")
+            for worker in (manifest if isinstance(manifest, dict) else {}).get(
+                "workers"
+            )
+            or ()
+            if isinstance(worker, dict)
+        }
         for receipt in value.get("receipts") or ():
             if not isinstance(receipt, dict):
                 continue
+            all_receipts.append(receipt)
             state = receipt.get("terminal_state")
+            if receipt.get("cards") and (owner := receipt.get("owner")):
+                writer_receipts.append((path, names.get(owner) or owner, receipt))
             for card in attempt_identity.record_value(receipt, "cards") or ():
                 name = _guide_card(str(card), guide_ref, receipt_spellings)
                 if path.parent in collection_runs and path.parent not in wave_numbers:
@@ -1069,8 +1223,11 @@ def generate(
                     predicted.setdefault(key, "implemented")
                 else:
                     predicted[key] = str(state)
-    for path, waves in receipt_waves.items():
-        if len(waves) == 1 and (wave_number := next(iter(waves))) is not None:
+    for path, known_waves in receipt_waves.items():
+        if (
+            len(known_waves) == 1
+            and (wave_number := next(iter(known_waves))) is not None
+        ):
             wave_numbers[path] = wave_number
     run_paths.sort(
         key=lambda path: (path not in wave_numbers, wave_numbers.get(path, 0))
@@ -1127,8 +1284,9 @@ def generate(
             for card in card_ids
             if round_close.canonical_ref(card) in attempt_context_cards
         ]
-    template_path = round_close.TOOLKIT_ROOT / "start-impl" / "SKILL.md"
-    template = round_close.report_template(template_path)
+    template = round_close.report_template(
+        round_close.TOOLKIT_ROOT / "start-impl" / "SKILL.md"
+    )
     summary_labels, sections = round_close.template_shape(template)
     template_lines = template.splitlines()
     card_walk_table = round_close._table_header_rows(
@@ -1170,24 +1328,24 @@ def generate(
             f"report-kit: output already contains a kit artifact: {existing[0]}"
             f"; {next_step(KIT_COMMAND)}"
         )
-    routes = {
-        "signer": _route(
-            "signer",
-            runtime,
-            root=root,
-            catalogue=catalogue,
-            claude_probes=claude_probes,
-            report=draft if draft is not None else None,
-            outcomes=predicted if draft is None else None,
-            listing=listing,
-        )
-    }
-    bases = {"signer": basis}
+    role = "signer"
+    route = _route(
+        role,
+        runtime,
+        root=root,
+        catalogue=catalogue,
+        claude_probes=claude_probes,
+        report=draft,
+        outcomes=predicted if draft is None else None,
+        listing=listing,
+    )
     displayed_runs = [_display(path, root) for path in run_paths]
     displayed_collections = [_display(path, root) for path in collection_paths]
     scope = re.sub(r"-impl-guide-\d{8}-\d{4}$", "", guide_path.stem)
-    name = f"{scope}-impl-report-{round_close._minute_stamp()}.md"
-    target = _display(guide_path.with_name(name), root)
+    target = _display(
+        guide_path.with_name(f"{scope}-impl-report-{round_close._minute_stamp()}.md"),
+        root,
+    )
     facts = _facts_template(
         guide=guide_ref,
         card_ids=card_ids,
@@ -1200,81 +1358,80 @@ def generate(
         "\n\n" + report_facts.readings(card, required_readings) for card in card_ids
     )
     diff = None
-    launches = [launches_by_run.get(run, {}) for run in run_paths]
-    captured_gates = {}
-    gate_evidence = []
+    launches = {run: launches_by_run.get(run, {}) for run in run_paths}
+    context_inputs = attempt_context.get("inputs")
+    heads = _verification_heads(
+        [
+            *(launch.get("verification") for launch in launches.values()),
+            context_inputs.get("verification")
+            if isinstance(context_inputs, Mapping)
+            else None,
+        ]
+    )
+    prefill = bool(launches) and all(launch.get("base") for launch in launches.values())
+    captured_gates, gate_evidence = {}, []
+    for path in run_paths:
+        captured_gates[path], reading = _wave_gate_evidence(
+            path, handovers[path], prefill=prefill
+        )
+        if reading:
+            gate_evidence.append(f"- `{_display(path, root)}` — {reading}")
     probe_owed = _probe_owed(guide_text)
-    if launches and all(launch.get("base") for launch in launches):
-        captured_gates = {run: report_facts._wave_gate(run) for run in run_paths}
+    if prefill or wave_numbers and any(captured_gates.values()):
+        numbers = [wave_numbers.get(path, 0) for path in run_paths]
+        waves = (
+            max(agent.wave for agent in tier.read_plan(guide_text))
+            if prefill
+            else max(numbers)
+        )
+        status = report_facts._gate_status(
+            captured_gates, numbers, waves, repair=bool(heads)
+        )
+        facts["sections"]["Summary"]["fields"]["Wave gate exit status"] = status
+        gate_evidence.insert(0, status)
+    if prefill:
         facts = report_facts.prefilled(
             facts,
             root=root,
             guide=guide_ref,
             guide_text=guide_text,
-            runs=run_paths,
-            collections=collection_paths,
+            launches_by_run=launches,
+            receipts=all_receipts,
+            verification_heads=heads,
             captured_gates=captured_gates,
             probe_owed=probe_owed,
             report_path=target,
         )
         head = facts["cost"]["artifact_commit"]
-        diff = review_evidence.measure(root, launches[0]["base"], head)
-        gate_evidence.append(
-            facts["sections"]["Summary"]["fields"]["Wave gate exit status"]
-        )
-    for path in run_paths:
-        reading = _wave_gate_evidence(
-            path, handovers[path], captured=bool(captured_gates.get(path))
-        )
-        if reading:
-            gate_evidence.append(f"- `{_display(path, root)}` — {reading}")
+        diff = review_evidence.measure(root, launches[run_paths[0]]["base"], head)
 
     evidence_lines = ["# Round evidence", f"## Attempted cards from `{guide_ref}`"]
     card_blocks = _attempted_blocks(guide_ref, guide_text, card_ids)
     evidence_lines.extend(_literal(block, "markdown") for block in card_blocks.values())
-    verification = next(
-        (
-            launch["verification"]
-            for launch in launches
-            if launch.get("verification") not in (None, "", "none")
-        ),
-        (attempt_context.get("inputs") or {}).get("verification"),
-    )
-    if card_blocks and verification not in (None, "", "none"):
-        evidence_lines.extend(
-            (
-                "## Prior verification for this attempt",
-                *_repair_evidence(root, verification, card_blocks, attempt_context),
-            )
-        )
-    evidence_lines.append("## Writer reports")
-    for run, launch in zip(run_paths, launches, strict=True):
-        evidence_lines.extend(_writer_reports(root, run, launch))
+    if card_blocks and (
+        prior := _repair_evidence(root, heads, card_blocks, attempt_context)
+    ):
+        evidence_lines.extend(("## Prior verification for this attempt", *prior))
+    evidence_lines.extend(_writer_reports(root, launches, writer_receipts))
     if diff is not None:
         evidence_lines.extend(_round_diff(root, diff))
     else:
         evidence_lines.append(
             "## Round diff\n\nUnavailable: the run records do not name a round base."
         )
-    briefs = {
-        "signer": _brief(
-            guide=guide_ref,
-            card_ids=card_ids,
-            output=output,
-            facts=facts,
-            template=template,
-            diff=diff,
-            run_dirs=displayed_runs,
-            collections=displayed_collections,
-            gate_evidence=gate_evidence,
-            probe_owed=probe_owed,
-            draft=draft_display,
-        )
-    }
-    models = {
-        role: (route["resolved"]["model"], route["resolved"]["effort"])
-        for role, route in routes.items()
-    }
+    brief = _brief(
+        guide=guide_ref,
+        card_ids=card_ids,
+        output=output,
+        facts=facts,
+        template=template,
+        diff=diff,
+        run_dirs=displayed_runs,
+        collections=displayed_collections,
+        gate_evidence=gate_evidence,
+        probe_owed=probe_owed,
+        draft=draft_display,
+    )
     output.mkdir(parents=True, exist_ok=True)
     with (output / ROUND_EVIDENCE).open("x", encoding="utf-8") as stream:
         stream.write("\n\n".join(evidence_lines) + "\n")
@@ -1288,7 +1445,7 @@ def generate(
     # What `publish` needs once the author has returned.
     close = run_paths[-1] / "close-round" / attempt_identity.VERIFY_INPUTS_NAME
     inputs = {
-        **(json.loads(close.read_text("utf-8")) if close.is_file() else {}),
+        **_json_if_present(close, {}),
         "command": "report-kit",
         "root": str(root),
         "guide": guide_ref,
@@ -1299,65 +1456,61 @@ def generate(
     (output / attempt_identity.LAUNCH_INPUTS_NAME).write_text(
         json.dumps(inputs, default=str, indent=1) + "\n", encoding="utf-8"
     )
-    written: dict[str, dict[str, str]] = {}
-    for role, text in briefs.items():
-        brief_path = output / f"{role}-brief.md"
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        digest_path = output / f"{role}-brief.sha256"
-        run_path = output / f"{role}-run"
-        run_path.mkdir()
-        script_path = run_path / f"{role}{launch_suffix}"
-        route_path = run_path / f"{role}-route.json"
-        model, effort = models[role]
-        evidence = routes[role].get("model_evidence")
-        with brief_path.open("x", encoding="utf-8") as stream:
-            stream.write(text)
-        script = (
-            _agy_plan(role, root, output, brief_path, digest, routes[role], listing)
-            if listing is not None
-            else _workflow_script(
-                role,
-                brief=brief_path,
-                digest=digest,
-                model=model,
-                effort=effort,
-                expires_at=None
-                if evidence is None
-                else claude_models.expires_at(evidence),
-            )
+    brief_path = output / f"{role}-brief.md"
+    digest = hashlib.sha256(brief.encode("utf-8")).hexdigest()
+    digest_path = output / f"{role}-brief.sha256"
+    run_path = output / f"{role}-run"
+    run_path.mkdir()
+    script_path = run_path / f"{role}{launch_suffix}"
+    route_path = run_path / f"{role}-route.json"
+    model, effort = route["resolved"]["model"], route["resolved"]["effort"]
+    evidence = route.get("model_evidence")
+    with brief_path.open("x", encoding="utf-8") as stream:
+        stream.write(brief)
+    script = (
+        _agy_plan(role, root, output, brief_path, digest, route, listing)
+        if listing is not None
+        else _workflow_script(
+            role,
+            brief=brief_path,
+            digest=digest,
+            model=model,
+            effort=effort,
+            expires_at=None if evidence is None else claude_models.expires_at(evidence),
         )
-        for path, content in (
-            (digest_path, digest + "\n"),
-            (script_path, script),
-            (
-                route_path,
-                json.dumps(
-                    {
-                        "schema": "report-kit-route-v1",
-                        "role": role,
-                        "model": model,
-                        "effort": effort,
-                        "basis": bases[role],
-                        "route": routes[role],
-                    },
-                    indent=2,
-                    sort_keys=True,
-                )
-                + "\n",
-            ),
-        ):
-            with path.open("x", encoding="utf-8") as stream:
-                stream.write(content)
-        written[role] = {
-            "brief": str(brief_path),
-            "sha256": str(digest_path),
-            "script": str(script_path),
-            "route": str(route_path),
-            "digest": digest,
-            "model": model,
-            "effort": effort,
-        }
-    return {"schema": "report-kit-v1", "output": str(output), "roles": written}
+    )
+    for path, content in (
+        (digest_path, digest + "\n"),
+        (script_path, script),
+        (
+            route_path,
+            json.dumps(
+                {
+                    "schema": "report-kit-route-v1",
+                    "role": role,
+                    "model": model,
+                    "effort": effort,
+                    "basis": basis,
+                    "route": route,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+        ),
+    ):
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write(content)
+    written = {
+        "brief": str(brief_path),
+        "sha256": str(digest_path),
+        "script": str(script_path),
+        "route": str(route_path),
+        "digest": digest,
+        "model": model,
+        "effort": effort,
+    }
+    return {"schema": "report-kit-v1", "output": str(output), "roles": {role: written}}
 
 
 def sign_command(kit: Path) -> str:

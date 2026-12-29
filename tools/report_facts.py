@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from tools import attempt_identity, delegation_usage, round_close
-from tools import tier_honouring as tier
 from tools.lifecycle_paths import canonical_ref
 
 OPEN = "<value>"
@@ -42,27 +41,46 @@ def _paths(values: Sequence[object]) -> str:
     return ", ".join(map(_named, values)) or "no path"
 
 
-def _wave_gate(run: Path) -> dict[str, Any]:
-    """The one wave-gate step the run's last close recorded, or nothing."""
-    gates: list[dict[str, Any]] = []
-    for record in sorted((run / "close-round").glob("*-close.out")):
-        steps = _json(record).get("steps") or ()
-        gates = [row for row in steps if row.get("step") == "gate"]
-    one = len(gates) == 1 and type(gates[0].get("exit")) is int
-    return gates[0] if one and gates[0].get("detail") else {}
-
-
-def _gate_status(gates: Mapping[int, Any], waves: int, *, repair: bool) -> str:
+def _gate_status(
+    gates: Mapping[Path, dict[str, Any]],
+    numbers: Sequence[int],
+    waves: int,
+    *,
+    repair: bool,
+) -> str:
     """Each wave gate's own exit and output size; `OPEN` where no record holds one."""
+    by_wave: dict[int, list[tuple[Path, dict[str, Any]]]] = {}
+    for wave, (run, gate) in zip(numbers, gates.items(), strict=True):
+        by_wave.setdefault(wave, []).append((run, gate))
     found = []
     for wave in range(1, waves + 1):
-        gate = gates.get(wave)
-        if gate:
-            size = len(str(gate["detail"]).encode("utf-8"))
-            found.append(f"wave {wave}: {gate['exit']} (marker present, log {size}B)")
+        runs = by_wave.get(wave, [])
+        if not runs:
+            found.append(f"wave {wave}: not attempted" if repair else OPEN)
+            continue
+        available = [gate for _, gate in runs if gate.get("exit", -1) >= 0]
+        worst = max(available, key=lambda gate: gate["exit"], default={})
+        if (
+            not worst
+            or worst["bytes"] is None
+            or worst["exit"] == 0
+            and len(available) < len(runs)
+        ):
+            status = f"wave {wave}: blocked — gate exit or log unavailable"
         else:
-            missing = repair and gate is None
-            found.append(f"wave {wave}: not attempted" if missing else OPEN)
+            status = (
+                f"wave {wave}: {worst['exit']} (marker present, log {worst['bytes']}B)"
+            )
+        if (
+            len(runs) > 1
+            or status.endswith("unavailable")
+            or any(gate.get("reason") for _, gate in runs)
+        ):
+            status += "; " + ", ".join(
+                f"`{run}` exit {gate.get('exit', 'unavailable')}{gate.get('reason', '')}"
+                for run, gate in runs
+            )
+        found.append(status)
     return "; ".join(found) or OPEN
 
 
@@ -153,20 +171,16 @@ def prefilled(
     root: Path,
     guide: str,
     guide_text: str,
-    runs: Sequence[Path],
-    collections: Sequence[Path],
+    launches_by_run: Mapping[Path, dict[str, Any]],
+    receipts: Sequence[Mapping[str, Any]],
+    verification_heads: Sequence[str],
     captured_gates: Mapping[Path, dict[str, Any]],
     probe_owed: bool,
     report_path: str,
 ) -> dict[str, Any]:
     """*template* with every value the records of *runs* hold."""
-    launches = [_json(run / "launch-input.json") for run in runs]
-    numbers = [attempt_identity.record_value(launch, "wave") for launch in launches]
-    verification = next(
-        (value for launch in launches if (value := launch.get("verification"))), None
-    )
-    collected = [_json(path) for path in collections]
-    receipts = [row for value in collected for row in value.get("receipts") or ()]
+    runs, launches = list(launches_by_run), list(launches_by_run.values())
+    numbers = [launch.get("wave") for launch in launches]
     writers = [row for row in receipts if attempt_identity.record_value(row, "cards")]
     owners = [row["owner"] for row in receipts if row not in writers]
     tiers = [
@@ -176,10 +190,9 @@ def prefilled(
         for agent in _json(run / "tier-resolution.json")["agents"]
     ]
     final, gates = _final_tests(runs[-1])
-    wave_gates = dict(zip(numbers, map(captured_gates.__getitem__, runs), strict=True))
     modes = {
-        wave: gate["argv"][gate["argv"].index("--workspace-mode") + 1]
-        for wave, gate in wave_gates.items()
+        run: gate["argv"][gate["argv"].index("--workspace-mode") + 1]
+        for run, gate in captured_gates.items()
         if "--workspace-mode" in gate.get("argv", ())
     }
     head = round_close.git(root, "report-kit/head", "rev-parse", "HEAD").strip()
@@ -210,11 +223,6 @@ def prefilled(
             f"workspace {row['workspace_closeout']}"
             for row in writers
         ),
-        "Wave gate exit status": _gate_status(
-            wave_gates,
-            max(agent.wave for agent in tier.read_plan(guide_text)),
-            repair=verification is not None,
-        ),
         "Installation": "not applicable"
         if all(launch.get("install_command") == "none" for launch in launches)
         else OPEN,
@@ -224,9 +232,9 @@ def prefilled(
         .strip(),
         "Runtime and workspace mode": "; ".join(
             f"wave {wave}: `wave_driver.py prepare`, launch script "
-            f"`{Path(launch['launch_script']).name}`, workspace mode {modes[wave]}, "
+            f"`{Path(launch['launch_script']).name}`, workspace mode {modes[run]}, "
             "integrated by `close-round`"
-            for wave, launch in zip(numbers, launches, strict=True)
+            for wave, run, launch in zip(numbers, runs, launches, strict=True)
         )
         if all(launch.get("launch_script") for launch in launches)
         and len(modes) == len(runs)
@@ -278,13 +286,15 @@ def prefilled(
             known["Newest prior implementation evidence"] = _named(
                 rounds[-1].reports[-1].path
             )
-    if verification is None:
+    if not verification_heads:
         known["Invocation mode"] = "initial/full"
         known["Verification feedback"] = INITIAL
         known["Newest prior implementation evidence"] = INITIAL
     else:
         known["Invocation mode"] = "repair"
-        known["Verification feedback"] = _named(verification)
+        known["Verification feedback"] = (
+            _named(verification_heads[0]) if len(verification_heads) == 1 else OPEN
+        )
     for label, value in known.items():
         if label in fields:
             fields[label] = value
