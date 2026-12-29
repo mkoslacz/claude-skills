@@ -385,11 +385,19 @@ red block is reused for none of its gates.
 
 **Boundary.** A commit of cycle documents ends reuse unless the committed
 `.plumbrule/full-gate-boundary.json` says the gate does not read them. When HEAD has no such file, the
-planner of the first guide, who reads the gate command and its tests anyway, checks whether any of them
-opens, lists or asks Git for files in the cycle's artifact directories or `docs/cycle-state/`. If none
-does, the planner returns the ready file beside the Goal draft: `schema`
+planner of the first guide, who reads the gate command and its tests anyway, runs these two searches over
+the tests, the gate's scripts and its configuration:
+
+```text
+git grep -nE 'docs/|plumbrule|audits|impl-guides|cycle-state' -- <those paths>
+git grep -nE 'ls-files|ls-tree|git.*(log|show|grep|diff|archive)|glob|walk|iterdir|scandir|readdir|\*\*/' -- <those paths>
+```
+
+Each hit is cleared by where it starts: a temporary fixture or another named folder. One that opens, lists
+or asks Git about the cycle's artifact directories or `docs/cycle-state/`, also from the repository root
+or `docs/`, means the gate uses them. If every hit is cleared, the planner returns the ready file beside the Goal draft: `schema`
 `plumbrule-full-gate-boundary-v2`, `unread` (the exact directories, each ending in `/`) and `reason`
-naming the command and tests read. The coordinator commits it alone before `open-cycle`, whose
+naming the command, the paths searched and the hits that start at the repository root. The coordinator commits it alone before `open-cycle`, whose
 `full_gate_boundary` field prints `declared`, `missing` or `malformed`. If the gate uses those documents
 or the planner cannot tell, there is no file and the gate runs again. It is never a blanket `docs/`
 exemption. It covers the Markdown of those directories and the data under their `evidence/`, written or
