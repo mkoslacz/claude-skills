@@ -131,7 +131,7 @@ class ModTests(unittest.TestCase):
 
 def inline_module(changed: range = range(0)) -> str:
     """`pkg/mod.py`, with every `VALUE_n` in ``changed`` moved by 100."""
-    return "".join(f"VALUE_{n} = {100 + n if n in changed else n}\n" for n in range(12))
+    return "".join(f"VALUE_{n} = {100 + n if n in changed else n}\n" for n in range(24))
 
 
 def version_copy(name: str, version: str) -> str:
@@ -777,8 +777,8 @@ class CycleStateHookTests(unittest.TestCase):
         cases = {
             "the staged set exceeds the bound": (
                 INLINE_REF,
-                range(1, 9),
-                "INLINE_REPAIR_OUT_OF_BOUND: it changes pkg/mod.py by more than 3 "
+                range(1, 22),
+                "INLINE_REPAIR_OUT_OF_BOUND: its primary files exceed 20 "
                 "added or removed lines",
             ),
             "the ref is not open": (
@@ -835,7 +835,7 @@ class CycleStateHookTests(unittest.TestCase):
             lock.hold("another full gate"),
             patch.dict(os.environ, {lock.HOLDER_ENVIRONMENT: "foreign"}),
         ):
-            result = self.gated_route(root, "--targeted-gate", changed=range(1, 9))
+            result = self.gated_route(root, "--targeted-gate", changed=range(1, 22))
             self.assertEqual(0, result.returncode, result.stderr)
             # A suite wide enough to load the host waits; one short module did not.
             for number in range(20):
@@ -863,7 +863,7 @@ class CycleStateHookTests(unittest.TestCase):
         self.assertEqual(
             "pkg/mod.py", self.git(root, "diff", "--cached", "--name-only")
         )
-        passing = self.gated_route(root, "--targeted-gate", changed=range(1, 9))
+        passing = self.gated_route(root, "--targeted-gate", changed=range(1, 22))
         self.assertEqual(0, passing.returncode, passing.stdout + passing.stderr)
         head = self.git(root, "rev-parse", "HEAD")
         self.assertEqual(
@@ -958,7 +958,7 @@ class CycleStateHookTests(unittest.TestCase):
             "--inline-repair",
             INLINE_REF,
             "--allow-project-gate",
-            changed=range(1, 9),
+            changed=range(1, 22),
         )
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn("INLINE_REPAIR_OUT_OF_BOUND", result.stderr)

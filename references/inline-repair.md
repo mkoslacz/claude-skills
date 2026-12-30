@@ -1,7 +1,7 @@
 # Inline repair: a trivial finding fixed in place
 
 Read on demand when the orchestrator — for a toolkit defect, the commissioned session — holds a
-one-line fix or a single missing test for an open finding. Inside the bound below the fix
+small fix or a missing test for an open finding. Inside the bound below the fix
 replaces a guide round; everything else takes the full route. The operator's standing authorization is
 `docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md#OP-01`, with the
 choices `G-129`..`G-132`, `G-136` and `G-137` of
@@ -11,11 +11,12 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   the running version under G-64
   (`docs/audits/operator-decisions-20261023-1242-v9-native-close-repair-run.md#G-64`). Never a
   finding an active card plans.
-- **The bound.** One commit holding at most one primary file named in the finding's own
-  `## Findings` row or `## Expected effects` row, with at most 3 added and 3 removed lines, plus at
-  most one supplementary test file with unlimited additions and at most 3 removed lines. A test,
-  including a newly added test, may fill the primary slot if it is named and meets both primary
-  limits. Two test paths require one to fill that primary slot. The same bound applies at staged
+- **The bound.** The operator raised it on 2026-12-30, as relayed by the supervising session.
+  One commit may change up to two primary files, with at most 20 added and 20 removed lines
+  across both. The finding's own `## Findings` or `## Expected effects` row names at least one.
+  One supplementary test file may have unlimited additions and at most 20 removed lines.
+  A test-only repair with two paths must count a named test within the primary budget.
+  The same bound applies at staged
   admission and committed validation. Lifecycle artifacts and dependency manifests are excluded.
   Each attempt meets the bound by itself; their number has no limit. The finding's published `Read how` is an executable command.
 - **The commit.** Stage the fix, then commit it through the inline form of the index-commit route:

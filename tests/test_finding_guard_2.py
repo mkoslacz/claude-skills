@@ -111,14 +111,17 @@ INLINE_SOURCE = """# Inline repair source
 - Evidence: `uncommitted`
 - Next: `none`
 """
-INLINE_TEST = "def test_value_0():\n    value = 0\n    expected = 0\n    assert value == expected\n"
+INLINE_TEST = (
+    "def test_value_0():\n    value = 0\n    expected = 0\n    assert value == expected\n"
+    + "".join(f"# Fixture line {number}\n" for number in range(17))
+)
 INLINE_ADDED_TEST = INLINE_TEST + "\n\ndef test_value_1():\n    pass\n"
 INLINE_REFUSED = "an Inline-repair commit outside its bound"
 
 
 def inline_module(changed: range = range(0)) -> str:
     """`pkg/mod.py`, with every `VALUE_n` in ``changed`` moved by 100."""
-    return "".join(f"VALUE_{n} = {100 + n if n in changed else n}\n" for n in range(12))
+    return "".join(f"VALUE_{n} = {100 + n if n in changed else n}\n" for n in range(24))
 
 
 @test_level(E2E_LEVEL)
@@ -4266,20 +4269,20 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         resolved the delivery commit and read neither its diff nor its trailer.
         """
         cases = {
-            "eight lines": (
+            "twenty-one lines": (
                 "pkg/mod.py",
-                inline_module(range(1, 9)),
-                "it changes pkg/mod.py by more than 3 added or removed lines",
+                inline_module(range(1, 22)),
+                "its primary files exceed 20 added or removed lines",
             ),
             "a file the finding does not name": (
                 "pkg/other.py",
                 "OTHER = 1\n",
-                "it changes pkg/other.py, which the finding's own rows do not name",
+                "it changes primary files which the finding's own rows do not name",
             ),
-            "a test that removes four lines": (
+            "a test that removes twenty-one lines": (
                 "tests/test_mod.py",
                 "def test_value_1():\n    pass\n",
-                "removes more than 3 test lines",
+                "removes more than 20 test lines",
             ),
             "a lifecycle artifact": (
                 "docs/audits/review.md",
@@ -4295,7 +4298,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         }
         for finding in ("OP-01", "IV-01", "EFF-01"):
             for name, (path, content, reason) in cases.items():
-                if finding != "OP-01" and name != "eight lines":
+                if finding != "OP-01" and name != "twenty-one lines":
                     continue
                 with (
                     self.subTest(finding=finding, case=name),
@@ -4382,7 +4385,23 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         named = "| OP-01 | low | `VALUE_1` in `pkg/mod.py` is wrong |"
         cases = {
             "a named one-line fix": ([("1", "1", "pkg/mod.py")], None),
-            "eight lines": ([("8", "8", "pkg/mod.py")], "by more than 3"),
+            "two primary paths at the limit plus a test": (
+                [
+                    ("11", "2", "pkg/mod.py"),
+                    ("9", "18", "pkg/other.py"),
+                    ("100", "20", "tests/test_mod.py"),
+                ],
+                None,
+            ),
+            "eight lines": ([("8", "8", "pkg/mod.py")], None),
+            "twenty-one additions across primary files": (
+                [("11", "2", "pkg/mod.py"), ("10", "18", "pkg/other.py")],
+                "primary files exceed 20",
+            ),
+            "twenty-one removals across primary files": (
+                [("11", "3", "pkg/mod.py"), ("9", "18", "pkg/other.py")],
+                "primary files exceed 20",
+            ),
             "a foreign file": ([("1", "1", "pkg/other.py")], "do not name"),
             "a name only ending the same": ([("1", "1", "mod.py")], "do not name"),
             "one added test alone": ([("3", "0", "tests/test_mod.py")], None),
@@ -4398,7 +4417,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 [("1", "0", "tests/test_a.py"), ("1", "0", "tests/test_b.py")],
                 "more than one test file",
             ),
-            "a binary path": ([("-", "-", "pkg/mod.py")], "by more than 3"),
+            "a binary path": ([("-", "-", "pkg/mod.py")], "without a numeric diff"),
             "a lifecycle artifact": ([("1", "0", "docs/audits/x.md")], "lifecycle"),
             "a manifest": ([("1", "1", "package-lock.json")], "dependency manifest"),
             "nothing": ([], "changes nothing"),
@@ -4453,16 +4472,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_test_pair_requires_a_named_primary_within_its_own_bound(self) -> None:
-        primary = ("3", "3", "tests/test_primary.py")
-        supplementary = ("20", "3", "tests/test_supplementary.py")
+        primary = ("20", "20", "tests/test_primary.py")
+        supplementary = ("25", "20", "tests/test_supplementary.py")
         for rows in ([primary, supplementary], [supplementary, primary]):
             with self.subTest(rows=rows):
                 self.assertIsNone(GUARD.inline_repair_bound(rows, primary[2]))
                 self.assertIsNotNone(GUARD.inline_repair_bound(rows, ""))
         for rows in (
-            [("4", "3", primary[2]), supplementary],
-            [("3", "4", primary[2]), supplementary],
-            [primary, ("20", "4", supplementary[2])],
+            [("21", "20", primary[2]), supplementary],
+            [("20", "21", primary[2]), supplementary],
+            [primary, ("25", "21", supplementary[2])],
             [primary, supplementary, ("1", "0", "tests/test_third.py")],
         ):
             with self.subTest(rows=rows):
@@ -4473,7 +4492,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         self,
     ) -> None:
         """The CLI half: `open` refuses an out-of-bound row and lists no closed one."""
-        for lines, closes in ((range(1, 9), False), (range(1, 2), True)):
+        for lines, closes in ((range(1, 22), False), (range(1, 21), True), (range(1, 2), True)):
             with (
                 self.subTest(lines=len(lines)),
                 tempfile.TemporaryDirectory() as directory,
@@ -4525,12 +4544,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             for name in ("inline-repair.md", "review-lifecycle.md")
         )
         for required in (
-            "at most one primary file named in the finding's own `## Findings` row "
-            "or `## Expected effects` row, with at most 3 added and 3 removed lines",
-            "at most one supplementary test file with unlimited additions and at most "
-            "3 removed lines",
-            "including a newly added test, may fill the primary slot if it is named "
-            "and meets both primary limits",
+            "up to two primary files, with at most 20 added and 20 removed lines",
+            "One supplementary test file may have unlimited additions and at most 20 removed lines.",
+            "A test-only repair with two paths must count a named test within the primary budget.",
             "Lifecycle artifacts and dependency manifests are excluded.",
             "their number has no limit",
             "Never between a protected verifier's or outcome owner's start and its "

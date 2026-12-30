@@ -96,7 +96,7 @@ LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
 # `references/inline-repair.md` owns the inline route; `inline_repair_bound` is the
 # one definition of its bound, and both `analyze` and the dispatcher read it.
 INLINE_REPAIR_TRAILER = "Inline-repair"
-INLINE_REPAIR_LINES = 3
+INLINE_REPAIR_LINES = 20
 INLINE_REPAIR_FORMAT = (
     f"--format=%H%n%(trailers:key={INLINE_REPAIR_TRAILER},valueonly,unfold)"
 )
@@ -2849,11 +2849,10 @@ def inline_repair_bound(
 ) -> str | None:
     """Why one inline repair's change set exceeds its bound, or ``None``.
 
-    The bound `references/inline-repair.md` states: at most one changed file
-    within `INLINE_REPAIR_LINES` added and removed lines that the finding's own
-    rows name. The primary file can itself be a test. One supplementary test
-    file can have unlimited additions and at most `INLINE_REPAIR_LINES`
-    removals. Lifecycle artifacts and dependency manifests are excluded.
+    Up to two primary files share the added and removed line budgets;
+    the finding must name one of them. A supplementary test has its own removal
+    budget. A named test can be primary when the repair changes only tests.
+    Lifecycle artifacts and dependency manifests are excluded.
     ``numstat`` is
     ``(added, removed, path)`` per changed path as Git prints it, so a binary
     path's ``-`` is no number; ``named`` is the text of the finding's own
@@ -2865,28 +2864,31 @@ def inline_repair_bound(
         if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
 
-    def primary_refusal(row: tuple[str, str, str]) -> str | None:
-        added, removed, path = row
-        if not (added.isdigit() and removed.isdigit()) or (
-            max(int(added), int(removed)) > INLINE_REPAIR_LINES
-        ):
-            return (
-                f"it changes {path} by more than {INLINE_REPAIR_LINES} added or "
-                "removed lines"
-            )
-        if not re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named):
-            return f"it changes {path}, which the finding's own rows do not name"
-        return None
+    def names(path: str) -> bool:
+        return bool(
+            re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named)
+        )
 
     tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
     primary = [row for row in numstat if row not in tests]
     if len(tests) == 2 and not primary:
-        named_test = next((row for row in tests if primary_refusal(row) is None), None)
+        named_test = next(
+            (
+                row
+                for row in tests
+                if names(row[2])
+                and all(
+                    count.isdigit() and int(count) <= INLINE_REPAIR_LINES
+                    for count in row[:2]
+                )
+            ),
+            None,
+        )
         if named_test is not None:
             tests.remove(named_test)
             primary.append(named_test)
-    if len(tests) > 1 or len(primary) > 1:
-        return "it needs more than one primary file or more than one test file"
+    if len(tests) > 1 or len(primary) > 2:
+        return "it needs more than two primary files or more than one test file"
     for added, removed, path in tests:
         if (
             not (added.isdigit() and removed.isdigit())
@@ -2896,7 +2898,17 @@ def inline_repair_bound(
                 f"it changes {path} without a numeric diff or removes more than "
                 f"{INLINE_REPAIR_LINES} test lines"
             )
-    return primary_refusal(primary[0]) if primary else None
+    for added, removed, path in primary:
+        if not (added.isdigit() and removed.isdigit()):
+            return f"it changes {path} without a numeric diff"
+    if any(
+        sum(int(row[column]) for row in primary) > INLINE_REPAIR_LINES
+        for column in (0, 1)
+    ):
+        return f"its primary files exceed {INLINE_REPAIR_LINES} added or removed lines"
+    if primary and not any(names(path) for _, _, path in primary):
+        return "it changes primary files which the finding's own rows do not name"
+    return None
 
 
 def finding_rows(

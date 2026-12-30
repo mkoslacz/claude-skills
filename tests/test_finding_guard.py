@@ -2846,18 +2846,18 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
     ) -> None:
         named = "tools/a.py tests/test_a.py"
         production = ("2", "1", "tools/a.py")
-        for removed in ("0", "1", "2", "3"):
+        for removed in ("0", "1", "3", "20"):
             with self.subTest(removed=removed):
                 test = ("12", removed, "tests/test_a.py")
                 self.assertIsNone(GUARD.inline_repair_bound([production, test], named))
                 self.assertIsNone(GUARD.inline_repair_bound([test], named))
         for rows in (
-            [("1", "4", "tests/test_a.py")],
-            [production, ("12", "4", "tests/test_a.py")],
+            [("1", "21", "tests/test_a.py")],
+            [production, ("12", "21", "tests/test_a.py")],
             [("-", "-", "tests/test_a.py")],
             [("1", "0", "tests/test_b.py"), ("1", "1", "tests/test_c.py")],
-            [("4", "1", "tools/a.py"), ("12", "3", "tests/test_a.py")],
-            [("2", "4", "tools/a.py"), ("12", "3", "tests/test_a.py")],
+            [("21", "1", "tools/a.py"), ("12", "3", "tests/test_a.py")],
+            [("2", "21", "tools/a.py"), ("12", "3", "tests/test_a.py")],
         ):
             with self.subTest(rows=rows):
                 self.assertIsNotNone(GUARD.inline_repair_bound(rows, named))
