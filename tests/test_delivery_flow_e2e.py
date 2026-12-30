@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -848,6 +849,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         attempt_context: Path | None = None,
         abandons: dict[str, str] | None = None,
         refusal: tuple[int, str] | None = None,
+        automatic_budget: bool = False,
     ) -> dict[str, Any]:
         budget = self.directory / f"{run_id}-execution-budget.json"
         repair = verification is not None
@@ -889,6 +891,9 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.remove("--claude-catalogue")
             args.remove(str(self.claude_catalogue))
             args.extend(["--native-capabilities", str(self.native_capabilities)])
+        if automatic_budget:
+            args.remove("--execution-budget")
+            args.remove(str(budget))
         if getattr(self, "_workflow_prepare", False):
             args.extend(
                 [
@@ -3963,4 +3968,133 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
 
 
 class NewDeliveryFlowE2ETests(DeliveryFlowE2ETests):
+    artifact_root = LAYOUT_NEW_ROOT
+
+
+class RepairWaveE2ETests(DeliveryFlowFixture):
+    package_cards = TWO_CARD_PACKAGE + (FixtureCard("IMPL-3", "OP-03", 3, "src/c.py"),)
+
+    def test_one_repair_wave_across_three_planned_waves(self) -> None:
+        path, run = "three_wave_repair", "all-repair-cards"
+        cards = tuple(card.card for card in self.package_cards)
+        previous, verification, _, observed, _ = self.first_chain_round(
+            path, card_outcomes=dict.fromkeys(cards, "partial")
+        )
+        for selection in ("IMPL-99", "IMPL-1,IMPL-01"):
+            self.prepare(
+                path,
+                "rejected-repair",
+                cards=selection,
+                verification=verification,
+                refusal=(2, "duplicates or unknown guide cards"),
+            )
+        command = self.step(
+            path,
+            "repair-preflight",
+            "round_evidence.py",
+            "repair-preflight",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.guide,
+            "--verification",
+            verification,
+            "--ledger",
+            str(self.root / self.ledger),
+            "--cards",
+            ",".join(cards),
+        )
+        guide_bytes = (self.root / self.guide).read_bytes()
+        ledger_before = (self.root / self.ledger).read_text()
+        self.prepare(
+            path,
+            run,
+            wave=2,
+            cards="IMPL-3,IMPL-1,IMPL-2",
+            verification=verification,
+            automatic_budget=True,
+        )
+        argv = shlex.split(command["prepare"])
+        self.assertEqual(",".join(cards), argv[argv.index("--cards") + 1])
+        ledger_after = (self.root / self.ledger).read_text()
+        self.assertEqual(
+            1, ledger_after.count("| repair |") - ledger_before.count("| repair |")
+        )
+        self.writer_commits(run, suffix="-repair")
+        self.close_round(path, run, 2, final=True)
+        self.retain_final_writer_captures(run)
+        kit = self.report_route(f"{path}-gate", (run,))
+        facts = json.loads((Path(kit["output"]) / "facts-draft.json").read_text())
+        gate = facts["sections"]["Summary"]["fields"]["Wave gate exit status"]
+        self.assertEqual(["2"], re.findall(r"wave (\d+):", gate))
+        report = self.stub_implementation_report(
+            path,
+            (run,),
+            cards=cards,
+            delivery_round="2 of 2",
+            report=rooted(
+                self.artifact_root,
+                "docs/impl-guides/three-wave-impl-report-20261201-1200.md",
+            ),
+            wave_status=gate,
+            summary={
+                "Invocation mode": "repair",
+                "Verification feedback": f"`{verification}`",
+                "Previous verification-chain head": f"`{verification}`",
+                "Newest prior implementation evidence": f"`{previous}`",
+            },
+        )
+        result = self.launch_verify(
+            path,
+            report,
+            collections=(self.records / run / "collect.json",),
+            cards=cards,
+            wave=2,
+            suffix="-repair",
+        )
+        self.assertEqual("ok", result["status"])
+        verified = self._verification_report(
+            report,
+            card_outcomes=dict.fromkeys(cards, "verified"),
+            path=rooted(
+                self.artifact_root,
+                "docs/impl-guides/three-wave-verify-report-20261201-1210.md",
+            ),
+            delivery_round="2 of 2",
+            previous_verification=verification,
+        )
+        assert observed is not None
+        closing = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            *("observe", "--root", str(self.root)),
+            *("--ledger", str(self.root / self.ledger), "--guide", self.guide),
+            *("--iter", "2", "--delivery-round", "2", "--phase", "verification"),
+            *("--round-cost", "1", "--progress-render", "--gate", "none"),
+            *("--terminator", "none", "--previous", observed["snapshot"]),
+        )
+        self.commit_observation(closing)
+        outcome = self.launch_outcome(
+            path,
+            verified,
+            (
+                self.records / run / "collect.json",
+                self.records / f"verify-{path}-repair" / "collect-final.json",
+            ),
+        )
+        self.assertEqual("ok", outcome["status"])
+        self.assertEqual(guide_bytes, (self.root / self.guide).read_bytes())
+
+    def test_first_attempt_cannot_select_a_card_from_another_wave(self) -> None:
+        self.prepare(
+            "first_attempt",
+            "rejected-initial",
+            wave=2,
+            cards="IMPL-1",
+            refusal=(2, "card subset names cards outside wave 2"),
+        )
+
+
+class NewRepairWaveE2ETests(RepairWaveE2ETests):
     artifact_root = LAYOUT_NEW_ROOT

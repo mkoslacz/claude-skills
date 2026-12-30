@@ -2252,6 +2252,20 @@ def wave_gate_status_errors(
     if len(lines) > 1:
         errors.append("wave gate status field is repeated")
     entries = list(WAVE_GATE_ENTRY.finditer(lines[0] if lines else ""))
+    run_wave = int(entries[0][1]) if len(entries) == 1 else None
+    if run_wave and attempted_ids - by_wave.get(run_wave, set()):
+        from tools import round_close, round_evidence
+
+        feedback = round_close.source_field(text)
+        if (
+            len(feedback) == 2
+            and round_evidence.repair_wave_plan(
+                guide, run_wave, sorted(attempted_ids), feedback[1]
+            )
+            != guide
+        ):
+            waves = [run_wave]
+            by_wave = {run_wave: attempted_ids}
     recorded: dict[int, list[str]] = {}
     for match in entries:
         number, status = int(match.group(1)), match.group(2).strip()

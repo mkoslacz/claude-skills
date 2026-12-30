@@ -1548,6 +1548,44 @@ class NativeBoundRecordTests(unittest.TestCase):
 
 
 class PlanReadingTests(TierHonouringFixture):
+    def test_codex_wave_context_projects_the_combined_writers_tier(self) -> None:
+        guide = self.write_guide(
+            wave(1, agent_line("Agent 1", "IMPL-1", "standard"))
+            + "\n"
+            + wave(2, agent_line("Agent 2", "IMPL-2", "high"))
+        )
+        self.write_record("one")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")]
+        )
+        (self.records / "agent-1-launch-context.json").write_text(
+            json.dumps(
+                {
+                    "wave": 2,
+                    "verification": "feedback.md",
+                    "cards": ["IMPL-1", "IMPL-2"],
+                }
+            )
+        )
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--wave",
+            "2",
+            "--cards",
+            "IMPL-1,IMPL-2",
+            "--json",
+        )
+        self.assertEqual(TIER.EXIT_OK, status, out + err)
+        (row,) = json.loads(out)["rows"]
+        self.assertEqual(
+            ("Agent 1", 2, "high"), (row["agent"], row["wave"], row["assigned_tier"])
+        )
+        self.assertEqual(["IMPL-1", "IMPL-2"], row["cards"])
+
     def test_a_zero_padded_card_reference_binds_to_the_plans_spelling(self) -> None:
         """A record label writes ``IMPL-07`` where the plan writes ``IMPL-7``."""
 

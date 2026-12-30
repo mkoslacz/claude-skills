@@ -55,7 +55,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/round_evidence.py:tree": "Lists a commit tree for writer-provenance inventory.",
     "tools/round_evidence.py:unadmitted_writer_acts": "Lists operator decision registers, which are not lifecycle report artifacts.",
     "tools/tier_honouring.py:_launch_call": "Reads a launch-call declaration beside its workflow input.",
-    "tools/tier_honouring.py:_session_effort_override": "Reads the workflow launch input that declares an effort override.",
+    "tools/tier_honouring.py:_launch_input": "Reads a runtime launch input beside its tier declaration.",
     "tools/wave_driver.py:_attempt_earlier_runs": "Reads prior launch-input records while checking a redispatch.",
     "tools/wave_driver.py:_attempt_writers": "Builds a run-and-owner lookup key, not a Git object name.",
     "tools/wave_driver.py:_initial_target_iv_feedback": "Reads the execution-budget ledger; feedback reports use the lifecycle path owner.",

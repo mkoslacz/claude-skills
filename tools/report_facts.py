@@ -44,7 +44,7 @@ def _paths(values: Sequence[object]) -> str:
 def _gate_status(
     gates: Mapping[Path, dict[str, Any]],
     numbers: Sequence[int],
-    waves: int,
+    waves: int | Sequence[int],
     *,
     repair: bool,
 ) -> str:
@@ -53,7 +53,7 @@ def _gate_status(
     for wave, (run, gate) in zip(numbers, gates.items(), strict=True):
         by_wave.setdefault(wave, []).append((run, gate))
     found = []
-    for wave in range(1, waves + 1):
+    for wave in range(1, waves + 1) if isinstance(waves, int) else waves:
         runs = by_wave.get(wave, [])
         if not runs:
             found.append(f"wave {wave}: not attempted" if repair else OPEN)

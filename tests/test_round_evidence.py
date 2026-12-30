@@ -148,6 +148,50 @@ print(json.dumps({"tests": tests, "changed": changed}))
         self.assertEqual({"tests": [], "changed": []}, json.loads(completed.stdout))
 
 
+class RepairWavePlanTests(unittest.TestCase):
+    def test_shared_files_and_dependencies_keep_agents_together_in_plan_order(
+        self,
+    ) -> None:
+        from tools.wave_driver import read_wave_agents
+
+        guide = """# Guide
+**Start profile:** default
+
+### IMPL-1: First card
+
+### IMPL-2: Bundled card
+
+### IMPL-3: Later card
+
+#### Dependencies
+- Blocked by: IMPL-2
+
+## Execution plan
+
+### Guide execution wave 1
+- **Agent 1 — A** — IMPL-1, IMPL-2 — files: `src/a.py` — complexity: S — reasoning: economy
+
+### Guide execution wave 2
+- **Agent 2 — B** — IMPL-3 — files: `src/b.py` — complexity: M — reasoning: high
+"""
+        shared = guide.replace("- Blocked by: IMPL-2", "- Blocked by: none").replace(
+            "`src/b.py`", "`src/a.py`"
+        )
+        for original, files in (
+            (guide, ("src/a.py", "src/b.py")),
+            (shared, ("src/a.py",)),
+        ):
+            with self.subTest(files=files):
+                cards = ["IMPL-3", "IMPL-1", "IMPL-2"]
+                projected = evidence.repair_wave_plan(original, 7, cards, "feedback.md")
+                (owner,) = read_wave_agents(projected, 7, cards)
+                self.assertEqual(
+                    (("IMPL-1", "IMPL-2", "IMPL-3"), "high", files),
+                    (owner.plan.cards, owner.plan.assigned_tier, owner.files),
+                )
+                self.assertEqual([], evidence.plan_admission(projected, 7)["refusals"])
+
+
 class RoundEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

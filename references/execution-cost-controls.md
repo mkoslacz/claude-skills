@@ -12,9 +12,8 @@ This counts additional whole-scope review/repair batches, including a repair wit
 It excludes each planned wave's first dispatch, its declared integration checkpoint, and a
 worker's ordinary local edit/test loop. Repeated work for a planned wave and owner consumes a repair
 unless it replaces an unlaunched reservation or resumes a confirmed worker read denial
-(see below). A cycle admits one hunt, then one repair dispatch per
-planned wave/owner, and one integration checkpoint; another hunt or repeated repair starts the next
-cycle.
+(see below). A cycle admits one hunt, one combined post-verification repair dispatch, and one
+integration checkpoint; another hunt or repeated repair starts the next cycle.
 
 Before dispatch, supply `execution_budget` in the existing call/context; both wave CLIs accept
 `--execution-budget <request.json>` with these exact fields:
@@ -32,10 +31,8 @@ guide's first pass, which has no verification yet, by its sole `**Source:**`, th
 this guide's own exact verification head admitted by repair-preflight. It is never the report's
 previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. A repair cycle numbers the attempts of one `(guide, feedback)`
-pair: every wave of one attempt reserves that attempt's cycle, the next attempt of the pair takes
-the next integer, and an operator grant raises the limit, not the numbering. Close each wave of a repair before
-you prepare the next one. The request is launch
-input, not a state store.
+pair. Grants raise the limit and the next attempt takes the next integer. Post-verification
+`prepare` derives its request from the ledger unless supplied. One `close-round --final` closes the repair.
 The record is the live ledger that `round_close.py open-cycle` created and committed
 with the package (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
 `BLOCKED` naming `round_close.py open-cycle`; never render briefs, author launch prompts or

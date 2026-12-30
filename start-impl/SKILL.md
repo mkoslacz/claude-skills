@@ -93,8 +93,8 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. When those cards are clean, `resume` gives the
 exact head from which to draft the IV guide.
 
-When a repair attempt is admitted, its reader-defect, `repair-preflight` and `--attempt-context`
-rules are in `references/start-impl-templates.md` → `## Repair preflight`.
+Use repair-preflight's `prepare` for all admitted cards, then one `close-round --final`.
+See `references/start-impl-templates.md` → `## Repair preflight` for attempt context.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.
@@ -475,7 +475,7 @@ the result commit or an ancestor of it; when recording those figures, apply
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per card-carrying worker, or the exact blocked reason}
 - **Integration writer:** {the exact `round_evidence.py capture --integration-owner …` command and the base it will be taken from; the capture necessarily follows this commit | `not applicable`}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
-- **Wave gate exit status:** {`wave {N}: {exit code} (marker present, log {N}B)` or `wave {N}: blocked — {exact reason}`; selective repair: `wave {N}: not attempted` only for card waves with none attempted.}
+- **Wave gate exit status:** {`wave N: EXIT (marker present, log NB)` or `wave N: blocked — reason`; combined repair records its run wave alone. Otherwise mark untouched card waves `not attempted`.}
 - **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}

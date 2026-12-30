@@ -2308,16 +2308,7 @@ def plan_admission(
         left_paths = ownership.get(left.name, [])
         for right in launched[offset + 1 :]:
             right_paths = ownership.get(right.name, [])
-            shared_paths = {
-                path
-                for path in left_paths
-                if not outside_ownership(right_paths, [path])
-            }
-            shared_paths.update(
-                path
-                for path in right_paths
-                if not outside_ownership(left_paths, [path])
-            )
+            shared_paths = shared_ownership(left_paths, right_paths)
             if shared_paths:
                 shared = sorted(shared_paths)
                 reading = (
@@ -2343,6 +2334,12 @@ def plan_admission(
         "agents": sorted(ownership),
         "refusals": refusals,
     }
+
+
+def shared_ownership(left: Sequence[str], right: Sequence[str]) -> set[str]:
+    return (set(left) - set(outside_ownership(right, left))) | (
+        set(right) - set(outside_ownership(left, right))
+    )
 
 
 def remaining_wave_admissions(guide: str, wave: int) -> dict[str, Any]:
@@ -3070,6 +3067,131 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
     return result
 
 
+def is_repair_feedback(guide: str, verification: str | None) -> bool:
+    from tools.round_close import source_field
+
+    if not verification or verification == "none":
+        return False
+    return canonical_ref(verification) not in {
+        canonical_ref(ref.partition("#")[0]) for ref in source_field(guide)
+    }
+
+
+def repair_wave_plan(
+    guide: str, wave: int, cards: Sequence[str] | None, verification: str | None
+) -> str:
+    """Read selected writers in one repair wave without changing the guide."""
+    from tools import wave_driver
+
+    if not cards or wave < 1 or not is_repair_feedback(guide, verification):
+        return guide
+    plan = tier.read_plan(wave_driver.plan_reading_text(guide))
+    selected = wave_card_subset(plan, cards, wave)
+    if all(agent.wave == wave for agent in selected):
+        return guide
+
+    section = wave_driver.plan_section(guide)
+    entries = {
+        " ".join(name[1].split()): entry
+        for _, entry in tier._agent_entries_by_wave(section)
+        if (name := tier.AGENT_NAME.match(entry))
+    }
+    original = {agent.name: agent for agent in plan}
+    positions = {agent.name: i for i, agent in enumerate(plan)}
+    bodies = card_sections(guide)
+    ownership = {
+        agent.name: plan_ownership(guide, agent.wave)[agent.name] for agent in selected
+    }
+    dependencies: dict[str, set[str]] = {}
+    batches: list[list[tier.PlanAgent]] = []
+    for agent in selected:
+        if agent.assigned_tier is None:
+            raise RoundEvidenceError(
+                f"{agent.name} has no tier; {next_step(ROUTE_PLAN_ADMISSION)}"
+            )
+        dependencies[agent.name] = {
+            tier.normalise_card(ref)
+            for card in agent.cards
+            for field in re.findall(
+                r"(?m)^- (?:Blocked by|Blocks|Dependencies): (.*)$",
+                bodies.get(card, ""),
+            )
+            for ref in re.findall(r"\bIMPL-\d+\b", field)
+        }
+        members = [agent]
+        for batch in batches[:]:
+            if any(
+                dependencies[other.name].intersection(agent.cards)
+                or dependencies[agent.name].intersection(other.cards)
+                or shared_ownership(ownership[agent.name], ownership[other.name])
+                for other in batch
+            ):
+                members.extend(batch)
+                batches.remove(batch)
+        members.sort(key=lambda member: positions[member.name])
+        batches.append(members)
+
+    bullets = []
+    workstreams = set()
+    for members in sorted(batches, key=lambda group: positions[group[0].name]):
+        first = members[0]
+        entry = entries[first.name]
+        workstream = wave_driver.WORKSTREAM_NAME.search(entry.partition("** — ")[0])
+        name = workstream[1] if workstream else first.name.split()[-1]
+        if name.casefold() in workstreams:
+            prefix, number = name, positions[first.name] + 1
+            while (name := f"{prefix}{number}").casefold() in workstreams:
+                number += 1
+            entry = tier.AGENT_NAME.sub(rf"\1 — Workstream {name}", entry, count=1)
+        workstreams.add(name.casefold())
+        if len(members) == 1 and first.cards == original[first.name].cards:
+            bullets.append(entry)
+            continue
+        joined = ", ".join(card for member in members for card in member.cards)
+        entry = re.sub(r"\*\* — .*? — ", f"** — {joined} — ", entry, count=1)
+        if len(members) > 1:
+            files = dict.fromkeys(
+                path
+                for member in members
+                for path in wave_driver.BACKTICKED.findall(
+                    wave_driver.AGENT_FILES_FIELD.findall(entries[member.name])[0]
+                )
+                if path != "none"
+            )
+            strongest = max(
+                members,
+                key=lambda agent: (
+                    tier.TIER_WORDS.index(str(agent.assigned_tier)),
+                    tier.PROFILE_WORDS.index(agent.start_profile),
+                ),
+            )
+            file_cell = ", ".join(f"`{path}`" for path in files) or "none"
+            entry = wave_driver.AGENT_FILES_FIELD.sub(
+                lambda _: f"— files: {file_cell}", entry, count=1
+            )
+            entry = re.sub(
+                r" — starting profile: .*?(?= — reasoning:|$)", "", entry, flags=re.I
+            )
+            entry = tier.REASONING_FIELD.sub(
+                f"starting profile: {strongest.start_profile} — reasoning: {strongest.assigned_tier}",
+                entry,
+            )
+        bullets.append(entry)
+
+    heading = f"### Guide execution wave {wave}"
+    if any(wave_driver.cross_module_wave(guide, agent.wave) for agent in selected):
+        heading += " (cross-module)"
+    # Keep the plan header and table, which carry the execution budget and lanes.
+    metadata = re.sub(
+        r"(?m)^### Guide execution wave [^\n]*\n?|^- \*\*Agent\b[^\n]*(?:\n +\S[^\n]*)*\n?",
+        "",
+        section,
+    )
+    start = guide.rindex(section)
+    projected = metadata.rstrip() + "\n\n" + "\n".join((heading, *bullets))
+    return guide[:start] + projected + "\n\n" + guide[start + len(section) :]
+
+
 def repair_guide_text(
     root: Path,
     guide: Path,
@@ -3077,23 +3199,27 @@ def repair_guide_text(
     verification: str | None,
     *,
     recheck_readers: bool = True,
+    wave: int | None = None,
+    cards: Sequence[str] | None = None,
 ) -> str:
     if supplement is not None and verification is None:
         raise RoundEvidenceError(
             f"measurement repair needs both supplement and verification; {next_step(ROUTE_PLAN_ADMISSION_REPAIR)}"
         )
     text = guide.read_text()
-    if supplement is None or verification is None:
-        return text
-    guide_path = guide.resolve().relative_to(root.resolve()).as_posix()
-    corrections = repair_measurement_corrections(
-        root.resolve(),
-        guide_path,
-        verification,
-        supplement,
-        recheck_readers=recheck_readers,
+    if supplement is not None and verification is not None:
+        guide_path = guide.resolve().relative_to(root.resolve()).as_posix()
+        corrections = repair_measurement_corrections(
+            root.resolve(),
+            guide_path,
+            verification,
+            supplement,
+            recheck_readers=recheck_readers,
+        )
+        text = effective_repair_guide(text, corrections)
+    return (
+        repair_wave_plan(text, wave, cards, verification) if wave is not None else text
     )
-    return effective_repair_guide(text, corrections)
 
 
 def repair_feasibility(
@@ -4750,7 +4876,9 @@ def declare(
         )
     if measurement_repairs is not None or verification is not None:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
-        guide_text = repair_guide_text(root, guide, measurement_repairs, verification)
+        guide_text = repair_guide_text(
+            root, guide, measurement_repairs, verification, wave=wave, cards=cards
+        )
         if verification is not None:
             repair_dispatch_context(
                 root,
@@ -7519,7 +7647,7 @@ def add_repair_preflight_arguments(preflight: argparse.ArgumentParser) -> None:
 
 def run_repair_preflight(args: argparse.Namespace) -> dict[str, Any]:
     """Run the `repair-preflight` either tool parsed with the declaration above."""
-    return repair_preflight(
+    result = repair_preflight(
         args.root.resolve(),
         args.guide,
         args.verification,
@@ -7532,6 +7660,45 @@ def run_repair_preflight(args: argparse.Namespace) -> dict[str, Any]:
         budget_amendments=args.budget_amendment,
         evidence_only=args.evidence_only,
     )
+    if result["launch_admitted"] and not args.evidence_only:
+        from tools import wave_driver
+
+        inputs = result["inputs"]
+        guide = read_artifact(args.root, inputs["guide"])
+        if not is_repair_feedback(guide, inputs["verification"]):
+            return result
+        cards = [ref.rpartition("#")[2] for ref in result["attempted_cards"]]
+        selected = set(map(tier.normalise_card, cards))
+        wave = min(
+            (
+                agent.wave
+                for agent in tier.read_plan(wave_driver.plan_reading_text(guide))
+                if selected.intersection(agent.cards)
+            ),
+            default=1,
+        )
+        result["prepare"] = shlex.join(
+            [
+                sys.executable,
+                str(Path(wave_driver.__file__).resolve()),
+                "prepare",
+                inputs["guide"],
+                str(wave),
+                git(args.root, "rev-parse", "HEAD").decode().strip(),
+                "--root",
+                str(args.root.resolve()),
+                "--verification",
+                inputs["verification"],
+                "--cards",
+                ",".join(cards),
+                *(
+                    ("--measurement-repairs", args.supplement)
+                    if args.supplement
+                    else ()
+                ),
+            ]
+        )
+    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -7876,6 +8043,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             }
         elif args.command == "collect":
+            closed = parse_closed_by(args.closed_by)
             if args.verification is not None:
                 repair_dispatch_context(
                     args.root.resolve(),
@@ -7895,19 +8063,34 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.measurement_repairs,
                     args.verification,
                     recheck_readers=False,
+                    wave=None if args.integration_only else args.wave,
+                    cards=(
+                        [
+                            card
+                            for card in cards
+                            if tier.normalise_card(card) not in closed
+                        ]
+                        if cards is not None
+                        else None
+                    ),
                 ),
                 args.wave,
                 [json.loads(path.read_text()) for path in args.capture],
                 args.admitted_head,
                 cards,
-                parse_closed_by(args.closed_by),
+                closed,
                 args.integration_path,
                 parse_integration_repairs(args.integration_repair),
                 integration_only=args.integration_only,
             )
         elif args.command == "plan-admission":
             guide_text = repair_guide_text(
-                args.root, args.guide, args.measurement_repairs, args.verification
+                args.root,
+                args.guide,
+                args.measurement_repairs,
+                args.verification,
+                wave=args.wave,
+                cards=cards,
             )
             if args.verification is not None:
                 repair_dispatch_context(

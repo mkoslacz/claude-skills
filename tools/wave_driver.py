@@ -2156,26 +2156,36 @@ def prepare(
         ) from error
     from tools import inner_redispatch, round_evidence
 
+    repair = round_evidence.is_repair_feedback(text, verification)
     if (
         execution_budget is None
-        and cards is None
-        and verification is None
+        and (repair or (cards is None and verification is None))
         and (ledger := round_evidence._oracle_ledger(root.resolve(), text))
     ):
-        # A planned wave asks for nothing the cycle's own ledger does not say.
         from tools import round_close
 
         planned = guide_path.resolve().relative_to(root.resolve()).as_posix()
-        state = round_close.cycle_state(root.resolve(), planned, ledger=ledger)
+        state = (
+            None
+            if repair
+            else round_close.cycle_state(root.resolve(), planned, ledger=ledger)
+        )
         execution_budget = {
             "record": str(ledger.relative_to(root.resolve())),
-            "feedback": "initial",
-            "kind": "planned",
-            "cycle": 0,
-            "dispatch": f"attempt{state.spent + 1}-wave{wave}",
+            "feedback": verification or "initial",
+            "kind": "repair" if repair else "planned",
+            "cycle": (
+                inner_redispatch.next_repair_cycle(
+                    ledger, planned, str(verification), run_id
+                )
+                if repair
+                else 0
+            ),
+            "dispatch": (
+                f"attempt{state.spent + 1}-wave{wave}" if state is not None else run_id
+            ),
         }
     if verification == "none":
-        # A guide's first attempt has no verification head, as `resume` reads it.
         verification = None
     if round_evidence.effect_first_pass_admission(
         root.resolve(),
@@ -2207,6 +2217,7 @@ def prepare(
                 )
             )
         )
+    original_plan = text
     cards = round_evidence.prepare_attempt_cards(
         root.resolve(),
         guide_path.resolve().relative_to(root.resolve()).as_posix(),
@@ -2227,7 +2238,7 @@ def prepare(
             budget_amendments=approvals,
         )
         text = round_evidence.repair_guide_text(
-            root, guide_path, measurement_repairs, verification
+            root, guide_path, measurement_repairs, verification, wave=wave, cards=cards
         )
     agents = read_wave_agents(text, wave, cards)
     from tools import workflow_codex
@@ -2287,7 +2298,16 @@ def prepare(
         native_writers = [
             agent.label for agent in agents if agent.plan.name not in delegated
         ]
-        if delegated and native_writers:
+        if (
+            delegated
+            and native_writers
+            and (
+                round_evidence.repair_wave_plan(
+                    original_plan, wave, cards, verification
+                )
+                == original_plan
+            )
+        ):
             # The pipeline launch hands every writer harness isolation, so a
             # native writer would start without its provisioned worktree (OP-12).
             raise WaveDriverError(
@@ -2622,6 +2642,9 @@ def prepare(
             agents=[agent.plan.name for agent in agents],
             request=execution_budget,
             reserve=False,
+            cards=cards,
+            verification=verification,
+            measurement_repairs=measurement_repairs,
         )
     )
     if isinstance(execution_budget, Mapping) and "recovery" in execution_budget:
@@ -2803,6 +2826,9 @@ def prepare(
             wave=wave,
             agents=[agent.plan.name for agent in agents],
             request=execution_budget,
+            cards=cards,
+            verification=verification,
+            measurement_repairs=measurement_repairs,
             stage_start=_wave_stage_cell(
                 root, execution_budget, wave, text, records_root / run_id, "launched"
             ),
@@ -4988,6 +5014,31 @@ def _integration_route(
     )
 
 
+def _closing_guide(
+    root: Path,
+    guide: Path,
+    text: str,
+    wave: int,
+    cards: Sequence[str] | None,
+    launch: Mapping[str, Any],
+) -> str:
+    from tools import round_evidence
+
+    verification = launch.get("verification")
+    projected = round_evidence.repair_wave_plan(text, wave, cards, verification)
+    if projected != text and (supplement := launch.get("measurement_repairs")):
+        return round_evidence.repair_guide_text(
+            root,
+            guide,
+            supplement,
+            verification,
+            wave=wave,
+            cards=cards,
+            recheck_readers=False,
+        )
+    return projected
+
+
 def close(
     *,
     root: Path,
@@ -5073,6 +5124,9 @@ def close(
     verification = declared.get("verification")
     measurement_repairs = declared.get("measurement_repairs")
     attempt_context = declared.get("attempt_context")
+    guide_text = _closing_guide(
+        root, root / physical_guide, guide_text, wave, cards, declared
+    )
     integration_capture = run_dir / "capture-integration.json"
     collected_manifest = run_dir / "manifest.json"
     collected_terminal = run_dir / "terminal-records.json"
@@ -8240,9 +8294,16 @@ def close_round(
         run_id, declared, runs[1:], has_collections=bool(inputs.collections)
     )
     base, guide = str(declared["base"]), str(declared["guide"])
-    cross_module = not inputs.final and cross_module_wave(
-        read_artifact(root, physical_path(root, guide), encoding="utf-8"), wave
+    guide_path = physical_path(root, guide)
+    close_guide_text = _closing_guide(
+        root,
+        root / guide_path,
+        read_artifact(root, guide_path, encoding="utf-8"),
+        wave,
+        attempt_identity.record_value(declared, "cards"),
+        declared,
     )
+    cross_module = not inputs.final and cross_module_wave(close_guide_text, wave)
     if cross_module:
         declared_gate = require_gate_command_for_root(root, inputs.target_gate or None)
     run_bases = {
@@ -8308,9 +8369,7 @@ def close_round(
         # A captured writer delivered its cards although no launch input names it.
         captured = tuple(
             card
-            for agent in tier.read_plan(
-                read_artifact(root, physical_path(root, guide), encoding="utf-8")
-            )
+            for agent in tier.read_plan(close_guide_text)
             if agent.wave == wave and agent.name in got
             for card in agent.cards
         )
@@ -9248,7 +9307,6 @@ def close_round(
                 else failed.name
             )
     integrated = final_head or str(closed.get("integration_head") or "")
-    close_guide_text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
     environment_refusals: dict[str, list[str]] = {}
     failed_cards_redispatch = (
         _failed_cards_for_redispatch(
@@ -9511,9 +9569,7 @@ def close_round(
             )
         )
     else:
-        plan = plan_section(
-            read_artifact(root, physical_path(root, guide), encoding="utf-8")
-        )
+        plan = plan_section(close_guide_text)
         # `prepare` launches only a wave with an agent line: the template's cardless
         # `— Integration` wave has none, and the final close is its integration.
         following = min(
@@ -11322,7 +11378,7 @@ def launch_verify(
         allowed = judgment_pairs_at_or_above(execution_runtime, floor, contract)
         model, effort = f"claude-{inputs.model}-1", inputs.effort
         same_family = protected_runtime_record._alias_efforts(inputs.model, allowed)
-        effort_order = ("low", "medium", "high", "xhigh", "max")
+        effort_order = agy_models.EFFORT_ORDER
         advisory_models = {
             arm.model
             for rungs in advisory_claude_column(contract).values()
@@ -12282,11 +12338,46 @@ def launch_outcome(
             raise refuse(f"{card} needs exactly one guide wave")
         verified_cards.append(card)
         waves.append(int(values[0]))
+    projected_wave = None
+    for path in reversed(inputs.collections or inputs.captures):
+        run = path.parent if inputs.collections else path.parent.parent
+        launch_path = run / LAUNCH_INPUT_NAME
+        with suppress(OSError, ValueError):
+            launch = json.loads(launch_path.read_text(encoding="utf-8"))
+            if not isinstance(launch, dict):
+                continue
+            number = attempt_identity.record_value(launch, "wave")
+            named_guide = launch.get("guide")
+            if (
+                type(number) is not int
+                or not isinstance(named_guide, str)
+                or canonical_ref(named_guide) != identities[2]
+            ):
+                continue
+            selected = attempt_identity.record_value(launch, "cards") or ()
+            projected = round_evidence.repair_wave_plan(
+                guide_text, number, selected, launch.get("verification")
+            )
+            if projected == guide_text:
+                continue
+            if inputs.captures:
+                if set(map(tier.normalise_card, selected)) != set(
+                    map(tier.normalise_card, verified_cards)
+                ):
+                    continue
+                guide_text = projected
+            projected_wave = number
+            break
+    # Collections already bind the writers, including cards verified earlier.
+    collected_repair = projected_wave is not None and bool(inputs.collections)
     judgment_fields = judgment_tier_fields(guide_text, verified_cards)
     verified_by_wave: dict[int, list[str]] = {}
-    for card, card_wave in zip(verified_cards, waves, strict=True):
-        verified_by_wave.setdefault(card_wave, []).append(card)
-    wave = max(waves)
+    if projected_wave is not None:
+        verified_by_wave[projected_wave] = verified_cards
+    else:
+        for card, card_wave in zip(verified_cards, waves, strict=True):
+            verified_by_wave.setdefault(card_wave, []).append(card)
+    wave = max(verified_by_wave)
     agent_waves = {agent.name: agent.wave for agent in tier.read_plan(guide_text)}
     captures_by_wave: dict[int, list[Path]] = {
         card_wave: [] for card_wave in verified_by_wave
@@ -12330,19 +12421,23 @@ def launch_outcome(
     )
     wave_heads: dict[int, str] = {}
     for card_wave, wave_cards in verified_by_wave.items():
-        selected_captures, wave_head = _outcome_wave_captures(
-            root,
-            guide_text,
-            inputs.head,
-            card_wave,
-            wave_cards,
-            captures_by_wave[card_wave],
-            {
-                path: value
-                for other_wave, entries in other_capture_entries.items()
-                if other_wave != card_wave
-                for path, value in entries.items()
-            },
+        selected_captures, wave_head = (
+            ([], inputs.head)
+            if collected_repair
+            else _outcome_wave_captures(
+                root,
+                guide_text,
+                inputs.head,
+                card_wave,
+                wave_cards,
+                captures_by_wave[card_wave],
+                {
+                    path: value
+                    for other_wave, entries in other_capture_entries.items()
+                    if other_wave != card_wave
+                    for path, value in entries.items()
+                },
+            )
         )
         if not selected_captures and collection_head is not None:
             wave_head = collection_head
@@ -12530,10 +12625,11 @@ def launch_outcome(
     integration_only_waves: set[int] = set()
     for card_wave in sorted(verified_by_wave):
         wave_captures = list(captures_by_wave[card_wave])
-        agents = read_wave_agents(guide_text, card_wave, verified_by_wave[card_wave])
-        if (inputs.ledger is not None or inputs.collections) and len(
-            wave_captures
-        ) < len(agents):
+        if collected_repair or (
+            (inputs.ledger is not None or inputs.collections)
+            and len(wave_captures)
+            < len(read_wave_agents(guide_text, card_wave, verified_by_wave[card_wave]))
+        ):
             integration_only_waves.add(card_wave)
             wave_captures = []
         if card_wave == wave:

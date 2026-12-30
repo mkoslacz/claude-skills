@@ -401,6 +401,7 @@ def _repair_wave_guide(
     measurement_repairs: str | None,
     attempt_context: Path | None = None,
     *,
+    wave: int | None = None,
     recheck_readers: bool = True,
     execution_budget: Mapping[str, Any] | None = None,
 ) -> str:
@@ -422,7 +423,12 @@ def _repair_wave_guide(
         recheck_readers=recheck_readers,
         budget_amendments=inner_redispatch.budget_amendments(execution_budget),
     )
-    return round_evidence.effective_repair_guide(text, corrections)
+    text = round_evidence.effective_repair_guide(text, corrections)
+    return (
+        round_evidence.repair_wave_plan(text, wave, cards, verification)
+        if wave is not None
+        else text
+    )
 
 
 def prepare_wave(
@@ -482,6 +488,7 @@ def prepare_wave(
         verification,
         measurement_repairs,
         attempt_context,
+        wave=wave,
         execution_budget=execution_budget,
     )
     wave_agents = read_wave_agents(guide_text, wave, cards)
@@ -925,6 +932,7 @@ def execute_wave(
         verification,
         measurement_repairs,
         attempt_context,
+        wave=wave,
         execution_budget=execution_budget,
     )
     agents = read_wave_agents(guide_text, wave, cards)
@@ -1242,6 +1250,7 @@ def close_wave(
         verification,
         measurement_repairs,
         attempt_context,
+        wave=wave,
         recheck_readers=False,
     )
     agents = read_wave_agents(guide_text, wave, cards)
@@ -1415,6 +1424,7 @@ def close_integration(
         verification,
         measurement_repairs,
         attempt_context,
+        wave=wave,
         recheck_readers=False,
     )
     agents = read_wave_agents(text, wave, cards)
@@ -2078,6 +2088,7 @@ def _closed_cards(
     journal: Mapping[str, Any],
     base: str,
     launched: set[str] | None,
+    verification: str | None,
 ) -> set[str]:
     """Use each writer's retained capture and its pick on the current ancestry."""
     start = journal["base"]
@@ -2086,7 +2097,9 @@ def _closed_cards(
         for row in journal["cherry_picks"]
     }
     cards: set[str] = set()
-    for agent in read_wave_agents(text, journal["wave"], journal.get("cards")):
+    wave, selected = journal["wave"], journal.get("cards")
+    text = round_evidence.repair_wave_plan(text, wave, selected, verification)
+    for agent in read_wave_agents(text, wave, selected):
         if launched is not None and agent.plan.name not in launched:
             continue
         capture = _journal_capture(journal, agent.plan.name)
@@ -2123,7 +2136,12 @@ def _round_start(
         selected = json.loads(args.attempt_context.read_text())["attempted_cards"]
     scope = {tier.normalise_card(card.rpartition("#")[2]) for card in selected or ()}
     feedback = None if args.verification == "none" else args.verification
-    plan = tier.read_plan(text)
+    if feedback and args.measurement_repairs:
+        text = round_evidence.repair_guide_text(
+            root, guide, args.measurement_repairs, feedback, recheck_readers=False
+        )
+    wave_plan = round_evidence.repair_wave_plan(text, wave, cards, feedback)
+    plan = tier.read_plan(wave_plan)
     # Standalone first passes have no saved selection, but still owe a base from
     # each earlier wave. A repair's exact cards come from its context or the fold.
     earlier_waves = (
@@ -2140,7 +2158,7 @@ def _round_start(
     }
     covered = {
         card
-        for agent in read_wave_agents(text, wave, cards)
+        for agent in read_wave_agents(wave_plan, wave, cards)
         for card in agent.plan.cards
     }
     records = args.records.resolve()
@@ -2198,7 +2216,12 @@ def _round_start(
                     and _base_in_round(root, first_possible, start, base)
                     and (
                         prior := _closed_cards(
-                            root, text, journal, base, matching.get((number, start))
+                            root,
+                            text,
+                            journal,
+                            base,
+                            matching.get((number, start)),
+                            feedback,
                         )
                     )
                 ):

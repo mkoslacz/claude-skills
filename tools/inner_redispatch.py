@@ -1495,6 +1495,22 @@ def budget_amendments(request: object) -> list[str]:
     return list(value)
 
 
+def next_repair_cycle(ledger: Path, guide: str, feedback: str, dispatch: str) -> int:
+    attempt = _pair_identity(guide, feedback)
+    rows = [
+        row
+        for row in _rows(ledger.read_text())
+        if not attempt_identity.compare(_pair_identity(*row[:2]), attempt)
+    ]
+    for row in rows:
+        if row[7] == dispatch:
+            return int(row[3])
+    used = max((int(row[3]) for row in rows), default=0)
+    return used + int(
+        used == 0 or any(row[4] == "repair" and int(row[3]) == used for row in rows)
+    )
+
+
 def admit(
     *,
     root: Path,
@@ -1505,6 +1521,9 @@ def admit(
     reserve: bool = True,
     required: bool = False,
     stage_start: str | None = None,
+    cards: Sequence[str] | None = None,
+    verification: str | None = None,
+    measurement_repairs: str | None = None,
 ) -> dict[str, Any]:
     """Check/claim one batch. Writes only a row in an existing tracked ledger.
 
@@ -1639,13 +1658,25 @@ def admit(
                 "INNER_REDISPATCH: execution record names another guide"
                 f"; {next_step(prepare_command())}"
             )
-    from tools import tier_honouring
+    from tools import round_evidence, tier_honouring
 
-    owners = {
-        agent.name
-        for agent in tier_honouring.read_plan(guide_text)
-        if agent.wave == wave
-    }
+    plan_text = (
+        round_evidence.repair_guide_text(
+            root,
+            guide,
+            measurement_repairs,
+            verification,
+            wave=wave,
+            cards=cards,
+            recheck_readers=False,
+        )
+        if verification and cards
+        else guide_text
+    )
+    planned = [
+        agent for agent in tier_honouring.read_plan(plan_text) if agent.wave == wave
+    ]
+    owners = {agent.name for agent in planned}
     if kind in {"planned", "repair"} and not set(agents) <= owners:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: writer identities escape the planned wave"
@@ -1694,10 +1725,8 @@ def admit(
             )
             and _field(guide_text, "Goal doc")
         ):
-            from tools import round_evidence
-
             act = resumed_act(root, guide_path, feedback)
-            verification = (
+            admission_feedback = (
                 attempt_identity.record_value(act, "feedback")
                 if act
                 else replan_head or feedback
@@ -1705,7 +1734,7 @@ def admit(
             admission = round_evidence.repair_preflight(
                 root,
                 guide_path,
-                str(verification),
+                str(admission_feedback),
                 root / record,
                 None,
                 None,
@@ -1726,8 +1755,8 @@ def admit(
                 not admitted_cards.intersection(
                     map(tier_honouring.normalise_card, agent.cards)
                 )
-                for agent in tier_honouring.read_plan(guide_text)
-                if agent.wave == wave and agent.name in agents
+                for agent in planned
+                if agent.name in agents
             ):
                 raise InnerRedispatchError(
                     f"INNER_REDISPATCH: writer batch is outside the repair selection; {next_step(prepare_command())}"

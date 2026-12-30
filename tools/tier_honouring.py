@@ -831,22 +831,23 @@ def kept_records(declaration: Declaration | None) -> frozenset[str]:
     )
 
 
-def _session_effort_override(declaration: Declaration | None) -> str | None:
-    """The `session_effort_override` the launch input beside the declaration records."""
-
+def _launch_input(declaration: Declaration | None) -> Mapping[str, Any]:
     if declaration is None or declaration.path is None:
-        return None
-    try:
-        payload = json.loads(
-            (declaration.path.parent / LAUNCH_INPUT_FILENAME).read_text(
-                encoding="utf-8"
+        return {}
+    for name in (LAUNCH_INPUT_FILENAME, "agent-1-launch-context.json"):
+        try:
+            payload = json.loads(
+                (declaration.path.parent / name).read_text(encoding="utf-8")
             )
-        )
-    except (OSError, RecursionError, ValueError):
-        return None
-    value = (
-        payload.get("session_effort_override") if isinstance(payload, Mapping) else None
-    )
+        except (OSError, RecursionError, ValueError):
+            continue
+        if isinstance(payload, Mapping):
+            return payload
+    return {}
+
+
+def _session_effort_override(declaration: Declaration | None) -> str | None:
+    value = _launch_input(declaration).get("session_effort_override")
     return value if isinstance(value, str) and value else None
 
 
@@ -1646,6 +1647,8 @@ def _runtime_for(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from tools import round_evidence
+
     args = _parser().parse_args(list(argv) if argv is not None else sys.argv[1:])
     try:
         guide = args.guide.read_text(encoding="utf-8")
@@ -1655,8 +1658,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_REFUSED
     try:
-        plan = read_plan(guide)
         declaration = find_declaration(directory=args.records, explicit=args.resolution)
+        launch = _launch_input(declaration)
+        if launch.get("verification") and type(launch.get("wave")) is int:
+            wave, selected = launch["wave"], launch.get("cards")
+            projected = round_evidence.repair_wave_plan(
+                guide, wave, selected, launch["verification"]
+            )
+            if projected != guide and (supplement := launch.get("measurement_repairs")):
+                root = (
+                    launch.get("root")
+                    or round_evidence.git(
+                        args.guide.parent, "rev-parse", "--show-toplevel"
+                    )
+                    .decode()
+                    .strip()
+                )
+                projected = round_evidence.repair_guide_text(
+                    Path(root),
+                    args.guide,
+                    supplement,
+                    launch["verification"],
+                    wave=wave,
+                    cards=selected,
+                    recheck_readers=False,
+                )
+            guide = projected
+        plan = read_plan(guide)
         paths = collect_record_paths(
             directory=args.records, explicit=args.record, kept=kept_records(declaration)
         )
@@ -1664,7 +1692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             read_record(path, _runtime_for(path, declaration, args.runtime))
             for path in paths
         ]
-    except TierHonouringError as error:
+    except ValueError as error:
         print(f"tier honouring: {error}", file=sys.stderr)
         return EXIT_REFUSED
     cards = (
