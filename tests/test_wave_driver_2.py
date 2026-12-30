@@ -3403,7 +3403,9 @@ class CloseRoundTests(base.StubToolkitFixture):
                 spent["undelivered_cards"],
             ),
         )
-        self.assertNotIn("--cards", shlex.split(spent["next_command"]))
+        # The next step is the plan's next wave, never the spent repair of wave 1.
+        words = shlex.split(spent["next_command"])
+        self.assertEqual(("prepare", GUIDE_PATH, "2"), tuple(words[2:5]))
         # A raised limit owes the repair again, at the next cycle.
         raised = json.loads(out)
         self.assertEqual(["IMPL-1"], raised["failed_cards_redispatch"])
