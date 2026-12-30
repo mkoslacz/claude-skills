@@ -464,8 +464,11 @@ class PublishChainTests(base.DeliveryFlowFixture):
                 code, dropped, err = self.publish()
                 self.assertEqual(1, code, err)
                 refusal = dropped["refusal"]
-                self.assertIn(f"first line reports {expected} items", refusal)
-                self.assertIn(f"answer contains {visible}", refusal)
+                reason = refusal.partition(f"{draft}: ")[2].partition(": ")[0]
+                self.assertEqual(
+                    f"the first line reports {expected} items, but the answer contains {visible}",
+                    reason,
+                )
                 self.assertIn(str(log), refusal)
                 self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
 
