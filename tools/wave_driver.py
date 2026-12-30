@@ -8209,7 +8209,11 @@ def close_round(
     """Retain, commit every writer, close the wave and, with `--final`, run the official gates."""
 
     require_plain_gate_command(inputs.target_gate)
-    declared_gate = require_gate_command_for_root(root, inputs.target_gate or None)
+    declared_gate = (
+        require_gate_command_for_root(root, inputs.target_gate or None)
+        if inputs.final
+        else None
+    )
     try:
         gate_overlays = validate_gate_overlays(root, inputs.gate_overlays)
         if gate_overlays and not inputs.final:

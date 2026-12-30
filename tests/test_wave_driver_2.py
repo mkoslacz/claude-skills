@@ -1625,33 +1625,20 @@ class CloseRoundTests(base.StubToolkitFixture):
             subject.target_gate_arguments(Path("/c"), Path("/l"), ["./check.sh"]),
         )
 
-    def test_foreign_close_round_refuses_implicit_gate_before_any_close_step(
-        self,
-    ) -> None:
+    def test_only_the_final_foreign_close_requires_a_gate(self) -> None:
         (self.root / "tools" / "skill_payload_budget.py").unlink()
 
-        code, output, error = drive(
-            "close-round",
-            "1",
-            "run-1",
-            "--root",
-            str(self.root),
-            "--records-root",
-            str(self.records_root),
-            "--toolkit",
-            str(self.toolkit),
-            "--records",
-            str(self.records),
-            "--skip",
-            "retain=the fixture launched no workflow",
-        )
-
-        self.assertEqual((2, ""), (code, output))
+        code, result, error = self.close_round("--final")
+        self.assertEqual((2, {}), (code, result))
         self.assertIn("WAVE_DRIVER_FOREIGN_GATE_COMMAND", error)
         self.assertIn("--gate-command", error)
         self.assertIn(round_evidence.INTEGRATION_GATE, error)
         self.assertEqual([], self.calls())
         self.assertFalse((self.run_dir / "close-round" / "final-clone").exists())
+
+        code, result, error = self.close_round()
+        self.assertEqual((0, "ok"), (code, result.get("status")), error)
+        self.assertNotIn("gate-run", [call["argv"][0] for call in self.calls()])
 
     def test_close_round_refuses_a_bare_operator_gate_before_anything_is_provisioned(
         self,
