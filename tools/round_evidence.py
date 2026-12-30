@@ -3092,9 +3092,9 @@ def repair_wave_plan(
 
     section = wave_driver.plan_section(guide)
     entries = {
-        " ".join(name[1].split()): entry
+        " ".join(label[1].split()): entry
         for _, entry in tier._agent_entries_by_wave(section)
-        if (name := tier.AGENT_NAME.match(entry))
+        if (label := tier.AGENT_NAME.match(entry))
     }
     original = {agent.name: agent for agent in plan}
     positions = {agent.name: i for i, agent in enumerate(plan)}
@@ -3140,8 +3140,9 @@ def repair_wave_plan(
         name = workstream[1] if workstream else first.name.split()[-1]
         if name.casefold() in workstreams:
             prefix, number = name, positions[first.name] + 1
-            while (name := f"{prefix}{number}").casefold() in workstreams:
+            while f"{prefix}{number}".casefold() in workstreams:
                 number += 1
+            name = f"{prefix}{number}"
             entry = tier.AGENT_NAME.sub(rf"\1 — Workstream {name}", entry, count=1)
         workstreams.add(name.casefold())
         if len(members) == 1 and first.cards == original[first.name].cards:
@@ -3166,9 +3167,8 @@ def repair_wave_plan(
                 ),
             )
             file_cell = ", ".join(f"`{path}`" for path in files) or "none"
-            entry = wave_driver.AGENT_FILES_FIELD.sub(
-                lambda _: f"— files: {file_cell}", entry, count=1
-            )
+            field = f"— files: {file_cell}".replace("\\", "\\\\")
+            entry = wave_driver.AGENT_FILES_FIELD.sub(field, entry, count=1)
             entry = re.sub(
                 r" — starting profile: .*?(?= — reasoning:|$)", "", entry, flags=re.I
             )

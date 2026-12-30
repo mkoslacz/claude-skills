@@ -12339,24 +12339,24 @@ def launch_outcome(
         verified_cards.append(card)
         waves.append(int(values[0]))
     projected_wave = None
-    for path in reversed(inputs.collections or inputs.captures):
-        run = path.parent if inputs.collections else path.parent.parent
+    for saved in reversed(inputs.collections or inputs.captures):
+        run = saved.parent if inputs.collections else saved.parent.parent
         launch_path = run / LAUNCH_INPUT_NAME
         with suppress(OSError, ValueError):
-            launch = json.loads(launch_path.read_text(encoding="utf-8"))
-            if not isinstance(launch, dict):
+            launched = json.loads(launch_path.read_text(encoding="utf-8"))
+            if not isinstance(launched, dict):
                 continue
-            number = attempt_identity.record_value(launch, "wave")
-            named_guide = launch.get("guide")
+            number = attempt_identity.record_value(launched, "wave")
+            named_guide = launched.get("guide")
             if (
                 type(number) is not int
                 or not isinstance(named_guide, str)
                 or canonical_ref(named_guide) != identities[2]
             ):
                 continue
-            selected = attempt_identity.record_value(launch, "cards") or ()
+            selected = attempt_identity.record_value(launched, "cards") or ()
             projected = round_evidence.repair_wave_plan(
-                guide_text, number, selected, launch.get("verification")
+                guide_text, number, selected, launched.get("verification")
             )
             if projected == guide_text:
                 continue
