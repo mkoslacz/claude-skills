@@ -55,6 +55,7 @@ if __package__ in (None, ""):
 from tools import host_gate_lock
 from tools.gate_depth import GateDepthRefused, modules_for_depth
 from tools.lifecycle_gate_dispatch import GATE_SCOPE_ENVIRONMENT
+from tools.refusal_route import advisory_warning
 
 #: `tests/gate_scope.py`'s own module name — resolved dynamically (see
 #: `_gate_scope_module`), never with a static `from tests import gate_scope`.
@@ -309,6 +310,7 @@ def run_module(
     timeout: float,
     layout: str | None = None,
     test_id: str | None = None,
+    measure_coverage: bool = True,
 ) -> ModuleResult:
     """Run one module or one plain-unittest layout child and return what it did."""
 
@@ -322,7 +324,7 @@ def run_module(
     environment: dict[str, str] | None = None
     try:
         environment = child_environment(root, module)
-        if layout is None:
+        if layout is None and measure_coverage:
             command = child_command(module)
         else:
             environment.pop("COVERAGE_FILE", None)
@@ -445,6 +447,7 @@ def run_modules(
     timeout: float,
     jobs: int | None = None,
     layout_jobs: list[tuple[str, str, str | None]] | None = None,
+    measure_coverage: bool = True,
 ) -> list[ModuleResult]:
     """Run coverage modules and optional plain-unittest layout children in one pool.
 
@@ -467,7 +470,14 @@ def run_modules(
             )
         pool = host.enter_context(ThreadPoolExecutor(max_workers=jobs))
         futures = [
-            pool.submit(run_module, root, module, timeout=timeout) for module in modules
+            pool.submit(
+                run_module,
+                root,
+                module,
+                timeout=timeout,
+                measure_coverage=measure_coverage,
+            )
+            for module in modules
         ]
         layout_futures = [
             pool.submit(
@@ -835,10 +845,12 @@ def report(results: list[ModuleResult], elapsed: float) -> None:
     for result in sorted(results, key=lambda item: item.seconds, reverse=True):
         status = "ok" if result.ok else f"FAILED ({result.returncode})"
         levels = _format_level_census(_module_level_census(result.module))
-        print(
-            f"{result.seconds:8.1f}s  {result.module}  {result.tests} tests  "
-            f"{status}  levels: {levels}"
+        reading = (
+            f"tests could not be run ({result.returncode})"
+            if not result.ok and result.tests == 0
+            else f"{result.tests} tests  {status}"
         )
+        print(f"{result.seconds:8.1f}s  {result.module}  {reading}  levels: {levels}")
     failures = [result for result in results if not result.ok]
     for failure in failures:
         print(f"\n=== {failure.module} ===\n{failure.output}", file=sys.stderr)
@@ -939,8 +951,20 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        modules = args.selected_modules
-        results = run_modules(root, modules, jobs=args.jobs, timeout=args.timeout)
+        measure_coverage = importlib.util.find_spec("coverage") is not None
+        if not measure_coverage:
+            warning = advisory_warning(
+                "TARGETED_GATE_NO_COVERAGE",
+                "coverage is unavailable in this Python; selected tests run without measurement",
+            )
+            print(json.dumps(warning), file=sys.stderr)
+        results = run_modules(
+            root,
+            args.selected_modules,
+            jobs=args.jobs,
+            timeout=args.timeout,
+            measure_coverage=measure_coverage,
+        )
         report(results, elapsed_seconds(results))
         return 1 if any(not result.ok for result in results) else 0
 

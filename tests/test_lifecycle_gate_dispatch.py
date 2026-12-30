@@ -4556,6 +4556,45 @@ class ConsumerTargetedGateTests(unittest.TestCase):
         return launched
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_selected_runner_without_coverage_keeps_red_and_unrun_tests_red(self) -> None:
+        from tools import concurrent_test_run as runner
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = "tests/test_widget.py"
+            for body, expected in (
+                ("    def test_v(self): self.assertTrue(True)\n", 0),
+                ("    def test_v(self): self.fail('fixture failure')\n", 1),
+                ("    pass\n", 1),
+            ):
+                with self.subTest(body=body):
+                    self.write(
+                        root,
+                        {
+                            "tests/__init__.py": "",
+                            path: "import unittest\nclass T(unittest.TestCase):\n"
+                            + body,
+                        },
+                    )
+                    with (
+                        patch.object(
+                            runner.importlib.util, "find_spec", return_value=None
+                        ),
+                        patch.object(runner, "_module_level_census", return_value=None),
+                        redirect_stdout(io.StringIO()) as output,
+                        redirect_stderr(io.StringIO()) as errors,
+                    ):
+                        status = runner.main(
+                            ["--root", str(root), "--module", "tests.test_widget"]
+                        )
+                    self.assertEqual(
+                        expected, status, output.getvalue() + errors.getvalue()
+                    )
+                    self.assertIn("TARGETED_GATE_NO_COVERAGE", errors.getvalue())
+                    if body == "    pass\n":
+                        self.assertIn("tests could not be run", output.getvalue())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_staged_consumer_test_runs_and_a_broken_one_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
