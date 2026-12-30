@@ -738,14 +738,38 @@ def _reported(findings: str) -> str:
     return f"{said}, {cases[1]} cases run"
 
 
-def unsettled(answer: str, section: Sequence[str]) -> list[int]:
-    """The numbers of the answer's items that have no row of their own in the report."""
-    named = Counter(
+def incomplete_copy(answer: str) -> tuple[int, str] | None:
+    status = answer.partition("\n")[0]
+    if status.startswith(("WARNING:", "Second model: reading already recorded in ")):
+        return None
+    counts = re.search(
+        r"\b(\d+) new, (\d+) inherited\b(?:, INCOMPLETE: (\d+) neither new nor inherited\b)?",
+        status,
+    )
+    if counts:
+        reported = sum(int(count) for count in counts.groups("0"))
+        visible = len(_items(answer) or ())
+        if reported > visible:
+            return (
+                reported,
+                f"the first line reports {reported} items, but the answer contains {visible}",
+            )
+    return None
+
+
+def settled_numbers(section: Sequence[str]) -> Counter[int]:
+    return Counter(
         int(number[1])
         for row in _rows(section)[1]
         if (number := NUMBER.match(row.partition("|")[0]))
     )
-    left = Counter(number for number, _ in _items(answer) or ()) - named
+
+
+def unsettled(answer: str, section: Sequence[str]) -> list[int]:
+    """The numbers of the answer's items that have no row of their own in the report."""
+    left = Counter(number for number, _ in _items(answer) or ()) - settled_numbers(
+        section
+    )
     return sorted(left.elements())
 
 
@@ -792,6 +816,7 @@ def _worker(options: argparse.Namespace, started: float, deadline: float) -> Non
                 tempfile.mkdtemp(prefix="second-model-", dir=answer.parent)
             ).resolve()
             model, effort, findings, tokens = _review(work, **args)
+            print(findings, flush=True)
             minutes = (time.monotonic() - started) / 60
             text = (
                 f"Second model: {model} {effort} read {options.since}..{options.head} in "

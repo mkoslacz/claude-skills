@@ -668,6 +668,9 @@ private scope
         facts = self.assert_copy()
         self.assertIn("model_reasoning_effort=" + status.split()[3], facts["args"])
         self.assertEqual(facts["diff"], "")
+        log = self.answer.with_name(self.answer.name + ".log")
+        body = self.answer.read_text().split("\n\n", 2)[-1]
+        self.assertIn(body.strip(), log.read_text())
 
     def fenced(self) -> tuple[Path, Path]:
         """A copy behind the generated fences, under /private/tmp where a leak would show."""

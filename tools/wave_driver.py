@@ -10483,16 +10483,24 @@ def publish(
             )
         return named
 
-    def note_second_model() -> str | None:
+    def note_second_model() -> tuple[str | None, str, tuple[int, str] | None]:
         """The answer's first line; a missing or unclear reading is also said in the result."""
         from tools import second_model
 
-        status = given.get("launch", {}).get(
-            "second_model_warning"
-        ) or second_model.status_line(launch / SECOND_MODEL_ANSWER)
-        if status and (status.startswith("WARNING:") or "INCOMPLETE" in status):
+        try:
+            text = (launch / SECOND_MODEL_ANSWER).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        status = (
+            given.get("launch", {}).get("second_model_warning")
+            or text.partition("\n")[0]
+        )
+        incomplete = second_model.incomplete_copy(text)
+        if incomplete:
+            result["second_model_warning"] = f"{status}, INCOMPLETE: {incomplete[1]}"
+        elif status and (status.startswith("WARNING:") or "INCOMPLETE" in status):
             result["second_model_warning"] = status
-        return status
+        return status, text, incomplete
 
     def check_second_model(draft: Path) -> None:
         """The report says what the second model read, and drops nothing it reported."""
@@ -10501,7 +10509,7 @@ def publish(
         if "second_model" not in given.get("launch", {}):
             return  # launched before the step existed
         answer = launch / SECOND_MODEL_ANSWER
-        status = note_second_model()
+        status, reading, incomplete = note_second_model()
         if not status:
             raise WaveDriverError(
                 f"WAVE_DRIVER_PUBLICATION: {answer} is not there yet; its first line "
@@ -10520,14 +10528,22 @@ def publish(
             .findings
         }
         lost = {ref for row in rows for ref in re.findall(r"EFF-\d+", row)} - found
-        items = (
-            second_model.unsettled(answer.read_text(encoding="utf-8"), section)
-            if answer.is_file()
-            else []
-        )
+        items = second_model.unsettled(reading, section)
+        shortage = ""
+        if incomplete:
+            expected, reason = incomplete
+            numbered = second_model.settled_numbers(section)
+            items = [item for item in items if item not in numbered]
+            if items or len(numbered) != expected:
+                shortage = (
+                    f"{reason}: give each visible item a row and settle {expected} "
+                    f"different Item numbers; recover the full answer from {answer}.log"
+                )
         problem = (
             f"add {SECOND_MODEL_HEADING} with the first line of {answer} verbatim: {status}"
             if status not in section
+            else shortage
+            if shortage
             else f"{SECOND_MODEL_HEADING} has no row for item {', '.join(map(str, items))} of {answer}: "
             "give each item one row, and start its Item cell with the item's number"
             if items

@@ -411,6 +411,68 @@ class PublishChainTests(base.DeliveryFlowFixture):
         code, completed, err = self.publish()
         self.assertEqual((0, True), (code, completed["cycle_complete"]), err)
 
+    def test_publish_requires_a_distinct_settlement_for_each_item_in_the_status(
+        self,
+    ) -> None:
+        self.second_start.side_effect = None
+        verification = self.verified("publish_second_truncated")
+        code, first, err = self.publish()
+        self.assertEqual((0, "ok"), (code, first["status"]), err)
+        self.outcome_returns(
+            "publish_second_truncated", verification, first["launch"]["workflow"]
+        )
+        assert self.launch is not None
+        answer = self.launch / "second-model.md"
+        log = answer.with_name(answer.name + ".log")
+        draft = self.launch / "outcome" / "report.md"
+        written = draft.read_text(encoding="utf-8")
+        head = base.git(self.root, "rev-parse", "HEAD")
+        prefix = f"Second model: fixture read {head}..{head} in 1 min, 123 new and 45 cached tokens: "
+        status = prefix + "1 new, 1 inherited, 10 cases run"
+        table = (
+            "| # | new or inherited | severity |\n|---|---|---|\n| 4 | new | Low |\n"
+        )
+        unknown = prefix + (
+            "1 new, 1 inherited, INCOMPLETE: 1 neither new nor inherited, so settle each, 10 cases run"
+        )
+        log.write_text(table + "| 9 | inherited | Low |\n| 12 | other | Low |\n")
+        for line, body, rows, expected, visible in (
+            (status, "", (4,), 2, 0),
+            (status, table, (4, 9, 12), 2, 1),
+            (unknown, table, (4, 4, 9), 3, 1),
+            (unknown, table, (9, 12, 13), 3, 1),
+        ):
+            with self.subTest(rows=rows):
+                answer.write_text(f"{line}\n\n{body}", encoding="utf-8")
+                draft.write_text(written, encoding="utf-8")
+                self.copy_second_reading()
+                with draft.open("a", encoding="utf-8") as report:
+                    report.writelines(
+                        f"| {item} | reproduced | inherited |\n" for item in rows
+                    )
+                code, dropped, err = self.publish()
+                self.assertEqual(1, code, err)
+                refusal = dropped["refusal"]
+                self.assertIn(f"first line reports {expected} items", refusal)
+                self.assertIn(f"answer contains {visible}", refusal)
+                self.assertIn(str(log), refusal)
+                self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+
+        answer.write_text(f"{status}\n\n{table}", encoding="utf-8")
+        draft.write_text(written, encoding="utf-8")
+        self.copy_second_reading()
+        with draft.open("a", encoding="utf-8") as report:
+            report.write(
+                "| 4 | reproduced | inherited |\n| 9 | reproduced | inherited |\n"
+            )
+        for _ in range(2):
+            code, completed, err = self.publish()
+            self.assertEqual((0, True), (code, completed["cycle_complete"]), err)
+            self.assertEqual(
+                f"{status}, INCOMPLETE: the first line reports 2 items, but the answer contains 1",
+                completed["second_model_warning"],
+            )
+
     def test_start_failure_warns_and_the_cycle_still_closes(self) -> None:
         problem = "subscription unavailable"
         self.second_start.side_effect = RuntimeError(problem)
