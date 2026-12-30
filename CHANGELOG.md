@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.15.0] - 2026-12-30
+
+After a verification everything is repaired in one wave and closed once. Small repairs need no wave at all, and the toolkit fills in or warns where nothing can be lost.
+
+### Changed
+- **One repair wave.** `prepare --verification` takes cards from any wave of the plan and runs them together: one reservation, one `close-round --final`. Agents that share a file, or whose cards depend on each other, also through a card that is not being repaired, become one writer in plan order on the stronger tier. The guide does not change, and a first attempt still follows its waves. The report enters the one gate under every planned wave whose cards the repair carried.
+- **Larger inline repairs.** The coordinator may fix a finding directly in up to two files, with at most 20 added and 20 removed lines together (before: one file, 3 lines). The finding names at least one of them. One more test file may come with it and lose at most 3 lines, as before. In a repair of tests alone, a test the finding names may take the 20-line budget. The independent verification still reads the result.
+- **The report's author is asked only about comments that were added or changed.** Reports already signed are read as before.
+- **Each writer has its own directory for temporary files**, outside its working copy.
+
+### A warning or a filled-in value instead of a refusal
+- The staged gate without the `coverage` package runs the tests and warns that nothing was measured. A red test still refuses, and a test that could not run is no longer called red.
+- `publish` with a verifier below the required level uses the required one and warns. It never uses a weaker one.
+- A repair without `--execution-budget` takes its budget from the ledger.
+- `close-round` without `--final` no longer asks for a gate command it would not run. A `cross-module` wave and the final close still require it.
+
+### Fixed
+- `publish` gives the reason of the step that stopped, not the name of its log.
+
+### Known and still open
+- A finding that an active card already plans cannot be repaired inline.
+- An effort the required list does not hold, such as `max`, is still refused for the verifier.
+- A repair round prepared as two open waves before 16.14.5 still cannot be closed; how to end it is the operator's decision.
+
 ## [16.14.5] - 2026-12-30
 
 A repair only. Two waves of one repair can no longer be prepared side by side, because such a round cannot be closed.
