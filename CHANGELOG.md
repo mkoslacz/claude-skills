@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.14.4] - 2026-12-30
+
+Repairs only. An answer of the second model with a part missing no longer passes for a whole one.
+
+### Fixed
+- **A cut answer passed.** When the first line of the answer named two items and its text held one or none, `publish` accepted an account of what was left. 16.14.1 refused it. The report now needs a row for as many different numbers as the first line names. The refusal gives both counts and the log beside the answer, where the whole text stands, and the result of `publish` calls the answer `INCOMPLETE`.
+- **A bare number settled an item.** A row such as `| 1 | | |` counted. It now has to say in Evidence or Disposition what became of the item.
+- **A short reading looked like a full one.** The second model is asked for at least ten cases. An answer that names fewer is called `INCOMPLETE` in its first line and in the result of `publish`. It is a warning: the cycle goes on.
+- **A copied plan led the second model to an older cycle.** With an exact copy of an older plan the reading started at the old plan and took in that cycle's changes too. The history of a file now starts where it was copied; an exact move is followed as before.
+
+### No longer accepted
+- A `## Second model` row with nothing after its Item cell. The report is refused once; add the missing words and run the same `publish` again.
+- A file copied in one commit and removed at its old place in a later one counts as new from the copy. A move in one commit keeps its history.
+
+### Known and still open
+- Two closing reviews launched for the same commit, before either is published, each start a reading of their own.
+
 ## [16.14.3] - 2026-12-29
 
 Repairs only. No item the second model reports can disappear by the way it is written or counted.
