@@ -3098,7 +3098,17 @@ def repair_wave_plan(
     }
     original = {agent.name: agent for agent in plan}
     positions = {agent.name: i for i, agent in enumerate(plan)}
-    bodies = card_sections(guide)
+    # An unselected card between two selected ones still orders them.
+    upstream: dict[str, set[str]] = {}
+    for card, body in card_sections(guide).items():
+        for label, field in re.findall(
+            r"(?m)^- (Blocked by|Blocks|Dependencies): (.*)$", body
+        ):
+            for ref in map(tier.normalise_card, re.findall(r"\bIMPL-\d+\b", field)):
+                later, earlier = (ref, card) if label == "Blocks" else (card, ref)
+                upstream.setdefault(tier.normalise_card(later), set()).add(
+                    tier.normalise_card(earlier)
+                )
     ownership = {
         agent.name: plan_ownership(guide, agent.wave)[agent.name] for agent in selected
     }
@@ -3109,15 +3119,13 @@ def repair_wave_plan(
             raise RoundEvidenceError(
                 f"{agent.name} has no tier; {next_step(ROUTE_PLAN_ADMISSION)}"
             )
-        dependencies[agent.name] = {
-            tier.normalise_card(ref)
-            for card in agent.cards
-            for field in re.findall(
-                r"(?m)^- (?:Blocked by|Blocks|Dependencies): (.*)$",
-                bodies.get(card, ""),
-            )
-            for ref in re.findall(r"\bIMPL-\d+\b", field)
-        }
+        needed: set[str] = set()
+        queue = list(agent.cards)
+        while queue:
+            found = upstream.get(tier.normalise_card(queue.pop()), set()) - needed
+            needed |= found
+            queue.extend(found)
+        dependencies[agent.name] = needed
         members = [agent]
         for batch in batches[:]:
             if any(

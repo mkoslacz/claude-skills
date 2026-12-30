@@ -191,6 +191,33 @@ class RepairWavePlanTests(unittest.TestCase):
                 )
                 self.assertEqual([], evidence.plan_admission(projected, 7)["refusals"])
 
+    def test_an_unselected_card_still_orders_the_cards_around_it(self) -> None:
+        from tools.wave_driver import read_wave_agents
+
+        def owners(second: str, third: str) -> list[tuple[str, ...]]:
+            guide = "# Guide\n**Start profile:** default\n\n"
+            for number, field in enumerate(("Blocked by: none", second, third), 1):
+                guide += f"### IMPL-{number}: Card\n\n#### Dependencies\n- {field}\n\n"
+            guide += "## Execution plan\n"
+            for number in (1, 2, 3):
+                guide += (
+                    f"\n### Guide execution wave {number}\n- **Agent {number} — "
+                    f"Workstream {number}: Part** — IMPL-{number} — files: "
+                    f"`src/{number}.py` — complexity: S — reasoning: high\n"
+                )
+            cards = ["IMPL-1", "IMPL-3"]
+            projected = evidence.repair_wave_plan(guide, 1, cards, "feedback.md")
+            return [a.plan.cards for a in read_wave_agents(projected, 1, cards)]
+
+        together, apart = [("IMPL-1", "IMPL-3")], [("IMPL-1",), ("IMPL-3",)]
+        self.assertEqual(together, owners("Blocked by: IMPL-1", "Blocked by: IMPL-2"))
+        self.assertEqual(together, owners("Blocked by: IMPL-1", "Blocked by: IMPL-02"))
+        # Two cards that only wait for, or only precede, the same third one are free.
+        self.assertEqual(apart, owners("Blocks: IMPL-1, IMPL-3", "Blocked by: none"))
+        self.assertEqual(
+            apart, owners("Blocked by: IMPL-1, IMPL-3", "Blocked by: none")
+        )
+
     def test_one_workstream_letter_in_two_waves_keeps_both_writers(self) -> None:
         from tools.wave_driver import read_wave_agents
 
