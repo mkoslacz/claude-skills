@@ -4556,7 +4556,9 @@ class ConsumerTargetedGateTests(unittest.TestCase):
         return launched
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_selected_runner_without_coverage_keeps_red_and_unrun_tests_red(self) -> None:
+    def test_selected_runner_without_coverage_keeps_red_and_unrun_tests_red(
+        self,
+    ) -> None:
         from tools import concurrent_test_run as runner
 
         with tempfile.TemporaryDirectory() as directory:

@@ -704,7 +704,9 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.verified("publish_weak")
         launch = self.published["launch"]
         self.assertEqual("high", launch["arguments"]["effort"])
-        self.assertEqual("WAVE_DRIVER_VERIFIER_FLOOR", launch["advisory_warning"]["code"])
+        self.assertEqual(
+            "WAVE_DRIVER_VERIFIER_FLOOR", launch["advisory_warning"]["code"]
+        )
 
     def test_a_refused_step_stops_the_call_with_its_own_refusal(self) -> None:
         self.verified("publish_refused")

@@ -354,7 +354,7 @@ def _comment_blocks(diff: Mapping[str, Any]) -> list[tuple[str, int, int]]:
     return [
         (item["path"], block["start"], block["lines"])
         for item in diff["changed_source"]
-        if (block := item["metrics"]["longest_comment_block"])["lines"]
+        if (block := review_evidence.comment_block(item["metrics"]))["lines"]
     ]
 
 

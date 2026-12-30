@@ -358,6 +358,11 @@ def _approximate_metrics(
     return comments, code
 
 
+def _comment_block(lines: set[int]) -> dict[str, int | None]:
+    size, start, end = _longest_block(lines)
+    return {"lines": size, "start": start, "end": end}
+
+
 def source_metrics(
     payload: bytes, path: str, *, previous: bytes | None = None
 ) -> dict[str, Any]:
@@ -387,14 +392,21 @@ def source_metrics(
             for _, start, count in matching.get_matching_blocks()
             for line in range(start + 1, start + count + 1)
         )
-    size, start, end = _longest_block(reviewed)
-    return {
+    metrics = {
         "parser": parser,
         "comment_lines": len(comments),
         "code_lines": len(code),
         "comment_to_code": None if not code else f"{len(comments)}/{len(code)}",
-        "longest_comment_block": {"lines": size, "start": start, "end": end},
+        "longest_comment_block": _comment_block(comments),
     }
+    if previous is not None:
+        metrics["changed_comment_block"] = _comment_block(reviewed)
+    return metrics
+
+
+def comment_block(metrics: Mapping[str, Any]) -> dict[str, Any]:
+    """The review target, including the original target in a legacy signed report."""
+    return dict(metrics.get("changed_comment_block", metrics["longest_comment_block"]))
 
 
 def _fraction(value: str) -> Fraction:
@@ -511,8 +523,12 @@ def measure(
                 "metrics": source_metrics(
                     blob_payloads[entry["oid"]],
                     path,
-                    previous=blob_payloads.get(row["base"]["blob_oid"])
-                    if schema == MEASUREMENT_SCHEMA and row["base"] is not None
+                    previous=(
+                        blob_payloads.get(row["base"]["blob_oid"], b"")
+                        if row["base"] is not None
+                        else b""
+                    )
+                    if schema == MEASUREMENT_SCHEMA
                     else None,
                 ),
             }
@@ -626,7 +642,7 @@ def _validate_against(
             raise ReviewEvidenceError(
                 f"comment decision path {path!r} is not changed source"
             )
-        block = dict(metrics["longest_comment_block"])
+        block = comment_block(metrics)
         start = item["start"]
         lines = item["lines"]
         if start != block["start"] or lines != block["lines"]:

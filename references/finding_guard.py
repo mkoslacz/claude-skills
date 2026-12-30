@@ -2865,9 +2865,7 @@ def inline_repair_bound(
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
 
     def names(path: str) -> bool:
-        return bool(
-            re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named)
-        )
+        return bool(re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named))
 
     tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
     primary = [row for row in numstat if row not in tests]

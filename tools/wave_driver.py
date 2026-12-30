@@ -7137,36 +7137,12 @@ class StepLog:
                 StepResult(name, "failed", 127, str(error), tuple(argv))
             ), {}
         lines = (done.stderr or done.stdout).strip().splitlines()
-        detail = lines[-1] if lines else ""
-        if done.returncode:
-            with suppress(ValueError):
-                failure = json.loads(done.stdout)
-                if isinstance(failure, dict):
-                    steps = failure.get("steps")
-                    failed = next(
-                        (
-                            row
-                            for row in (steps if isinstance(steps, list) else ())
-                            if isinstance(row, dict)
-                            and row.get("status") in {"failed", "blocked"}
-                        ),
-                        {},
-                    )
-                    for reason in (
-                        failure.get("refusal"),
-                        failure.get("reason"),
-                        failure.get("error"),
-                        failed.get("detail"),
-                    ):
-                        if isinstance(reason, str) and reason.strip():
-                            detail = reason.strip()
-                            break
         step = self.keep(
             StepResult(
                 name,
                 "ok" if done.returncode == 0 else "failed",
                 done.returncode,
-                detail,
+                lines[-1] if lines else "",
                 tuple(argv),
             ),
             done.stdout,
@@ -11004,7 +10980,9 @@ def publish(
         ran = {step.name for step in log.steps}
         name = next(step for step in PUBLISH_STEPS[role] if step not in ran)
         log.keep(StepResult(name, "failed", 1, str(error)), "", str(error))
-    failed = next((step for step in log.steps if step.status == "failed"), None)
+    failed = next(
+        (step for step in log.steps if step.status in {"failed", "blocked"}), None
+    )
     result["steps"] = {step.name: step.detail[:300] for step in log.steps}
     result["status"] = "ok" if failed is None else "failed"
     if result["launch"]:
@@ -11014,7 +10992,31 @@ def publish(
             "start `launch`, then run its `publish` when the agent returned"
         )
     if failed is not None:
-        detail, route = untail(failed.detail)
+        detail = failed.detail
+        with suppress(OSError, ValueError):
+            failure = json.loads(Path(f"{failed.log}.out").read_text(encoding="utf-8"))
+            if isinstance(failure, dict):
+                steps = failure.get("steps")
+                failed_child = next(
+                    (
+                        row
+                        for row in (steps if isinstance(steps, list) else ())
+                        if isinstance(row, dict)
+                        and row.get("status") in {"failed", "blocked"}
+                    ),
+                    {},
+                )
+                for reason in (
+                    failure.get("refusal"),
+                    failure.get("reason"),
+                    failure.get("error"),
+                    failed_child.get("detail"),
+                ):
+                    if isinstance(reason, str) and reason.strip():
+                        detail = reason.strip()
+                        break
+        result["steps"][failed.name] = detail[:300]
+        detail, route = untail(detail)
         result["refusal"] = (
             f"WAVE_DRIVER_PUBLICATION: stopped at {failed.name} ({failed.log}.out, {failed.log}.err): "
             f"{detail}"

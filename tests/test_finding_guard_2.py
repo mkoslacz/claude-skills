@@ -4492,7 +4492,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         self,
     ) -> None:
         """The CLI half: `open` refuses an out-of-bound row and lists no closed one."""
-        for lines, closes in ((range(1, 22), False), (range(1, 21), True), (range(1, 2), True)):
+        for lines, closes in (
+            (range(1, 22), False),
+            (range(1, 21), True),
+            (range(1, 2), True),
+        ):
             with (
                 self.subTest(lines=len(lines)),
                 tempfile.TemporaryDirectory() as directory,

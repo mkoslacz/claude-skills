@@ -594,6 +594,10 @@ class ReportKitTests(unittest.TestCase):
                 kit = self.generate_kit(self.root / label)
                 diff = json.loads((kit / "diff.json").read_text())
                 self.assertEqual(
+                    {"start": 1, "end": 1, "lines": 1},
+                    diff["changed_source"][0]["metrics"]["longest_comment_block"],
+                )
+                self.assertEqual(
                     [(source.name, line, 1) for line in expected],
                     report_kit._comment_blocks(diff),
                 )
