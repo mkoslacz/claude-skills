@@ -3434,6 +3434,22 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((1, "full-gate"), (code, result["failed_step"]))
         self.assertTrue((clone / ".git").is_dir())
 
+    def test_the_named_final_close_carries_the_run_and_the_trailers(self) -> None:
+        """2026-12-31: the printed final close refused for want of `--workflow-dir`."""
+        folder = str(self.directory / "workflow run")
+        guide = (self.root / GUIDE_PATH).read_text()
+        last = guide[: guide.index("### Guide execution wave 2")]
+        with patch.object(subject, "_closing_guide", return_value=last):
+            code, result, err = self.close_round(
+                *("--workflow-dir", folder, "--trailer", "Signed-off-by: a b")
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        named = subject._parser().parse_args(shlex.split(result["next_command"])[2:])
+        self.assertEqual(
+            ("close-round", True, [Path(folder)], ["Signed-off-by: a b"]),
+            (named.command, named.final, named.workflow_dir, named.trailer),
+        )
+
     def test_an_undone_card_of_a_handback_report_is_listed(self) -> None:
         launch = json.loads((self.run_dir / "launch-input.json").read_text())
         record = Path(launch["agents"][0]["record"])

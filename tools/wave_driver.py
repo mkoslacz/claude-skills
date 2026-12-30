@@ -9753,6 +9753,18 @@ def close_round(
                 f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} close-round {wave} {shlex.quote(run_id)} --final "
                 f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
             )
+            # The final close retains the same transcripts and signs its own commits.
+            workflow_dirs = (
+                [workflow_dir]
+                if isinstance(workflow_dir, Path)
+                else [*(workflow_dir or ())]
+            )
+            for flag, values in (
+                ("--workflow-dir", workflow_dirs),
+                ("--trailer", trailers),
+            ):
+                for value in values:
+                    next_command += f" {flag} {shlex.quote(str(value))}"
             next_note = f"The guide has no agent line after wave {wave}: run the final close (official gates and readings)."
     if undelivered and status == "ok":
         next_note += (
