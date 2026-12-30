@@ -7776,7 +7776,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         refuses_gap(
             "out-of-bound",
             "pkg/mod.py",
-            "VALUE = 4\nEXTRA = 1\nEXTRA = 2\nEXTRA = 3\n",
+            "VALUE = 4\n" + "".join(f"EXTRA_{n} = {n}\n" for n in range(21)),
             "pkg/mod.py",
             (f"{self.SOURCE}#CR-03",),
         )

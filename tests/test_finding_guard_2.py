@@ -4319,7 +4319,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
     ) -> None:
         for name, second, admitted in (
             ("the second attempt moves the reading", range(1, 3), True),
-            ("the second attempt leaves the bound", range(1, 8), False),
+            ("the second attempt leaves the bound", range(1, 23), False),
         ):
             with (
                 self.subTest(case=name),

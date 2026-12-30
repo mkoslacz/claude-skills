@@ -1825,6 +1825,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
                 "reports",
                 "tier-resolution.json",
                 "worktrees",
+                "writer-scratch",
             ],
         )
         declared = json.loads(
@@ -3086,6 +3087,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                     "utf-8"
                 ),
                 brief=brief,
+                scratch=Path(call["writer_dispatch"]["scratch"]),
                 install_command=call["install_command"],
                 native_declaration=brief.parent.parent
                 / tier_honouring.RESOLUTION_FILENAME,
@@ -3149,6 +3151,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                     "utf-8"
                 ),
                 brief=brief,
+                scratch=Path(call["writer_dispatch"]["scratch"]),
                 workspace_path=Path(foreign),
                 install_command=call["install_command"],
                 native_declaration=brief.parent.parent
@@ -7358,6 +7361,7 @@ class PrepareStageRowTests(StageRowFixture):
                 "reports",
                 "tier-resolution.json",
                 "worktrees",
+                "writer-scratch",
             ],
             sorted(path.name for path in Path(record["run_dir"]).iterdir()),
         )
