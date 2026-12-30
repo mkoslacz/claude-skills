@@ -401,7 +401,11 @@ class PublishChainTests(base.DeliveryFlowFixture):
         answer.write_text(f"{status}\n\n{body}", encoding="utf-8")
         for disposition, row, said in (
             (None, "", "needs a settlement for item 1"),
-            (None, "| 1 | — | — |\n", "put a letter or digit in a cell after Item"),
+            (
+                None,
+                "| 1 | — | — |\n",
+                "say in Evidence or Disposition what became of it",
+            ),
             ("EFF-01", "", "EFF-01 stands"),
         ):
             draft.write_text(written, encoding="utf-8")
@@ -449,7 +453,7 @@ class PublishChainTests(base.DeliveryFlowFixture):
         log.write_text(table + "| 9 | inherited | Low |\n| 12 | other | Low |\n")
         for line, body, rows, expected, visible in (
             (status, "", (4,), 2, 0),
-            (status, table, (4, 9, 12), 2, 1),
+            (status, table, (9, 12), 2, 1),
             (unknown, table, (4, 4, 9), 3, 1),
             (unknown, table, (9, 12, 13), 3, 1),
         ):
@@ -476,9 +480,11 @@ class PublishChainTests(base.DeliveryFlowFixture):
         draft.write_text(written, encoding="utf-8")
         self.copy_second_reading()
         with draft.open("a", encoding="utf-8") as report:
-            report.write(
-                "| 4 | reproduced | inherited |\n| 9 | reproduced | inherited |\n"
-            )
+            report.writelines(
+                f"| {item} | reproduced | inherited |\n" for item in (4, 9, 12)
+            )  # a row more than the first line asks for does no harm
+        # The copy may be cut inside a character.
+        answer.write_bytes(f"{status}\n\n{table}\n—".encode()[:-1])
         for _ in range(2):
             code, completed, err = self.publish()
             self.assertEqual((0, True), (code, completed["cycle_complete"]), err)

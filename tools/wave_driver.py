@@ -10488,7 +10488,8 @@ def publish(
         from tools import second_model
 
         try:
-            text = (launch / SECOND_MODEL_ANSWER).read_text(encoding="utf-8")
+            # A cut copy may end inside a character.
+            text = (launch / SECOND_MODEL_ANSWER).read_text("utf-8", errors="replace")
         except FileNotFoundError:
             text = ""
         status = (
@@ -10529,13 +10530,16 @@ def publish(
         }
         lost = {ref for row in rows for ref in re.findall(r"EFF-\d+", row)} - found
         items = second_model.unsettled(reading, section)
-        settlement = "start each Item cell with its number and put a letter or digit in a cell after Item"
+        settlement = (
+            "start each Item cell with its number and say in Evidence or Disposition "
+            "what became of it"
+        )
         shortage = ""
         if incomplete:
             expected, reason = incomplete
             numbered = second_model.settled_numbers(section)
             items = [item for item in items if item not in numbered]
-            if items or len(numbered) != expected:
+            if items or len(numbered) < expected:
                 shortage = (
                     f"{reason}: give each visible item a row and settle {expected} "
                     f"different Item numbers: {settlement}; recover the full answer from {answer}.log"

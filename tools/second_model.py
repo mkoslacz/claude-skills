@@ -742,6 +742,7 @@ def _reported(findings: str) -> str:
 
 
 def incomplete_copy(answer: str) -> tuple[int, str] | None:
+    """How many items the first line reports, and why, where the text holds fewer."""
     status = answer.partition("\n")[0]
     if status.startswith(("WARNING:", "Second model: reading already recorded in ")):
         return None
@@ -761,6 +762,7 @@ def incomplete_copy(answer: str) -> tuple[int, str] | None:
 
 
 def settled_numbers(section: Sequence[str]) -> Counter[int]:
+    """The numbers of the report's rows that say something beside the item."""
     return Counter(
         int(number[1])
         for row in _rows(section)[1]
