@@ -7467,6 +7467,15 @@ def _close_round_step_rows(
     return rows
 
 
+def _discard_clone(clone: Path) -> None:
+    """Drop a green close's clone; a failed close keeps its clone to look at.
+
+    Nothing reads it again, and a consumer's own gate, run later in the repository
+    itself for an inline repair, would count its files.
+    """
+    shutil.rmtree(clone, ignore_errors=True)
+
+
 def close_round_plan(
     declared: Mapping[str, Any],
     final: bool,
@@ -9463,6 +9472,8 @@ def close_round(
     )
     if environment_refusals:
         status = "blocked"
+    if status == "ok":
+        _discard_clone(clone)
     # A non-final close's last act: the wave's collected stage row. After a final close
     # that commit would stand between the gates and the report, and `gate-reuse` would
     # refuse the run the verifier is about to reuse.
@@ -13409,9 +13420,16 @@ def _records_root(args: argparse.Namespace) -> Path:
     if args.records_root is not None:
         return Path(args.records_root).resolve()
     try:
-        return evidence_retention.provision_kind(
-            getattr(args, "root", Path.cwd()).resolve(), "waves"
-        )
+        root = getattr(args, "root", Path.cwd()).resolve()
+        records = evidence_retention.provision_kind(root, "waves")
+        if args.command == "prepare" and not records.is_relative_to(root):
+            print(
+                f"NOTE: {root} is a linked worktree; this run's records and writer "
+                f"worktrees go to its primary checkout, {records}. To keep them "
+                "elsewhere, pass --records-root to this and every later command.",
+                file=sys.stderr,
+            )
+        return records
     except (OSError, RuntimeError) as error:
         detail, route = untail(
             error, _driver(args.command, "--records-root <a writable directory>")

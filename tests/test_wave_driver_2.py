@@ -1206,7 +1206,10 @@ class CloseRoundTests(base.StubToolkitFixture):
         self,
     ) -> None:
         self._use_real_round_close()
-        code, result, err = self.close_round("--final", "--gate-overlay", self.gitlink)
+        with patch.object(subject, "_discard_clone"):
+            code, result, err = self.close_round(
+                "--final", "--gate-overlay", self.gitlink
+            )
         self.assertEqual(0, code, (result, err))
         self.assertEqual(0, self.names(result).count("install"))
         self.assertEqual(
@@ -1311,6 +1314,8 @@ class CloseRoundTests(base.StubToolkitFixture):
         with (
             patch.dict(os.environ, environment),
             patch.object(subject, "quality_gate_script", return_value=quality),
+            # The waiter the suite starts stands in the clone and outlives the close.
+            patch.object(subject, "_discard_clone"),
         ):
             for name in ("PLUMBRULE_HOST_GATE_HOLDER", "PLUMBRULE_HOST_GATE_CLASS"):
                 os.environ.pop(name, None)
@@ -2244,7 +2249,10 @@ class CloseRoundTests(base.StubToolkitFixture):
 
     def test_close_round_final_gate_overlay_supplies_ignored_environment(self) -> None:
         self._install_overlay_gate()
-        with self._run_target_gate_from_clone():
+        with (
+            self._run_target_gate_from_clone(),
+            patch.object(subject, "_discard_clone"),
+        ):
             code, result, err = self.close_round(
                 "--final", "--gate-overlay", ".venv", "--gate-command", "./check.sh"
             )
@@ -3414,6 +3422,17 @@ class CloseRoundTests(base.StubToolkitFixture):
             Path(words[words.index("--execution-budget") + 1]).read_text()
         )
         self.assertEqual(("repair", 2), (request["kind"], request["cycle"]))
+
+    def test_a_green_close_drops_its_clone_and_a_failed_one_keeps_it(self) -> None:
+        clone = self.run_dir / "close-round" / "final-clone"
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), err)
+        self.assertFalse(clone.exists())
+        # A repeated close builds its clone again.
+        os.environ["WAVE_DRIVER_STUB_GATE_RUN_EXIT"] = "1"
+        code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "full-gate"), (code, result["failed_step"]))
+        self.assertTrue((clone / ".git").is_dir())
 
     def test_an_undone_card_of_a_handback_report_is_listed(self) -> None:
         launch = json.loads((self.run_dir / "launch-input.json").read_text())

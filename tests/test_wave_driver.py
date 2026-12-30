@@ -7962,6 +7962,24 @@ class CliPathResolutionTests(GitFixture):
                     )
                     self.assertEqual(work, omitted)
 
+    def test_prepare_in_a_linked_worktree_says_where_its_records_go(self) -> None:
+        linked = self.caller / "linked"
+        git(self.root, "worktree", "add", "--quiet", "--detach", str(linked))
+        work = self.root.resolve() / ".plumbrule" / "tmp.noindex" / "waves"
+        for root, command, named in (
+            (linked, ["prepare", GUIDE_PATH, "1", self.base], True),
+            (linked, ["close-round", "1", "run-1"], False),
+            (self.root, ["prepare", GUIDE_PATH, "1", self.base], False),
+        ):
+            with self.subTest(root=root.name, command=command[0]):
+                said = io.StringIO()
+                with redirect_stderr(said):
+                    records = subject._records_root(
+                        subject._parser().parse_args([*command, "--root", str(root)])
+                    )
+                self.assertEqual(work, records)
+                self.assertEqual(named, str(work) in said.getvalue())
+
 
 class NativeWriterWithoutCommitTests(StubToolkitFixture):
     """v9 CR-01: a native writer that committed nothing still declares its head.
