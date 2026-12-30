@@ -6383,6 +6383,22 @@ class WriterTestScopeAdmissionTests(GitFixture):
             ["--cards", "IMPL-2", "--verification", "docs/impl-guides/verification.md"],
         )
 
+    def test_dispatch_still_accepts_briefs_prepared_without_writer_scratch(
+        self,
+    ) -> None:
+        record = self.prepare()
+        call = json.loads(Path(record["calls"]).read_text())[0]
+        dispatch = call["writer_dispatch"]
+        scratch = dispatch.pop("scratch")
+        brief = Path(dispatch["brief"])
+        original = brief.read_text()
+        section = f"## Temporary files\nUse `{scratch}` for your temporary files.\n\n"
+        brief.write_text(original.replace(section, "", 1))
+        digest = hashlib.sha256(brief.read_bytes()).hexdigest()
+        call["arguments"]["prompt"] = subject.brief_instruction(str(brief), digest)
+
+        subject.validate_writer_call(self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call)
+
     def test_conflicting_suffix_scope_or_native_template_is_refused(self) -> None:
         record = self.prepare()
         calls = json.loads(Path(record["calls"]).read_text())
