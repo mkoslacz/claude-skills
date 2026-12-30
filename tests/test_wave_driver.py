@@ -1637,6 +1637,21 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         self.assertIn("### Hazards for the writers", first)
         self.assertIn("Agent 1 — Workstream A: alpha", first)
 
+    def test_each_prepared_writer_gets_its_own_scratch_outside_its_worktree(
+        self,
+    ) -> None:
+        record = self.prepare()
+        scratch_paths = set()
+        for agent in record["agents"]:
+            brief = Path(agent["brief"])
+            text = brief.read_text(encoding="utf-8")
+            section = brief_section(text, "Temporary files")
+            scratch = Path(section.split("`")[1])
+            self.assertTrue(scratch.is_dir())
+            self.assertFalse(scratch.is_relative_to(Path(agent["worktree"])))
+            scratch_paths.add(scratch)
+        self.assertEqual(len(record["agents"]), len(scratch_paths))
+
     def test_a_brief_owns_only_its_own_agent_line_files(self) -> None:
         record = self.prepare()
         self.assertEqual(record["agents"][0]["files"], ["src/a.py"])
@@ -6590,8 +6605,8 @@ class DecisionsSlotTests(GitFixture):
         self.assertEqual(
             [sorted(call["writer_dispatch"]) for call in calls],
             [
-                ["base", "brief", "decisions", "test_scope"],
-                ["base", "brief", "test_scope"],
+                ["base", "brief", "decisions", "scratch", "test_scope"],
+                ["base", "brief", "scratch", "test_scope"],
             ],
         )
         # Admitted as a no-decision call: its bytes are today's render.

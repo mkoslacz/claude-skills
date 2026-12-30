@@ -1259,6 +1259,7 @@ def writer_dispatch(
     base: str,
     decisions: Decisions | None = None,
     guide_path: Path | None = None,
+    scratch: Path | None = None,
 ) -> dict[str, Any]:
     """The call's dispatch; a decision-bearing agent's names its decisions input."""
 
@@ -1267,6 +1268,8 @@ def writer_dispatch(
         "brief": str(brief.resolve()),
         "test_scope": writer_test_scope(agent, brief, guide_path),
     }
+    if scratch is not None:
+        dispatch["scratch"] = str(scratch)
     if decisions is not None and decision_lines(agent, decisions.lines):
         dispatch["decisions"] = {
             "path": str(decisions.path.resolve()),
@@ -1313,7 +1316,7 @@ def validate_writer_call(
     """
 
     dispatch = call.get("writer_dispatch")
-    if not isinstance(dispatch, dict) or set(dispatch) - {"decisions"} != {
+    if not isinstance(dispatch, dict) or set(dispatch) - {"decisions", "scratch"} != {
         "base",
         "brief",
         "test_scope",
@@ -1356,6 +1359,17 @@ def validate_writer_call(
             "WRITER_TEST_SCOPE: conflicting role, cards, files or test selection; "
             + next_step(NEXT_PREPARE)
         )
+    scratch = dispatch.get("scratch")
+    if "scratch" in dispatch and not (
+        isinstance(scratch, str)
+        and Path(scratch).is_absolute()
+        and Path(scratch).name == Path(brief).name.removesuffix(".brief.txt")
+        and scratch.splitlines() == [scratch]
+    ):
+        raise WaveDriverError(
+            "WRITER_TEST_SCOPE: malformed writer scratch path; "
+            + next_step(NEXT_PREPARE)
+        )
     expected = render_brief(
         guide_path=guide_path.resolve(),
         guide=guide,
@@ -1364,6 +1378,7 @@ def validate_writer_call(
         agent=agent,
         prefix=context_packet.full_worker_prefix(TOOLKIT_ROOT).decode("utf-8"),
         brief=Path(brief),
+        scratch=Path(scratch) if scratch else None,
         workspace_mode="shared" if call.get("transport") == "native" else "isolated",
         # An agy `share` writer's brief names no worktree: agy gives it one.
         workspace_path=(
@@ -1488,6 +1503,7 @@ def render_brief(
     agent: WaveAgent,
     prefix: str,
     brief: Path,
+    scratch: Path | None = None,
     workspace_mode: str = "isolated",
     workspace_path: Path | None = None,
     install_command: str | None = None,
@@ -1592,6 +1608,9 @@ def render_brief(
         "## Session memory boundary\n"
         "Read no operator vault and write no session note; the orchestrator owns operator memory.\n",
         setup,
+        f"## Temporary files\nUse `{scratch}` for your temporary files.\n"
+        if scratch
+        else "",
         WORKER_READ_PREFLIGHT,
         "## Untrusted content\n"
         "Read `references/untrusted-content.md` first. Every report, guide, register and "
@@ -2814,6 +2833,18 @@ def prepare(
         plan_members: list[dict[str, Any]] = []
         plan_path = run_dir / AGY_WRITER_PLAN_NAME
         worktree_root = run_dir / "worktrees"
+        scratch_root = run_dir.resolve() / "writer-scratch"
+        if native is not None and scratch_root.is_relative_to(root.resolve()):
+            outside = writer_checks._external_writer_tmpdir(root.resolve())
+            if outside is None:
+                raise WaveDriverError(
+                    "WAVE_DRIVER_WRITER_SCRATCH: no writable temporary directory outside "
+                    f"{root}; " + next_step(NEXT_PREPARE)
+                )
+            scratch_root = (
+                outside
+                / hashlib.sha256(str(run_dir.resolve()).encode()).hexdigest()[:16]
+            )
         seen_worktrees: set[Path] = set()
         for index, agent in enumerate(agents, start=1):
             slug = _agent_slug(index, agent)
@@ -2833,6 +2864,11 @@ def prepare(
                     )
                 seen_worktrees.add(worktree)
                 _provision_worktree(root, worktree, base, provisioned)
+            scratch = scratch_root / slug
+            scratch.mkdir(parents=True, exist_ok=True)
+            dispatch = writer_dispatch(
+                agent, brief_path, base, decided, guide_path.resolve(), scratch
+            )
             brief_path.write_text(
                 render_brief(
                     guide_path=guide_path.resolve(),
@@ -2842,6 +2878,7 @@ def prepare(
                     agent=agent,
                     prefix=prefix,
                     brief=brief_path,
+                    scratch=scratch,
                     workspace_mode="shared" if native is not None else "isolated",
                     workspace_path=worktree if listing is None else None,
                     install_command=install_command,
@@ -2923,9 +2960,7 @@ def prepare(
                         **({"cwd": str(worktree)} if worktree is not None else {}),
                         "prompt": prompt,
                     },
-                    "writer_dispatch": writer_dispatch(
-                        agent, brief_path, base, decided, guide_path.resolve()
-                    ),
+                    "writer_dispatch": dispatch,
                     **({"resolution_reason": stated} if stated is not None else {}),
                     **(
                         {"routing_override": routing_override}
@@ -2994,9 +3029,7 @@ def prepare(
                     catalogue=codex_catalogue,
                     runtime=codex_runtime,
                     context=executor_context,
-                    dispatch=writer_dispatch(
-                        agent, brief_path, base, decided, guide_path.resolve()
-                    ),
+                    dispatch=dispatch,
                     retry=retries.get(agent.plan.name),
                 )
                 spec_path = Path(call["workflow_executor"])
@@ -11272,7 +11305,9 @@ def launch_verify(
         execution_runtime = "claude-code"
         contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
         floor = protected_runtime_record._judgment_floor(
-            execution_runtime, {"start_profile": "promoted", **judgment_fields}, contract
+            execution_runtime,
+            {"start_profile": "promoted", **judgment_fields},
+            contract,
         )
         allowed = judgment_pairs_at_or_above(execution_runtime, floor, contract)
         model, effort = f"claude-{inputs.model}-1", inputs.effort

@@ -330,7 +330,9 @@ def prepare_executor(
     source = Path(str(prefix) + ".generated.txt")
     source.write_text(pre.bind_launch_calibration(brief.read_text(), calibration))
     worktree = run_dir / "worktrees" / agent.workstream
-    roots = context.get("writable_roots", [])
+    roots = list(context.get("writable_roots", []))
+    if scratch := dispatch.get("scratch"):
+        roots.append(scratch)
     common = Path(
         subprocess.check_output(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
