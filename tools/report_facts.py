@@ -12,7 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -43,17 +43,18 @@ def _paths(values: Sequence[object]) -> str:
 
 def _gate_status(
     gates: Mapping[Path, dict[str, Any]],
-    numbers: Sequence[int],
-    waves: int | Sequence[int],
+    numbers: Sequence[int | Collection[int]],
+    waves: int,
     *,
     repair: bool,
 ) -> str:
     """Each wave gate's own exit and output size; `OPEN` where no record holds one."""
     by_wave: dict[int, list[tuple[Path, dict[str, Any]]]] = {}
-    for wave, (run, gate) in zip(numbers, gates.items(), strict=True):
-        by_wave.setdefault(wave, []).append((run, gate))
+    for covered, (run, gate) in zip(numbers, gates.items(), strict=True):
+        for wave in (covered,) if isinstance(covered, int) else covered:
+            by_wave.setdefault(wave, []).append((run, gate))
     found = []
-    for wave in range(1, waves + 1) if isinstance(waves, int) else waves:
+    for wave in range(1, waves + 1):
         runs = by_wave.get(wave, [])
         if not runs:
             found.append(f"wave {wave}: not attempted" if repair else OPEN)

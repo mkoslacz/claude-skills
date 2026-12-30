@@ -1539,6 +1539,15 @@ class ReportKitTests(unittest.TestCase):
         self.assertEqual("wave 1: not attempted", repaired[0])
         skill = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         field = report_preflight.published_wave_gate_field(skill)
+        combined = report_facts._gate_status(runs, [{1, 3}], 3, repair=True)
+        self.assertEqual(
+            [
+                "wave 1: 0 (marker present, log 10B)",
+                "wave 2: not attempted",
+                "wave 3: 0 (marker present, log 10B)",
+            ],
+            combined.split("; "),
+        )
         filled = report_facts._gate_status(runs, [1], 1, repair=False)
         self.assertEqual("wave 1: 0 (marker present, log 10B)", filled)
         self.assertEqual(

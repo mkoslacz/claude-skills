@@ -319,6 +319,18 @@ class WaveGateStatusTests(unittest.TestCase):
         oversized = f"- **Agent 1** — IMPL-{'1' * 5000} — files: `a.py`"
         self.assertEqual((), tier_honouring.entry_cards(oversized))
 
+    def test_a_repair_across_waves_records_its_gate_under_each_of_them(self) -> None:
+        cards, gate = ("IMPL-1", "IMPL-2"), "0 (marker present, log 12B)"
+        self.assertEqual([], self.errors(f"wave 1: {gate}; wave 2: {gate}", cards))
+        self.assertEqual(
+            ["wave 2: the round record carries no wave gate exit status"],
+            self.errors(f"wave 1: {gate}", cards),
+        )
+        self.assertIn(
+            "wave 99: guide declares no execution wave 99",
+            self.errors(f"wave 99: {gate}", cards),
+        )
+
     def test_each_declared_wave_has_one_completion_record(self) -> None:
         report = self.errors(
             "wave 1: 0; wave 1: 0; wave 2: 0 (marker present, log 12B); wave 9: 0",

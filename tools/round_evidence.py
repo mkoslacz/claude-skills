@@ -3143,7 +3143,12 @@ def repair_wave_plan(
             while f"{prefix}{number}".casefold() in workstreams:
                 number += 1
             name = f"{prefix}{number}"
-            entry = tier.AGENT_NAME.sub(rf"\1 — Workstream {name}", entry, count=1)
+            if workstream:
+                start, end = workstream.span(1)
+                entry = entry[:start] + name + entry[end:]
+            else:
+                end = len(f"- **{first.name}")
+                entry = f"{entry[:end]} — Workstream {name}{entry[end:]}"
         workstreams.add(name.casefold())
         if len(members) == 1 and first.cards == original[first.name].cards:
             bullets.append(entry)

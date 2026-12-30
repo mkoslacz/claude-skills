@@ -191,6 +191,36 @@ class RepairWavePlanTests(unittest.TestCase):
                 )
                 self.assertEqual([], evidence.plan_admission(projected, 7)["refusals"])
 
+    def test_one_workstream_letter_in_two_waves_keeps_both_writers(self) -> None:
+        from tools.wave_driver import read_wave_agents
+
+        guide = """# Guide
+**Start profile:** default
+
+### IMPL-1: First card
+
+### IMPL-2: Later card
+
+## Execution plan
+
+### Guide execution wave 1
+- **Agent 1 — Workstream A: Parser** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: economy
+
+### Guide execution wave 2
+- **Agent 2 — Workstream A: Printer** — IMPL-2 — files: `src/b.py` — complexity: M — reasoning: high
+"""
+        cards = ["IMPL-1", "IMPL-2"]
+        projected = evidence.repair_wave_plan(guide, 2, cards, "feedback.md")
+        self.assertIn("- **Agent 2 — Workstream A2: Printer** — IMPL-2", projected)
+        self.assertEqual(
+            [("Agent 1", ("IMPL-1",)), ("Agent 2", ("IMPL-2",))],
+            [
+                (agent.plan.name, agent.plan.cards)
+                for agent in read_wave_agents(projected, 2, cards)
+            ],
+        )
+        self.assertEqual([], evidence.plan_admission(projected, 2)["refusals"])
+
 
 class RoundEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:

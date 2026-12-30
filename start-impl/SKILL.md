@@ -475,7 +475,7 @@ the result commit or an ancestor of it; when recording those figures, apply
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per card-carrying worker, or the exact blocked reason}
 - **Integration writer:** {the exact `round_evidence.py capture --integration-owner …` command and the base it will be taken from; the capture necessarily follows this commit | `not applicable`}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
-- **Wave gate exit status:** {`wave N: EXIT (marker present, log NB)` or `wave N: blocked — reason`; combined repair records its run wave alone. Otherwise mark untouched card waves `not attempted`.}
+- **Wave gate exit status:** {`wave N: EXIT (marker present, log NB)` or `wave N: blocked — reason`; a combined repair enters its one gate under each wave whose cards it carried; selective repair: `not attempted` only for card waves with none attempted.}
 - **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}

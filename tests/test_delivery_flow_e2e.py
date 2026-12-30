@@ -4026,7 +4026,7 @@ class RepairWaveE2ETests(DeliveryFlowFixture):
         kit = self.report_route(f"{path}-gate", (run,))
         facts = json.loads((Path(kit["output"]) / "facts-draft.json").read_text())
         gate = facts["sections"]["Summary"]["fields"]["Wave gate exit status"]
-        self.assertEqual(["2"], re.findall(r"wave (\d+):", gate))
+        self.assertEqual(["1", "2", "3"], re.findall(r"wave (\d+):", gate))
         report = self.stub_implementation_report(
             path,
             (run,),

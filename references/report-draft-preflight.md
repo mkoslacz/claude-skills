@@ -152,9 +152,10 @@ Integration receipts cannot cover cards; a union that starts at the last wave ca
 earlier waves' missing receipts. Selective repair requires only its attempted cards; legal no-op
 and evidence admitted for reuse retain their own card receipts and Git provenance. Preflight
 binds the exact report path and bytes to both HEAD and its own writer receipt.
-The **Wave gate exit status:** records a combined repair's run wave alone. Otherwise record each
-guide wave. `not attempted` requires a card-bearing wave with no Card results in a selective repair.
-When the previous head's Reader adjudications name
+The **Wave gate exit status:** has one entry per guide execution wave; a combined repair enters its
+one gate under every wave whose cards it carried. `not attempted` is legal only for a selective repair
+wave that carries cards none of which appear in the report's Card results, and a cardless integration
+wave cannot use it. When the previous head's Reader adjudications name
 an attempted card, record **Measurement repair supplement:** with its exact path or `none`; resume
 reads that same field.
 Only the Card results Evidence cell or visible card detail counts; unrelated tables and hidden

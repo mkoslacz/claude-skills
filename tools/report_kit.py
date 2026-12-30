@@ -1394,30 +1394,21 @@ def generate(
             gate_evidence.append(f"- `{_display(path, root)}` — {reading}")
     probe_owed = _probe_owed(guide_text)
     if prefill or wave_numbers and any(captured_gates.values()):
-        from tools.round_evidence import repair_wave_plan
-
+        # A combined repair runs one gate for cards of several planned waves.
+        agents = tier.read_plan(guide_text) if prefill else []
+        planned = {card: agent.wave for agent in agents for card in agent.cards}
         numbers = [wave_numbers.get(path, 0) for path in run_paths]
-        projected = prefill and any(
-            repair_wave_plan(
-                guide_text,
-                wave_numbers[path],
-                attempt_identity.record_value(launch, "cards"),
-                launch.get("verification"),
-            )
-            != guide_text
-            for path, launch in launches_by_run.items()
-            if path in wave_numbers
-        )
-        waves = (
-            max(agent.wave for agent in tier.read_plan(guide_text))
-            if prefill
-            else max(numbers)
-        )
+        covered = [
+            {
+                planned.get(tier.normalise_card(card), number)
+                for card in attempt_identity.record_value(launches[path], "cards") or ()
+            }
+            or number
+            for path, number in zip(run_paths, numbers, strict=True)
+        ]
+        waves = max(agent.wave for agent in agents) if prefill else max(numbers)
         status = report_facts._gate_status(
-            captured_gates,
-            numbers,
-            sorted(set(numbers) - {0}) if projected else waves,
-            repair=bool(heads),
+            captured_gates, covered, waves, repair=bool(heads)
         )
         facts["sections"]["Summary"]["fields"]["Wave gate exit status"] = status
         gate_evidence.insert(0, status)
