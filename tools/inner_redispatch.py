@@ -569,7 +569,7 @@ def _launch_evidence(
         "cycle": int(reservation[3]),
         "dispatch": reservation[7],
     }
-    agents = set(reservation[6].split(","))
+    agents = _batch(reservation[6])[0]
     try:
         if run.is_symlink() or not run.is_dir():
             return f"{run} is not a prepared run directory"
@@ -741,20 +741,39 @@ def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
     )
 
 
+def _batch_cell(agents: Sequence[str], cards: Sequence[str] = ()) -> str:
+    """The `Agents` cell: the writers, then a repair's own cards in brackets."""
+    writers = ",".join(sorted(agents))
+    return f"{writers} [{' '.join(cards)}]" if cards else writers
+
+
+def _batch(cell: str) -> tuple[set[str], set[str]]:
+    """The writers and cards an `Agents` cell names; an older row names no card."""
+    writers, _, cards = cell.partition(" [")
+    return set(writers.split(",")), set(cards.rstrip("]").split())
+
+
 def _repeated_batch(
-    rows: Sequence[tuple[str, ...]], wave: int, agents: Sequence[str]
+    rows: Sequence[tuple[str, ...]],
+    wave: int,
+    agents: Sequence[str],
+    cards: Sequence[str] = (),
 ) -> list[tuple[str, ...]]:
     """The planned and repair reservations that dispatched ``wave`` for one of ``agents``.
 
     Both kinds share the same owner boundary. Continuation eligibility is
     checked separately against the original dispatch and retained evidence.
+    A repair that names one of ``cards`` repeats it under any wave and writer: one
+    repair wave joins agents, so a narrower one gives the same card another writer.
     """
     return [
         row
         for row in rows
         if row[4] in {"planned", "repair"}
-        and row[5] == str(wave)
-        and set(row[6].split(",")) & set(agents)
+        and (
+            (row[5] == str(wave) and _batch(row[6])[0] & set(agents))
+            or _batch(row[6])[1] & set(cards)
+        )
     ]
 
 
@@ -1433,7 +1452,7 @@ def _require_worker_recovery(
         or set(proof) != {"dispatch", "run"}
         or len(conflicts) != 1
         or proof["dispatch"] != conflicts[0][7]
-        or not set(agents) <= set(conflicts[0][6].split(","))
+        or not set(agents) <= _batch(conflicts[0][6])[0]
         or not isinstance(proof["run"], str)
         or not _safe_cell(proof["run"])
         or not Path(proof["run"]).is_absolute()
@@ -1708,6 +1727,17 @@ def admit(
         agent for agent in tier_honouring.read_plan(plan_text) if agent.wave == wave
     ]
     owners = {agent.name for agent in planned}
+    # The cards a selected repair takes; without a selection the row names none.
+    repaired_cards = (
+        [
+            tier_honouring.normalise_card(card)
+            for agent in planned
+            if agent.name in agents
+            for card in agent.cards
+        ]
+        if kind == "repair" and cards
+        else []
+    )
     if kind in {"planned", "repair"} and not set(agents) <= owners:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: writer identities escape the planned wave"
@@ -1925,7 +1955,7 @@ def admit(
                         "reservation of this writer batch"
                         f"; {next_step(prepare_command())}"
                     )
-                if set(conflicts[0][6].split(",")) != set(agents):
+                if _batch(conflicts[0][6])[0] != set(agents):
                     raise InnerRedispatchError(
                         "INNER_REDISPATCH: repeated planned work must retain its exact writer batch"
                         f"; {next_step(prepare_command())}"
@@ -1958,11 +1988,20 @@ def admit(
                     f"; {next_step(prepare_command('<request with kind repair>'))}"
                 )
         else:
-            batch = same if kind == "hunt" else _repeated_batch(same, wave, agents)
+            batch = (
+                same
+                if kind == "hunt"
+                else _repeated_batch(same, wave, agents, repaired_cards)
+            )
             if any(int(row[3]) == cycle and row[4] == kind for row in batch):
+                route = (
+                    prepare_command(f"<request with cycle {used + 1}>")
+                    if used < effective
+                    else AMEND_COMMAND
+                )
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated hunt/repair needs the next cycle; no extra launch in a spent pass"
-                    f"; {next_step(prepare_command(f'<request with cycle {used + 1}>'))}"
+                    f"; {next_step(route)}"
                 )
             if kind == "hunt" and any(
                 int(row[3]) == cycle and row[4] == "repair" for row in same
@@ -1978,7 +2017,7 @@ def admit(
             str(cycle),
             kind,
             str(wave),
-            ",".join(sorted(agents)),
+            _batch_cell(agents, repaired_cards),
             dispatch,
         )
         event = (
@@ -2173,7 +2212,7 @@ def _reservation_row(
         str(request["cycle"]),
         str(request["kind"]),
         str(wave),
-        ",".join(sorted(agents)),
+        set(agents),
         str(attempt_identity.record_value(request, "dispatch")),
     )
     row = after[-1]
@@ -2185,7 +2224,7 @@ def _reservation_row(
                 attempt_identity.record_value(request, "feedback"),
             ),
         )
-        or (row[3], row[4], row[5], row[6], row[7]) != expected
+        or (row[3], row[4], row[5], _batch(row[6])[0], row[7]) != expected
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: the wave base reserved another dispatch"

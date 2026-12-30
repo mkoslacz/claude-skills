@@ -3403,6 +3403,75 @@ class InRoundImplementObservationTests(RedispatchFixture):
             reserve=False,
         )
 
+    def test_a_narrower_repair_cannot_take_a_card_again_under_another_writer(
+        self,
+    ) -> None:
+        """16.15.0: a joined repair was `Agent 1`; its card alone went out again as `Agent 2`."""
+        self.guide.write_text(self.guide.read_text().replace("`b.py`", "`a.py`"))
+        report = self.root / "docs/impl-guides/guide-verify-report-20261126-1300.md"
+        report.write_text(
+            f"**Source:** `{self.guide_ref}`, `docs/impl-guides/impl.md`, `none`\n\n"
+            "## Card verification\n\n| Card | Status |\n|---|---|\n"
+            f"| {self.guide_ref}#IMPL-1 | partial |\n| {self.guide_ref}#IMPL-2 | partial |\n"
+        )
+        self.commit()
+        feedback = report.relative_to(self.root).as_posix()
+
+        def repair(
+            cycle: int, wave: int, agent: str, cards: list[str], reserve: bool = False
+        ) -> dict[str, object]:
+            return budget.admit(
+                root=self.root,
+                guide=self.guide,
+                wave=wave,
+                agents=[agent],
+                request=self.request("repair", cycle, feedback=feedback),
+                reserve=reserve,
+                cards=cards,
+                verification=feedback,
+            )
+
+        # Before the joined repair either card is free, whoever writes it.
+        self.assertEqual(1, repair(1, 2, "Agent 2", ["IMPL-2"])["used"])
+        repair(1, 1, "Agent 1", ["IMPL-1", "IMPL-2"], reserve=True)
+        self.assertEqual("Agent 1 [IMPL-1 IMPL-2]", self.last_row()[6])
+        for wave in (1, 2):
+            with (
+                self.subTest(wave=wave),
+                self.assertRaises(budget.InnerRedispatchError) as caught,
+            ):
+                repair(1, wave, "Agent 2", ["IMPL-2"])
+            # The limit is spent, so the refusal names the operator's grant.
+            self.assertEqual(
+                "INNER_REDISPATCH: repeated hunt/repair needs the next cycle; no extra "
+                f"launch in a spent pass; {next_step(budget.AMEND_COMMAND)}",
+                str(caught.exception),
+            )
+
+    def last_row(self) -> tuple[str, ...]:
+        return budget._rows(self.git("show", "HEAD:ledger.md"))[-1]
+
+    def test_a_row_without_cards_is_read_by_its_writers_alone(self) -> None:
+        """Every ledger written before the cards were recorded keeps its answers."""
+
+        def row(wave: int, cell: str) -> tuple[str, ...]:
+            return ("g", "v", "1", "1", "repair", str(wave), cell, "d", "e")
+
+        old, new = row(1, "Agent 1,Agent 3"), row(1, "Agent 1 [IMPL-1 IMPL-5]")
+        for rows, wave, agent, cards, repeats in (
+            ([old], 1, "Agent 3", ["IMPL-5"], True),
+            ([old], 1, "Agent 2", ["IMPL-1"], False),
+            ([old], 2, "Agent 1", ["IMPL-1"], False),
+            ([new], 1, "Agent 1", ["IMPL-9"], True),
+            ([new], 2, "Agent 5", ["IMPL-5"], True),
+            ([new], 2, "Agent 5", ["IMPL-6"], False),
+        ):
+            with self.subTest(cell=rows[0][6], wave=wave, agent=agent, cards=cards):
+                self.assertEqual(
+                    rows if repeats else [],
+                    budget._repeated_batch(rows, wave, [agent], cards),
+                )
+
     def test_a_closed_round_observation_still_spends_the_initial_attempt(
         self,
     ) -> None:
