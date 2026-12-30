@@ -2750,6 +2750,32 @@ def prepare(
                 f"WAVE_DRIVER_BASE: a reserved wave starts at HEAD {head}, not {base}; "
                 + next_step(_driver("prepare", guide, wave, head))
             )
+        waiting = (
+            _open_wave(
+                records_root,
+                {
+                    "guide": str(
+                        guide_path.relative_to(root)
+                        if guide_path.is_relative_to(root)
+                        else guide_path
+                    ),
+                    "verification": verification,
+                    "measurement_repairs": measurement_repairs,
+                    "attempt_context": attempt_context and str(attempt_context),
+                    "resumes": resumes,
+                },
+                wave,
+            )
+            if verification
+            else None
+        )
+        if waiting is not None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OPEN_WAVE: wave {waiting[0]} ({waiting[1]}) of this repair is "
+                "not closed; a wave prepared now starts inside its range, and the round "
+                "cannot be closed with both; "
+                + next_step(_driver("close-round", *waiting))
+            )
         reservation = inner_redispatch.admit(
             root=root,
             guide=guide_path,
@@ -6704,6 +6730,44 @@ def _attempt_earlier_runs(
         ),
         key=lambda run: attempt_identity.record_value(run[1], "wave"),
     )
+
+
+def _agent_cards(launch: Mapping[str, Any]) -> set[str]:
+    return {
+        card
+        for agent in launch.get("agents") or ()
+        for card in attempt_identity.record_value(agent, "cards") or ()
+    }
+
+
+def _open_wave(
+    records_root: Path, declared: Mapping[str, Any], wave: int
+) -> tuple[int, str] | None:
+    """A run of another wave of this attempt that no close has ended yet.
+
+    Running a wave again waits for nothing: two waves an older version prepared
+    side by side would otherwise wait for each other.
+    """
+
+    runs = _attempt_earlier_runs(records_root, "", declared, ())
+    if any(attempt_identity.record_value(row[1], "wave") == wave for row in runs):
+        return None
+    receipted: set[str] = set()
+    for _run, _launch, path in runs:
+        try:
+            receipts = json.loads(path.read_text(encoding="utf-8")).get("receipts")
+        except (OSError, ValueError, AttributeError):
+            continue
+        receipted.update(
+            card
+            for row in receipts or ()
+            for card in attempt_identity.record_value(row, "cards") or ()
+        )
+    for run, launch, path in runs:
+        number = attempt_identity.record_value(launch, "wave")
+        if not path.is_file() and not _agent_cards(launch) <= receipted:
+            return number, run
+    return None
 
 
 def round_base(

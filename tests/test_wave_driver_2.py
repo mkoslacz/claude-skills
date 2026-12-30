@@ -10324,6 +10324,33 @@ class AttemptContextIdentityTests(unittest.TestCase):
             )
         self.assertEqual(["w1", "w2", "w3b"], sorted(run for run, _l, _p in runs))
 
+    def test_only_an_unclosed_other_wave_of_the_attempt_is_open(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            records = Path(temporary)
+            declared = self.attempt_waves(records)
+            for run, card in (("wave1", 1), ("wave2", 2), ("wave3", 3)):
+                path = records / run / subject.LAUNCH_INPUT_NAME
+                launch = json.loads(path.read_text(encoding="utf-8"))
+                launch["agents"] = [{"cards": [f"IMPL-{card}"]}]
+                path.write_text(json.dumps(launch), encoding="utf-8")
+            (records / "wave3" / subject.LAUNCH_INPUT_NAME).unlink()
+            self.assertIsNone(subject._open_wave(records, declared, 3))
+            (records / "wave1" / "collect.json").unlink()
+            self.assertEqual((1, "wave1"), subject._open_wave(records, declared, 3))
+            # Two waves left open by an older version do not wait for each other.
+            (records / "wave2" / "collect.json").rename(records / "kept.json")
+            self.assertEqual(
+                "wave1", (subject._open_wave(records, declared, 3) or "")[1]
+            )
+            for wave in (1, 2):
+                self.assertIsNone(subject._open_wave(records, declared, wave))
+            # Receipts of another close end the open wave too.
+            (records / "wave2" / "collect.json").write_text(
+                json.dumps({"receipts": [{"cards": ["IMPL-1", "IMPL-2"]}]}),
+                encoding="utf-8",
+            )
+            self.assertIsNone(subject._open_wave(records, declared, 3))
+
     def attempt_waves(self, records: Path) -> dict[str, Any]:
         """Waves 1 and 2 of one attempt, each naming one context at its own path.
 

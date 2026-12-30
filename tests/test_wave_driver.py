@@ -6332,6 +6332,34 @@ class WriterTestScopeAdmissionTests(GitFixture):
                 cards=["IMPL-2"],
                 verification="docs/impl-guides/verification.md",
             )
+        # The next wave of this repair waits for the close, before it reserves.
+        with (
+            patch.object(inner_redispatch, "admit") as reserving,
+            patch.object(round_evidence, "repair_dispatch_context"),
+            patch.object(
+                round_evidence, "repair_guide_text", return_value=LAUNCHABLE_GUIDE
+            ),
+            self.assertRaisesRegex(
+                subject.WaveDriverError,
+                r"^WAVE_DRIVER_OPEN_WAVE: wave 1 \(repair\) .* close-round 1 repair$",
+            ),
+        ):
+            subject.prepare(
+                root=self.root,
+                claude_catalogue=self.claude_catalogue,
+                guide=Path(GUIDE_PATH),
+                wave=2,
+                base=self.base,
+                records_root=self.records_root,
+                run_id="next",
+                execution_budget=budget,
+                cards=["IMPL-3"],
+                verification="docs/impl-guides/verification.md",
+            )
+        self.assertEqual(
+            [], [c for c in reserving.call_args_list if c.kwargs.get("reserve", True)]
+        )
+        self.assertFalse((self.records_root / "next").exists())
         self.assertEqual([row["name"] for row in record["agents"]], ["Agent 2"])
         calls = json.loads(Path(record["calls"]).read_text())
         self.assertEqual(calls[0]["writer_dispatch"]["test_scope"]["cards"], ["IMPL-2"])

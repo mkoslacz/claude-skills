@@ -33,7 +33,8 @@ this guide's own exact verification head admitted by repair-preflight. It is nev
 previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. A repair cycle numbers the attempts of one `(guide, feedback)`
 pair: every wave of one attempt reserves that attempt's cycle, the next attempt of the pair takes
-the next integer, and an operator grant raises the limit, not the numbering. The request is launch
+the next integer, and an operator grant raises the limit, not the numbering. Close each wave of a repair before
+you prepare the next one. The request is launch
 input, not a state store.
 The record is the live ledger that `round_close.py open-cycle` created and committed
 with the package (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
