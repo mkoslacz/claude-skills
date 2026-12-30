@@ -97,6 +97,7 @@ LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
 # one definition of its bound, and both `analyze` and the dispatcher read it.
 INLINE_REPAIR_TRAILER = "Inline-repair"
 INLINE_REPAIR_LINES = 20
+INLINE_TEST_REMOVALS = 3
 INLINE_REPAIR_FORMAT = (
     f"--format=%H%n%(trailers:key={INLINE_REPAIR_TRAILER},valueonly,unfold)"
 )
@@ -2850,9 +2851,9 @@ def inline_repair_bound(
     """Why one inline repair's change set exceeds its bound, or ``None``.
 
     Up to two primary files share the added and removed line budgets;
-    the finding must name one of them. A supplementary test has its own removal
-    budget. A named test can be primary when the repair changes only tests.
-    Lifecycle artifacts and dependency manifests are excluded.
+    the finding must name one of them. A supplementary test may lose at most
+    ``INLINE_TEST_REMOVALS`` lines. A named test can be primary when the repair
+    changes only tests. Lifecycle artifacts and dependency manifests are excluded.
     ``numstat`` is
     ``(added, removed, path)`` per changed path as Git prints it, so a binary
     path's ``-`` is no number; ``named`` is the text of the finding's own
@@ -2869,8 +2870,9 @@ def inline_repair_bound(
 
     tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
     primary = [row for row in numstat if row not in tests]
-    if len(tests) == 2 and not primary:
-        named_test = next(
+    if not primary:
+        # The test that loses most needs the primary budget, whatever Git's order.
+        named_test = max(
             (
                 row
                 for row in tests
@@ -2880,7 +2882,8 @@ def inline_repair_bound(
                     for count in row[:2]
                 )
             ),
-            None,
+            key=lambda row: int(row[1]),
+            default=None,
         )
         if named_test is not None:
             tests.remove(named_test)
@@ -2890,11 +2893,11 @@ def inline_repair_bound(
     for added, removed, path in tests:
         if (
             not (added.isdigit() and removed.isdigit())
-            or int(removed) > INLINE_REPAIR_LINES
+            or int(removed) > INLINE_TEST_REMOVALS
         ):
             return (
                 f"it changes {path} without a numeric diff or removes more than "
-                f"{INLINE_REPAIR_LINES} test lines"
+                f"{INLINE_TEST_REMOVALS} test lines"
             )
     for added, removed, path in primary:
         if not (added.isdigit() and removed.isdigit()):

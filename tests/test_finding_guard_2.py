@@ -4282,7 +4282,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             "a test that removes twenty-one lines": (
                 "tests/test_mod.py",
                 "def test_value_1():\n    pass\n",
-                "removes more than 20 test lines",
+                "removes more than 3 test lines",
             ),
             "a lifecycle artifact": (
                 "docs/audits/review.md",
@@ -4389,11 +4389,15 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 [
                     ("11", "2", "pkg/mod.py"),
                     ("9", "18", "pkg/other.py"),
-                    ("100", "20", "tests/test_mod.py"),
+                    ("100", "3", "tests/test_mod.py"),
                 ],
                 None,
             ),
             "eight lines": ([("8", "8", "pkg/mod.py")], None),
+            "a supplementary test that loses four lines": (
+                [("1", "1", "pkg/mod.py"), ("9", "4", "tests/test_mod.py")],
+                "removes more than 3 test lines",
+            ),
             "twenty-one additions across primary files": (
                 [("11", "2", "pkg/mod.py"), ("10", "18", "pkg/other.py")],
                 "primary files exceed 20",
@@ -4473,15 +4477,23 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_test_pair_requires_a_named_primary_within_its_own_bound(self) -> None:
         primary = ("20", "20", "tests/test_primary.py")
-        supplementary = ("25", "20", "tests/test_supplementary.py")
+        supplementary = ("25", "3", "tests/test_supplementary.py")
         for rows in ([primary, supplementary], [supplementary, primary]):
             with self.subTest(rows=rows):
                 self.assertIsNone(GUARD.inline_repair_bound(rows, primary[2]))
                 self.assertIsNotNone(GUARD.inline_repair_bound(rows, ""))
+        # One named test alone has the primary budget; of two, the larger loss takes it.
+        self.assertIsNone(GUARD.inline_repair_bound([primary], primary[2]))
+        self.assertIsNotNone(GUARD.inline_repair_bound([primary], ""))
+        both = [("5", "2", "tests/test_other.py"), primary]
+        for rows in (both, both[::-1]):
+            self.assertIsNone(
+                GUARD.inline_repair_bound(rows, f"{both[0][2]} {primary[2]}")
+            )
         for rows in (
             [("21", "20", primary[2]), supplementary],
             [("20", "21", primary[2]), supplementary],
-            [primary, ("25", "21", supplementary[2])],
+            [primary, ("25", "4", supplementary[2])],
             [primary, supplementary, ("1", "0", "tests/test_third.py")],
         ):
             with self.subTest(rows=rows):
@@ -4549,8 +4561,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         )
         for required in (
             "up to two primary files, with at most 20 added and 20 removed lines",
-            "One supplementary test file may have unlimited additions and at most 20 removed lines.",
-            "A test-only repair with two paths must count a named test within the primary budget.",
+            "One supplementary test file may have unlimited additions and at most 3 removed lines.",
+            "In a test-only repair a named test may take the primary budget instead.",
             "Lifecycle artifacts and dependency manifests are excluded.",
             "their number has no limit",
             "Never between a protected verifier's or outcome owner's start and its "

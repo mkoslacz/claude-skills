@@ -14,8 +14,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
 - **The bound.** The operator raised it on 2026-12-30, as relayed by the supervising session.
   One commit may change up to two primary files, with at most 20 added and 20 removed lines
   across both. The finding's own `## Findings` or `## Expected effects` row names at least one.
-  One supplementary test file may have unlimited additions and at most 20 removed lines.
-  A test-only repair with two paths must count a named test within the primary budget.
+  One supplementary test file may have unlimited additions and at most 3 removed lines.
+  In a test-only repair a named test may take the primary budget instead.
   The same bound applies at staged
   admission and committed validation. Lifecycle artifacts and dependency manifests are excluded.
   Each attempt meets the bound by itself; their number has no limit. The finding's published `Read how` is an executable command.
