@@ -3376,6 +3376,33 @@ class InRoundImplementObservationTests(RedispatchFixture):
                     str(caught.exception),
                 )
 
+    def test_the_next_repair_cycle_is_the_one_admission_takes(self) -> None:
+        """`batch_repair_cycle` answers what `admit` admits, before anything is reserved."""
+
+        def lawful(wave: int, agent: str) -> int | None:
+            return budget.batch_repair_cycle(
+                self.root,
+                self.guide_ref,
+                self.guide.read_text(),
+                self.request(),
+                wave,
+                [agent],
+            )
+
+        self.assertEqual(1, lawful(1, "Agent 1"))
+        self.admit(self.request("repair", 1, dispatch="repair-1"))
+        # The batch had its repair; another wave still takes the same cycle.
+        self.assertIsNone(lawful(1, "Agent 1"))
+        self.assertEqual(1, lawful(2, "Agent 2"))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "BLOCKED"):
+            self.admit(self.request("repair", 2, dispatch="repair-2"), reserve=False)
+        self.admit(
+            self.request("repair", 1, dispatch="repair-3"),
+            wave=2,
+            agents=("Agent 2",),
+            reserve=False,
+        )
+
     def test_a_closed_round_observation_still_spends_the_initial_attempt(
         self,
     ) -> None:

@@ -3617,6 +3617,29 @@ class NativeRecordRetentionTests(GitFixture):
             [row["owner"] for row in result["retained"]],
         )
 
+    def test_a_refused_report_at_a_spent_limit_names_the_operators_grant(self) -> None:
+        launch = json.loads((self.run_dir / subject.LAUNCH_INPUT_NAME).read_text())
+        asked: list[list[str]] = []
+
+        def spent(*arguments: Any) -> bool:
+            asked.append(list(arguments[-1]))
+            return True
+
+        with (
+            patch.object(subject, "_repair_spent", side_effect=spent),
+            self.assertRaises(subject.WaveDriverError) as error,
+        ):
+            self._retain_with_first_reply("IMPL-1: DONE\nTerminal state: complete")
+        route = str(error.exception).rpartition("Next: ")[2]
+        self.assertEqual(
+            ["inner_redispatch.py", "--guide", launch["guide"], "--amend-request"],
+            [
+                Path(word).name if index == 0 else word
+                for index, word in enumerate(shlex.split(route)[1:5])
+            ],
+        )
+        self.assertEqual([["Agent 1"]], asked)
+
     def test_retain_admits_a_card_reported_as_blocked(self) -> None:
         result = self._retain_with_first_reply(
             "Agent 1 — Workstream A — complete\nIMPL-1: BLOCKED\nTerminal state: complete"

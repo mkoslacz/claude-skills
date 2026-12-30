@@ -219,6 +219,7 @@ retains transcripts, commits writers, runs `close` (with `--final` gates/reading
 failure, and writes `<run>/close-round/handover.md`; start next round fresh from it. `launch-verify`
 writes verifier inputs. Zero commits end `wave N: blocked — no writer commit` (no gate/report/verify). A `FAILED`
 card gets one same-wave `prepare --cards` repair redispatch (widen via `--decisions`) within the internal limit.
+`BLOCKED` reads as `FAILED`. With no repair left, the close goes on and the card is reported and verified as not done.
 
 **`worker-eperm-preflight`** Before card work, each writer lists its source directories and
 opens existing inputs for reading. On EPERM it marks each affected card `FAILED` and prints,

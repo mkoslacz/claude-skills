@@ -1511,6 +1511,37 @@ def next_repair_cycle(ledger: Path, guide: str, feedback: str, dispatch: str) ->
     )
 
 
+def batch_repair_cycle(
+    root: Path,
+    guide: str,
+    guide_text: str,
+    request: Mapping[str, Any],
+    wave: int,
+    agents: Sequence[str],
+) -> int | None:
+    """The cycle the next repair of this writer batch takes, or None at the limit.
+
+    Read from the ledger at HEAD with the rules `admit` applies to a repair: the
+    current cycle until this batch had its repair in it, then the next one.
+    """
+    text = _git(root, "show", f"HEAD:{request['record']}")
+    feedback = str(attempt_identity.record_value(request, "feedback"))
+    attempt = _pair_identity(guide, feedback)
+    same = [
+        row
+        for row in _rows(text)
+        if not attempt_identity.compare(_pair_identity(*row[:2]), attempt)
+    ]
+    used = max((int(row[3]) for row in same), default=0)
+    repaired = any(
+        row[4] == "repair" and int(row[3]) == used
+        for row in _repeated_batch(same, wave, agents)
+    )
+    cycle = used + int(used == 0 or repaired)
+    effective = _effective_limit(text, guide, feedback, limit_from_plan(guide_text))
+    return cycle if cycle <= effective else None
+
+
 def admit(
     *,
     root: Path,

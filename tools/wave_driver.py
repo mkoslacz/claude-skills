@@ -43,7 +43,8 @@ import sys
 import tempfile
 from io import BytesIO, TextIOWrapper
 from itertools import takewhile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import partial
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -139,6 +140,73 @@ NEXT_REPAIR = _driver(
     "<base>",
     "--execution-budget <request with kind repair>",
 )
+
+
+def _card_agents(
+    launches: Iterable[Mapping[str, Any]], cards: Sequence[str]
+) -> list[str]:
+    """The agents these launch inputs name for *cards*."""
+    return [
+        str(agent["name"])
+        for launch in launches
+        for agent in launch.get("agents") or ()
+        if isinstance(agent, Mapping)
+        and agent.get("name")
+        and set(
+            map(
+                tier.normalise_card, attempt_identity.record_value(agent, "cards") or ()
+            )
+        )
+        & set(cards)
+    ]
+
+
+def _repair_spent(
+    root: Path, run_dir: Path, launch: Mapping[str, Any], agents: Sequence[str]
+) -> bool:
+    """Whether the committed ledger leaves these writers no repair dispatch.
+
+    A run without an execution budget has no limit here. A budget that cannot be
+    read leaves `prepare` as the route: its own refusal names what to correct.
+    """
+    try:
+        request = inner_redispatch.calls_budget(
+            json.loads((run_dir / CALLS_NAME).read_text(encoding="utf-8"))
+        )
+        if not isinstance(request, Mapping):
+            return False
+        guide = str(launch["guide"])
+        cycle = inner_redispatch.batch_repair_cycle(
+            root,
+            guide,
+            read_artifact(root, physical_path(root, guide), encoding="utf-8"),
+            request,
+            int(attempt_identity.record_value(launch, "wave")),
+            agents,
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return cycle is None
+
+
+def _repair_route(
+    root: Path,
+    run_dir: Path,
+    launch: Mapping[str, Any],
+    agents: Sequence[str],
+    route: str = NEXT_REPAIR,
+) -> str:
+    """*route*, a repair `prepare`, or at a spent limit the operator's grant.
+
+    Only the operator raises the limit: the grant quotes the operator's own message,
+    and `prepare` admits the repair after it.
+    """
+    if not _repair_spent(root, run_dir, launch, agents):
+        return route
+    return (
+        f"{_tool('inner_redispatch.py')} --guide {shlex.quote(str(launch['guide']))} "
+        "--amend-request <request quoting the operator message that grants another repair cycle>"
+    )
 
 
 def _preflight_route(tools: Path, inventory: Path) -> str:
@@ -3527,9 +3595,15 @@ def _declared_writer_cards(launch: Mapping[str, Any]) -> dict[str, list[str]]:
 
 
 def _require_writer_report(
-    agent: str, rows: Sequence[Mapping[str, Any]], cards: Sequence[str]
+    agent: str,
+    rows: Sequence[Mapping[str, Any]],
+    cards: Sequence[str],
+    route: Callable[[], str],
 ) -> None:
-    """Refuse a native writer whose final reply is no workstream report for its cards."""
+    """Refuse a native writer whose final reply is no workstream report for its cards.
+
+    ``route`` gives the refusal's command and is asked only when it refuses.
+    """
 
     from tools import workflow_codex
 
@@ -3553,7 +3627,7 @@ def _require_writer_report(
     if problem:
         raise WaveDriverError(
             f"WAVE_DRIVER_WRITER_REPORT: {agent} returned no workstream report for "
-            f"{', '.join(cards)}: {problem}; " + next_step(NEXT_REPAIR)
+            f"{', '.join(cards)}: {problem}; " + next_step(route())
         )
 
 
@@ -3614,6 +3688,9 @@ def retain_workflow_records(
     from tools.workflow_codex import STAGE_ROLES
 
     declared_cards = _declared_writer_cards(launch)
+
+    def repair_route(agent: str) -> str:
+        return _repair_route(Path(str(launch.get("root"))), run_dir, launch, [agent])
 
     expected_by_call: list[tuple[str, Path, object, list[tuple[str, Path, str]]]] = []
     for call in calls:
@@ -3827,7 +3904,9 @@ def retain_workflow_records(
             # dropped would hide a return. A delegated stage has its own resume.
             route: str | None
             if role == "writer":
-                route = NEXT_REPAIR if matches else _driver("resume", run_dir.name)
+                route = (
+                    repair_route(agent) if matches else _driver("resume", run_dir.name)
+                )
             else:
                 route = (
                     None
@@ -3955,6 +4034,7 @@ def retain_workflow_records(
                 agent,
                 _jsonl_rows(chosen[0], snapshot=chosen[1]),
                 declared_cards.get(agent, ()),
+                partial(repair_route, agent),
             )
             continue
         try:
@@ -4153,8 +4233,18 @@ def resume_run(
             f"WAVE_DRIVER_RESUME: launch files are unreadable: {detail}; "
             + next_step(route)
         ) from error
-    repair = _driver(
-        "prepare", guide, wave, head, "--execution-budget <request with kind repair>"
+    repair = _repair_route(
+        root,
+        run_dir,
+        launch,
+        names,
+        _driver(
+            "prepare",
+            guide,
+            wave,
+            head,
+            "--execution-budget <request with kind repair>",
+        ),
     )
 
     for call in calls:
@@ -7996,14 +8086,18 @@ def validate_recovery_selection(
 
 
 def _worker_redispatch_arguments(
-    run: Path, launch: Mapping[str, Any], *, recovery: bool
+    run: Path,
+    launch: Mapping[str, Any],
+    *,
+    recovery: bool,
+    agents: Sequence[str] = (),
 ) -> list[str] | None:
     """Keep the original attempt and give its continuation a separate cost row."""
     calls = json.loads((run / CALLS_NAME).read_text())
     request = inner_redispatch.calls_budget(calls)
     if not isinstance(request, Mapping):
         return []
-    if request["kind"] != "planned" or (recovery and "recovery" in request):
+    if recovery and (request["kind"] != "planned" or "recovery" in request):
         return None
     dispatch = attempt_identity.record_value(request, "dispatch")
     budget = {
@@ -8011,7 +8105,20 @@ def _worker_redispatch_arguments(
         "feedback": attempt_identity.record_value(request, "feedback"),
         "dispatch": dispatch + (".read-recovery" if recovery else ".repair"),
         "kind": "planned" if recovery else "repair",
-        "cycle": 0 if recovery else 1,
+        "cycle": 0
+        if recovery
+        else inner_redispatch.batch_repair_cycle(
+            Path(launch["root"]),
+            launch["guide"],
+            read_artifact(
+                Path(launch["root"]),
+                physical_path(Path(launch["root"]), launch["guide"]),
+                encoding="utf-8",
+            ),
+            request,
+            attempt_identity.record_value(launch, "wave"),
+            agents,
+        ),
     }
     if recovery:
         budget["recovery"] = {"dispatch": dispatch, "run": str(run.resolve())}
@@ -8069,8 +8176,13 @@ def _failed_cards_for_redispatch(
     collections: Sequence[Path],
     root: Path | None = None,
     environment_refusals: dict[str, list[str]] | None = None,
+    undelivered: list[str] | None = None,
 ) -> list[str]:
-    """Return wave cards whose writer returned FAILED and that still owe one repair redispatch (OP-06)."""
+    """Return wave cards whose writer returned FAILED and that still owe one repair redispatch (OP-06).
+
+    ``undelivered`` receives the other failed cards: no dispatch of this attempt is
+    left for them, so they go to the report and the verification as not done.
+    """
 
     from tools import inner_redispatch
 
@@ -8084,9 +8196,6 @@ def _failed_cards_for_redispatch(
         limit = inner_redispatch.limit_from_plan(guide_text)
     except inner_redispatch.InnerRedispatchError:
         limit = inner_redispatch.DEFAULT_LIMIT
-    if limit <= 0:
-        return []
-
     failed = [
         card
         for card in dict.fromkeys([*_delegated_unfixed_failed_cards(closed), *native])
@@ -8095,6 +8204,22 @@ def _failed_cards_for_redispatch(
 
     if not failed:
         return []
+
+    launches = [launch for _run, launch in runs]
+    due = (
+        [
+            card
+            for card in failed
+            if not _repair_spent(
+                root or Path(),
+                records_root / run_id,
+                declared,
+                _card_agents(launches, [card]),
+            )
+        ]
+        if limit > 0
+        else []
+    )
 
     # One redispatch per card per attempt: exclude cards already attempted in an earlier
     # pass of this same wave within the same attempt.
@@ -8120,7 +8245,10 @@ def _failed_cards_for_redispatch(
                     for card in _wave_cards(guide_text, wave):
                         attempted.add(tier.normalise_card(card))
             prior_same_wave_cards.update(attempted - prior_denials.keys())
-    return [card for card in failed if card not in prior_same_wave_cards]
+    due = [card for card in due if card not in prior_same_wave_cards]
+    if undelivered is not None:
+        undelivered.extend(card for card in failed if card not in due)
+    return due
 
 
 def _archive_gate_artifacts(directory: Path, name: str) -> None:
@@ -9308,10 +9436,12 @@ def close_round(
             )
     integrated = final_head or str(closed.get("integration_head") or "")
     environment_refusals: dict[str, list[str]] = {}
+    undelivered: list[str] = []
     failed_cards_redispatch = (
         _failed_cards_for_redispatch(
             root=root,
             environment_refusals=environment_refusals,
+            undelivered=undelivered,
             records_root=records_root,
             run_id=run_id,
             wave=wave,
@@ -9534,6 +9664,16 @@ def close_round(
             "`round_evidence.py capture --unadmitted <act>`, then `close-round --writer "
             "<commit> --capture <capture>` with the collect flags it prints."
         )
+        if undelivered and _repair_spent(
+            root, run_dir, launched, _card_agents([launched], undelivered)
+        ):
+            next_command = _repair_route(
+                root, run_dir, launched, _card_agents([launched], undelivered)
+            )
+            next_note += (
+                " This attempt's internal redispatch limit is spent: a re-dispatch is "
+                "admitted only after the operator's grant above."
+            )
     elif failed_cards_redispatch:
         cards_arg = ",".join(failed_cards_redispatch)
         next_command = (
@@ -9542,7 +9682,15 @@ def close_round(
             f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
         )
         if (run_dir / CALLS_NAME).is_file():
-            arguments = _worker_redispatch_arguments(run_dir, launched, recovery=False)
+            arguments = _worker_redispatch_arguments(
+                run_dir,
+                launched,
+                recovery=False,
+                agents=_card_agents(
+                    (launch for _run, launch in [(run_id, launched), *runs[1:]]),
+                    failed_cards_redispatch,
+                ),
+            )
             if arguments:
                 next_command += " " + shlex.join(arguments)
         next_note = (
@@ -9588,6 +9736,12 @@ def close_round(
                 f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
             )
             next_note = f"The guide has no agent line after wave {wave}: run the final close (official gates and readings)."
+    if undelivered and status == "ok":
+        next_note += (
+            f" Not done: {', '.join(undelivered)}. Their writer returned them as FAILED or "
+            "BLOCKED and this attempt has no repair dispatch left for them, so the "
+            "implementation report and the verification carry them as not done."
+        )
     rows = "\n".join(
         f"| {number} | {step.name} | {step.status} | {step.exit_code if step.exit_code is not None else ''} | {_table_cell(step.detail)} |"
         for number, step in enumerate(log.steps, 1)
@@ -9682,6 +9836,7 @@ def close_round(
         "wave_reach": wave_reach,
         "remaining_wave_admissions": remaining_admissions,
         "failed_cards_redispatch": failed_cards_redispatch,
+        "undelivered_cards": undelivered,
         "worker_environment_refusals": environment_refusals,
         "stage_row": stage_row,
     }

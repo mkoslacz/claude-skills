@@ -3352,6 +3352,60 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual([], result_full_prior["failed_cards_redispatch"])
         self.assertEqual("2", shlex.split(result_full_prior["next_command"])[4])
 
+    def test_a_blocked_card_at_a_spent_limit_never_holds_the_close(self) -> None:
+        """Defect of 2026-12-30: a repair wave's undone card at limit 1/1 stopped the wave."""
+        self.worker_return(
+            0,
+            "IMPL-1: BLOCKED\n  Root cause/Fix: the operator said no\nTerminal state: complete",
+        )
+        self.worker_return(1, "IMPL-2: OK\nTerminal state: complete")
+        code, first, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, first["status"]), err)
+        # While a repair is left, BLOCKED owes it exactly as FAILED does.
+        self.assertEqual(
+            (["IMPL-1"], []),
+            (first["failed_cards_redispatch"], first["undelivered_cards"]),
+        )
+        code, out, err = drive(*self.handed(first)[2:], "--run-id", "repair-run")
+        self.assertEqual(0, code, err)
+        self.run_dir = Path(out.strip()).parent
+        self.worker_return(0, "IMPL-1: BLOCKED\nTerminal state: complete")
+        (self.run_dir / "worktrees/A/src/a.py").write_text("repaired\n")
+        close = (
+            *("close-round", "1", "repair-run", "--root", str(self.root)),
+            *("--records-root", str(self.records_root)),
+            *("--toolkit", str(self.toolkit), "--records", str(self.records)),
+            *("--skip", "retain=fixture", "--skip", "commit=fixture"),
+        )
+        # A verification's repair is its attempt's first run: no earlier run holds
+        # the card, so only the ledger's spent limit answers.
+        with patch.object(subject, "_attempt_earlier_runs", return_value=[]):
+            code, out, err = drive(*close)
+            self.assertEqual(0, code, err)
+            spent = json.loads(out)
+            with patch.object(
+                subject.inner_redispatch, "_effective_limit", return_value=2
+            ):
+                code, out, err = drive(*close)
+            self.assertEqual(0, code, err)
+        self.assertEqual(
+            ("ok", [], ["IMPL-1"]),
+            (
+                spent["status"],
+                spent["failed_cards_redispatch"],
+                spent["undelivered_cards"],
+            ),
+        )
+        self.assertNotIn("--cards", shlex.split(spent["next_command"]))
+        # A raised limit owes the repair again, at the next cycle.
+        raised = json.loads(out)
+        self.assertEqual(["IMPL-1"], raised["failed_cards_redispatch"])
+        words = shlex.split(raised["next_command"])
+        request = json.loads(
+            Path(words[words.index("--execution-budget") + 1]).read_text()
+        )
+        self.assertEqual(("repair", 2), (request["kind"], request["cycle"]))
+
     def test_delegated_failed_cards_redispatch_and_skip_fixed_by(self) -> None:
         launch = json.loads((self.run_dir / "launch-input.json").read_text())
         guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
