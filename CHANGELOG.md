@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.15.1] - 2026-12-31
+
+Repairs only. One word in a writer's report no longer stops the finished work of the other cards.
+
+### Fixed
+- **`BLOCKED` in a writer's report closed the whole wave.** `close-round` knew only `OK` and `FAILED`, so a single `IMPL-23: BLOCKED` refused five finished cards beside it. `BLOCKED` now means what `FAILED` means: the card is not done. The command says so in a warning.
+- **A spent repair limit led into a dead end.** After a card that was not done, `close-round` named `prepare`, which then refused because the limit was used up. The close now goes on. It lists the cards that are not done, and the report and the verification carry them that way.
+- **A refusal at a spent limit names a route that works.** When a writer's report cannot be read and no repair is left, the refusal names the command for the operator's own grant instead of `prepare`.
+- **An undone card could be missing from the lists.** When a writer returned its report through `SubagentHandback`, `close-round` accepted it but listed none of its undone cards.
+- An operator's grant now counts also when the plan's own limit is 0.
+- While repairs are left, the `prepare` that `close-round` prints after a repair wave carries the right attempt number.
+
+### No longer accepted
+- Two words given as one status, such as `OK/FAILED` or `OK or FAILED`. They used to count as the first word.
+
+### Unchanged
+- The repair limit, and that only the operator can raise it. Any other status word, a missing status or two different ones for one card are still refused. The independent verification reads every card.
+
+### Known and still open
+- After one repair wave that joined cards of several agents, a hand-written `--execution-budget` can reserve some of the same cards again without the operator's grant. 16.15.0 behaves the same.
+- The prepared implementation report leaves out two parts its own check asks for: the `Measurement repair supplement` line and the `Class sweeps` table. Until this is repaired, its author adds both under `Deviations from plan`.
+- When one card of a writer is not done, the report's author gets the path of that writer's report, not its text.
+
 ## [16.15.0] - 2026-12-30
 
 After a verification everything is repaired in one wave and closed once. Small repairs need no wave at all, and the toolkit fills in or warns where nothing can be lost.
