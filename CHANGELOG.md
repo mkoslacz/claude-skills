@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.14.5] - 2026-12-30
+
+A repair only. Two waves of one repair can no longer be prepared side by side, because such a round cannot be closed.
+
+### Fixed
+- **`prepare` let a repair round run into a dead end.** It accepted the next wave of a repair while the earlier one was still open. Both waves closed on their own, and then `close-round --final` refused every order with `collections have no sequential base`. `prepare` now refuses the second wave with `WAVE_DRIVER_OPEN_WAVE`, before it reserves anything, and names the `close-round` to run first.
+
+### No longer accepted
+- Preparing the next wave of a repair before the previous one is closed. Running a wave again does not wait, and a first attempt is not affected.
+
+### Known and still open
+- A repair round already prepared this way with an older version still cannot be closed, and the new run its refusal names does not help. Its commits and records stay valid; how to end it is the operator's decision.
+
 ## [16.14.4] - 2026-12-30
 
 Repairs only. An answer of the second model with a part missing no longer passes for a whole one.
