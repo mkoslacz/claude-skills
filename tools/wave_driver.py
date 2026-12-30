@@ -162,19 +162,24 @@ def _card_agents(
 
 
 def _repair_spent(
-    root: Path, run_dir: Path, launch: Mapping[str, Any], agents: Sequence[str]
+    root: Path,
+    run_dir: Path,
+    launch: Mapping[str, Any],
+    agents: Sequence[str],
+    plan_limit: int = 1,
 ) -> bool:
     """Whether the committed ledger leaves these writers no repair dispatch.
 
-    A run without an execution budget has no limit here. A budget that cannot be
-    read leaves `prepare` as the route: its own refusal names what to correct.
+    The ledger holds the operator's grants, so it answers over the plan. A run
+    without an execution budget has only *plan_limit*; so has one whose budget
+    cannot be read, where `prepare` names what to correct.
     """
     try:
         request = inner_redispatch.calls_budget(
             json.loads((run_dir / CALLS_NAME).read_text(encoding="utf-8"))
         )
         if not isinstance(request, Mapping):
-            return False
+            return plan_limit <= 0
         guide = str(launch["guide"])
         cycle = inner_redispatch.batch_repair_cycle(
             root,
@@ -185,7 +190,7 @@ def _repair_spent(
             agents,
         )
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return plan_limit <= 0
     return cycle is None
 
 
@@ -7712,6 +7717,7 @@ def _extract_native_return_text(record_path: Path) -> str:
     except OSError:
         return ""
     assistant_chunks: list[str] = []
+    rows: list[Mapping[str, Any]] = []
     parsed_any = False
     for line in raw.splitlines():
         line = line.strip()
@@ -7727,6 +7733,7 @@ def _extract_native_return_text(record_path: Path) -> str:
             codex_native.binding_records(item)
             return codex_native.final_message(Path(item["child_record"])) or ""
         parsed_any = True
+        rows.append(item)
         # Claude Code transcript: {"type": "assistant", "message": {"content": [...]}}
         message = item.get("message")
         if item.get("type") == "assistant" and isinstance(message, Mapping):
@@ -7766,6 +7773,9 @@ def _extract_native_return_text(record_path: Path) -> str:
         # Generic role=assistant fallback.
         if item.get("role") == "assistant" and isinstance(item.get("content"), str):
             assistant_chunks.append(item["content"])
+    # A turn a `SubagentHandback` ended returned its report in that call, as `retain` reads it.
+    if (handback := _workflow_handback(rows)) is not None:
+        return handback
     if assistant_chunks:
         return assistant_chunks[-1]
     return "" if parsed_any else raw
@@ -8206,20 +8216,17 @@ def _failed_cards_for_redispatch(
         return []
 
     launches = [launch for _run, launch in runs]
-    due = (
-        [
-            card
-            for card in failed
-            if not _repair_spent(
-                root or Path(),
-                records_root / run_id,
-                declared,
-                _card_agents(launches, [card]),
-            )
-        ]
-        if limit > 0
-        else []
-    )
+    due = [
+        card
+        for card in failed
+        if not _repair_spent(
+            root or Path(),
+            records_root / run_id,
+            declared,
+            _card_agents(launches, [card]),
+            limit,
+        )
+    ]
 
     # One redispatch per card per attempt: exclude cards already attempted in an earlier
     # pass of this same wave within the same attempt.

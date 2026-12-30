@@ -3303,6 +3303,13 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((0, "ok"), (code, result_zero["status"]), (result_zero, err))
         self.assertEqual([], result_zero["failed_cards_redispatch"])
         self.assertEqual("2", shlex.split(result_zero["next_command"])[4])
+        self.assertEqual(["IMPL-1"], result_zero["undelivered_cards"])
+        # The operator's grant in the ledger answers over the plan's 0.
+        with patch.object(subject.inner_redispatch, "_effective_limit", return_value=1):
+            code, granted, err = self.close_round()
+        self.assertEqual(
+            (0, ["IMPL-1"]), (code, granted["failed_cards_redispatch"]), err
+        )
 
         # Restore limit 1, add a prior same-wave pass for IMPL-1: one redispatch per card per attempt.
         guide_file.write_text(original_guide, encoding="utf-8")
@@ -3405,6 +3412,22 @@ class CloseRoundTests(base.StubToolkitFixture):
             Path(words[words.index("--execution-budget") + 1]).read_text()
         )
         self.assertEqual(("repair", 2), (request["kind"], request["cycle"]))
+
+    def test_an_undone_card_of_a_handback_report_is_listed(self) -> None:
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        record = Path(launch["agents"][0]["record"])
+        record.parent.mkdir(parents=True, exist_ok=True)
+        rows = [
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": "Reporting back."}]},
+            },
+            *base.handback_rows("IMPL-1: BLOCKED\nTerminal state: complete"),
+        ]
+        record.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), err)
+        self.assertEqual(["IMPL-1"], result["failed_cards_redispatch"])
 
     def test_delegated_failed_cards_redispatch_and_skip_fixed_by(self) -> None:
         launch = json.loads((self.run_dir / "launch-input.json").read_text())

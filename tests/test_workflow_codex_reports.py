@@ -192,6 +192,10 @@ class ExecutorReportTests(unittest.TestCase):
             ("IMPL-1: DONE", "malformed card status 'IMPL-1: DONE'"),
             ("IMPL-1: PARTIAL", "malformed card status 'IMPL-1: PARTIAL'"),
             ("IMPL-1: blocked", "malformed card status 'IMPL-1: blocked'"),
+            *(
+                (f"IMPL-1: {words}", "malformed card status 'IMPL-1: ")
+                for words in ("BLOCKED/OK", "OK/BLOCKED", "OK or FAILED", "FAILED | OK")
+            ),
             ("IMPL-1: BLOCKEDISH", "malformed card status 'IMPL-1: BLOCKEDISH'"),
             ("IMPL-2: BLOCKED", "unknown card status IMPL-2"),
             ("No status.", "missing card status IMPL-1"),

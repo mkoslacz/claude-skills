@@ -67,6 +67,8 @@ _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 _CARD_STATUS_LEAD = re.compile("^(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-\\s)")
 _CARD_STATUS = re.compile(
     "(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED|BLOCKED)\\b"
+    # Two words offered as one status, `OK/FAILED` or `OK or FAILED`, state neither.
+    "(?!\\s*(?:/|\\||or\\b)\\s*(?:OK|FAILED|BLOCKED)\\b)"
 )
 # The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
 # names the terminal state when the `Terminal state:` line is absent.
