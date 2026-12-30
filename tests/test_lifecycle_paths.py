@@ -464,6 +464,37 @@ class SinkTests(unittest.TestCase):
                     round_close._history(root, moved, target),
                 )
 
+    def test_history_starts_at_a_copy_and_follows_its_later_move_and_merge(
+        self,
+    ) -> None:
+        copy = "docs/audits/copied.md"
+        moved = "docs/plumbrule/audits/copied.md"
+        _repository(self.root, {BARE: b"one\n"})
+        branch = _run(self.root, "branch", "--show-current")
+        (self.root / copy).write_bytes((self.root / BARE).read_bytes())
+        _run(self.root, "add", "--", copy)
+        _run(self.root, "commit", "-qm", "copy")
+        copied = _run(self.root, "rev-parse", "HEAD")
+        with self.subTest("copy alone"):
+            self.assertEqual(
+                [(copied, copy)],
+                round_close._first_write(self.root, copied, copy),
+            )
+
+        _run(self.root, "checkout", "-qb", "unrelated")
+        _run(self.root, "commit", "-qm", "unrelated", "--allow-empty")
+        _run(self.root, "checkout", "-q", branch)
+        (self.root / moved).parent.mkdir(parents=True)
+        _run(self.root, "mv", "--", copy, moved)
+        _run(self.root, "commit", "-qm", "move")
+        renamed = _run(self.root, "rev-parse", "HEAD")
+        _run(self.root, "merge", "-q", "--no-edit", "unrelated")
+        head = _run(self.root, "rev-parse", "HEAD")
+        self.assertEqual(
+            [(copied, copy), (renamed, moved)],
+            round_close._first_write(self.root, head, moved),
+        )
+
     def test_history_does_not_follow_a_move_with_an_edit(self) -> None:
         _repository(self.root, {BARE: b"one\n"})
         (self.root / TOOLKIT).parent.mkdir(parents=True)
