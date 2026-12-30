@@ -167,6 +167,44 @@ class ExecutorReportTests(unittest.TestCase):
             ):
                 workflow_codex._executor_report_lines(report, ["IMPL-1"])
 
+    def test_a_blocked_card_is_read_as_failed_and_never_as_done(self):
+        workflow_codex._warn_blocked.cache_clear()
+        warned = io.StringIO()
+        report = (
+            "IMPL-1: OK\n**IMPL-2 — BLOCKED.** The operator said no.\n"
+            "IMPL-2: BLOCKED\nTerminal state: complete"
+        )
+        with redirect_stderr(warned):
+            for _ in range(2):
+                self.assertEqual(
+                    ({"IMPL-1": "OK", "IMPL-2": "FAILED"}, "complete"),
+                    workflow_codex._executor_report_lines(report, ["IMPL-1", "IMPL-2"]),
+                )
+        self.assertEqual(
+            "WARNING: IMPL-2 was reported as BLOCKED; it is read as FAILED: not done\n",
+            warned.getvalue(),
+        )
+
+    def test_blocked_admits_no_other_word_and_no_contradiction(self):
+        for lines, expected in (
+            ("IMPL-1: OK\nIMPL-1: BLOCKED", "duplicate card status IMPL-1"),
+            ("IMPL-1: BLOCKED\nIMPL-1: OK", "duplicate card status IMPL-1"),
+            ("IMPL-1: DONE", "malformed card status 'IMPL-1: DONE'"),
+            ("IMPL-1: PARTIAL", "malformed card status 'IMPL-1: PARTIAL'"),
+            ("IMPL-1: blocked", "malformed card status 'IMPL-1: blocked'"),
+            ("IMPL-1: BLOCKEDISH", "malformed card status 'IMPL-1: BLOCKEDISH'"),
+            ("IMPL-2: BLOCKED", "unknown card status IMPL-2"),
+            ("No status.", "missing card status IMPL-1"),
+        ):
+            with (
+                self.subTest(lines=lines),
+                redirect_stderr(io.StringIO()),
+                self.assertRaisesRegex(ValueError, expected),
+            ):
+                workflow_codex._executor_report_lines(
+                    f"{lines}\nTerminal state: complete", ["IMPL-1"]
+                )
+
     def test_all_measure_only_reads_each_card_status_position_once(self):
         for final, expected in (
             # A summary repeating the status, or a reading the card leads, adds nothing.

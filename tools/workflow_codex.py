@@ -20,6 +20,7 @@ import tempfile
 import time
 from contextlib import closing, suppress
 from collections.abc import Mapping, Sequence
+from functools import cache
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -64,7 +65,9 @@ _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 # block prints it; a later line it leads is a status only with a status word (run
 # c30-g423-w2 listed each card's reading after its status, as `IMPL-n: <reading>`).
 _CARD_STATUS_LEAD = re.compile("^(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-\\s)")
-_CARD_STATUS = re.compile("(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED)\\b")
+_CARD_STATUS = re.compile(
+    "(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED|BLOCKED)\\b"
+)
 # The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
 # names the terminal state when the `Terminal state:` line is absent.
 _WORKSTREAM_STATE = re.compile(
@@ -539,6 +542,32 @@ def _report_line(raw: str) -> str:
     return re.sub(_REPORT_LIST_MARKER_PATTERN, "", line).replace("**", "")
 
 
+@cache
+def _warn_blocked(card: str) -> None:
+    """Say once per process that a writer's `BLOCKED` was read as `FAILED`."""
+    print(
+        f"WARNING: {card} was reported as BLOCKED; it is read as FAILED: not done",
+        file=sys.stderr,
+    )
+
+
+def card_status(line: str) -> tuple[str, str] | None:
+    """The card and its status, `OK` or `FAILED`, that a `_report_line` states.
+
+    The one reader of a status word. `BLOCKED` is the word the implementation and
+    verification reports use for a card nobody could do; a writer that returns it
+    did not do the card, so it is `FAILED` here and never done.
+    """
+    match = _CARD_STATUS.match(line)
+    if match is None:
+        return None
+    card, status = match.groups()
+    if status == "BLOCKED":
+        _warn_blocked(card)
+        status = "FAILED"
+    return card, status
+
+
 def _executor_report_lines(
     text: str, cards: Sequence[str], *, require_complete: bool = True
 ) -> tuple[dict[str, str], str | None]:
@@ -555,8 +584,8 @@ def _executor_report_lines(
     for raw in _JS_LINE_TERMINATOR.split(text):
         line = _report_line(raw)
         if lead := _CARD_STATUS_LEAD.match(line):
-            match = _CARD_STATUS.match(line)
-            if match is None:
+            stated = card_status(line)
+            if stated is None:
                 # Only a declared card's status position refuses: a later line it
                 # leads, or one an undeclared card leads, is commentary.
                 if lead.group(1) in statuses or (
@@ -566,7 +595,7 @@ def _executor_report_lines(
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: malformed card status {line!r}"
                 )
-            card, status = match.groups()
+            card, status = stated
             if expected and card not in expected:
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: unknown card status {card}"

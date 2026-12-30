@@ -7829,12 +7829,12 @@ def _worker_failures(
             current = None
             for number, raw in enumerate(text.splitlines()):
                 line = workflow_codex._report_line(raw)
-                if match := workflow_codex._CARD_STATUS.match(line):
-                    current = tier.normalise_card(match[1])
-                    if current in cards and match[2] == "FAILED":
+                if stated := workflow_codex.card_status(line):
+                    current = tier.normalise_card(stated[0])
+                    if current in cards and stated[1] == "FAILED":
                         blocks[current] = []
                     else:
-                        if match[2] == "OK":
+                        if stated[1] == "OK":
                             succeeded.add(current)
                         current = None
                 elif line.startswith(

@@ -3617,6 +3617,12 @@ class NativeRecordRetentionTests(GitFixture):
             [row["owner"] for row in result["retained"]],
         )
 
+    def test_retain_admits_a_card_reported_as_blocked(self) -> None:
+        result = self._retain_with_first_reply(
+            "Agent 1 — Workstream A — complete\nIMPL-1: BLOCKED\nTerminal state: complete"
+        )
+        self.assertEqual(2, len(result["retained"]))
+
     def test_retain_admits_a_blocked_report_and_a_writer_declaring_no_cards(
         self,
     ) -> None:
