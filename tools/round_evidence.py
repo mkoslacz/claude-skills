@@ -7660,7 +7660,7 @@ def add_repair_preflight_arguments(preflight: argparse.ArgumentParser) -> None:
 
 def run_repair_preflight(args: argparse.Namespace) -> dict[str, Any]:
     """Run the `repair-preflight` either tool parsed with the declaration above."""
-    result = repair_preflight(
+    return repair_preflight(
         args.root.resolve(),
         args.guide,
         args.verification,
@@ -7673,45 +7673,6 @@ def run_repair_preflight(args: argparse.Namespace) -> dict[str, Any]:
         budget_amendments=args.budget_amendment,
         evidence_only=args.evidence_only,
     )
-    if result["launch_admitted"] and not args.evidence_only:
-        from tools import wave_driver
-
-        inputs = result["inputs"]
-        guide = read_artifact(args.root, inputs["guide"])
-        if not is_repair_feedback(guide, inputs["verification"]):
-            return result
-        cards = [ref.rpartition("#")[2] for ref in result["attempted_cards"]]
-        selected = set(map(tier.normalise_card, cards))
-        wave = min(
-            (
-                agent.wave
-                for agent in tier.read_plan(wave_driver.plan_reading_text(guide))
-                if selected.intersection(agent.cards)
-            ),
-            default=1,
-        )
-        result["prepare"] = shlex.join(
-            [
-                sys.executable,
-                str(Path(wave_driver.__file__).resolve()),
-                "prepare",
-                inputs["guide"],
-                str(wave),
-                git(args.root, "rev-parse", "HEAD").decode().strip(),
-                "--root",
-                str(args.root.resolve()),
-                "--verification",
-                inputs["verification"],
-                "--cards",
-                ",".join(cards),
-                *(
-                    ("--measurement-repairs", args.supplement)
-                    if args.supplement
-                    else ()
-                ),
-            ]
-        )
-    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:

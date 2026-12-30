@@ -196,9 +196,9 @@ replacement guides and reports copy the adopted tuple like any other package.
    only when this goal-doc records `promoted`; never infer it from a failure or the current model.
 3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
    report, named as `/impl-verify`'s second argument.
-4. Repair the exact cumulatively dirty selection on the same guide in one wave, even with target IVs.
-   Record every IV in `O(n)` and carry it through verification. Once target cards are clean,
-   check all open target IV/EFF findings against
+4. Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs,
+   in one wave. Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
+   cumulatively dirty, check all open target IV/EFF findings against
    `references/inline-repair.md` before invoking `/impl-guide`. If every item qualifies, use
    `--inline-repair` in place once per exact finding ref, following that procedure through its
    targeted gate, independent re-verification of touched cards, and closing outcome. Escalate

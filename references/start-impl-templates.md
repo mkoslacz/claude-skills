@@ -16,7 +16,7 @@ The optional second argument is a comma-separated list of card IDs to implement:
 If reader defects occur, follow `references/measurement-corrections.md` for fresh legacy-closure
 adjudication. Forward
 `--verification`/`--measurement-repairs` to plan/launch/close. Refusal blocks; permission closes no IV.
-Run `repair-preflight` once per attempt. For a repair, run its `prepare` with all admitted cards.
+Run `repair-preflight` once per attempt. For a repair, run one `prepare --verification` with all admitted cards; its wave number is any planned wave of theirs.
 Pass the saved JSON as `--attempt-context` to dispatch and `launch-verify` for the whole attempt.
 Never widen or omit the explicit `--cards` selection to satisfy dependencies.
 Collection preserves admitted scope after writer edits; it grants no new launch or verdict.

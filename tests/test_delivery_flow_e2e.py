@@ -3988,22 +3988,6 @@ class RepairWaveE2ETests(DeliveryFlowFixture):
                 verification=verification,
                 refusal=(2, "duplicates or unknown guide cards"),
             )
-        command = self.step(
-            path,
-            "repair-preflight",
-            "round_evidence.py",
-            "repair-preflight",
-            "--root",
-            str(self.root),
-            "--guide",
-            self.guide,
-            "--verification",
-            verification,
-            "--ledger",
-            str(self.root / self.ledger),
-            "--cards",
-            ",".join(cards),
-        )
         guide_bytes = (self.root / self.guide).read_bytes()
         ledger_before = (self.root / self.ledger).read_text()
         self.prepare(
@@ -4014,8 +3998,6 @@ class RepairWaveE2ETests(DeliveryFlowFixture):
             verification=verification,
             automatic_budget=True,
         )
-        argv = shlex.split(command["prepare"])
-        self.assertEqual(",".join(cards), argv[argv.index("--cards") + 1])
         ledger_after = (self.root / self.ledger).read_text()
         self.assertEqual(
             1, ledger_after.count("| repair |") - ledger_before.count("| repair |")

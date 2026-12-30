@@ -93,7 +93,7 @@ Record every open target `IV-nn` in `O(n)`. While measured dirty cards remain, r
 same-guide selection first; the IV stays open. When those cards are clean, `resume` gives the
 exact head from which to draft the IV guide.
 
-Use repair-preflight's `prepare` for all admitted cards, then one `close-round --final`.
+Run one `prepare --verification` for all admitted cards, then one `close-round --final`.
 See `references/start-impl-templates.md` → `## Repair preflight` for attempt context.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
