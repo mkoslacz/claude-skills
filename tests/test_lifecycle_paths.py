@@ -467,7 +467,7 @@ class SinkTests(unittest.TestCase):
     def test_history_starts_at_a_copy_and_follows_its_later_move_and_merge(
         self,
     ) -> None:
-        copy = "docs/audits/copied.md"
+        copy = identity("docs/audits/copied.md")
         moved = "docs/plumbrule/audits/copied.md"
         _repository(self.root, {BARE: b"one\n"})
         branch = _run(self.root, "branch", "--show-current")
