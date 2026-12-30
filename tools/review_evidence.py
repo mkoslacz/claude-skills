@@ -11,13 +11,15 @@ import re
 import subprocess
 import sys
 import tokenize
+from difflib import SequenceMatcher
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
 from statistics import median
 from typing import Any
 from collections.abc import Iterable, Mapping, Sequence
 
-MEASUREMENT_SCHEMA = "review-diff-measurement-v1"
+LEGACY_MEASUREMENT_SCHEMA = "review-diff-measurement-v1"
+MEASUREMENT_SCHEMA = "review-diff-measurement-v2"
 RECORD_SCHEMA = "review-evidence-v1"
 RULES = (
     "Think Before Coding",
@@ -356,7 +358,9 @@ def _approximate_metrics(
     return comments, code
 
 
-def source_metrics(payload: bytes, path: str) -> dict[str, Any]:
+def source_metrics(
+    payload: bytes, path: str, *, previous: bytes | None = None
+) -> dict[str, Any]:
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in PYTHON_SUFFIXES:
         comments, code = _python_metrics(payload)
@@ -368,7 +372,22 @@ def source_metrics(payload: bytes, path: str) -> dict[str, Any]:
             php_hash_comments=suffix == ".php",
         )
         parser = "line-prefix-approximation"
-    size, start, end = _longest_block(comments)
+    reviewed = comments
+    if previous is not None and comments:
+
+        def lines(blob: bytes) -> list[str]:
+            text = blob.decode("utf-8", "surrogateescape")
+            return text.split("\n") if suffix in PYTHON_SUFFIXES else text.splitlines()
+
+        matching = SequenceMatcher(
+            None, lines(previous), lines(payload), autojunk=False
+        )
+        reviewed = comments.difference(
+            line
+            for _, start, count in matching.get_matching_blocks()
+            for line in range(start + 1, start + count + 1)
+        )
+    size, start, end = _longest_block(reviewed)
     return {
         "parser": parser,
         "comment_lines": len(comments),
@@ -430,7 +449,9 @@ def _tracked_source_metrics(
     return rows
 
 
-def measure(root: Path, base: str, head: str) -> dict[str, Any]:
+def measure(
+    root: Path, base: str, head: str, *, schema: str = MEASUREMENT_SCHEMA
+) -> dict[str, Any]:
     """Return a deterministic identity and comment measurement for one Git diff."""
 
     root = root.resolve()
@@ -487,11 +508,17 @@ def measure(root: Path, base: str, head: str) -> dict[str, Any]:
                 "path": path,
                 "status": row["status"],
                 "head": row["head"],
-                "metrics": source_metrics(blob_payloads[entry["oid"]], path),
+                "metrics": source_metrics(
+                    blob_payloads[entry["oid"]],
+                    path,
+                    previous=blob_payloads.get(row["base"]["blob_oid"])
+                    if schema == MEASUREMENT_SCHEMA and row["base"] is not None
+                    else None,
+                ),
             }
         )
     return {
-        "schema": MEASUREMENT_SCHEMA,
+        "schema": schema,
         "base": base_sha,
         "head": head_sha,
         "changed_paths": changed,
@@ -621,7 +648,12 @@ def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
     """Recompute the diff and validate the evidence record's completeness."""
 
     base, head = _validate_shape(record)
-    return _validate_against(record, measure(root, base, head))
+    schema = record["measurement"].get("schema")
+    if schema not in (LEGACY_MEASUREMENT_SCHEMA, MEASUREMENT_SCHEMA):
+        raise ReviewEvidenceError(
+            "review measurement differs from the Git-backed base/head recomputation"
+        )
+    return _validate_against(record, measure(root, base, head, schema=schema))
 
 
 def extract_record(report_text: str) -> dict[str, Any]:

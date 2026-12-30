@@ -158,7 +158,7 @@ def _per_path_measurement(root: Path, base: str, head: str) -> dict[str, Any]:
                 rev.source_metrics(_per_path_blob(root, head_sha, path), path)
             )
     return {
-        "schema": rev.MEASUREMENT_SCHEMA,
+        "schema": rev.LEGACY_MEASUREMENT_SCHEMA,
         "base": base_sha,
         "head": head_sha,
         "changed_paths": changed,
@@ -429,7 +429,8 @@ class MeasurementTests(FixtureCase):
             root.mkdir()
             base, head = _build_identity_repository(root)
             self.assertEqual(
-                _per_path_measurement(root, base, head), rev.measure(root, base, head)
+                _per_path_measurement(root, base, head),
+                rev.measure(root, base, head, schema=rev.LEGACY_MEASUREMENT_SCHEMA),
             )
 
     def test_changed_gitlink_with_source_suffix_is_skipped(self) -> None:
@@ -1102,6 +1103,14 @@ class CommandLineTests(FixtureCase):
         )
         self.assertEqual((1, ""), (status, out))
         self.assertIn("differs from the Git-backed", err)
+
+    def test_a_legacy_report_keeps_its_original_comment_evidence(self) -> None:
+        base_record = valid_record(self.root, self.base, self.head)
+        legacy = rev.measure(
+            self.root, self.base, self.head, schema=rev.LEGACY_MEASUREMENT_SCHEMA
+        )
+        record = {**base_record, "measurement": legacy}
+        self.assertEqual(record, rev.validate_record(record, self.root))
 
     def test_validate_report_reads_the_section_and_exits_zero(self) -> None:
         record = valid_record(self.root, self.base, self.head)

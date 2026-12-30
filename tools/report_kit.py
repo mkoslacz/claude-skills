@@ -378,13 +378,16 @@ def _attempted_blocks(guide: str, text: str, cards: Sequence[str]) -> dict[str, 
 
 
 def _diff_questions(diff: Mapping[str, Any]) -> list[str]:
-    """What `review_evidence.py` asks of this diff: four rules, each longest comment."""
+    """Ask about the four rules and the measured comment changes."""
+    blocks = _comment_blocks(diff)
     return [
         f'- `"judgments"`: an array with one `{{"rule", "subject", "decision", "evidence"}}` object for each of {", ".join(review_evidence.RULES)}, in this order. Use a specific subject and at least five words of evidence. Cite a changed path in the subject or evidence. Use `pass`, `needs-change` or `not-applicable` for `decision`. For an empty diff, use `not-applicable` and explain why.',
-        '- `"comment_decisions"`: an array of `{"path", "start", "lines", "judgment", "decision"}` objects, one for each block below. Use `legitimate-why` or `redundant-what` for `judgment` and explain the choice in at least four words in `decision`. The round evidence quotes each block.',
+        '- `"comment_decisions"`: an array of `{"path", "start", "lines", "judgment", "decision"}` objects, one for each block below. Use `legitimate-why` or `redundant-what` for `judgment` and explain the choice in at least four words in `decision`. The round evidence quotes each block.'
+        if blocks
+        else '- `"comment_decisions"`: use `[]`.',
         *(
             f"  - `{path}` start {start}, lines {count}"
-            for path, start, count in _comment_blocks(diff)
+            for path, start, count in blocks
         ),
     ]
 

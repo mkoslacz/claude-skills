@@ -580,6 +580,25 @@ class ReportKitTests(unittest.TestCase):
         return source, close, base
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_prefilled_brief_asks_only_about_changed_comments(self) -> None:
+        source, _, _ = self.prepare_prefilled_kit()
+        header = "# Retain the import order.\n"
+        for label, change, expected in (
+            ("code", "answer = 1\n", []),
+            ("comment", "answer = 2\n# Keep zero out of the public result.\n", [3]),
+        ):
+            with self.subTest(label=label):
+                source.write_text(header + change)
+                self.git("add", source.name)
+                self.git("commit", "--quiet", "-m", f"Change {label}")
+                kit = self.generate_kit(self.root / label)
+                diff = json.loads((kit / "diff.json").read_text())
+                self.assertEqual(
+                    [(source.name, line, 1) for line in expected],
+                    report_kit._comment_blocks(diff),
+                )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_prefilled_wave_gate_reads_the_handover_step_and_keeps_repeats(
         self,
     ) -> None:
@@ -633,7 +652,7 @@ class ReportKitTests(unittest.TestCase):
         source, _, base = self.prepare_prefilled_kit()
         for name, value in (("short", "2"), ("long", repr("x" * 100_000))):
             with self.subTest(diff=name):
-                source.write_text(f"# Retain the import order.\nanswer = {value}\n")
+                source.write_text(f"# Keep the input literal.\nanswer = {value}\n")
                 self.git("add", source.name)
                 self.git("commit", "--quiet", "-m", f"Record the {name} diff")
                 destination = self.generate_kit(self.root / name)
@@ -644,7 +663,7 @@ class ReportKitTests(unittest.TestCase):
                 self.assertIn(gate, brief)
                 self.assertNotIn("gate exit 0, log unavailable", brief)
                 evidence = (destination / "round-evidence.md").read_text()
-                self.assertIn("# Retain the import order.\n", evidence)
+                self.assertIn("# Keep the input literal.\n", evidence)
                 head = self.git("rev-parse", "HEAD")
                 if name == "short":
                     self.assertIn(self.git("diff", base, head), evidence)

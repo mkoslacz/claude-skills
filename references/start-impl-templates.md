@@ -34,7 +34,7 @@ While reconciling agent results:
 Bind the review to the diff: `python3 <resolved-toolkit>/tools/review_evidence.py build --root .
 --base <round base> --head <result commit> --decisions <judgments.json>` takes four judgments,
 one per behavioural rule, each naming a changed path, plus one keep-or-extract decision per
-changed file's longest comment block, and emits the report's `## Diff review evidence` fence.
+changed file’s longest block of added or edited comment lines, and emits the report's `## Diff review evidence` fence.
 The report gate recomputes it, so a record that is absent, stale, or copied from another diff
 refuses admission while the rule prose stays.
 
