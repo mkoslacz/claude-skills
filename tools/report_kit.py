@@ -706,7 +706,8 @@ def _writer_reports(
                     for card, status in statuses.items()
                     if status == "FAILED"
                 ]
-                if terminal == "blocked" or failed:
+                done = "OK" in statuses.values()
+                if terminal == "blocked" or failed and not done:
                     raise _Unquotable(
                         ", ".join(
                             ["blocked" if terminal == "blocked" else "failed", *failed]
@@ -728,7 +729,8 @@ def _writer_reports(
             else:
                 evidence.extend(
                     (
-                        f"{name} ({', '.join(cards)}), source `{_display(source, root)}`",
+                        f"{name} ({', '.join(cards)}), source `{_display(source, root)}`"
+                        + (f"; not done: {', '.join(failed)}" if failed else ""),
                         _literal(report),
                     )
                 )
@@ -781,6 +783,14 @@ def _judgment_examples(
             body = "\n".join(
                 round_close._section_body_lines(lines, f"## {heading}")
             ).strip()
+            if heading == "Class sweeps":
+                body = facts["sections"][heading]
+                result.append(
+                    "Answer `Class sweeps` with this table. `Value at result` starts with "
+                    "the sweep's count, from the required readings or the writer's report; "
+                    "`New instances` is `none`, `fixed: …` or `reported: …`. Leave out the "
+                    "rows of a card you record as `blocked` or `skipped`."
+                )
             result.extend((f"`{heading}`", _literal(body, "markdown")))
     mechanical = [
         place

@@ -580,6 +580,77 @@ class ReportKitTests(unittest.TestCase):
         return source, close, base
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_prefilled_facts_hold_the_supplement_and_open_the_class_sweeps(
+        self,
+    ) -> None:
+        """2026-12-30: `sign` asked for both and the kit had a place for neither."""
+        self.prepare_prefilled_kit()
+        source = "docs/audits/code-review-report-v1.md"
+        (self.root / source).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / source).write_text(
+            "## Findings\n\n| ID | Location | Problem |\n|---|---|---|\n"
+            + "".join(
+                f"| CR-0{n} | `a.py` | Class: strings are built by hand; sweep: "
+                f"`git grep -n sweep{n}`; instances: 3 |\n"
+                for n in (1, 2)
+            )
+        )
+        text = self.guide.read_text()
+        for n in (1, 2):
+            heading = f"### IMPL-{n}: card {n}\n"
+            self.assertEqual(1, text.count(heading))
+            text = text.replace(heading, f"{heading}\n**Source:** `{source}#CR-0{n}`\n")
+        self.guide.write_text(f"**Source:** `{source}`\n\n{text}")
+        launch_path = self.run_dir / "launch-input.json"
+        launch = json.loads(launch_path.read_text())
+        launch["agents"] = [{"name": "w", "cards": ["IMPL-1"]}]
+        launch["measurement_repairs"] = "docs/impl-guides/reader.md"
+        launch_path.write_text(json.dumps(launch))
+        kit = self.generate_kit()
+        sections = json.loads((kit / "facts-draft.json").read_text())["sections"]
+        self.assertEqual(
+            "`docs/impl-guides/reader.md`",
+            sections["Summary"]["fields"]["Measurement repair supplement"],
+        )
+        guide = self.guide.relative_to(self.root).as_posix()
+        # Only the attempted card's finding, with the two answers left open.
+        row = (
+            f"| `{guide}#IMPL-1` | `{source}#CR-01` | `git grep -n sweep1` | "
+            "<value> | <value> |"
+        )
+        self.assertEqual([row], sections["Class sweeps"].splitlines()[2:])
+        self.assertIn(row, (kit / "signer-brief.md").read_text())
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_a_report_with_done_and_undone_cards_is_quoted_and_marked(self) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2"])
+        for statuses, quoted in (("OK FAILED", True), ("FAILED FAILED", False)):
+            with self.subTest(statuses=statuses):
+                first, second = statuses.split()
+                returned = (
+                    f"IMPL-1: {first}\nIMPL-2: {second}\nTerminal state: complete"
+                )
+                record = self.run_dir / "record.jsonl"
+                record.write_text(
+                    json.dumps(
+                        {
+                            "type": "assistant",
+                            "message": {
+                                "content": [{"type": "text", "text": returned}],
+                                "stop_reason": "end_turn",
+                            },
+                        }
+                    )
+                    + "\n"
+                )
+                self.output = self.root / f"kit-{first}"
+                evidence = self.writer_evidence(
+                    [{"cards": ["IMPL-1", "IMPL-2"], "record": str(record)}]
+                )
+                self.assertEqual(quoted, returned in evidence)
+                self.assertEqual(quoted, "; not done: IMPL-2: FAILED" in evidence)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_prefilled_brief_asks_only_about_changed_comments(self) -> None:
         source, _, _ = self.prepare_prefilled_kit()
         header = "# Retain the import order.\n"

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from tools import attempt_identity, delegation_usage, round_close
-from tools.lifecycle_paths import canonical_ref
+from tools.lifecycle_paths import canonical_ref, physical_path, read_artifact
 
 OPEN = "<value>"
 INITIAL = "`none — initial/full attempt`"
@@ -166,6 +166,42 @@ def readings(card: str, rows: Sequence[Mapping[str, str]]) -> str:
     return "\n\n".join(parts)
 
 
+def class_sweeps(
+    root: Path, guide: str, guide_text: str, launches: Sequence[Mapping[str, Any]]
+) -> str:
+    """The `## Class sweeps` table the staged report gate reads, its two answers open.
+
+    One row per class finding of an attempted card, or nothing when there is none.
+    """
+    from tools import report_preflight, tier_honouring
+
+    attempted = {
+        tier_honouring.normalise_card(card)
+        for launch in launches
+        for agent in launch.get("agents") or ()
+        for card in attempt_identity.record_value(agent, "cards") or ()
+    }
+    sources = {}
+    for ref in round_close.source_field(guide_text):
+        path = ref.partition("#")[0]
+        try:
+            sources[path] = read_artifact(
+                root, physical_path(root, path), encoding="utf-8"
+            )
+        except (OSError, ValueError):
+            continue
+    rows = [
+        f"| `{guide}#{card.identifier}` | `{ref}` | `{found.sweep}` | {OPEN} | {OPEN} |"
+        for card, ref, found in report_preflight._source_class_rows(guide_text, sources)
+        if tier_honouring.normalise_card(card.identifier) in attempted
+    ]
+    header = (
+        "| Card | Finding | Sweep | Value at result | New instances |",
+        "|---|---|---|---|---|",
+    )
+    return "\n".join((*header, *rows)) if rows else ""
+
+
 def prefilled(
     template: dict[str, Any],
     *,
@@ -299,7 +335,13 @@ def prefilled(
     for label, value in known.items():
         if label in fields:
             fields[label] = value
+    # The template has no line for a value only some rounds hold.
+    supplements = {launch.get("measurement_repairs") for launch in launches} - {None}
+    if len(supplements) == 1:
+        fields["Measurement repair supplement"] = _named(*supplements)
     sections = template["sections"]
+    if sweeps := class_sweeps(root, guide, guide_text, launches):
+        sections["Class sweeps"] = sweeps
     if gates:
         sections["Full-gate runs"] = "\n\n".join(
             f"```json\n{json.dumps(gate, indent=2, sort_keys=True)}\n```"
