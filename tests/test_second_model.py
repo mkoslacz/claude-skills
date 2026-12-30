@@ -520,6 +520,31 @@ private scope
                 self.assertEqual([1, 2], second_model.unsettled(answer + other, []))
         self.assertIn("INCOMPLETE: it has no table", second_model._reported(other))
 
+    def test_fewer_than_ten_cases_adds_to_the_existing_incomplete_reason(self) -> None:
+        body = (
+            "| # | new or inherited | severity |\n|---|---|---|\n| 1 | other | Low |\n"
+        )
+        self.assertEqual(
+            "0 new, 0 inherited, INCOMPLETE: 1 neither new nor inherited, so settle each, "
+            "4 cases run, INCOMPLETE: it ran 4 of at least 10 cases",
+            second_model._reported(body + "\nCases run: 4"),
+        )
+        self.assertEqual(
+            "0 new, 0 inherited, INCOMPLETE: it has no table of problems, so read the answer itself, "
+            "4 cases run, INCOMPLETE: it ran 4 of at least 10 cases",
+            second_model._reported("Cases run: 4"),
+        )
+        self.assertEqual(
+            "0 new, 0 inherited, INCOMPLETE: 1 neither new nor inherited, so settle each, 10 cases run",
+            second_model._reported(body + "\nCases run: 10"),
+        )
+        for absent in ("", "Cases run: 0"):
+            with (
+                self.subTest(absent=absent),
+                self.assertRaises(second_model.Unavailable),
+            ):
+                second_model._reported(body + "\n" + absent)
+
     def test_each_item_is_settled_by_its_own_number(self) -> None:
         answer = "".join(
             f"| {n} | {kind} | Low |\n"
@@ -537,6 +562,18 @@ private scope
         self.assertEqual([1, 2, 3], left())
         self.assertEqual([1, 3], left("2 — a", "a regression", "loses 3 rows"))
         self.assertEqual([], second_model.unsettled("WARNING: nothing was read", []))
+
+    def test_an_item_number_needs_evidence_or_a_disposition(self) -> None:
+        answer = "| 1 | new | Low |"
+        for row, left in (
+            ("| 1 |", [1]),
+            ("| 1 | | |", [1]),
+            ("| 1 | — | — |", [1]),
+            ("| 1 | probe 3 | |", []),
+            ("| 1 | EFF-02 | |", []),
+        ):
+            with self.subTest(row=row):
+                self.assertEqual(left, second_model.unsettled(answer, [row]))
 
     def test_only_the_disposition_says_where_an_item_went(self) -> None:
         # A live closing review was thrown away: its Evidence named the earlier

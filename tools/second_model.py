@@ -735,7 +735,10 @@ def _reported(findings: str) -> str:
         said += f", INCOMPLETE: {unknown} neither new nor inherited, so settle each"
     elif not kinds:
         said += ", it reported no problem"
-    return f"{said}, {cases[1]} cases run"
+    said += f", {cases[1]} cases run"
+    if int(cases[1]) < 10:
+        said += f", INCOMPLETE: it ran {cases[1]} of at least 10 cases"
+    return said
 
 
 def incomplete_copy(answer: str) -> tuple[int, str] | None:
@@ -762,6 +765,7 @@ def settled_numbers(section: Sequence[str]) -> Counter[int]:
         int(number[1])
         for row in _rows(section)[1]
         if (number := NUMBER.match(row.partition("|")[0]))
+        and any(map(str.isalnum, row.partition("|")[2]))
     )
 
 

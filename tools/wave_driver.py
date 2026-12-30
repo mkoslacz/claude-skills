@@ -10529,6 +10529,7 @@ def publish(
         }
         lost = {ref for row in rows for ref in re.findall(r"EFF-\d+", row)} - found
         items = second_model.unsettled(reading, section)
+        settlement = "start each Item cell with its number and put a letter or digit in a cell after Item"
         shortage = ""
         if incomplete:
             expected, reason = incomplete
@@ -10537,15 +10538,15 @@ def publish(
             if items or len(numbered) != expected:
                 shortage = (
                     f"{reason}: give each visible item a row and settle {expected} "
-                    f"different Item numbers; recover the full answer from {answer}.log"
+                    f"different Item numbers: {settlement}; recover the full answer from {answer}.log"
                 )
         problem = (
             f"add {SECOND_MODEL_HEADING} with the first line of {answer} verbatim: {status}"
             if status not in section
             else shortage
             if shortage
-            else f"{SECOND_MODEL_HEADING} has no row for item {', '.join(map(str, items))} of {answer}: "
-            "give each item one row, and start its Item cell with the item's number"
+            else f"{SECOND_MODEL_HEADING} needs a settlement for item {', '.join(map(str, items))} of {answer}: "
+            f"{settlement}"
             if items
             else f"{', '.join(sorted(lost))} stands in {SECOND_MODEL_HEADING} and not in ## Findings: "
             "add it there or correct the Disposition of its row"

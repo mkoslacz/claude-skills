@@ -390,18 +390,25 @@ class PublishChainTests(base.DeliveryFlowFixture):
         # the cycle over a reproduced regression.
         draft = self.launch / "outcome" / "report.md"
         written = draft.read_text(encoding="utf-8")
-        answer.write_text(
-            f"Second model: fixture read {head}..{head} in 1 min, 9 tokens: "
-            "1 new, 0 inherited, 11 cases run\n\n"
-            "| # | new or inherited | severity |\n|---|---|---|\n| 1 | new | Low |\n",
-            encoding="utf-8",
+        body = (
+            "| # | new or inherited | severity |\n|---|---|---|\n| 1 | new | Low |\n"
+            "\nCases run: 4\n"
         )
-        for disposition, said in (
-            (None, "no row for item 1"),
-            ("EFF-01", "EFF-01 stands"),
+        status = (
+            f"Second model: fixture read {head}..{head} in 1 min, 9 tokens: "
+            f"{second_model._reported(body)}"
+        )
+        answer.write_text(f"{status}\n\n{body}", encoding="utf-8")
+        for disposition, row, said in (
+            (None, "", "needs a settlement for item 1"),
+            (None, "| 1 | — | — |\n", "put a letter or digit in a cell after Item"),
+            ("EFF-01", "", "EFF-01 stands"),
         ):
             draft.write_text(written, encoding="utf-8")
             self.copy_second_reading(disposition)
+            if row:
+                with draft.open("a", encoding="utf-8") as report:
+                    report.write(row)
             code, dropped, _err = self.publish()
             self.assertEqual(1, code)
             self.assertIn(said, dropped["refusal"])
@@ -409,7 +416,11 @@ class PublishChainTests(base.DeliveryFlowFixture):
         draft.write_text(written, encoding="utf-8")
         self.copy_second_reading("inherited")
         code, completed, err = self.publish()
-        self.assertEqual((0, True), (code, completed["cycle_complete"]), err)
+        self.assertEqual(
+            (0, True, status),
+            (code, completed["cycle_complete"], completed["second_model_warning"]),
+            err,
+        )
 
     def test_publish_requires_a_distinct_settlement_for_each_item_in_the_status(
         self,
