@@ -8240,6 +8240,11 @@ def close_round(
         run_id, declared, runs[1:], has_collections=bool(inputs.collections)
     )
     base, guide = str(declared["base"]), str(declared["guide"])
+    cross_module = not inputs.final and cross_module_wave(
+        read_artifact(root, physical_path(root, guide), encoding="utf-8"), wave
+    )
+    if cross_module:
+        declared_gate = require_gate_command_for_root(root, inputs.target_gate or None)
     run_bases = {
         owner_run: str(owner_declared["base"]) for owner_run, owner_declared in runs
     }
@@ -9127,9 +9132,6 @@ def close_round(
         "full-gate": ["python3", "tools/concurrent_test_run.py"],
         "quality-gate": ["/bin/sh", str(quality_script)],
     }
-    cross_module = not inputs.final and cross_module_wave(
-        read_artifact(root, physical_path(root, guide), encoding="utf-8"), wave
-    )
 
     def planned() -> list[str]:
         return close_round_plan(
