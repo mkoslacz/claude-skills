@@ -686,6 +686,26 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.verified("publish_signed")
         self.assertEqual("ok", self.published["status"])
 
+    def test_publish_names_a_refusal_written_only_to_json_stdout(self) -> None:
+        def refused(_kit: Path) -> None:
+            code, result, _ = self.publish(*self.author[:-1], "max")
+            self.assertEqual((1, "failed"), (code, result["status"]))
+            self.assertIn("below the required floor", result["refusal"])
+            self.assertIsNone(result["launch"])
+
+        self.on_signed = refused  # type: ignore[method-assign]
+        self.verified("publish_json_refusal")
+
+    def test_publish_raises_a_weak_verifier_effort_to_the_required_pair(self) -> None:
+        def weak(_kit: Path) -> None:
+            self.author = (*self.author[:-1], "medium")
+
+        self.on_signed = weak  # type: ignore[method-assign]
+        self.verified("publish_weak")
+        launch = self.published["launch"]
+        self.assertEqual("high", launch["arguments"]["effort"])
+        self.assertEqual("WAVE_DRIVER_VERIFIER_FLOOR", launch["advisory_warning"]["code"])
+
     def test_a_refused_step_stops_the_call_with_its_own_refusal(self) -> None:
         self.verified("publish_refused")
         assert self.launch is not None

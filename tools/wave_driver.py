@@ -7104,12 +7104,36 @@ class StepLog:
                 StepResult(name, "failed", 127, str(error), tuple(argv))
             ), {}
         lines = (done.stderr or done.stdout).strip().splitlines()
+        detail = lines[-1] if lines else ""
+        if done.returncode:
+            with suppress(ValueError):
+                failure = json.loads(done.stdout)
+                if isinstance(failure, dict):
+                    steps = failure.get("steps")
+                    failed = next(
+                        (
+                            row
+                            for row in (steps if isinstance(steps, list) else ())
+                            if isinstance(row, dict)
+                            and row.get("status") in {"failed", "blocked"}
+                        ),
+                        {},
+                    )
+                    for reason in (
+                        failure.get("refusal"),
+                        failure.get("reason"),
+                        failure.get("error"),
+                        failed.get("detail"),
+                    ):
+                        if isinstance(reason, str) and reason.strip():
+                            detail = reason.strip()
+                            break
         step = self.keep(
             StepResult(
                 name,
                 "ok" if done.returncode == 0 else "failed",
                 done.returncode,
-                lines[-1] if lines else "",
+                detail,
                 tuple(argv),
             ),
             done.stdout,
@@ -9337,7 +9361,8 @@ def close_round(
             ),
             (
                 f"{started}When the author returns, publish: "
-                "the command records the authorship, commits the report and launches the verifier.",
+                "the command records the authorship, commits the report and launches the verifier. "
+                "`--model` and `--effort` select the next agent, the verifier.",
                 f"{_publish_command(kit)} --native <{record}> "
                 "--model <family alias> --effort <effort> --trailer <each commit trailer>",
             ),
@@ -10954,7 +10979,7 @@ def publish(
     if failed is not None:
         detail, route = untail(failed.detail)
         result["refusal"] = (
-            f"WAVE_DRIVER_PUBLICATION: stopped at {failed.name} ({failed.log}.err): "
+            f"WAVE_DRIVER_PUBLICATION: stopped at {failed.name} ({failed.log}.out, {failed.log}.err): "
             f"{detail}"
             + (f"; repair it with {route}" if route else "")
             + "; the steps before it stand; "
@@ -10968,8 +10993,12 @@ def launch_verify(
 ) -> dict[str, Any]:
     """Write every protected-launch input of the final verification, in order, and print its call."""
 
-    from tools import claude_models
-    from tools.launch_preconditions import claude_model
+    from tools import claude_models, protected_runtime_record
+    from tools.launch_preconditions import (
+        RUNTIME_EXECUTION_CONTRACT,
+        claude_model,
+        judgment_pairs_at_or_above,
+    )
 
     if not FULL_SHA.match(inputs.head):
         raise WaveDriverError(
@@ -11220,6 +11249,7 @@ def launch_verify(
     # floor, read against the saved listing; --model and --effort name no agy pair.
     agy = inputs.orchestrator_runtime == agy_models.ANTIGRAVITY_RUNTIME
     listing = ""
+    warning = None
     if agy:
         listing_path, listing, canonical, effort = _agy_judgment_route(
             inputs.agy_listing
@@ -11239,16 +11269,53 @@ def launch_verify(
         model_evidence = claude_models.capture(
             inputs.claude_catalogue, inputs.claude_probes
         )
-        canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
-        effort = inputs.effort
+        execution_runtime = "claude-code"
+        contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+        floor = protected_runtime_record._judgment_floor(
+            execution_runtime, {"start_profile": "promoted", **judgment_fields}, contract
+        )
+        allowed = judgment_pairs_at_or_above(execution_runtime, floor, contract)
+        model, effort = f"claude-{inputs.model}-1", inputs.effort
+        same_family = protected_runtime_record._alias_efforts(inputs.model, allowed)
+        effort_order = ("low", "medium", "high", "xhigh", "max")
+        advisory_models = {
+            arm.model
+            for rungs in advisory_claude_column(contract).values()
+            for rung in rungs
+            for arm in rung
+            if arm is not None
+        }
+        below_model = not same_family and any(
+            model_at_or_above(candidate, model) for candidate in advisory_models
+        )
+        below_effort = (
+            effort in effort_order
+            and bool(same_family)
+            and all(
+                required in effort_order
+                and effort_order.index(effort) < effort_order.index(required)
+                for required in same_family
+            )
+        )
+        if allowed and (below_model or below_effort):
+            minimum, effort = next(
+                pair
+                for pair in allowed
+                if below_model or model_at_or_above(pair[0], model)
+            )
+            requested = f"{inputs.model}/{inputs.effort}"
+            model = minimum
+            warning = advisory_warning(
+                "WAVE_DRIVER_VERIFIER_FLOOR",
+                f"Requested {requested}; using the required {model}/{effort}",
+            )
+        canonical = claude_models.newest(model, model_evidence)
         claude_models.require_pair(canonical, effort, model_evidence)
         resolved = {
             "model": canonical,
             "efforts": list(claude_models.models(model_evidence)[canonical]),
         }
         launch_call = workflow_agent_launch_call(canonical, effort, model_evidence)
-        execution_runtime = "claude-code"
-    from tools import protected_runtime_record
 
     judgment_context = {
         "execution_runtime": execution_runtime,
@@ -11789,6 +11856,8 @@ def launch_verify(
             )
     failed = next((step for step in log.steps if step.status == "failed"), None)
     if failed is None:
+        if warning is not None:
+            launch["advisory_warning"] = warning
         _record_launch("launch-verify", root, inputs, launch)
     return {
         "command": "launch-verify",
