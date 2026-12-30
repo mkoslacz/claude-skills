@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -224,6 +226,28 @@ class SkillPayloadBudgetTests(unittest.TestCase):
         self.assertGreater(len(paths), 10)
         breaches = [item for item in map(measure, paths) if item.bytes > HARD_CAP_BYTES]
         self.assertEqual([], breaches)
+
+    def test_a_repository_that_is_one_skill_is_measured_and_an_empty_one_named(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+
+            def lines() -> list[str]:
+                printed = subprocess.check_output(
+                    [sys.executable, str(ROOT / "tools" / "skill_payload_budget.py")]
+                    + ["--root", str(root)],
+                    text=True,
+                )
+                return printed.splitlines()
+
+            self.assertEqual(
+                "no SKILL.md in this folder or directly under it: nothing measured",
+                lines()[0],
+            )
+            (root / "SKILL.md").write_text("x" * 46_058)
+            self.assertEqual([root / "SKILL.md"], discover(root))
+            self.assertEqual("total: 46058 B", lines()[1])
 
     def test_measurement_uses_raw_utf8_bytes(self) -> None:
         path = ROOT / "start-impl" / "SKILL.md"

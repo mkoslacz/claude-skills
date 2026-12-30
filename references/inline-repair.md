@@ -41,7 +41,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   at `<commit>^` and at `<commit>`, which differ; its `Confirmed by` names the operator's standing
   authorization above. It is not a proposed decision row, so `review-cycle`'s first operator gate
   and the Goal condition's proposed-decision stop do not fire on it. The guard refuses and strips
-  the row when its trailered commit leaves the bound. The `landed` row of a temporary patch closes
+  the row when its trailered commit leaves the bound. After committing the row write the next
+  observation, or `repair-preflight` and `resume` refuse. The `landed` row of a temporary patch closes
   the symptom's finding and never the root finding.
 - **Independence.** The orchestrator never marks a card `verified`. A fresh independent
   verification re-measures each card whose declared scope the commit touched, and the closing

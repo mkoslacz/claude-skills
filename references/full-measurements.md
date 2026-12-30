@@ -299,7 +299,8 @@ the class `host_gate_lock.whole_gate_class` gives the command, where an unrecogn
 value is refused by name.
 
 It is read from a commit, never from the index or the worktree, so a change to it takes effect
-once committed:
+once committed. No gate can check the first declaration, so commit it with
+`lifecycle_gate_dispatch.py --commit-index --message-file <file>`:
 
 - **The staged gate** (`lifecycle_gate_dispatch.py --execute`) and **the targeted gate** of an
   index commit (`inline-repair.md`) read it at HEAD and run `argv` with its class. Both

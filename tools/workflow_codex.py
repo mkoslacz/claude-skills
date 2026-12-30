@@ -527,9 +527,8 @@ def _executor_report(
     return _executor_report_lines(final, cards, require_complete=require_complete)
 
 
-#: The heading and list-marker decoration of a report line: the one pattern text
-#: `_report_line` applies and the generated pipeline's JavaScript reader embeds,
-#: so the two readers cannot drift (`### IMPL-13: FAILED` skipped the fix stage).
+#: The heading and list-marker decoration `_report_line` takes off a report line
+#: (`### IMPL-13: FAILED` once skipped the fix stage).
 _REPORT_HEADING_PATTERN = r"^#{1,6}[ \t]+"
 _REPORT_LIST_MARKER_PATTERN = r"^[-*+][ \t]+"
 

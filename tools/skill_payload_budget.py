@@ -175,9 +175,11 @@ class Measurement:
 
 
 def discover(root: Path) -> list[Path]:
+    """Each skill's `SKILL.md`: one per folder, or the repository's own at its root."""
+    own = root / "SKILL.md"
     return sorted(
         path
-        for path in root.glob("*/SKILL.md")
+        for path in (*root.glob("*/SKILL.md"), *([own] if own.is_file() else ()))
         if path.parent.name not in {"node_modules", ".git"}
     )
 
@@ -418,6 +420,8 @@ def main() -> int:
             print(f"{item.skill:24} {item.bytes:7} B  {item.status}")
         total = sum(item.bytes for item in measurements)
         largest = max(measurements, key=lambda item: item.bytes, default=None)
+        if not measurements:
+            print("no SKILL.md in this folder or directly under it: nothing measured")
         print(f"total: {total} B")
         if largest:
             print(f"largest: {largest.skill} ({largest.bytes} B)")
