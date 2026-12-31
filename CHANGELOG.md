@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.17.0] - 2026-12-31
+
+Four changes after a trial on another repository: old and new versions compared on real data, less work after a small repair, a clearer limit for that repair, and one standing choice of model.
+
+### Added
+- **A comparison of the old and the new version on real data.** A repository may commit one command in `.plumbrule/version-comparison.json` that prints one line per difference between two versions of it. The final `close-round` runs it once over the round's base and the integrated head, before the verifier starts. The verifier accounts for every difference by number: intended, with its card, or a defect. It also says what the new version no longer does, now already in the first verification. In the trial this was the only check that showed a real regression; every test was green. The list may hold private data, so it stays inside `.git` and no cycle document copies it. A repository without the declaration works as before (`references/full-measurements.md`).
+- **One standing choice of a Claude family.** `{"delivery": {"claude_model": "opus"}}` in the host's `~/.config/plumbrule/config.json` makes writers, the author of the implementation report and the verifiers run on that family's newest release, in every cycle. Before, each cycle needed a decision file that listed every card, and the report's author could not be chosen at all. The effort follows the strongest card. A flag of one command still wins, and without the setting nothing changes.
+
+### Changed
+- **The verifier of a repair in place judges that one commit, not the round again.** The list of cards it answers for is the same as in 16.16.0. It judges the repaired card in full. For a listed card the change reaches, it compares the old and the new behaviour, runs the card's tests and repeats the recorded measurements the change can move. For every other listed card it gives one sentence of evidence that the change does not reach it. On the same repair with 41 cards this took 462,537 tokens and 11 min 45 s instead of 527,773 tokens and 16 min 41 s.
+- **A repair in place may also change a file that the verifier's own section about the card names**, by file name alone. A refusal now lists the changed files and the allowed ones. A name without an extension, such as `run`, counts only in backticks or as a path. The limit of 20 lines and one repair per card stays.
+
+### Removed
+- After a repair in place the verifier no longer reads the changes of the whole round again, measures no coverage and repeats no mutation probes of cards the repair does not reach. The whole gate and both questions, what the new code no longer does and who uses the change, stay.
+
+### Unchanged
+- Older cycles and reports read as before: 96 cycles of this repository and 34 states of a cycle in another one give the same result as in 16.16.0.
+
+### Known and still open
+- The comparison runs only in a final close led by Claude, with a declaration committed before the first wave. It is not repeated after a repair in place. One that cannot run, or whose start no launch record names, counts as not run and stops nothing.
+- A standing family that does not reach a verifier's level, such as Sonnet or Haiku, is refused with the flags to pass instead.
+- The tool checks that the verifier answered, not that the answer is true. When no test and no recorded measurement covers a use of the changed code and the verifier misses it too, the regression passes, as in any review.
+
 ## [16.16.0] - 2026-12-31
 
 Two cheaper ways through a cycle: a card the operator declined closes at once, and the small rest of a partial card is repaired in place and then verified.
