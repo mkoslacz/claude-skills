@@ -6210,6 +6210,16 @@ class CardWithoutARoundTests(unittest.TestCase):
                     self.assertIn("src/2.py", allowed)
                     self.assertNotIn("src/table.py", allowed)
 
+    def test_a_card_of_a_shared_commit_is_read_again_whatever_its_text_says(
+        self,
+    ) -> None:
+        # The plan gives `src/1.py` to `A`; only the shared commit says it changed more.
+        cycle = self.partial("verified", "partial", "verified", beside="join [IMPL-2]")
+        cycle.put("src/2.py", "together\n", "wave 1 writer [IMPL-1, IMPL-2]")
+        self.assertEqual(0, self.repair(cycle, files=("src/2.py",)).returncode)
+        (item,) = cycle.state().inline_cards
+        self.assertEqual([identity(A)], item["also_check"])
+
     def test_a_word_of_the_verifier_is_no_file_name(self) -> None:
         # `bin/run` has no extension, so only a code span or its path names it.
         for said, code in (
