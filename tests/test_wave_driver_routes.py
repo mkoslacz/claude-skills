@@ -1758,6 +1758,46 @@ class ResumeRunTests(unittest.TestCase):
             ),
         )
 
+    def test_a_card_repaired_by_another_writer_stops_the_old_run(self) -> None:
+        run = self.interrupted()
+        ledger = run.root / "execution.md"
+        kept = ledger.read_text()
+        head = git(run.root, "rev-parse", "HEAD")
+        rows = [line for line in kept.splitlines() if line.startswith("| ")]
+        cells = [cell.strip() for cell in rows[-1].strip("|").split("|")]
+
+        def later(guide: str, agents: str) -> None:
+            """Commit one later repair row: wave 2, under a writer this run lacks."""
+            git(run.root, "reset", "--quiet", "--soft", head)
+            row = [guide, *cells[1:3], "1", "repair", "2", agents, "later"]
+            event = hashlib.sha256(json.dumps(row, separators=(",", ":")).encode())
+            row.append(f"launch:{event.hexdigest()}")
+            ledger.write_text(
+                kept.replace(rows[-1], f"{rows[-1]}\n| {' | '.join(row)} |")
+            )
+            git(run.root, "add", "execution.md")
+            git(run.root, "commit", "--quiet", "-m", "later")
+
+        # Another card, a row that names none, and another guide's card go on.
+        for guide, agents in (
+            (cells[0], "Agent 9 [IMPL-20]"),
+            (cells[0], "Agent 9"),
+            ("docs/impl-guides/other.md", "Agent 9 [IMPL-2]"),
+        ):
+            with self.subTest(guide=guide, agents=agents):
+                later(guide, agents)
+                self.assertEqual(["Agent 2"], self.resumed(run)["relaunched"])
+        later(cells[0], "Agent 9 [IMPL-2]")
+        self.assert_refused(
+            run,
+            subject._driver(
+                "close-round",
+                2,
+                "<the run id that reserved it>",
+                "--workflow-dir <its Workflow directory>",
+            ),
+        )
+
     def test_a_never_launched_run_is_prepared_again_by_the_named_route(self) -> None:
         run = self.interrupted()
         shutil.rmtree(run.first)

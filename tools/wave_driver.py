@@ -4409,7 +4409,16 @@ def resume_run(
                 f"WAVE_DRIVER_RESUME: the run's base did not reserve its calls: "
                 f"{detail}; " + next_step(route)
             ) from error
-        later = inner_redispatch._repeated_batch(ledger[position + 1 :], wave, names)
+        after = ledger[position + 1 :]
+        # A card number means one card only within its guide.
+        later = inner_redispatch._repeated_batch(
+            after, wave, names
+        ) or inner_redispatch._repeated_batch(
+            [row for row in after if canonical_ref(row[0]) == canonical_ref(guide)],
+            wave,
+            names,
+            [card for cards in declared_cards.values() for card in cards],
+        )
         if later:
             runs: list[tuple[Path, Any]] = []
             for path in sorted(run_dir.parent.glob(f"*/{CALLS_NAME}")):
@@ -4428,11 +4437,11 @@ def resume_run(
             )
             raise WaveDriverError(
                 f"WAVE_DRIVER_RESUME: the ledger holds a later {later[-1][4]} row "
-                f"for wave {wave}, {later[-1][7]}; "
+                f"for wave {later[-1][5]}, {later[-1][7]}; "
                 + next_step(
                     _driver(
                         "close-round",
-                        wave,
+                        later[-1][5],
                         holder,
                         "--workflow-dir <its Workflow directory>",
                     )
