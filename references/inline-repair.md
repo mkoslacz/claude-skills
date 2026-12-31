@@ -47,7 +47,7 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   each changed value or function, in any file, and for which verified card. Beside it stand the
   cards whose commits wrote the changed functions, the functions the changed lines call, or a line
   that uses a changed name; a commit of many cards counts for those whose own text names the file
-  (`tools/repair_scope.py`). The `scope` in the envelope keeps the verifier on this commit: the card
+  (`<resolved-toolkit>/tools/repair_scope.py`). The `scope` in the envelope keeps the verifier on this commit: the card
   in full, the cards beside it only where they use the change, and neither the round's diff nor the
   probes of untouched tests again. The report's draft check wants both answers and a verdict on each of
   those cards and on each card the second answer names. When no test covers a use, the list misses

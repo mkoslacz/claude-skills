@@ -405,7 +405,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | mechanical facts of a `full` code review | `<resolved-toolkit>/tools/review_facts.py`; its `perf_hotspots` section `<resolved-toolkit>/tools/review_perf_facts.py` |
 | prepare a clean local PR export branch | `<resolved-toolkit>/tools/pr_export.py` |
 | register guardian folder trust and install Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
-| launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/agy_models.py` |
+| launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/standing_model.py`, `tools/agy_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | triage before a plan; worker packets | `<resolved-toolkit>/tools/triage-run.sh`; `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
 | mechanical pre-flight facts for a planner | `<resolved-toolkit>/tools/plan_facts.py` |
@@ -427,6 +427,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py`, `tools/report_facts.py` |
 | publish a returned report, observe, commit, launch what is due | `<resolved-toolkit>/tools/wave_driver.py publish` |
 | state, observations | `<resolved-toolkit>/tools/round_close.py` resume/observe; `tools/cycle_fold.py` |
+| compare versions; scope an inline repair | `tools/version_comparison.py`, `tools/repair_scope.py` |
 | second model beside the closing review | `<resolved-toolkit>/tools/second_model.py`, `tools/reader_fence.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; `tools/global_gate_resumption.py` reads the act in `references/review-cycle-scheduling.md` |
