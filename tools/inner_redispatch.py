@@ -350,8 +350,8 @@ def _validate_abandonments(
             or old >= new
             or costs[old][4] != "planned"
             or costs[new][4] != "planned"
-            or (costs[old][0], costs[old][1], costs[old][5], costs[old][6])
-            != (costs[new][0], costs[new][1], costs[new][5], costs[new][6])
+            or (*costs[old][:2], costs[old][5], _batch(costs[old][6])[0])
+            != (*costs[new][:2], costs[new][5], _batch(costs[new][6])[0])
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: abandonment does not bind an earlier planned reservation to its relaunch"
@@ -742,7 +742,7 @@ def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
 
 
 def _batch_cell(agents: Sequence[str], cards: Sequence[str] = ()) -> str:
-    """The `Agents` cell: the writers, then a repair's own cards in brackets."""
+    """The `Agents` cell: the writers, then a repair attempt's cards in brackets."""
     writers = ",".join(sorted(agents))
     return f"{writers} [{' '.join(cards)}]" if cards else writers
 
@@ -763,7 +763,7 @@ def _repeated_batch(
 
     Both kinds share the same owner boundary. Continuation eligibility is
     checked separately against the original dispatch and retained evidence.
-    A repair that names one of ``cards`` repeats it under any wave and writer: one
+    A row that names one of ``cards`` repeats it under any wave and writer: one
     repair wave joins agents, so a narrower one gives the same card another writer.
     """
     return [
@@ -1537,6 +1537,7 @@ def batch_repair_cycle(
     request: Mapping[str, Any],
     wave: int,
     agents: Sequence[str],
+    cards: Sequence[str] = (),
 ) -> int | None:
     """The cycle the next repair of this writer batch takes, or None at the limit.
 
@@ -1554,7 +1555,7 @@ def batch_repair_cycle(
     used = max((int(row[3]) for row in same), default=0)
     repaired = any(
         row[4] == "repair" and int(row[3]) == used
-        for row in _repeated_batch(same, wave, agents)
+        for row in _repeated_batch(same, wave, agents, cards)
     )
     cycle = used + int(used == 0 or repaired)
     effective = _effective_limit(text, guide, feedback, limit_from_plan(guide_text))
@@ -1727,15 +1728,20 @@ def admit(
         agent for agent in tier_honouring.read_plan(plan_text) if agent.wave == wave
     ]
     owners = {agent.name for agent in planned}
-    # The cards a selected repair takes; without a selection the row names none.
-    repaired_cards = (
+    # Only a repair fed by a verification joins agents, so only its rows need cards:
+    # the selected ones, or every card of the named writers when none are selected.
+    selected = set(map(tier_honouring.normalise_card, cards or ()))
+    batch_cards = (
         [
-            tier_honouring.normalise_card(card)
+            card
             for agent in planned
             if agent.name in agents
-            for card in agent.cards
+            for card in map(tier_honouring.normalise_card, agent.cards)
+            if not selected or card in selected
         ]
-        if kind == "repair" and cards
+        if kind in {"planned", "repair"}
+        and feedback != "initial"
+        and round_evidence.is_repair_feedback(guide_text, str(feedback))
         else []
     )
     if kind in {"planned", "repair"} and not set(agents) <= owners:
@@ -1926,7 +1932,7 @@ def admit(
         abandonment_values: list[tuple[str, ...]] = []
         if kind == "planned":
             abandoned = {row[0] for row in abandonments}
-            repeated = _repeated_batch(same, wave, agents)
+            repeated = _repeated_batch(same, wave, agents, batch_cards)
             repaired = [row for row in repeated if row[4] == "repair"]
             if repaired:
                 raise InnerRedispatchError(
@@ -1991,7 +1997,7 @@ def admit(
             batch = (
                 same
                 if kind == "hunt"
-                else _repeated_batch(same, wave, agents, repaired_cards)
+                else _repeated_batch(same, wave, agents, batch_cards)
             )
             if any(int(row[3]) == cycle and row[4] == kind for row in batch):
                 route = (
@@ -2017,7 +2023,7 @@ def admit(
             str(cycle),
             kind,
             str(wave),
-            _batch_cell(agents, repaired_cards),
+            _batch_cell(agents, batch_cards),
             dispatch,
         )
         event = (
@@ -2241,13 +2247,15 @@ def reserved_at(
     guide: str,
     wave: int,
     agents: Sequence[str],
+    cards: Sequence[str] = (),
 ) -> tuple[str, str]:
     """``(record, event)`` of *request*'s reservation, which *base* itself committed.
 
     A wave's base is its reservation commit: HEAD is *base*, the record holds no
     uncommitted bytes, and *base* appended exactly one cost row to the record:
     this guide, wave and writer batch under *request*'s dispatch, kind and cycle.
-    Anything else refuses; nothing is written.
+    Anything else refuses; nothing is written. *cards* are the ones about to launch:
+    a reservation that names its cards launches no other.
     """
     root = root.resolve()
     request = _exact_request(request)
@@ -2269,6 +2277,11 @@ def reserved_at(
             f"; {next_step(RESTORE_RECORD_COMMAND)}"
         )
     row = _reservation_row(root, base, record, request, guide, wave, agents)
+    if (reserved := _batch(row[6])[1]) and not set(cards) <= reserved:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the reservation holds other cards"
+            f"; {next_step(prepare_command())}"
+        )
     # An unspent reservation may be prepared again. Dropping its proof must
     # never turn that retry into an unrestricted second planned launch.
     if row[4] == "planned" or "recovery" in request:

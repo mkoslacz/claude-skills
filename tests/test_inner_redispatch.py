@@ -3407,7 +3407,11 @@ class InRoundImplementObservationTests(RedispatchFixture):
         self,
     ) -> None:
         """16.15.0: a joined repair was `Agent 1`; its card alone went out again as `Agent 2`."""
-        self.guide.write_text(self.guide.read_text().replace("`b.py`", "`a.py`"))
+        self.guide.write_text(
+            self.guide.read_text()
+            .replace("`b.py`", "`a.py`")
+            .replace("— IMPL-2 —", "— IMPL-2, IMPL-3 —")
+        )
         report = self.root / "docs/impl-guides/guide-verify-report-20261126-1300.md"
         report.write_text(
             f"**Source:** `{self.guide_ref}`, `docs/impl-guides/impl.md`, `none`\n\n"
@@ -3418,23 +3422,64 @@ class InRoundImplementObservationTests(RedispatchFixture):
         feedback = report.relative_to(self.root).as_posix()
 
         def repair(
-            cycle: int, wave: int, agent: str, cards: list[str], reserve: bool = False
+            cycle: int,
+            wave: int,
+            agent: str,
+            cards: list[str] | None,
+            reserve: bool = False,
+            kind: str = "repair",
         ) -> dict[str, object]:
+            request = self.request(kind, cycle, feedback=feedback)
+            self.sent = request
             return budget.admit(
                 root=self.root,
                 guide=self.guide,
                 wave=wave,
                 agents=[agent],
-                request=self.request("repair", cycle, feedback=feedback),
+                request=request,
                 reserve=reserve,
                 cards=cards,
                 verification=feedback,
             )
 
-        # Before the joined repair either card is free, whoever writes it.
-        self.assertEqual(1, repair(1, 2, "Agent 2", ["IMPL-2"])["used"])
+        # A row names the selected cards, so Agent 2's other card stays free.
+        repair(1, 2, "Agent 2", ["IMPL-3"], reserve=True)
+        self.assertEqual("Agent 2 [IMPL-3]", self.last_row()[6])
         repair(1, 1, "Agent 1", ["IMPL-1", "IMPL-2"], reserve=True)
         self.assertEqual("Agent 1 [IMPL-1 IMPL-2]", self.last_row()[6])
+
+        def reserved(cards: list[str]) -> tuple[str, str]:
+            return budget.reserved_at(
+                self.root,
+                self.git("rev-parse", "HEAD"),
+                self.sent,
+                guide=self.guide_ref,
+                wave=1,
+                agents=["Agent 1"],
+                cards=cards,
+            )
+
+        # A retry of the reservation launches its own cards and no other.
+        self.assertEqual("ledger.md", reserved(["IMPL-1"])[0])
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "other cards"):
+            reserved(["IMPL-1", "IMPL-3"])
+        # The hint and the admission answer alike, also for work called planned.
+        self.assertIsNone(
+            budget.batch_repair_cycle(
+                self.root,
+                self.guide_ref,
+                self.guide.read_text(),
+                self.sent,
+                3,
+                ["Agent 9"],
+                ["IMPL-2"],
+            )
+        )
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "repeated planned"):
+            repair(0, 2, "Agent 2", ["IMPL-2"], kind="planned")
+        # Without a selection the row stands for every card of its writers.
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "next cycle"):
+            repair(1, 2, "Agent 2", None)
         for wave in (1, 2):
             with (
                 self.subTest(wave=wave),

@@ -3425,7 +3425,19 @@ class CloseRoundTests(base.StubToolkitFixture):
 
     def test_a_green_close_drops_its_clone_and_a_failed_one_keeps_it(self) -> None:
         clone = self.run_dir / "close-round" / "final-clone"
-        code, result, err = self.close_round("--final")
+        discard = subject._discard_clone
+
+        def after_a_gate_left_a_locked_folder(path: Path) -> None:
+            locked = path / "locked"
+            locked.mkdir()
+            (locked / "file").write_text("x")
+            locked.chmod(0o555)
+            discard(path)
+
+        with patch.object(
+            subject, "_discard_clone", side_effect=after_a_gate_left_a_locked_folder
+        ):
+            code, result, err = self.close_round("--final")
         self.assertEqual((0, "ok"), (code, result["status"]), err)
         self.assertFalse(clone.exists())
         # A repeated close builds its clone again.

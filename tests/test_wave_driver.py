@@ -7348,7 +7348,20 @@ class PrepareStageRowTests(StageRowFixture):
         reserved = git(self.root, "rev-parse", "HEAD")
         table = (self.root / self.STAGES).read_bytes()
         self.assertEqual(sorted([self.LEDGER, self.STAGES]), self.head_paths())
-        retried = self.prepare(run_id="run-refused")
+        from tools import inner_redispatch
+
+        with patch.object(
+            inner_redispatch, "reserved_at", wraps=inner_redispatch.reserved_at
+        ) as reading:
+            retried = self.prepare(run_id="run-refused")
+        # Without `--cards` the reservation is compared with every card that launches.
+        launched = json.loads(
+            (Path(retried["run_dir"]) / "launch-input.json").read_text()
+        )
+        self.assertEqual(
+            [card for agent in launched["agents"] for card in agent["cards"]],
+            reading.call_args.kwargs["cards"],
+        )
         self.assertEqual(
             (reserved, table),
             (

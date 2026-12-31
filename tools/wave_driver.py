@@ -167,6 +167,7 @@ def _repair_spent(
     launch: Mapping[str, Any],
     agents: Sequence[str],
     plan_limit: int = 1,
+    cards: Sequence[str] = (),
 ) -> bool:
     """Whether the committed ledger leaves these writers no repair dispatch.
 
@@ -188,6 +189,7 @@ def _repair_spent(
             request,
             int(attempt_identity.record_value(launch, "wave")),
             agents,
+            cards,
         )
     except (OSError, ValueError, KeyError, TypeError):
         return plan_limit <= 0
@@ -742,6 +744,7 @@ def _unspent_reservation(
     base: str,
     request: object,
     run_dir: Path,
+    cards: Sequence[str] = (),
 ) -> tuple[str, bool] | None:
     """HEAD, when it is *request*'s reservation commit and no run prepared it.
 
@@ -774,6 +777,7 @@ def _unspent_reservation(
             guide=guide.resolve().relative_to(root.resolve()).as_posix(),
             wave=wave,
             agents=agents,
+            cards=cards,
         )
     except inner_redispatch.InnerRedispatchError:
         return None
@@ -2704,6 +2708,7 @@ def prepare(
         base,
         execution_budget,
         records_root / run_id,
+        [tier.normalise_card(card) for agent in agents for card in agent.plan.cards],
     )
     budget = (
         {"required": True}
@@ -7471,8 +7476,12 @@ def _discard_clone(clone: Path) -> None:
     """Drop a green close's clone; a failed close keeps its clone to look at.
 
     Nothing reads it again, and a consumer's own gate, run later in the repository
-    itself for an inline repair, would count its files.
+    itself for an inline repair, would count its files. A gate may leave a
+    read-only directory behind: it is opened first.
     """
+    for folder, _names, _files in os.walk(clone):
+        with suppress(OSError):
+            os.chmod(folder, 0o700)
     shutil.rmtree(clone, ignore_errors=True)
 
 
@@ -8110,6 +8119,7 @@ def _worker_redispatch_arguments(
     *,
     recovery: bool,
     agents: Sequence[str] = (),
+    cards: Sequence[str] = (),
 ) -> list[str] | None:
     """Keep the original attempt and give its continuation a separate cost row."""
     calls = json.loads((run / CALLS_NAME).read_text())
@@ -8137,6 +8147,7 @@ def _worker_redispatch_arguments(
             request,
             attempt_identity.record_value(launch, "wave"),
             agents,
+            cards,
         ),
     }
     if recovery:
@@ -8234,6 +8245,7 @@ def _failed_cards_for_redispatch(
             declared,
             _card_agents(launches, [card]),
             limit,
+            [card],
         )
     ]
 
@@ -8938,7 +8950,7 @@ def close_round(
             )
         elif name == "clone":
             if clone.exists():
-                shutil.rmtree(clone)
+                _discard_clone(clone)
             step, _ = log.command(
                 name,
                 ["git", "clone", "--shared", "--quiet", str(root), str(clone)],
@@ -9708,6 +9720,7 @@ def close_round(
                     (launch for _run, launch in [(run_id, launched), *runs[1:]]),
                     failed_cards_redispatch,
                 ),
+                cards=failed_cards_redispatch,
             )
             if arguments:
                 next_command += " " + shlex.join(arguments)

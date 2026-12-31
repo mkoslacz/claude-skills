@@ -600,10 +600,11 @@ class ReportKitTests(unittest.TestCase):
             heading = f"### IMPL-{n}: card {n}\n"
             self.assertEqual(1, text.count(heading))
             text = text.replace(heading, f"{heading}\n**Source:** `{source}#CR-0{n}`\n")
-        self.guide.write_text(f"**Source:** `{source}`\n\n{text}")
+        # The guide's own Source line leaves the cards' report out.
+        self.guide.write_text(f"**Source:** `docs/audits/other.md`\n\n{text}")
         launch_path = self.run_dir / "launch-input.json"
         launch = json.loads(launch_path.read_text())
-        launch["agents"] = [{"name": "w", "cards": ["IMPL-1"]}]
+        launch["agents"] = [{"name": "w", "cards": ["IMPL-1"]}, None]
         launch["measurement_repairs"] = "docs/impl-guides/reader.md"
         launch_path.write_text(json.dumps(launch))
         kit = self.generate_kit()

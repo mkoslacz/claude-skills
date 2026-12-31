@@ -16,6 +16,7 @@ import sys
 import tokenize
 from collections.abc import Mapping, Sequence
 from itertools import pairwise
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -628,6 +629,10 @@ def _writer_reports(
                     post = agy_member_return(source)
                     terminal, report = post["terminal_state"], post["text"]
                     statuses: dict[str, str] = {}
+                    with suppress(ValueError):
+                        statuses, _ = workflow_codex._executor_report_lines(
+                            report, cards, require_complete=False
+                        )
                 elif agent.get("workflow_executor"):
                     source = spec_path = root / agent["workflow_executor"]
                     prefix = workflow_codex.completion_prefix(spec_path)

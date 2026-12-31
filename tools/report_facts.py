@@ -179,11 +179,20 @@ def class_sweeps(
         tier_honouring.normalise_card(card)
         for launch in launches
         for agent in launch.get("agents") or ()
+        if isinstance(agent, Mapping)
         for card in attempt_identity.record_value(agent, "cards") or ()
     }
+    # A card may cite a report the guide's own Source line leaves out.
+    cited = (
+        *round_close.source_field(guide_text),
+        *(
+            ref
+            for card in report_preflight._guide_cards(guide_text)
+            for ref in card.sources
+        ),
+    )
     sources = {}
-    for ref in round_close.source_field(guide_text):
-        path = ref.partition("#")[0]
+    for path in dict.fromkeys(ref.partition("#")[0] for ref in cited):
         try:
             sources[path] = read_artifact(
                 root, physical_path(root, path), encoding="utf-8"
