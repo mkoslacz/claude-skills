@@ -46,6 +46,7 @@ from typing import Any
 from unittest.mock import patch
 
 from tests import test_wave_driver as base
+from tests.test_standing_model import chosen
 from tests.test_wave_driver import (
     GUIDE,
     GUIDE_PATH,
@@ -5896,6 +5897,17 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                     (self.head, True), (asked["new"], bool(asked.get("not_run")))
                 )
 
+    def test_a_standing_choice_takes_the_effort_the_cards_demand(self) -> None:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        guide.write_text(text.replace("reasoning: standard", "reasoning: high"))
+        git(self.root, "commit", "--quiet", "--all", "--message", "a high card")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        with chosen({"claude_model": "opus"}):
+            code, result, err = self.launch_verify("--effort", "", model="")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual("xhigh", self.envelope()["resolved_effort"])
+
     def test_the_verifier_is_asked_about_every_difference_of_the_versions(self) -> None:
         self.assertEqual(0, self.launch_verify()[0])
         without = self.envelope()
@@ -7073,6 +7085,22 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             *runtime_args,
         )
         return code, json.loads(out) if out else {}, err
+
+    def test_a_standing_choice_takes_the_effort_the_cards_demand(self) -> None:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        guide.write_text(text.replace("reasoning: standard", "reasoning: high"))
+        git(self.root, "commit", "--quiet", "--all", "--message", "a high card")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        with chosen({"claude_model": "opus"}):
+            code, result, err = self.launch_outcome(model="", effort="")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        given = json.loads((self.out / "launch-inputs.json").read_text())
+        self.assertEqual(("opus", "xhigh"), (given["model"], given["effort"]))
+        # Without the setting both flags are asked for, as before.
+        with self.assertRaises(SystemExit) as refused:
+            self.launch_outcome(model="", effort="")
+        self.assertEqual(2, refused.exception.code)
 
     def test_a_named_target_is_a_clean_checkout_of_head_or_refuses(self) -> None:
         """An absent or empty folder gets the code; the owner never starts without it."""

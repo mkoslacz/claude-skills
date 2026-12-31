@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 from tests import test_admission_parity_e2e as parity
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
+from tests.test_standing_model import chosen
 from tools import (
     cycle_fold,
     report_facts,
@@ -706,6 +707,23 @@ class PublishChainTests(base.DeliveryFlowFixture):
         self.assertEqual("high", launch["arguments"]["effort"])
         self.assertEqual(
             "WAVE_DRIVER_VERIFIER_FLOOR", launch["advisory_warning"]["code"]
+        )
+
+    def test_a_standing_choice_carries_both_judges_without_a_flag(self) -> None:
+        def flagless(_kit: Path) -> None:
+            self.author = self.author[:2]
+
+        self.on_signed = flagless  # type: ignore[method-assign]
+        with chosen({"claude_model": "opus"}):
+            self.verified("publish_standing")
+            code, first, err = self.publish()
+        self.assertEqual((0, "ok"), (code, first["status"]), err)
+        self.assertEqual(
+            ["high", "high"],
+            [
+                launch["arguments"]["effort"]
+                for launch in (self.published["launch"], first["launch"])
+            ],
         )
 
     def test_a_refused_step_stops_the_call_with_its_own_refusal(self) -> None:

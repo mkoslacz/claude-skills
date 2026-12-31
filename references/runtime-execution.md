@@ -83,7 +83,7 @@ delegated Codex calls. A Claude retry at the next rung uses
 **Standing choice.** `{"delivery": {"claude_model": "<family alias>"}}` in
 `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` is the operator's one decision for every cycle on
 that host: Claude writers, the report's signer and the verifiers launch on that family's newest release,
-at its first calibrated rung at or above their own. `prepare`, `report-kit`, `publish`, `launch-verify`
+at its first calibrated rung at or above their own; a judge's follows the strongest tier of its cards. `prepare`, `report-kit`, `publish`, `launch-verify`
 and `launch-outcome` read it; the launch records it, so later checks need no decision file and no host
 setting. An explicit `--operator-pair`, `--alternative` or `--model` wins; Codex, agy and the drafter keep
 their routes. Without it this table decides. Never write the setting yourself.

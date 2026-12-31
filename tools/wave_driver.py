@@ -10813,14 +10813,22 @@ def _kept_launch(parent: Path, name: str, **wanted: str) -> dict[str, Any] | Non
     return None
 
 
-def standing_judge(toolkit: Path) -> tuple[str, str] | None:
-    """The family and effort the operator's standing choice gives a verifier."""
-    chosen = standing_model.family()
-    if chosen is None:
-        return None
-    contract = (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
-    kept = standing_model.pair(contract, chosen, "standard", "promoted")
-    return None if kept is None else (chosen, kept[1])
+def standing_effort(model: str, effort: str, fields: Mapping[str, str]) -> str:
+    """*effort*, or without one what the operator's standing choice of *model* gives.
+
+    The judge's floor follows the strongest tier of the judged cards (*fields*), so a
+    `high` card asks more of its verifier and outcome owner than a `standard` one.
+    """
+    from tools.launch_preconditions import read_runtime_contract
+    from tools.protected_runtime_record import _judgment_floor
+
+    if effort.strip() or standing_model.family() != model:
+        return effort
+    contract = read_runtime_contract()
+    judged = {"start_profile": "promoted", **fields}
+    floor = _judgment_floor("claude-code", judged, contract)
+    kept = standing_model.pair(contract, model, *floor)
+    return "" if kept is None else kept[1]
 
 
 def _publish_command(launch: Path, options: Mapping[str, object] | None = None) -> str:
@@ -11090,10 +11098,9 @@ def publish(
             done("launch-verify", f"{kept['report_draft']} waits for its verifier")
             result["launch"] = kept
             return named
-        if not options.get("model") and (judge := standing_judge(toolkit)):
-            options["model"] = judge[0]
-            options["effort"] = options.get("effort") or judge[1]
-        if not options.get("model") or not options.get("effort"):
+        pair = {name: options.get(name) for name in ("model", "effort")}
+        # What the standing choice gives, `launch-verify` reads itself.
+        if not all(pair.values()) and (pair["model"] or not standing_model.family()):
             raise WaveDriverError(
                 "WAVE_DRIVER_PUBLICATION: the verifier's launch needs --model and "
                 "--effort (`references/runtime-execution.md`); " + next_step()
@@ -11111,8 +11118,8 @@ def publish(
             tool(
                 "wave_driver.py",
                 *("launch-verify", *given["launch_verify"], "--report", named),
-                *("--head", head, "--model", options["model"]),
-                *("--effort", options["effort"], "--run-nonce", f"verify-{stamp}"),
+                *("--head", head, "--run-nonce", f"verify-{stamp}"),
+                *(part for name, v in pair.items() if v for part in (f"--{name}", v)),
                 *("--out", str(launch.parent / f"launch-verify-{stamp}")),
                 *(part for flag, v in optional.items() if v for part in (flag, v)),
             ),
@@ -11306,6 +11313,13 @@ def publish(
         }
         if catalogue := options.get("codex_catalogue") or given.get("codex_catalogue"):
             paths["codex_catalogue"] = Path(catalogue)
+        runtime = (
+            given.get("runtime") or given.get("orchestrator_runtime") or "claude-code"
+        )
+        model, effort = (options.get(name) for name in ("model", "effort"))
+        chosen = standing_model.family() if runtime == LAUNCH_RUNTIME else None
+        if model or not chosen:
+            model, effort = model or given["model"], effort or given["effort"]
         launched = launch_outcome(
             root=root,
             inputs=OutcomeLaunchInputs(
@@ -11313,14 +11327,12 @@ def publish(
                 verification=str(measured.path),
                 guide=own,
                 ledger=root / ledger,
-                model=str(options.get("model") or given["model"]),
-                effort=str(options.get("effort") or given["effort"]),
+                model=str(model or chosen),
+                effort=str(effort or ""),
                 run_nonce=f"outcome-{stamp}",
                 target=None,
                 out=launch.parent / f"launch-outcome-{stamp}",
-                runtime=given.get("runtime")
-                or given.get("orchestrator_runtime")
-                or "claude-code",
+                runtime=runtime,
                 collections=(*map(Path, given["collections"]), *final),
                 timeout=options.get("timeout") or given.get("timeout"),
                 **paths,
@@ -11428,6 +11440,9 @@ def publish(
     return result
 
 
+VERIFY_EFFORT_REFUSED = "WAVE_DRIVER_VERIFY: --effort must be explicit; "
+
+
 def launch_verify(
     *, root: Path, inputs: LaunchVerifyInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -11452,11 +11467,8 @@ def launch_verify(
             f"WAVE_DRIVER_VERIFY: --model must be the family alias, not {inputs.model!r}; "
             + next_step(LAUNCH_VERIFY_ROUTE)
         )
-    if not inputs.effort.strip():
-        raise WaveDriverError(
-            "WAVE_DRIVER_VERIFY: --effort must be explicit; "
-            + next_step(LAUNCH_VERIFY_ROUTE)
-        )
+    if not inputs.effort.strip() and standing_model.family() != inputs.model:
+        raise WaveDriverError(VERIFY_EFFORT_REFUSED + next_step(LAUNCH_VERIFY_ROUTE))
     from tools.round_evidence import (
         FULL_GATE_RUNS_HEADING,
         RoundEvidenceError,
@@ -11667,6 +11679,10 @@ def launch_verify(
         if tier.normalise_card(card) not in receiptless
     )
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
+    needed = standing_effort(inputs.model, inputs.effort, judgment_fields)
+    inputs = replace(inputs, effort=needed)
+    if not needed:
+        raise WaveDriverError(VERIFY_EFFORT_REFUSED + next_step(LAUNCH_VERIFY_ROUTE))
     previous_verification = round_close._unquoted(
         round_close._field(report_text, "Previous verification-chain head")
     )
@@ -12618,7 +12634,9 @@ def launch_outcome(
         or inputs.timeout <= 0
     ):
         raise refuse("--runtime codex requires a finite positive --timeout")
-    if not inputs.effort.strip():
+    if not inputs.effort.strip() and (
+        inputs.runtime != LAUNCH_RUNTIME or standing_model.family() != inputs.model
+    ):
         raise refuse("--effort must be explicit")
 
     guard = report_preflight._guard()
@@ -12727,6 +12745,10 @@ def launch_outcome(
     # Collections already bind the writers, including cards verified earlier.
     collected_repair = projected_wave is not None and bool(inputs.collections)
     judgment_fields = judgment_tier_fields(guide_text, verified_cards)
+    needed = standing_effort(inputs.model, inputs.effort, judgment_fields)
+    inputs = replace(inputs, effort=needed)
+    if not needed:
+        raise refuse("--effort must be explicit")
     verified_by_wave: dict[int, list[str]] = {}
     if projected_wave is not None:
         verified_by_wave[projected_wave] = verified_cards
@@ -14092,11 +14114,12 @@ def main(
     args = parser.parse_args(argv)
     if args.command in {"launch-verify", "launch-outcome"}:
         claude = getattr(args, "runtime", None) in {None, LAUNCH_RUNTIME}
-        judge = None if args.model or not claude else standing_judge(args.toolkit)
-        if judge is not None:
-            args.model, args.effort = judge[0], args.effort or judge[1]
+        chosen = None if args.model or not claude else standing_model.family()
+        args.model, args.effort = args.model or chosen, args.effort or ""
         lacking = [
-            f"--{name}" for name in ("model", "effort") if not getattr(args, name)
+            f"--{name}"
+            for name in ("model", "effort")
+            if not getattr(args, name) and not chosen
         ]
         if lacking:
             parser.error(

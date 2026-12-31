@@ -21,8 +21,6 @@ from tools import (
     wave_driver,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
-
 
 @contextmanager
 def chosen(setting: object) -> Iterator[Path]:
@@ -115,13 +113,22 @@ class StandingModelTests(unittest.TestCase):
                 )
                 for standing in (False, True)
             ]
-            self.assertEqual(("opus", "high"), wave_driver.standing_judge(ROOT))
+            for tier, effort in (("standard", "high"), ("high", "xhigh")):
+                fields = dict.fromkeys(
+                    ("reasoning_tier", "required_reasoning_tier"), tier
+                )
+                self.assertEqual(
+                    effort, wave_driver.standing_effort("opus", "", fields)
+                )
+                self.assertEqual(
+                    "max", wave_driver.standing_effort("opus", "max", fields)
+                )
+                self.assertEqual("", wave_driver.standing_effort("sonnet", "", fields))
         self.assertEqual(
             {"model": "claude-opus-5-6", "effort": "high"}, routes[1]["resolved"]
         )
         self.assertNotEqual(routes[0]["resolved"], routes[1]["resolved"])
         self.assertEqual(subject.reference("opus"), routes[1]["reason"])
-        self.assertIsNone(wave_driver.standing_judge(ROOT))
 
 
 if __name__ == "__main__":
