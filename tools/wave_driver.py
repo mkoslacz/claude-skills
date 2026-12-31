@@ -7024,6 +7024,19 @@ def round_base(
     return _git(root, "merge-base", "--octopus", *recorded)
 
 
+def _known_round_base(root: Path, collections: Sequence[Path]) -> str | None:
+    """`round_base` as the close read it, from the launch records beside *collections*."""
+
+    for collection in reversed(collections):
+        run_dir = collection.parent
+        try:
+            launch = json.loads((run_dir / LAUNCH_INPUT_NAME).read_text("utf-8"))
+            return round_base(root, run_dir.parent, launch, collections=collections)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            continue
+    return None
+
+
 def _validate_sibling_runs(
     root: Path,
     records_root: Path,
@@ -10817,9 +10830,10 @@ def standing_effort(model: str, effort: str, fields: Mapping[str, str]) -> str:
     """*effort*, or without one what the operator's standing choice of *model* gives.
 
     The judge's floor follows the strongest tier of the judged cards (*fields*), so a
-    `high` card asks more of its verifier and outcome owner than a `standard` one.
+    `high` card asks more of its verifier and outcome owner than a `standard` one. A
+    family that never reaches that floor is refused by name: the choice lowers nobody.
     """
-    from tools.launch_preconditions import read_runtime_contract
+    from tools.launch_preconditions import claude_model, read_runtime_contract
     from tools.protected_runtime_record import _judgment_floor
 
     if effort.strip() or standing_model.family() != model:
@@ -10827,8 +10841,21 @@ def standing_effort(model: str, effort: str, fields: Mapping[str, str]) -> str:
     contract = read_runtime_contract()
     judged = {"start_profile": "promoted", **fields}
     floor = _judgment_floor("claude-code", judged, contract)
-    kept = standing_model.pair(contract, model, *floor)
-    return "" if kept is None else kept[1]
+    if kept := standing_model.pair(contract, model, *floor):
+        return kept[1]
+    rungs = advisory_claude_column(contract)[floor[0]]
+    arm = rungs[tier.PROFILE_WORDS.index(floor[1])][0]
+    listed = None if arm is None else claude_model(arm.model)
+    enough = (
+        f"--model {listed.family} --effort {arm.efforts[0]}"
+        if arm is not None and listed is not None and arm.efforts
+        else "--model and --effort at or above it"
+    )
+    raise WaveDriverError(
+        f"STANDING_MODEL_BELOW_ROLE: {standing_model.KEY} is {model}, which reaches no "
+        f"{'/'.join(floor)} rung, the least a verifier or outcome owner of these cards "
+        f"may hold; pass {enough}; " + next_step()
+    )
 
 
 def _publish_command(launch: Path, options: Mapping[str, object] | None = None) -> str:
@@ -11440,9 +11467,6 @@ def publish(
     return result
 
 
-VERIFY_EFFORT_REFUSED = "WAVE_DRIVER_VERIFY: --effort must be explicit; "
-
-
 def launch_verify(
     *, root: Path, inputs: LaunchVerifyInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -11468,7 +11492,10 @@ def launch_verify(
             + next_step(LAUNCH_VERIFY_ROUTE)
         )
     if not inputs.effort.strip() and standing_model.family() != inputs.model:
-        raise WaveDriverError(VERIFY_EFFORT_REFUSED + next_step(LAUNCH_VERIFY_ROUTE))
+        raise WaveDriverError(
+            "WAVE_DRIVER_VERIFY: --effort must be explicit; "
+            + next_step(LAUNCH_VERIFY_ROUTE)
+        )
     from tools.round_evidence import (
         FULL_GATE_RUNS_HEADING,
         RoundEvidenceError,
@@ -11681,8 +11708,6 @@ def launch_verify(
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
     needed = standing_effort(inputs.model, inputs.effort, judgment_fields)
     inputs = replace(inputs, effort=needed)
-    if not needed:
-        raise WaveDriverError(VERIFY_EFFORT_REFUSED + next_step(LAUNCH_VERIFY_ROUTE))
     previous_verification = round_close._unquoted(
         round_close._field(report_text, "Previous verification-chain head")
     )
@@ -12124,7 +12149,13 @@ def launch_verify(
                 envelope["inline_card_repairs"] = list(inline_cards)
             elif inputs.comparison is not None:
                 envelope["version_comparison"] = version_comparison.question(
-                    version_comparison.load(inputs.comparison, root, inputs.head)
+                    version_comparison.load(
+                        inputs.comparison,
+                        root,
+                        inputs.head,
+                        integration_base,
+                        _known_round_base(root, inputs.collections),
+                    )
                 )
             if host_facts is not None:
                 envelope["host_facts"] = host_facts
@@ -12747,8 +12778,6 @@ def launch_outcome(
     judgment_fields = judgment_tier_fields(guide_text, verified_cards)
     needed = standing_effort(inputs.model, inputs.effort, judgment_fields)
     inputs = replace(inputs, effort=needed)
-    if not needed:
-        raise refuse("--effort must be explicit")
     verified_by_wave: dict[int, list[str]] = {}
     if projected_wave is not None:
         verified_by_wave[projected_wave] = verified_cards

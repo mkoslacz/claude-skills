@@ -123,7 +123,14 @@ class StandingModelTests(unittest.TestCase):
                 self.assertEqual(
                     "max", wave_driver.standing_effort("opus", "max", fields)
                 )
-                self.assertEqual("", wave_driver.standing_effort("sonnet", "", fields))
+        with (
+            chosen({"claude_model": "sonnet"}),
+            self.assertRaises(wave_driver.WaveDriverError) as refused,
+        ):
+            wave_driver.standing_effort("sonnet", "", fields)
+        code, _, said = str(refused.exception).partition(": ")
+        self.assertEqual("STANDING_MODEL_BELOW_ROLE", code)
+        self.assertEqual(1, said.count("pass --model opus --effort xhigh;"))
         self.assertEqual(
             {"model": "claude-opus-5-6", "effort": "high"}, routes[1]["resolved"]
         )

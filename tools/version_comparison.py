@@ -111,21 +111,32 @@ def run(
 
 
 def private_directory(root: Path, run_id: str) -> Path:
-    """Where the list of one run is kept: a folder Git never lists, stages or commits."""
+    """Where the list of one run is kept: a folder Git never lists, stages or commits.
+
+    ``run_id`` may be a whole path, and one joined as it stands would lead out of `.git`.
+    """
     shown = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--absolute-git-dir"],
         capture_output=True,
         text=True,
         check=True,
     )
-    directory = Path(shown.stdout.strip()) / f"plumbrule-{STEP}" / run_id
+    name = re.sub(r"[^\w-]+", "_", run_id)[-60:]
+    digest = hashlib.sha256(run_id.encode()).hexdigest()[:12]
+    directory = Path(shown.stdout.strip()) / f"plumbrule-{STEP}" / f"{name}-{digest}"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
 
-def load(path: Path, root: Path, head: str) -> dict[str, Any]:
+def load(
+    path: Path, root: Path, head: str, begun: str, base: str | None = None
+) -> dict[str, Any]:
     """The record a close wrote. One that cannot be read, or that compared other versions
-    than the ones judged at ``head``, says so to the verifier instead of a result."""
+    than this round's, says so to the verifier instead of a result.
+
+    ``head`` is what the verifier judges. The round began at ``base`` when its launch
+    records say so, and in any case no later than ``begun``.
+    """
 
     def git(*arguments: str) -> bool:
         done = subprocess.run(
@@ -138,7 +149,9 @@ def load(path: Path, root: Path, head: str) -> dict[str, Any]:
         old, new = str(record["old"]), str(record["new"])
         reason = record.get("not_run")
         if not (
-            git("merge-base", "--is-ancestor", old, new)
+            (base is None or old == base)
+            and git("merge-base", "--is-ancestor", old, begun)
+            and git("merge-base", "--is-ancestor", old, new)
             and git("merge-base", "--is-ancestor", new, head)
             and git("diff", "--quiet", new, head, "--", ".", *_PRODUCT)
         ):

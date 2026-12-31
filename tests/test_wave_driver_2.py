@@ -5885,6 +5885,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ("another project", "a" * 40, "b" * 40),
             ("the product changed since", earlier, stale),
             ("the old version is no ancestor", "a" * 40, self.head),
+            ("it began inside the round", stale, self.head),
         ):
             with self.subTest(name):
                 record.write_text(
@@ -5896,6 +5897,26 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 self.assertEqual(
                     (self.head, True), (asked["new"], bool(asked.get("not_run")))
                 )
+
+    def test_a_comparison_starts_where_the_launch_records_say_the_round_did(
+        self,
+    ) -> None:
+        begun = git(self.root, "rev-parse", "HEAD~1")
+        launch = self.earlier.parent / "launch-input.json"
+        launch.write_text(json.dumps({"base": begun, "guide": GUIDE_PATH, "wave": 1}))
+        record = self.directory / version_comparison.RESULT_NAME
+        for old, missing in ((begun, False), (f"{begun}~1", True)):
+            with self.subTest(missing=missing):
+                old = git(self.root, "rev-parse", old)
+                record.write_text(
+                    json.dumps(
+                        {"old": old, "new": self.head, "differences": 0, "list": "l"}
+                    )
+                )
+                code, result, err = self.launch_verify("--comparison", str(record))
+                self.assertEqual(0, code, (result, err))
+                asked = self.envelope()["version_comparison"]
+                self.assertEqual(missing, bool(asked.get("not_run")), asked)
 
     def test_a_standing_choice_takes_the_effort_the_cards_demand(self) -> None:
         guide = self.root / GUIDE_PATH

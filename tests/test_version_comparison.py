@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,10 +35,26 @@ class UnaccountedDifferenceTests(unittest.TestCase):
             "", subject.unaccounted(empty, "- **Version comparison b:** none")
         )
 
+    def test_a_run_named_by_a_path_keeps_its_list_inside_git(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True)
+            kept = {
+                name: subject.private_directory(root, name)
+                for name in ("run-1", f"{root}/runs/run-1", "../../runs/run-1", "..")
+            }
+            for name, folder in kept.items():
+                with self.subTest(name):
+                    self.assertEqual(
+                        root / ".git" / f"plumbrule-{subject.STEP}",
+                        folder.resolve().parent,
+                    )
+        self.assertEqual(4, len(set(kept.values())))
+
     def test_a_record_that_cannot_be_read_is_said_to_the_verifier(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            lost = subject.load(root / "gone.json", root, "a" * 40)
+            lost = subject.load(root / "gone.json", root, "a" * 40, "a" * 40)
         self.assertIn("gone.json", lost["not_run"])
         self.assertIn("not compared", subject.question(lost)["answer"][0])
 

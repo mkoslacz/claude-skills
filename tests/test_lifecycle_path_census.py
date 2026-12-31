@@ -37,6 +37,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/reader_adjudications.py:validate_historical_attestation": "Checks the declared reader source file for an attestation digest.",
     "tools/reader_dependencies.py:_reader_repairs_at": "Checks whether the declared reader source file was tracked at its proof commit.",
     "tools/report_kit.py:generate": "Writes the kit's own evidence file, outside the lifecycle artifact roots.",
+    "tools/wave_driver.py:_known_round_base": "Reads a run's own launch-input.json beside its collection, never a lifecycle artifact.",
     "tools/version_comparison.py:declared": "Asks whether a commit holds the comparison declaration, a repository setting outside every lifecycle role.",
     "tools/round_evidence.py:_arm_unread_tracking": "Reads one byte of a path Git printed, to see whether access times move here.",
     "tools/second_model.py:switched_off": "Looks for the owner's switch file, never a lifecycle artifact.",
