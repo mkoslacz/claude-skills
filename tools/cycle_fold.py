@@ -3173,7 +3173,7 @@ class State:
         """The inline repairs of partial cards no verification has read yet, each with
         the verified cards whose writers changed one of its files."""
         from tools import tier_honouring
-        from tools.round_evidence import _all_plan_ownership, outside_ownership
+        from tools.round_evidence import outside_ownership, plan_ownership
 
         if self.head is None:
             return ()
@@ -3192,9 +3192,11 @@ class State:
             return ()
         name = tier_honouring.normalise_card
         cards = {name(card.rpartition("#")[2]): card for card in guide.record.cards}
-        owned = _all_plan_ownership(guide.text)
         writers = [
-            (owned.get(f"{agent.wave}:{agent.name}", ()), set(map(name, agent.cards)))
+            (
+                plan_ownership(guide.text, agent.wave).get(agent.name, ()),
+                set(map(name, agent.cards)),
+            )
             for agent in tier_honouring.read_plan(guide.text)
         ]
         planned = facts.history[guide.ref][0].commit

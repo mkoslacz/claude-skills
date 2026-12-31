@@ -2825,8 +2825,9 @@ def _started_cards(
         return [line for line in text.split("\n") if line]
 
     def first(path: str, *changed: str) -> str | None:
-        bare = _canonical_artifact_path(path)
-        there = (bare, bare.replace("docs/", TOOLKIT_ROOT, 1))
+        there = [
+            f":(glob){under}**/{PurePosixPath(path).name}" for under in ARTIFACT_ROOTS
+        ]
         found = lines(
             "log", "--no-renames", *changed, "--format=%H", "HEAD", "--", *there
         )
