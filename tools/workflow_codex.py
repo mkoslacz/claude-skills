@@ -70,6 +70,14 @@ _CARD_STATUS = re.compile(
     # Two words offered as one status, `OK/FAILED` or `OK or FAILED`, state neither.
     "(?!\\s*(?:/|\\||or\\b)\\s*(?:OK|FAILED|BLOCKED)\\b)"
 )
+# `OK (BLOCKED)` and `OK, FAILED` deny the `OK` they follow. A sentence that explains it
+# does not: `OK \u2014 FAILED before the change`, `OK (3 tests FAILED before, 0 now)`.
+_CARD_STATUS_DENIED = re.compile(
+    r"\s*(?:[,;(\[&+]\s*(?:but\s+|and\s+)?|(?:but|and|yet)\s+)(?:FAILED|BLOCKED)\b"
+    r"(?!\s+(?:before|earlier|until|without)\b)"
+    r"|\W*(?:FAILED|BLOCKED|PARTIAL)\s*(?:[.,;)\]!]|$)"
+    r"|\W*(?i:failed|blocked|partial)\W*$"
+)
 # The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
 # names the terminal state when the `Terminal state:` line is absent.
 _WORKSTREAM_STATE = re.compile(
@@ -544,10 +552,10 @@ def _report_line(raw: str) -> str:
 
 
 @cache
-def _warn_blocked(card: str) -> None:
-    """Say once per process that a writer's `BLOCKED` was read as `FAILED`."""
+def _warn_undone(card: str, said: str) -> None:
+    """Say once per process that a writer's own word was read as `FAILED`."""
     print(
-        f"WARNING: {card} was reported as BLOCKED; it is read as FAILED: not done",
+        f"WARNING: {card} was reported as {said}; it is read as FAILED: not done",
         file=sys.stderr,
     )
 
@@ -557,14 +565,16 @@ def card_status(line: str) -> tuple[str, str] | None:
 
     The one reader of a status word. `BLOCKED` is the word the implementation and
     verification reports use for a card nobody could do; a writer that returns it
-    did not do the card, so it is `FAILED` here and never done.
+    did not do the card, so it is `FAILED` here and never done. So is an `OK` that the
+    next word denies.
     """
     match = _CARD_STATUS.match(line)
     if match is None:
         return None
     card, status = match.groups()
-    if status == "BLOCKED":
-        _warn_blocked(card)
+    denied = status == "OK" and _CARD_STATUS_DENIED.match(line, match.end())
+    if denied or status == "BLOCKED":
+        _warn_undone(card, line[match.start(2) : (denied or match).end()])
         status = "FAILED"
     return card, status
 

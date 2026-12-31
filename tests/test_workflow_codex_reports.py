@@ -168,7 +168,7 @@ class ExecutorReportTests(unittest.TestCase):
                 workflow_codex._executor_report_lines(report, ["IMPL-1"])
 
     def test_a_blocked_card_is_read_as_failed_and_never_as_done(self):
-        workflow_codex._warn_blocked.cache_clear()
+        workflow_codex._warn_undone.cache_clear()
         warned = io.StringIO()
         report = (
             "IMPL-1: OK\n**IMPL-2 — BLOCKED.** The operator said no.\n"
@@ -207,6 +207,37 @@ class ExecutorReportTests(unittest.TestCase):
             ):
                 workflow_codex._executor_report_lines(
                     f"{lines}\nTerminal state: complete", ["IMPL-1"]
+                )
+
+    def test_an_ok_its_next_word_denies_is_a_card_not_done(self):
+        for said, status in (
+            *(
+                (f"OK{denial}", "FAILED")
+                for denial in (
+                    *(" (BLOCKED)", ", FAILED", "; FAILED", " - BLOCKED", ". FAILED"),
+                    *(": FAILED", " (blocked)", " (partial)", ", but BLOCKED on CI"),
+                    *(" [FAILED]", " but FAILED in one place", " (BLOCKED: no key)"),
+                )
+            ),
+            *(
+                (f"OK{explained}", "OK")
+                for explained in (
+                    *("", ".", ", done.", " (not blocked)", " \u2014 measure-only"),
+                    " \u2014 the test that FAILED before is green",
+                    " \u2014 FAILED before the change, green now",
+                    " (FAILED before, green now)",
+                    " (3 tests FAILED before, 0 now)",
+                    ". Blocked: none",
+                    ". Failed calls are retried, and a blocked one is named",
+                )
+            ),
+        ):
+            with self.subTest(said=said), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    ({"IMPL-1": status}, "complete"),
+                    workflow_codex._executor_report_lines(
+                        f"IMPL-1: {said}\nTerminal state: complete", ["IMPL-1"]
+                    ),
                 )
 
     def test_all_measure_only_reads_each_card_status_position_once(self):
