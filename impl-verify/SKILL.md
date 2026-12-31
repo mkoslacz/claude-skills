@@ -195,7 +195,7 @@ scope changed since the commit the latest committed verification report names; e
 abstains, and its row records `not checked` — the abstention a non-re-measured card records, never a
 `partial`, and outside the downgrade rule. An `Inline-repair:` commit
 (`references/inline-repair.md`) is a scope change, no evidence. For `inline_card_repairs` in the
-envelope read all the diff, judge `card` and `also_check`, give `answer`; others abstain.
+envelope its `scope` replaces Steps 2-3; judge `card` and `also_check`, give `answer`.
 
 Under the gated two-argument contract, the selective per-card walk is the union of the newer
 implementation report's attempted-card set and a previously `verified` card only when at least one

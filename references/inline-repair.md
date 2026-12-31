@@ -42,12 +42,17 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   bound, once per card, and the declared whole gate, on a clean clone of the staged tree
   (`--gate-overlay node_modules` lends it ignored dependencies); with none declared it refuses. No decision row
   follows: run `launch-verify` again at HEAD with the same `--report`. It hands the fresh verifier
-  the commit, the verified cards whose commits touched one of its files under any name, and two
+  the commit, what it changed and where that is used, the verified cards beside it, and two
   separate questions: what the old code did that the new code no longer does, and who reads or calls
-  each changed value or function, in any file, and for which verified card. The report's draft check
-  wants both answers and a verdict on each of those cards. No list of files shows a card that only
-  uses the change: when no test covers it and the verifier misses it too, the regression passes, as
-  in any review. A red gate, a red verdict or a second repair of the card
+  each changed value or function, in any file, and for which verified card. Beside it stand the
+  cards whose commits wrote the changed functions, the functions the changed lines call, or a line
+  that uses a changed name; a commit of many cards counts for those whose own text names the file
+  (`tools/repair_scope.py`). The `scope` in the envelope keeps the verifier on this commit: the card
+  in full, the cards beside it only where they use the change, and neither the round's diff nor the
+  probes of untouched tests again. The report's draft check wants both answers and a verdict on each of
+  those cards and on each card the second answer names. When no test covers a use, the list misses
+  it and the verifier misses it too, the regression passes, as in any review. A red gate, a red
+  verdict or a second repair of the card
   takes the ordinary round; drop the staged fix first. Only the same staged tree may run its gate
   again, for a gate that wavers or lacked an overlay; the tool refuses another fix after a red one.
 - **The closure.** For a finding, an ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading

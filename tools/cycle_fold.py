@@ -3174,9 +3174,8 @@ class State:
     @cached_property
     def inline_cards(self) -> tuple[dict[str, Any], ...]:
         """The inline repairs of partial cards no verification has read yet, each with
-        the verified cards whose writers changed one of its files."""
-        from tools import tier_honouring
-        from tools.round_evidence import outside_ownership, plan_ownership
+        what it changed and the verified cards beside it (`tools/repair_scope.py`)."""
+        from tools import repair_scope
 
         if self.head is None:
             return ()
@@ -3193,56 +3192,44 @@ class State:
         ]
         if not found:
             return ()
-        name = tier_honouring.normalise_card
-        cards = {name(card.rpartition("#")[2]): card for card in guide.record.cards}
-        writers = [
-            (
-                plan_ownership(guide.text, agent.wave).get(agent.name, ()),
-                set(map(name, agent.cards)),
-            )
-            for agent in tier_honouring.read_plan(guide.text)
-        ]
+        cards = {int(card.rpartition("-")[2]): card for card in guide.record.cards}
+        clean = self.cards.verified - self.cards.failing
+        delivery = self.chain.segments[-1]
+        reports = [report for item in delivery.rounds for report in item.reports]
+        texts = repair_scope.card_texts(
+            guide.text, [report.text for report in (*reports, *delivery.checks)]
+        )
         planned = facts.history[guide.ref][0].commit
         repairs = []
         for commit, card in found:
             files = _names(
                 facts.root, "diff-tree", "--no-commit-id", "--no-renames", "-r", commit
             )
-            # A plan and the commits before a move know the file by its older name.
-            older = {
-                known
-                for path in files
-                for known in _names(
+            # The commits before a move know the file by its older name.
+            known_as = {
+                path: _names(
                     facts.root, "log", "--format=", "--follow", commit, "--", path
                 )
+                for path in files
             }
-            known_as = sorted({*files, *older})
-            near = {
-                other
-                for paths, others in writers
-                if len(outside_ownership(paths, known_as)) < len(known_as)
-                for other in others
-            }
-            # A commit may leave its card's plan. One that names no card of this guide
-            # may have worked for any, so every verified card is read again.
-            messages = _git(
+            scope = repair_scope.read(
                 facts.root,
-                *("log", "-z", "--full-history", "--format=%B", commit),
-                *("--not", f"{planned}^@", "--", *known_as),
-            ).decode("utf-8", "replace")
-            for message in filter(None, messages.split("\0")):
-                listed = {
-                    name(word) for word in re.findall(r"IMPL-\d+", message.upper())
-                }
-                near |= listed & cards.keys() or cards.keys()
-            checked = {cards[other] for other in near & cards.keys()}
-            checked &= self.cards.verified - self.cards.failing
+                commit,
+                planned,
+                known_as,
+                cards,
+                texts,
+                int(card.rpartition("-")[2]),
+            )
             repairs.append(
                 {
                     "card": card,
                     "commit": commit,
                     "files": files,
-                    "also_check": sorted(checked - {card}),
+                    "changed": list(scope.changed),
+                    "used_in": list(scope.used_in),
+                    "also_check": sorted(scope.cards & clean - {card}),
+                    "scope": _INLINE_SCOPE.format(commit=commit[:12]),
                     "answer": [
                         f"- **Lost behaviour {commit[:12]}:** what the old code did and "
                         "the new code no longer does, each with its evidence and "
@@ -3861,6 +3848,21 @@ def _names(root: Path, *arguments: str) -> list[str]:
     """The paths one Git command prints with `--name-only -z`."""
     shown = _git(root, *arguments[:1], "--name-only", "-z", *arguments[1:])
     return [_name(path) for path in shown.split(b"\0") if path]
+
+
+#: What the verifier of one repair does. Measured on the same repair: a shorter list of
+#: cards alone saved nothing, because the round's whole diff was read and probed again.
+_INLINE_SCOPE = (
+    "This judges one small commit, not the round again; the previous report stands. The "
+    "whole gate and both answers stay in full. Read the diff of {commit}^..{commit}, and "
+    "of the previous report only the section of `card` and the open findings. `card`: "
+    "Step 2 in full, with one probe that undoes the repair. `also_check`, and each card "
+    "you name as a user: start from `changed` and `used_in`, compare the old and the new "
+    "behaviour of that card at the place that uses the change, and run its own tests; "
+    "one evidence cell each, and no probe, falsifiability row, class control, effect "
+    "reading or section, unless the draft check asks for one. Step 3 and the review "
+    "evidence cover {commit}^..{commit} only; no coverage run."
+)
 
 
 def _inline_card_commits(facts: Facts, span: str) -> list[tuple[str, str]]:

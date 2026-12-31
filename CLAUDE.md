@@ -519,7 +519,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`references/review-lifecycle.md`); `finding_guard._started_cards` reads the start from the ledger
   and the commits. The rest of a `partial` card goes in place, once, behind the declared whole gate on
   a clean clone, then to `launch-verify` on the same report (`references/inline-repair.md`);
-  `cycle_fold.State.inline_cards` names the cards the verifier also reads (16.16.0).
+  `cycle_fold.State.inline_cards` names the cards the verifier also reads (16.16.0), and
+  `tools/repair_scope.py` derives them from what the repair changed: the functions it touched, the
+  functions its changed lines call and the lines that use a changed name, never from the file list of
+  a many-card commit. The verifier's own section about the card may name the file.
 - A staged-gate reader test belongs to `staged-artifact` (or `corpus-sweep`) only if its outcome
   depends on the bound staged subject; synthetic fixtures and sweeps over this repository's own
   files are `whole-tree` (16.12.78: 835 → 184; 16.12.79: 184 → 67 staged-selected tests). Measure
