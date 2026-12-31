@@ -17,7 +17,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -2809,42 +2809,79 @@ def _started_cards(
 ) -> set[str] | None:
     """The cards of ``guide`` a dispatch row or a commit names, or ``None`` unread.
 
-    Read where history first held the row that rejects ``ref``, so a later cycle's
-    card of the same number changes no committed decision. A dispatch row that names
-    no card stands for every card of its writers, and one of a joined repair for all.
+    Read up to the commit whose version of ``report`` first held the row that rejects
+    ``ref``, as the parser reads it, so a later cycle's card of the same number changes
+    no committed decision. The plan's own commit counts, and so does work that followed
+    the plan on a branch this commit did not know. A dispatch row that names no card
+    stands for every card of its writers, and one of a joined repair for all.
     """
     toolkit = str(Path(__file__).resolve().parents[1])
     if toolkit not in sys.path:
         sys.path.insert(0, toolkit)
-    from tools import tier_honouring
 
     def lines(*argv: str) -> list[str]:
         shown = _git(root, *argv)
-        failed = isinstance(shown, str) or shown.returncode
-        text = "" if failed else shown.stdout  # type: ignore[union-attr]
-        return [line for line in text.split("\n") if line]
+        # `git grep` answers 1 for no match; any other failure proves no start wrong.
+        if isinstance(shown, str) or shown.returncode > (argv[0] == "grep"):
+            raise LookupError(argv[0])
+        return [line for line in shown.stdout.split("\n") if line]
 
-    def first(path: str, *changed: str) -> str | None:
-        there = [
-            f":(glob){under}**/{PurePosixPath(path).name}" for under in ARTIFACT_ROOTS
-        ]
-        found = lines(
-            "log", "--no-renames", *changed, "--format=%H", "HEAD", "--", *there
+    def versions(path: str) -> list[tuple[str, list[str]]]:
+        """Each commit that changed one document, newest first, with the names it used."""
+        name = PurePosixPath(path).name
+        there = [f":(glob){under}**/{name}" for under in ARTIFACT_ROOTS]
+        found: list[tuple[str, list[str]]] = []
+        shape = (
+            "--full-history",
+            "--topo-order",
+            "--name-only",
+            "--no-renames",
         )
-        return next(reversed(found), None)
+        for line in lines("log", *shape, "--format=%x01%H", "HEAD", "--", *there):
+            if line.startswith("\x01"):
+                found.append((line[1:], []))
+            else:
+                found[-1][1].append(line)
+        return [version for version in found if version[1]]  # a merge names no path
 
-    # The path may stand under either root, and Git reads the dot as any character.
-    row = rf"{PurePosixPath(ref).name}[`]*[ ]*[|][ `]*rejected"
-    at, planned = first(report, "-i", f"-G{row}") or "HEAD", first(guide.path)
-    if planned is None:
+    def rejects(commit: str, names: list[str]) -> bool:
+        for name in names:
+            shown = _git(root, "show", "--end-of-options", f"{commit}:{name}")
+            if not isinstance(shown, str) and not shown.returncode:
+                held = _artifact_from_text(name, shown.stdout)[0]
+                return held.active and held.rejected.get(ref, False)
+        return False
+
+    def dated() -> str:
+        """The first commit of the unbroken run of versions that hold the row."""
+        held = takewhile(lambda version: rejects(*version), versions(report))
+        return next(reversed([commit for commit, _ in held]), "HEAD")
+
+    try:
+        plans = versions(guide.path)
+        if not plans:
+            return None
+        return _cards_started_by(root, dated(), plans[-1][0], guide, lines)
+    except LookupError:
         return None
+
+
+def _cards_started_by(
+    root: Path, at: str, planned: str, guide: Artifact, lines: Callable[..., list[str]]
+) -> set[str] | None:
+    """`_started_cards` between the commit of the plan and ``at``."""
+    from tools import tier_honouring
+
+    after = set(lines("rev-list", "--ancestry-path", f"{at}..HEAD"))
+    beside = lines("rev-list", "--ancestry-path", "HEAD", f"^{planned}", f"^{at}")
+    aside = [commit for commit in beside if commit not in after]
     text = (root / guide.path).read_text(encoding="utf-8")
     cycle = re.findall(
         r"^\*\*(?:First guide|Parent cycle):\*\*.*?([\w.-]+\.md)", text, re.MULTILINE
     )
     names = {PurePosixPath(guide.path).name, *cycle}
     named = [part for name in sorted(names) for part in ("-e", name)]
-    ledger = lines("grep", "-h", "-F", *named, at, "--", "*ledger*.md")
+    ledger = lines("grep", "-h", "-F", *named, at, *aside, "--", "*ledger*.md")
     if not ledger:
         return None
     started: set[str] = set()
@@ -2868,8 +2905,8 @@ def _started_cards(
             )
     states = ("docs/cycle-state", f"{TOOLKIT_ROOT}cycle-state")
     kept = (f":(exclude){path}" for path in (*ARTIFACT_PATHSPECS, *states))
-    messages = ("log", "--full-history", "--format=%B", f"{planned}..{at}")
-    for line in lines(*messages, "--", ".", *kept):
+    messages = ("log", "--full-history", "--format=%B", at, *aside)
+    for line in lines(*messages, "--not", f"{planned}^@", "--", ".", *kept):
         started.update(re.findall(rf"\b{CARD_TOKEN}\b", line))
     begun = {tier_honouring.normalise_card(card) for card in started}
     return {

@@ -2521,22 +2521,24 @@ def miscorrected(cycle: Cycle, part: Segment) -> Iterator[str]:
             for row in own
             if decided_before(cycle, row.adjudication, report)
         )
-    # A correction one verification of the attempt checked stays checked for the next.
-    before: dict[int, tuple[frozenset[str], frozenset[Any]]] = {}
+    # A correction one verification checked stays checked when another reads the same
+    # report; the supplement of a committed report cannot change unnamed.
+    before: dict[frozenset[str], tuple[frozenset[str], frozenset[Any]]] = {}
     for check in part.checks:
         turn = max(
             (part.turns.get(ref, -1) for ref in check.record.reports), default=-1
         )
         rows = corrected.get(turn, ())
         try:
-            seen, bound = before.get(turn, (frozenset(), frozenset()))
+            same = frozenset(check.record.reports)
+            seen, bound = before.get(same, (frozenset(), frozenset()))
             seen |= round_close._measurement_corrections_checked(check.text)
             bound |= checked_dependencies(check.text, rows)
             said = contract.measurement_check_violation(
                 rows, check.record.outcomes, seen, bound
             )
             if not said:
-                before[turn] = seen, bound
+                before[same] = seen, bound
         except ValueError as error:
             said = untail(error)[0].removeprefix("resume: ")
         if said:
@@ -3211,14 +3213,16 @@ class State:
                 if len(outside_ownership(paths, files)) < len(files)
                 for other in others
             }
-            # A joining commit names its cards in brackets; it may leave a plan's files.
-            subjects = _git(
+            # A commit may leave its card's plan. One that names no card of this guide
+            # may have worked for any, so every verified card is read again.
+            messages = _git(
                 facts.root,
-                *("log", "--full-history", "--format=%s", f"{planned}..{commit}"),
-                *("--", *files),
+                *("log", "-z", "--full-history", "--format=%B", commit),
+                *("--not", f"{planned}^@", "--", *files),
             ).decode("utf-8", "replace")
-            for listed in re.findall(r"\[(IMPL-[^\]]*)\]", subjects):
-                near |= {name(word) for word in listed.split(",")}
+            for message in filter(None, messages.split("\0")):
+                listed = {name(word) for word in re.findall(r"IMPL-\d+", message)}
+                near |= listed & cards.keys() or cards.keys()
             checked = {cards[other] for other in near & cards.keys()}
             checked &= self.cards.verified - self.cards.failing
             repairs.append(

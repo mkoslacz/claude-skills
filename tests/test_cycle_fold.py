@@ -18,6 +18,7 @@ from contextlib import nullcontext, redirect_stderr
 from dataclasses import fields, replace
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -5794,8 +5795,34 @@ class ReaderCorrectionTests(unittest.TestCase):
         text = text[:start] + text[text.index("\n## Protected", start) :]
         text = text.replace(closures.VERIFY_1, closures.VERIFY_2)
         text = text.replace("verifier-2", "verifier-3")
-        cycle.put(closures.VERIFY_2.replace("-1230.md", "-1250.md"), text)
+        again = closures.VERIFY_2.replace("-1230.md", "-1250.md")
+        cycle.put(again, text)
         self.assertEqual((), cycle.state().contradictions)
+        # Only that report hands its check on, and only while its content stands.
+        state = cycle.state()
+        part = state.chain.segments[-1]
+        last = part.checks[-1]
+        for reports, refused in (
+            (last.record.reports, 0),
+            ({"docs/impl-guides/another.md"}, 1),
+        ):
+            with self.subTest(reports=reports):
+                turns = {
+                    **part.turns,
+                    "docs/impl-guides/another.md": max(part.turns.values()),
+                }
+                record = SimpleNamespace(reports=reports, outcomes=last.record.outcomes)
+                check = SimpleNamespace(path=last.path, text=last.text, record=record)
+                seen = SimpleNamespace(
+                    guide=part.guide,
+                    rounds=part.rounds,
+                    turns=turns,
+                    checks=(*part.checks[:-1], check),
+                )
+                said = list(cycle_fold.miscorrected(state.cycle, seen))
+                self.assertEqual(refused, len(said), said)
+        cycle.rework(self.SUPPLEMENT, "probe.py", "other.py")
+        self.assertIn(identity(closures.IMPL_2), named(cycle.state().contradictions))
 
     def test_a_table_added_to_a_committed_verification_checks_nothing(self) -> None:
         cycle = self.corrected(checked=False)
@@ -5838,14 +5865,21 @@ class CardWithoutARoundTests(unittest.TestCase):
 
     LEDGER_ROW = "| {guide} | {fed} | 1 | 0 | {kind} | 1 | {agents} | run-1 | event |"
 
-    def planned(self, sources: dict[str, tuple[str, ...]] | None = None) -> Package:
-        """One writer holds both cards and the file of the first one."""
+    def planned(
+        self, sources: dict[str, tuple[str, ...]] | None = None, apart: bool = False
+    ) -> Package:
+        """One writer holds both cards and the file of the first one, or ``apart``
+        three writers hold a card and its file each."""
         from tests.test_round_evidence import guide
 
         def with_plan(path: str, text: str) -> str:
             if path != GUIDE:
                 return text
-            plan = guide(("Agent 1", "IMPL-1, IMPL-2", "src/1.py"))
+            plan = (
+                guide(*((f"Agent {n}", f"IMPL-{n}", f"src/{n}.py") for n in (1, 2, 3)))
+                if apart
+                else guide(("Agent 1", "IMPL-1, IMPL-2", "src/1.py"))
+            )
             return text + "\n" + plan[plan.index("## Execution plan") :]
 
         return Package(self, sources, with_plan)
@@ -5907,6 +5941,40 @@ class CardWithoutARoundTests(unittest.TestCase):
         cycle.put("src/2.py", "changed\n", "fix: by hand [IMPL-2]")
         self.assertEqual(1, len(self.no(cycle)))
 
+    def test_only_the_row_that_counts_dates_the_decision(self) -> None:
+        # Whatever only looks like the row came before the start; the row came after.
+        row = f'| `{OP_2}` | rejected | operator, 2026-12-31: "nie" | why | when |\n'
+        table = (
+            "## Finding decisions\n\n| Finding | Decision | Confirmed by | Reason | "
+        )
+        table += "Revisit when |\n|---|---|---|---|---|\n"
+        for name, early in (
+            ("a comment", f"<!-- {row.strip()} -->\n"),
+            ("a quoted block", f"```\n{table}{row}```\n"),
+            ("a draft without a Handoff", table + row),
+        ):
+            with self.subTest(name):
+                cycle = self.planned()
+                cycle.put(DECISION, f"# Operator decisions\n\n{early}")
+                self.dispatched(cycle, "Agent 1", "initial", "planned")
+                cycle.put("src/2.py", "changed\n", "fix: by hand [IMPL-2]")
+                self.assertEqual(1, len(self.no(cycle)))
+
+    def test_work_beside_the_plan_or_beside_the_decision_is_a_start(self) -> None:
+        cycle = self.planned()
+        git(cycle.root, "commit", "--quiet", "--amend", "-m", "package + fix [IMPL-2]")
+        self.assertEqual(1, len(self.no(cycle)))
+        # Work on a branch the decision did not know, merged after it.
+        cycle = self.planned()
+        main = git(cycle.root, "symbolic-ref", "--short", "HEAD")
+        git(cycle.root, "switch", "--quiet", "-c", "work")
+        cycle.put("src/2.py", "changed\n", "fix: by hand [IMPL-2]")
+        git(cycle.root, "switch", "--quiet", main)
+        self.assertEqual([], self.no(cycle))
+        git(cycle.root, "merge", "--quiet", "--no-ff", "-m", "join", "work")
+        errors = subject.report_preflight._guard().analyze(cycle.root).errors
+        self.assertEqual(1, len(errors), errors)
+
     def test_a_started_card_stays_owed_beside_its_landed_finding(self) -> None:
         cycle = self.planned()
         cycle.edit = partial(self.red, cycle.edit)
@@ -5950,16 +6018,28 @@ class CardWithoutARoundTests(unittest.TestCase):
     def test_a_later_start_changes_no_committed_no(self) -> None:
         cycle = self.planned()
         self.no(cycle)
+        main = git(cycle.root, "symbolic-ref", "--short", "HEAD")
+        git(cycle.root, "switch", "--quiet", "-c", "later")
         cycle.put("src/9.py", "new\n", "feat: another cycle's card [IMPL-2]")
+        git(cycle.root, "switch", "--quiet", main)
+        cycle.put("src/8.py", "new\n", "feat: beside it")
+        git(cycle.root, "merge", "--quiet", "--no-ff", "-m", "join IMPL-2", "later")
         self.assertEqual(
             [], subject.report_preflight._guard().analyze(cycle.root).errors
         )
 
     # --- the rest of a partial card ---------------------------------------------
 
-    def partial(self, *outcomes: str, gate: str = "assert True") -> Package:
-        """`B` is partial; the repository declares its whole gate."""
-        cycle = self.planned()
+    def partial(
+        self, *outcomes: str, gate: str = "assert True", beside: str = ""
+    ) -> Package:
+        """`B` is partial; the repository declares its whole gate. ``beside`` is the
+        message of a commit that changes the file of `B` for another card."""
+        three = {A: (OP_1,), B: (OP_2,), C: (OP_3,)}
+        cycle = self.planned(three if beside else None, apart=bool(beside))
+        if beside:
+            git(cycle.root, "commit", "--quiet", "--amend", "-m", "package [IMPL-2]")
+            cycle.put("src/2.py", "joined\n", beside)
         cycle.put("check.py", f"text = open('src/1.py').read()\n{gate}\n")
         cycle.put(
             round_evidence.INTEGRATION_GATE,
@@ -5975,11 +6055,16 @@ class CardWithoutARoundTests(unittest.TestCase):
         return cycle
 
     def repair(
-        self, cycle: Package, *flags: str, card: str = B, lines: int = 1
+        self,
+        cycle: Package,
+        *flags: str,
+        card: str = B,
+        lines: int = 1,
+        files: tuple[str, ...] = ("src/1.py", "src/2.py"),
     ) -> subprocess.CompletedProcess[str]:
         """Stage ``lines`` in two files, then ask for the inline commit."""
         head = git(cycle.root, "rev-parse", "HEAD")[:7]
-        for name in ("src/1.py", "src/2.py"):
+        for name in files:
             text = cycle.text(name)
             added = "".join(f"{head} {number}\n" for number in range(lines))
             Path(cycle.root / name).write_text(text + added)
@@ -6065,6 +6150,20 @@ class CardWithoutARoundTests(unittest.TestCase):
             state = cycle.state()
         self.assertEqual((1, 1), (state.spent, state.bound))
         self.assertIn("repaired inline", state.next_step()[1])
+
+    def test_a_card_that_changed_the_file_outside_its_plan_is_checked_too(self) -> None:
+        for message, near in (
+            ("integration: IMPL-1", [A]),
+            ("integration\n\nJoins what IMPL-01 left open.", [A]),
+            ("integration: IMPL-3", [C]),
+            ("integration of the wave", [A, C]),
+        ):
+            with self.subTest(message):
+                cycle = self.partial("verified", "partial", "verified", beside=message)
+                done = self.repair(cycle, files=("src/2.py",))
+                self.assertEqual(0, done.returncode, done.stderr)
+                (item,) = cycle.state().inline_cards
+                self.assertEqual([*map(identity, near)], item["also_check"])
 
     def test_what_takes_the_ordinary_round_instead(self) -> None:
         for name, outcomes, options, gate, code in (
