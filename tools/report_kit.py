@@ -962,6 +962,7 @@ def _route(
                     report=report,
                     outcomes=outcomes,
                     listing=listing,
+                    standing=True,
                 )
             )
         )

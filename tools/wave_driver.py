@@ -57,7 +57,7 @@ if __package__ in {None, ""}:
 from tools import agy_models, attempt_identity
 from tools import context_packet, inner_redispatch, tier_honouring as tier
 from tools import evidence_retention, gate_depth, host_gate_lock
-from tools import version_comparison, worker_terminal_record
+from tools import standing_model, version_comparison, worker_terminal_record
 from tools import writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
@@ -2626,6 +2626,25 @@ def prepare(
             )
         )
 
+    # The operator's standing choice, one pair per agent; an explicit flag wins.
+    chosen_family = (
+        None
+        if operator_pair is not None
+        or alternatives
+        or native_capabilities is not None
+        or listing is not None
+        else standing_model.family()
+    )
+    standing: dict[str, tuple[str, str]] = {}
+    for agent in agents if chosen_family else ():
+        kept = standing_model.pair(
+            (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8"),
+            str(chosen_family),
+            str(agent.plan.assigned_tier),
+            agent.plan.start_profile,
+        )
+        if kept is not None and agent.plan.name not in delegated:
+            standing[agent.plan.name] = kept
     native = None
     native_pairs: dict[str, tuple[str, str]] = {}
     if native_capabilities is not None:
@@ -2783,6 +2802,8 @@ def prepare(
             if native is not None
             else (operator_pair[0], operator_pair[1])
             if operator_pair is not None
+            else standing[agent.plan.name]
+            if agent.plan.name in standing
             else resolve_launch_pair(
                 assigned_tier,
                 agent.plan.start_profile,
@@ -3030,9 +3051,14 @@ def prepare(
                     )
                 )
             model, effort = selected_pairs[agent.plan.name]
+            override = routing_override
+            if agent.plan.name in standing:
+                override = standing_model.reference(str(chosen_family))
             stated = (
                 f"{tier.OPERATOR_PAIR_REASON}{operator_pair[2]}"
                 if operator_pair is not None
+                else f"{tier.OPERATOR_PAIR_REASON}standing choice {chosen_family}"
+                if agent.plan.name in standing
                 else f"within-row alternative: {chosen}"
                 if chosen is not None
                 else None
@@ -3076,11 +3102,7 @@ def prepare(
                     },
                     "writer_dispatch": dispatch,
                     **({"resolution_reason": stated} if stated is not None else {}),
-                    **(
-                        {"routing_override": routing_override}
-                        if routing_override is not None
-                        else {}
-                    ),
+                    **({"routing_override": override} if override is not None else {}),
                     "launcher": {
                         "tool": LAUNCH_TOOL,
                         "model_passed_to_the_harness": model,
@@ -10785,6 +10807,16 @@ def _kept_launch(parent: Path, name: str, **wanted: str) -> dict[str, Any] | Non
     return None
 
 
+def standing_judge(toolkit: Path) -> tuple[str, str] | None:
+    """The family and effort the operator's standing choice gives a verifier."""
+    chosen = standing_model.family()
+    if chosen is None:
+        return None
+    contract = (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
+    kept = standing_model.pair(contract, chosen, "standard", "promoted")
+    return None if kept is None else (chosen, kept[1])
+
+
 def _publish_command(launch: Path, options: Mapping[str, object] | None = None) -> str:
     """The `publish` call for *launch*, with each option of *options* that is set."""
 
@@ -11052,6 +11084,9 @@ def publish(
             done("launch-verify", f"{kept['report_draft']} waits for its verifier")
             result["launch"] = kept
             return named
+        if not options.get("model") and (judge := standing_judge(toolkit)):
+            options["model"] = judge[0]
+            options["effort"] = options.get("effort") or judge[1]
         if not options.get("model") or not options.get("effort"):
             raise WaveDriverError(
                 "WAVE_DRIVER_PUBLICATION: the verifier's launch needs --model and "
@@ -13724,8 +13759,8 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument(
         "--closed-by", action="append", default=[], metavar="CARD=SIBLING"
     )
-    verifying.add_argument("--model", required=True)
-    verifying.add_argument("--effort", required=True)
+    verifying.add_argument("--model")
+    verifying.add_argument("--effort")
     verifying.add_argument("--run-nonce", required=True)
     verifying.add_argument(
         "--orchestrator-runtime",
@@ -13803,8 +13838,8 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--capture", action="append", type=Path, default=[])
     outcome.add_argument("--records-root", type=Path)
     outcome.add_argument("--collection", action="append", type=Path, default=[])
-    outcome.add_argument("--model", required=True)
-    outcome.add_argument("--effort", required=True)
+    outcome.add_argument("--model")
+    outcome.add_argument("--effort")
     outcome.add_argument("--run-nonce", required=True)
     outcome.add_argument("--timeout", type=float)
     outcome.add_argument("--target", type=Path)
@@ -14047,7 +14082,21 @@ def main(
     setting of whichever session happens to run it.
     """
 
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command in {"launch-verify", "launch-outcome"}:
+        claude = getattr(args, "runtime", None) in {None, LAUNCH_RUNTIME}
+        judge = None if args.model or not claude else standing_judge(args.toolkit)
+        if judge is not None:
+            args.model, args.effort = judge[0], args.effort or judge[1]
+        lacking = [
+            f"--{name}" for name in ("model", "effort") if not getattr(args, name)
+        ]
+        if lacking:
+            parser.error(
+                f"the following arguments are required: {', '.join(lacking)}; the "
+                f"operator's {standing_model.KEY} setting gives both"
+            )
     try:
         if args.command == "close-round":
             require_plain_gate_command(args.gate_command)

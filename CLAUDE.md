@@ -527,6 +527,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`.plumbrule/version-comparison.json`, `references/full-measurements.md`); `close-round --final`
   runs it before the readings (`tools/version_comparison.py`) and the verifier accounts for every
   difference. It never stops a cycle, and its list stays outside Git.
+- The operator's standing choice of a Claude family (`delivery.claude_model` in the host's
+  `plumbrule/config.json`, `tools/standing_model.py`) names writers, the report's signer and verifiers.
+  The suite sets `PLUMBRULE_NO_STANDING_MODEL=1`.
 - A staged-gate reader test belongs to `staged-artifact` (or `corpus-sweep`) only if its outcome
   depends on the bound staged subject; synthetic fixtures and sweeps over this repository's own
   files are `whole-tree` (16.12.78: 835 → 184; 16.12.79: 184 → 67 staged-selected tests). Measure

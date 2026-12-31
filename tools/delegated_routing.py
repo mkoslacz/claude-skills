@@ -16,8 +16,10 @@ from typing import Any
 
 from markdown_it import MarkdownIt
 
+from tools import standing_model
 from tools.launch_preconditions import (
     advisory_claude_column,
+    claude_model,
     model_at_or_above,
     resolve_judgment_route,
 )
@@ -632,6 +634,13 @@ def override_proof(
         )
     if not isinstance(reference, str):
         raise RoutingRefusal("ROUTING_OVERRIDE_INVALID: expected path#decision-id")
+    if chosen := standing_model.named(reference):
+        launched = claude_model(model)
+        if role != "implementation" or launched is None or launched.family != chosen:
+            raise RoutingRefusal(
+                f"ROUTING_OVERRIDE_SCOPE: {model} is not the standing choice {chosen}"
+            )
+        return standing_model.proof(reference)
     row = decision(guide, reference)
     selected = {tiers.normalise_card(c.strip()) for c in row["Cards"].split(",")}
     guide_cards = {c for a in tiers.read_plan(guide.read_text()) for c in a.cards}
@@ -933,6 +942,13 @@ def validate_request(
     if protected and (not placed or max(placed) < floor):
         raise RoutingRefusal(
             f"ROUTING_VERIFICATION_FLOOR: {role} requires {route_tier}/{route_profile}"
+        )
+    if standing_model.named(call.get("routing_override")) and (
+        not placed or max(placed) < floor
+    ):
+        raise RoutingRefusal(
+            f"ROUTING_OVERRIDE_SCOPE: the standing choice stays at or above "
+            f"{route_tier}/{route_profile}, and {model}/{effort} does not"
         )
     proof: dict[str, Any] = {
         "requested_model": model,

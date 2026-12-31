@@ -1371,6 +1371,41 @@ class EconomyCardWaveTests(GitFixture):
             self.honoured(prepared, "claude-sonnet-5-6", None),
         )
 
+    def test_a_standing_choice_launches_every_writer_without_a_decision_file(
+        self,
+    ) -> None:
+        from tests.test_standing_model import chosen
+
+        with chosen({"claude_model": "opus"}):
+            code, out, err = self.prepare_economy("standing")
+            self.assertEqual(0, code, err)
+        prepared = json.loads(out)
+        self.assertEqual(
+            [("claude-opus-5-6", "high")] * 2,
+            [(a["model"], a["effort"]) for a in prepared["agents"]],
+        )
+        # Read again later, on a host that holds no such setting.
+        self.assertEqual(
+            (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
+            self.honoured(prepared, "claude-opus-5-6", "high"),
+        )
+        self.assertEqual(
+            (tier_honouring.EXIT_MISMATCH, [tier_honouring.MISMATCH] * 2),
+            self.honoured(prepared, self.HAIKU, "medium"),
+        )
+
+    def test_a_flag_of_one_wave_wins_over_the_standing_choice(self) -> None:
+        from tests.test_standing_model import chosen
+
+        with chosen({"claude_model": "opus"}):
+            code, out, err = self.prepare_economy(
+                "standing-flag", "--alternative", "economy=named"
+            )
+        self.assertEqual(0, code, err)
+        self.assertEqual(
+            ["claude-sonnet-5-6"] * 2, [a["model"] for a in json.loads(out)["agents"]]
+        )
+
     def test_an_operator_directive_launches_the_wave_at_its_named_pair(
         self,
     ) -> None:

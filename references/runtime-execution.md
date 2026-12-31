@@ -80,6 +80,14 @@ Mixed-tier collapse refuses unless a structured override or live calibration pro
 delegated Codex calls. A Claude retry at the next rung uses
 `wave_driver.py prepare --operator-pair` with `--routing-override path#decision-id`.
 
+**Standing choice.** `{"delivery": {"claude_model": "<family alias>"}}` in
+`${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` is the operator's one decision for every cycle on
+that host: Claude writers, the report's signer and the verifiers launch on that family's newest release,
+at its first calibrated rung at or above their own. `prepare`, `report-kit`, `publish`, `launch-verify`
+and `launch-outcome` read it; the launch records it, so later checks need no decision file and no host
+setting. An explicit `--operator-pair`, `--alternative` or `--model` wins; Codex, agy and the drafter keep
+their routes. Without it this table decides. Never write the setting yourself.
+
 ## Independent judgment routing
 
 Final owners use `resolve_judgment_route`: max(task-class/judged route, runtime floor).

@@ -18,6 +18,7 @@ from typing import Any
 from markdown_it import MarkdownIt
 
 from tools import agy_models, claude_models, launch_preconditions as routes
+from tools import standing_model
 from tools.protected_runtime_record import (
     _duplicate_free,
     _reject_constant,
@@ -182,6 +183,7 @@ def resolve_route(
     report: str | None = None,
     outcomes: Mapping[str, str] | None = None,
     listing: str | None = None,
+    standing: bool = False,
 ) -> dict[str, Any]:
     """Resolve one report role's route; a signer's class reads a card-outcome map.
 
@@ -189,6 +191,7 @@ def resolve_route(
     *outcomes*: a map predicted before the report exists. No map keeps the floor.
     Under ``antigravity`` the role resolves exactly as under ``claude-code`` and
     its pair is translated once against *listing*, a saved `agy models` listing.
+    *standing* lets the operator's standing choice of a Claude family name the signer.
     """
     if role not in ROLES:
         raise AuthorshipError("REPORT_AUTHORSHIP_ROLE: expected drafter or signer")
@@ -245,14 +248,29 @@ def resolve_route(
             arm.model, arm.effort, claude_models.capture(catalogue, probes)
         )
         pair = f"{model}:{effort}"
+    task_class = "coordination" if single else ROLES[role]
+    chosen = (
+        standing_model.family()
+        if standing and role == "signer" and runtime == "claude-code"
+        else None
+    )
+    if chosen:
+        floor = _signer_floor(runtime, contract, outcomes)
+        if kept := standing_model.pair(contract, chosen, *floor):
+            evidence = claude_models.capture(catalogue, probes)
+            pair = ":".join(map(str, claude_models.resolve(*kept, evidence)))
     result = routes.resolve_cardless_rung(
         contract,
-        task_class="coordination" if single else ROLES[role],
+        task_class=task_class,
         runtime=runtime,
         selectors="model,effort",
         alternative=alternative,
         operator_pair=pair,
-        reason=reason[1] if alternative and reason else None,
+        reason=reason[1]
+        if alternative and reason
+        else standing_model.reference(chosen)
+        if chosen and pair
+        else None,
         catalogue=catalogue,
         claude_probes=probes,
     )
