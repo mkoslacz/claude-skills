@@ -533,8 +533,14 @@ class IntegrationGate(NamedTuple):
     lock_class: str
 
 
-def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None:
-    """The gate ``commit`` declares, or ``None``: the one reader of that file.
+def integration_gate(
+    root: Path,
+    commit: str = "HEAD",
+    declaration: str = INTEGRATION_GATE,
+    schema: str = INTEGRATION_GATE_SCHEMA,
+) -> IntegrationGate | None:
+    """The gate ``commit`` declares, or ``None``: the one reader of that file, and of
+    `version_comparison.DECLARATION`, which has the same form.
 
     Only the commit's tree is read, never the index or the worktree, so a staged
     edit cannot authorize itself. A Git failure is ``RoundEvidenceError``, a
@@ -547,7 +553,7 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
         raise RoundEvidenceError(head)
     if head.returncode:
         return None
-    listed = run(root, "ls-tree", "-z", commit, "--", INTEGRATION_GATE)
+    listed = run(root, "ls-tree", "-z", commit, "--", declaration)
     if isinstance(listed, str) or listed.returncode:
         detail = listed if isinstance(listed, str) else listed.stderr.strip()
         raise RoundEvidenceError(f"cannot list {commit}: {detail}")
@@ -584,8 +590,8 @@ def integration_gate(root: Path, commit: str = "HEAD") -> IntegrationGate | None
             if unknown
             else "the declaration must be an object of exactly schema, argv and reason"
         )
-    if data["schema"] != INTEGRATION_GATE_SCHEMA:
-        raise ValueError(f"schema must be {INTEGRATION_GATE_SCHEMA}")
+    if data["schema"] != schema:
+        raise ValueError(f"schema must be {schema}")
     argv = data["argv"]
     if (
         not isinstance(argv, list)

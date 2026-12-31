@@ -315,6 +315,36 @@ once committed. No gate can check the first declaration, so commit it with
   writer's base. Keep the earlier waves' close journals in their original records directories
   under the same wave evidence root.
 
+## The comparison of versions
+
+Tests answer what somebody thought to ask. A repository that keeps real data (past editions, exports,
+stored documents) may also commit one command that shows how two versions of it differ on that data, in
+`.plumbrule/version-comparison.json`:
+
+```json
+{"schema": "plumbrule-version-comparison-v1", "argv": ["python3", "tools/compare.py"], "reason": "what it compares"}
+```
+
+The form, the optional `lock_class` and the opt-in are the gate declaration's. `close-round --final` runs
+the command once, after the last wave is integrated and the gate passed, in a clean clone of the integrated
+head, with the paths of the old and the new checkout as its last two arguments. The old one is the round's
+base, whose own declaration is used: commit it before the first wave. The command prints one line per
+difference and exits 0 whether or not it found any.
+
+- **The list** goes to `version-comparison.txt` beside the close's other records, outside Git, numbered
+  `D1`, `D2`, …: it may hold private data, so no cycle document copies its content. Read it before the
+  report; a wrong difference is repaired like any other red finding of the close, and the close run again.
+- **The verifier** receives it through `launch-verify --comparison`, which the handover's command carries,
+  accounts for every number (intended, with its card, or a defect, with its `IV-nn`), and says what the old
+  version did and the new one no longer does. `publish` names the numbers a report left out as
+  `comparison_warning`, and stops nothing.
+- **Nothing is refused.** Without a declaration no step runs and the cycle is as it was. A comparison that
+  cannot run is a skipped step with its reason, and the verifier says so.
+
+The planner of the first guide, who reads the gate anyway, may propose such a command in one sentence
+beside the Goal draft when HEAD declares none and the repository holds data to compare. Codex's own close
+does not run it.
+
 ## Full-gate runs
 
 **Producer.** At the final integration commit, on a clean checkout, the orchestrator runs each

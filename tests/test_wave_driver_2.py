@@ -39,6 +39,7 @@ from tools import (
     round_close,
     round_evidence,
     tier_honouring,
+    version_comparison,
     wave_driver as subject,
 )
 from typing import Any
@@ -244,6 +245,32 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         git(self.root, "add", "--", round_evidence.INTEGRATION_GATE)
 
+    #: Prints one private line per changed source file, as a real comparison may.
+    COMPARE_SCRIPT = (
+        "import pathlib, sys\n"
+        "old, new = map(pathlib.Path, sys.argv[-2:])\n"
+        "for path in sorted((new / 'src').glob('*.py')):\n"
+        "    if path.read_text() != (old / 'src' / path.name).read_text():\n"
+        "        print(f'PRIVATE {path.name}')\n"
+    )
+
+    def declare_comparison(self, failing: bool = False) -> None:
+        script = "raise SystemExit(3)\n" if failing else self.COMPARE_SCRIPT
+        (self.root / "compare.py").write_text(script, encoding="utf-8")
+        declaration = self.root / version_comparison.DECLARATION
+        declaration.write_text(
+            json.dumps(
+                {
+                    "schema": version_comparison.SCHEMA,
+                    "argv": ["python3", "compare.py"],
+                    "reason": "old editions built by both versions",
+                    "lock_class": "light",
+                }
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "compare.py", version_comparison.DECLARATION)
+
     TWO_WAVE_GATE_TEST = "test_a_declared_gate_is_read_before_the_round_s_first_wave"
     SECOND_WAVE_TEST = "test_a_final_handover_carries_only_started_waves"
     #: Tests whose target mirrors this toolkit: it carries `tools/gate_depth.py`,
@@ -398,6 +425,8 @@ class CloseRoundTests(base.StubToolkitFixture):
                 elif self._testMethodName == self.TWO_WAVE_GATE_TEST:
                     overrides = {"lock_class": "heavy"}
                 self.declare_gate(**overrides)
+            if "_comparison" in self._testMethodName:
+                self.declare_comparison("fails" in self._testMethodName)
         if self._testMethodName in (
             self.CROSS_MODULE_TEST,
             "test_a_declared_gate_runs_at_a_cross_module_non_final_close",
@@ -1498,6 +1527,48 @@ class CloseRoundTests(base.StubToolkitFixture):
         record = json.loads((directory / "target-gate.record.json").read_text())
         self.assertEqual((["python3", "gate.py"], 0), (record["argv"], record["exit"]))
         self.assertEqual("light1\n", (directory / "target-gate.log").read_text())
+
+    def test_a_declared_gate_and_comparison_list_what_the_round_changed(self) -> None:
+        wrote = {"WAVE_DRIVER_STUB_INTEGRATED_PATH": "src/a.py"}
+        with self.real_target_gate(), patch.dict(os.environ, wrote):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            ["target-gate", "version-comparison", "readings"], self.names(result)[-3:]
+        )
+        directory = self.run_dir / "close-round"
+        record = json.loads((directory / version_comparison.RESULT_NAME).read_text())
+        self.assertEqual(
+            (self.base, git(self.root, "rev-parse", "HEAD"), 1),
+            (record["old"], record["new"], record["differences"]),
+            record,
+        )
+        self.assertEqual("D1\tPRIVATE a.py\n", Path(record["list"]).read_text())
+        words = self.handed(result)
+        self.assertEqual(
+            str(directory / version_comparison.RESULT_NAME),
+            words[words.index("--comparison") + 1],
+        )
+        # The compared data stays in the ignored run directory.
+        for text in (json.dumps(result), Path(result["handover"]).read_text()):
+            self.assertEqual(0, text.count("PRIVATE"))
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertFalse((directory / "old-clone").exists())
+
+    def test_a_declared_gate_and_a_comparison_that_fails_stop_nothing(self) -> None:
+        with self.real_target_gate():
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        step = result["steps"][-2]
+        self.assertEqual(
+            ("version-comparison", "skipped"), (step["step"], step["status"])
+        )
+        record = json.loads(
+            (self.run_dir / "close-round" / version_comparison.RESULT_NAME).read_text()
+        )
+        self.assertEqual(0, record["differences"])
+        self.assertTrue(record["not_run"])
+        self.assertEqual(1, self.handed(result).count("--comparison"))
 
     def test_a_declared_gate_typed_takes_the_class_of_the_round_s_base(self) -> None:
         self.declare_gate(lock_class="heavy")
@@ -5802,6 +5873,29 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 {step["status"] for step in result["steps"]},
                 (self.out / "dispatch-calls.json").is_file(),
             ),
+        )
+
+    def test_the_verifier_is_asked_about_every_difference_of_the_versions(self) -> None:
+        self.assertEqual(0, self.launch_verify()[0])
+        without = self.envelope()
+        record = self.directory / version_comparison.RESULT_NAME
+        record.write_text(
+            json.dumps(
+                {"old": "a" * 40, "new": self.head, "differences": 2, "list": "l"}
+            )
+        )
+        code, result, err = self.launch_verify("--comparison", str(record))
+        self.assertEqual(0, code, (result, err))
+        envelope = self.envelope()
+        asked = envelope.pop("version_comparison")
+        self.assertEqual(without, envelope)
+        self.assertEqual((2, self.head), (asked["differences"], asked["new"]))
+        self.assertEqual(
+            [
+                f"- **{label} {self.head[:12]}"
+                for label in ("Version comparison", "Lost behaviour")
+            ],
+            [answer.partition(":**")[0] for answer in asked["answer"]],
         )
 
     def test_a_gate_environment_of_another_measured_commit_is_refused_before_any_step(

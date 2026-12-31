@@ -523,6 +523,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `tools/repair_scope.py` derives them from what the repair changed: the functions it touched, the
   functions its changed lines call and the lines that use a changed name, never from the file list of
   a many-card commit. The verifier's own section about the card may name the file.
+- A repository may declare a comparison of its old and new version on real data
+  (`.plumbrule/version-comparison.json`, `references/full-measurements.md`); `close-round --final`
+  runs it before the readings (`tools/version_comparison.py`) and the verifier accounts for every
+  difference. It never stops a cycle, and its list stays outside Git.
 - A staged-gate reader test belongs to `staged-artifact` (or `corpus-sweep`) only if its outcome
   depends on the bound staged subject; synthetic fixtures and sweeps over this repository's own
   files are `whole-tree` (16.12.78: 835 → 184; 16.12.79: 184 → 67 staged-selected tests). Measure

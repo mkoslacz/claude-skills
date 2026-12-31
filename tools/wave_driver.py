@@ -57,7 +57,7 @@ if __package__ in {None, ""}:
 from tools import agy_models, attempt_identity
 from tools import context_packet, inner_redispatch, tier_honouring as tier
 from tools import evidence_retention, gate_depth, host_gate_lock
-from tools import worker_terminal_record
+from tools import version_comparison, worker_terminal_record
 from tools import writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
@@ -7520,6 +7520,7 @@ def close_round_plan(
     root: Path | None = None,
     wave_paths: Sequence[str] = (),
     cross_module: bool = False,
+    comparison: bool = False,
 ) -> list[str]:
     """The ordered step names `close-round` runs for the supplied launch inputs.
 
@@ -7527,7 +7528,8 @@ def close_round_plan(
     the integrated head: where *root* carries `GATE_DEPTH_OWNER`, one reach step
     per layout half `gate_depth.test_reach` selects over *wave_paths* and one
     lint step over its Python paths; everywhere, that wave's readings, and the
-    full gate for a wave the plan marks `cross-module`.
+    full gate for a wave the plan marks `cross-module`. A final close whose round's
+    base declares a *comparison* of versions runs it just before the readings.
     """
 
     names = [
@@ -7542,7 +7544,10 @@ def close_round_plan(
             if target_gate
             else CLOSE_ROUND_FINAL_STEPS
         )
-        return [*names, *final_steps]
+        ordered = list(final_steps)
+        if comparison:
+            ordered.insert(-1, version_comparison.STEP)
+        return [*names, *ordered]
     checks: list[str] = []
     if root is not None and (root / GATE_DEPTH_OWNER).is_file():
         reach = gate_depth.test_reach(root, wave_paths)
@@ -9079,6 +9084,8 @@ def close_round(
                         json.dumps(record, indent=2, sort_keys=True) + "\n",
                         encoding="utf-8",
                     )
+        elif name == version_comparison.STEP:
+            compare_versions()
         elif name == "readings":
             if name in skips:
                 log.keep(
@@ -9365,6 +9372,53 @@ def close_round(
                     "(capture never counts an ignored path)",
                 )
 
+    compare_base = ""
+    if inputs.final and version_comparison.declared(root, "HEAD"):
+        compare_base = gate_base or round_base(
+            root, records_root, declared, run_bases.values(), inputs.collections
+        )
+    comparing = bool(compare_base and version_comparison.declared(root, compare_base))
+    compared: dict[str, Any] = {}
+
+    def compare_versions() -> None:
+        """Both versions on the project's real data; what cannot run is only said."""
+        from tools import lifecycle_gate_dispatch as dispatch
+
+        before = log.directory / "old-clone"
+
+        def old_tree() -> Path:
+            if before.exists():
+                _discard_clone(before)
+            _git(root, "clone", "--shared", "--quiet", str(root), str(before))
+            _git(before, "checkout", "--quiet", "--detach", compare_base)
+            apply_gate_overlays(root, before, gate_overlays)
+            return before
+
+        compared.update(
+            version_comparison.run(
+                root=root,
+                old=compare_base,
+                new=final_head,
+                old_tree=old_tree,
+                new_tree=clone,
+                directory=log.directory,
+                environment=dispatch._test_environment(),
+                consent=dispatch.project_execution_consent() is not None,
+            )
+        )
+        if before.exists():
+            _discard_clone(before)
+        reason = compared.get("not_run")
+        log.keep(
+            StepResult(
+                version_comparison.STEP,
+                "skipped" if reason else "ok",
+                None if reason else 0,
+                version_comparison.summary(compared),
+                skip_reason=reason,
+            )
+        )
+
     quality_script = log.directory / "quality-gates.sh"
     #: The official gates in a final close's order, each with its argv.
     official_gates = {
@@ -9383,6 +9437,7 @@ def close_round(
             root=root,
             wave_paths=wave_paths,
             cross_module=cross_module,
+            comparison=comparing,
         )
 
     step_names = planned()
@@ -9578,6 +9633,10 @@ def close_round(
         )
         if environment.is_file():
             handed_parts.extend(("--gate-environment", str(environment)))
+        if compared:
+            handed_parts.extend(
+                ("--comparison", str(log.directory / version_comparison.RESULT_NAME))
+            )
         head = integrated or "<integrated head>"
         verify_flags = [
             *("--root", str(root), "--guide", guide, "--wave", str(wave)),
@@ -9854,6 +9913,13 @@ def close_round(
             f"- Log: {log.directory / 'target-gate.log'}\n\n"
             f"## Readings\n\n{reading_rows}"
         )
+    comparison_section = (
+        "\n\n## The comparison of versions\n\n"
+        f"{version_comparison.summary(compared)}. Read it before the report: a wrong "
+        "difference is repaired now, and the list never enters a cycle document."
+        if compared
+        else ""
+    )
     admission_refusals = closed.get("handover_refusals", [])
     admission_section = ""
     if "delegated_admission" in closed or admission_refusals:
@@ -9881,7 +9947,8 @@ def close_round(
         f"{post_close_section}"
         f"{admission_section}"
         f"{remaining_section}"
-        f"{target_gate_section}",
+        f"{target_gate_section}"
+        f"{comparison_section}",
         encoding="utf-8",
     )
     result = {
@@ -9941,6 +10008,7 @@ class LaunchVerifyInputs:
     measurement_repairs: str | None = None
     attempt_context: str | None = None
     gate_environment: Path | None = None
+    comparison: Path | None = None
     orchestrator_runtime: str | None = None
     agy_listing: Path | None = None
 
@@ -11246,6 +11314,16 @@ def publish(
             result["report"] = sign_and_verify()
         else:
             named = result["report"] = commit_report()
+            if role == "verification" and given.get("comparison") and not log.stopped():
+                context = json.loads(
+                    (launch / "launch-context.json").read_text("utf-8")
+                )
+                asked = context["protected_dispatch"]["envelope"]
+                if warning := version_comparison.unaccounted(
+                    asked.get("version_comparison", {}),
+                    (committed(named) or b"").decode("utf-8", "replace"),
+                ):
+                    result["comparison_warning"] = warning
             live = None if log.stopped() else cycle_ledger()
             if live is not None:
                 ledger = live.resolve().relative_to(root.resolve()).as_posix()
@@ -11987,6 +12065,10 @@ def launch_verify(
             }
             if inline_cards:
                 envelope["inline_card_repairs"] = list(inline_cards)
+            elif inputs.comparison is not None:
+                envelope["version_comparison"] = version_comparison.question(
+                    version_comparison.load(inputs.comparison)
+                )
             if host_facts is not None:
                 envelope["host_facts"] = host_facts
             if inputs.invocation_mode is not None:
@@ -13687,6 +13769,13 @@ def _parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="a gate run's full-gate-environment-v1 file, copied and recorded in the envelope",
     )
+    verifying.add_argument(
+        "--comparison",
+        type=Path,
+        metavar="PATH",
+        help="the version-comparison.json a final close wrote; the verifier accounts "
+        "for each of its differences",
+    )
     outcome = commands.add_parser(
         "launch-outcome",
         help="write every protected-launch input of a closing outcome measurement",
@@ -14074,6 +14163,7 @@ def main(
                     measurement_repairs=args.measurement_repairs,
                     attempt_context=args.attempt_context,
                     gate_environment=args.gate_environment,
+                    comparison=args.comparison,
                     orchestrator_runtime=args.orchestrator_runtime,
                     agy_listing=args.agy_models,
                 ),
