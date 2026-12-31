@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -39,7 +40,11 @@ from tools.pre_admission_report import (
 )
 from tools.reader_dependencies import checked_dependencies
 from tools.refusal_route import next_step, untail
-from tools.worker_terminal_record import CommittedReport, absent_writer_heads
+from tools.worker_terminal_record import (
+    INTEGRATION_BOUNDARY,
+    CommittedReport,
+    absent_writer_heads,
+)
 
 GUIDE, IMPLEMENTATION, VERIFICATION, OUTCOME, ADJUDICATION = (
     "guide",
@@ -3212,7 +3217,21 @@ class State:
                 )
             }
             own = int(card.rpartition("-")[2])
-            near = {n for n in cards if _names_file(texts.get(n, ""), known_as)} - {own}
+            # A text that names no file at all leaves its card unknown, so it is listed.
+            tracked = _names(facts.root, "ls-tree", "-r", commit)
+            tails = {
+                "/".join(parts[at:])
+                for path in tracked
+                if not path.startswith(INTEGRATION_BOUNDARY)
+                for parts in [path.lower().split("/")]
+                for at in range(len(parts))
+            }
+            near = {
+                number
+                for number in cards.keys() - {own}
+                if (words := _file_words(texts.get(number, ""))).isdisjoint(tails)
+                or any(_means_file(words, path) for path in known_as)
+            }
             # A commit of one card says that this card worked in the file, whatever its
             # text says; one that names no card may have worked for any of them.
             messages = _git(
@@ -3224,8 +3243,8 @@ class State:
                 {int(number) for number in _CARD_NUMBER.findall(message)} & cards.keys()
                 for message in filter(None, messages.split("\0"))
             ]
-            near |= {n for only in listed if len(only) == 1 for n in only}
-            if not near - {own} and not all(listed):
+            near |= {n for only in listed if len(only) == 1 for n in only} - {own}
+            if not near and not all(listed):
                 near = set(cards)
             repairs.append(
                 {
@@ -3870,18 +3889,39 @@ def _card_texts(*documents: str) -> dict[int, str]:
     return {number: "\n".join(parts) for number, parts in said.items()}
 
 
-def _names_file(text: str, paths: Iterable[str]) -> bool:
-    """Whether ``text`` names one of ``paths``: whole, by its last parts, or by folder."""
-    names_path = report_preflight._guard().names_path
-    for path in paths:
-        folders = [re.escape(str(folder)) for folder in PurePosixPath(path).parents][
-            :-1
-        ]
-        if names_path(path, text, tails=True) or (
-            folders and re.search(rf"`(?:{'|'.join(folders)})/(?:\*[^`]*)?`", text)
-        ):
-            return True
-    return False
+def _file_words(text: str) -> set[str]:
+    """The words of ``text`` that may spell a file, a folder/ or a pattern, in one form:
+    no `./`, line number or emphasis. A plain word counts only inside a code span."""
+    words: set[str] = set()
+    spans = " ".join(re.findall(r"`([^`\n]+)`", text))
+    for source, code in ((text, False), (spans, True)):
+        source = re.sub(r"\{[^{}\s]*\}", "*", source.lower().replace("\\", "/"))
+        for word in set(re.split(r"[\s`'\"„”()\[\],;|<>]+", source)):
+            word = re.sub(r"^(\*\*|__|\*|_)(.+)\1$", r"\2", word)
+            word = re.sub(r"[:#].*", "", word).rstrip(".!?")
+            if re.search(r"\w", word) and (code or re.search(r"[./]", word)):
+                folder = "/" if word.endswith("/") else ""
+                words.add(posixpath.normpath(word).lstrip("/") + folder)
+    return words
+
+
+def _means_file(words: Iterable[str], path: str) -> bool:
+    """Whether one of ``words`` may mean ``path``. A pattern without a folder (`*.py`)
+    says where to search, not which file a card changed."""
+    path = f"/{path.lower()}"
+
+    def pattern(word: str) -> str:
+        parts = re.split(r"(\*\*/?|\*|\?)", word)
+        wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+        return "".join(wild.get(part) or re.escape(part) for part in parts)
+
+    return any(
+        path.endswith(f"/{word}")
+        or f"/{word}".endswith(path)
+        or (word.endswith("/") and f"/{word}" in path)
+        or ("*" in word and "/" in word and re.search(f"/{pattern(word)}$", path))
+        for word in words
+    )
 
 
 #: What the verifier of one repair does. Measured on the same repair: a shorter list of

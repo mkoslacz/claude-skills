@@ -6195,7 +6195,14 @@ class CardWithoutARoundTests(unittest.TestCase):
             ("src/2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
             ("2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
             ("src/", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("./src/2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("src//2.py:12", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("src/{1,2}.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("s*/**/*.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("*.py", "wave 1 writer [IMPL-1, IMPL-2]", []),
             ("src/1.py", "wave 1 writer [IMPL-1, IMPL-2]", []),
+            # Nothing says where this card worked, so it stays on the list.
+            ("no/such/file.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
             ("src/2.py", "integration of the wave", [A]),
         ):
             with self.subTest(named=named, message=message):
@@ -6204,6 +6211,8 @@ class CardWithoutARoundTests(unittest.TestCase):
                 )
                 title = r"(?m)^### IMPL-1\b.*$"
                 text, found = re.subn(title, rf"\g<0>\n\n`{named}`", cycle.text(GUIDE))
+                if named.startswith("no/"):  # nor does the plan
+                    text = text.replace("`src/1.py`", f"`{named}`")
                 self.assertEqual(1, found)
                 cycle.put(GUIDE, text)
                 cycle.put("src/2.py", "written together\n", message)
@@ -6231,6 +6240,22 @@ class CardWithoutARoundTests(unittest.TestCase):
                     self.assertIn("src/table.py", changed)
                     self.assertIn("src/2.py", allowed)
                     self.assertNotIn("src/table.py", allowed)
+
+    def test_a_word_of_the_verifier_is_no_file_name(self) -> None:
+        # `bin/run` has no extension, so only a code span or its path names it.
+        for said, code in (
+            ("The checks run locally", 1),
+            ("`run` holds the cause", 0),
+            ("the cause is ./bin/run", 0),
+        ):
+            with self.subTest(said):
+                cycle = self.partial("verified", "partial")
+                cycle.put("bin/run", "first\n", "feat: a command [IMPL-2]")
+                section = f"\n### IMPL-2 — a card\n\n{said}\n"
+                text = cycle.text(closures.VERIFY_1)
+                cycle.put(closures.VERIFY_1, f"{text}{section}", "docs: its section")
+                done = self.repair(cycle, files=("bin/run",))
+                self.assertEqual(code, done.returncode, done.stderr)
 
     def test_who_uses_the_change_is_listed_and_its_cards_are_judged(self) -> None:
         # `C` reads what the repair of `B` changed, and no list of files shows it.

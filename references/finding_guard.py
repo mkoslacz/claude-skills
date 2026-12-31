@@ -3006,11 +3006,21 @@ _UNNAMED = "it changes primary files which the finding's own rows do not name"
 
 
 def names_path(path: str, text: str, *, tails: bool = False) -> bool:
-    """Whether ``text`` names ``path``, or with ``tails`` also by its last parts."""
+    """Whether ``text`` names ``path``, or with ``tails`` also by its last parts.
+
+    A last part without an extension (`run`, `check`) is an ordinary word too, so it
+    counts only as a whole code span; `./` before a path says nothing.
+    """
     parts = path.split("/")
     spelled = ["/".join(parts[at:]) for at in range(len(parts) if tails else 1)]
+    if tails and "." not in parts[-1]:
+        word = spelled.pop()
+        if re.search(rf"`(?:\./)?{re.escape(word)}`", text):
+            return True
     either = "|".join(map(re.escape, spelled))
-    return bool(re.search(rf"(?<![\w./-])(?:{either})(?![\w/-]|\.\w)", text))
+    return bool(
+        either and re.search(rf"(?<![\w./-])(?:\./)*(?:{either})(?![\w/-]|\.\w)", text)
+    )
 
 
 def inline_repair_bound(
