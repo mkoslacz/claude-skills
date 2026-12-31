@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.15.2] - 2026-12-31
+
+Repairs only. The repair limit now follows the card, and the prepared report no longer leaves out parts its own check asks for.
+
+### Fixed
+- **A card could be repaired again past the limit.** One repair wave joins the cards of several agents, and the ledger kept only the agents' names. A second, narrower repair of the same card under another agent was accepted. The ledger row of a repair now names its cards, and the same card again, under any agent or wave, counts as the next attempt. `resume` reads the cards too, so an old run does not start again beside a later repair of its card.
+- **The prepared implementation report was incomplete.** It now holds the `Measurement repair supplement` line and the `Class sweeps` table with its cards, findings and sweeps. The author fills in only the results.
+- **The report's author gets the text of a writer's report also when one of its cards is not done.** Before, the author got only the path. The cards that are not done are named beside it.
+- **The final close that `close-round` prints was refused as printed.** It now carries the `--workflow-dir` and `--trailer` it was missing.
+- **A green final close removes its clone, `final-clone`.** The clones stayed in the repository, and a gate that ran there later counted their files and refused a good inline repair. A failed close keeps its clone. An earlier decision (G-184) kept the clones under a freeze that allows a change after a real failure in another repository; this was one.
+- **`skill_payload_budget.py` printed 0 B for a repository that is itself one skill.** It now reads a `SKILL.md` at the root, and says so when it finds none.
+- With no attempt left, the refusal of another repair names the command for the operator's own grant instead of `prepare`.
+
+### Changed
+- `prepare` in a linked worktree prints where it writes its records and the writers' worktrees: in the primary checkout. The place itself is the same as before; `--records-root` changes it.
+- Two steps are now written down: how to commit a repository's first gate declaration, and that the next observation follows the `landed` row of an inline repair.
+
+### Unchanged
+- The number of attempts, and that only the operator can add one. Older ledgers are read as before: a row without cards is compared by its agents and wave.
+
+### Known and still open
+- `close-round` does not suggest `--gate-overlay`. A gate that needs installed packages still has to be given it by hand.
+- A repair sent as `planned` work after the limit is spent is refused, but the refusal still names one more attempt, which is refused too.
+- A card that needs a decision and gets the answer "no" still goes through a writer, the report and the verification before it can be closed.
+
 ## [16.15.1] - 2026-12-31
 
 Repairs only. One word in a writer's report no longer stops the finished work of the other cards.

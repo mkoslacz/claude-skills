@@ -224,6 +224,7 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.14.5: `prepare` refuses the next wave of a repair while another one is open.
   16.15.0: one repair wave after a verification, inline repairs of 20 lines in two files, and fewer refusals where nothing can be lost.
   16.15.1: a card a writer reports as `BLOCKED` is a card not done, and a spent repair limit no longer stops the close.
+  16.15.2: the repair limit follows the card, the prepared report is complete, and a green final close removes its clone.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
