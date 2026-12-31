@@ -257,6 +257,12 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   expiry schedules re-litigation. No checker separates them, so the operator must.
 - A rejection closes only work no active guide plans. Overriding a live card would turn the escape
   hatch into a silent way to drop planned work, so such a row is an error.
+- **A card nobody started is no such work.** The operator's "no" closes its finding with one
+  `rejected` row, without a writer or a verification. `Confirmed by` quotes the operator's words with
+  their date, and every finding the card cites is rejected. The checker reads the start itself, as
+  the history stood when the row was committed: a dispatch row of the ledger, a commit or a report
+  that names the card means started, and so does a row without cards for all cards of its writer.
+  Work in a commit that does not name its card stays invisible to it.
 - **Abandoned planning is not active planning.** A finding whose every planning card ran and
   stopped short of `verified` is closable by an operator decision, as nothing still does that
   work. The checker derives it, never from the row: a guide planning the finding is superseded

@@ -3854,7 +3854,6 @@ def prepare_attempt_cards(
     ledger = _oracle_ledger(root, text)
     if ledger is None:
         return cards
-    writerless_plan = any(field in text for field in WRITERLESS_FILES)
     state = (
         round_close.cycle_state(
             root,
@@ -3862,8 +3861,7 @@ def prepare_attempt_cards(
             ledger=ledger,
             amendments=inner_redispatch.budget_amendments(request),
         )
-        if writerless_plan
-        or (cards is None and (verification or "**Decision needed:**" in text))
+        if cards is None or any(field in text for field in WRITERLESS_FILES)
         else None
     )
     if cards is None and verification is not None and state is not None and state.begun:

@@ -1541,6 +1541,16 @@ class Cycle:
             for ref in refs
         )
 
+    def refused_unstarted(
+        self, part: Segment, card: str, sources: Iterable[str]
+    ) -> bool:
+        """Whether the operator rejected a card no report of its guide attempted."""
+        return not any(
+            card in report.record.results
+            for item in part.rounds
+            for report in item.reports
+        ) and _all_rejected(self.facts, self.decided, sources)
+
     @cached_property
     def heads(self) -> tuple[Document | None, ...]:
         """The head each stage ended at; an EFF replan starts the next stage (R3)."""
@@ -1791,7 +1801,7 @@ def card_states(cycle: Cycle, gaps: list[str]) -> Cards:
             elif measured is not None or recovering or card in wiped:
                 if not cycle.closed_by_decision(card, sources):
                     dirty.add(card)
-            else:
+            elif not cycle.refused_unstarted(part, card, sources):
                 unmeasured.add(card)
     return Cards(
         frozenset(verified),
@@ -3080,8 +3090,15 @@ class State:
         if self.begun:
             return frozenset(self.repair_selection)
         # A record-only replacement still needs its first pass to measure the IV.
-        candidates = self.writer_cards or frozenset(self.guide.record.cards)
-        return candidates - self.awaiting_decision.keys()
+        cards = self.guide.record.cards
+        part = self.chain.segments[-1]
+        closed = {
+            card
+            for card, sources in cards.items()
+            if self.cycle.refused_unstarted(part, card, sources)
+        }
+        candidates = self.writer_cards or frozenset(cards)
+        return candidates - self.awaiting_decision.keys() - closed
 
     @property
     def active_act(self) -> Act | None:
@@ -3154,6 +3171,8 @@ class State:
             return False
         cycle = self.cycle
         targets = {cycle.finding(ref) for ref in self.ledger.targets()}
+        if self.head is None:  # a "no" to an unstarted card changes no measured state
+            targets -= cycle.decided.keys()
         # An effect needs no row while another root is unread, nor before the first
         # verification of the guide that takes it up.
         part = self.chain.segments[-1]
@@ -3723,6 +3742,18 @@ def verification_admission(state: State, guide: str, report: str) -> Admission:
     return Admission(cards, state.spent, reason)
 
 
+def _all_rejected(
+    facts: Facts,
+    decided: Mapping[str, list[tuple[str, str]]],
+    sources: Iterable[str],
+) -> bool:
+    """Whether the operator rejected every finding a card cites."""
+    refs = [str(facts.analysis.canonical_finding(source)) for source in sources]
+    return bool(refs) and all(
+        any(word == "rejected" for _, word in decided.get(ref, ())) for ref in refs
+    )
+
+
 def fold(
     facts: Facts,
     goal: str,
@@ -3743,6 +3774,19 @@ def fold(
             f"; {next_step()}"
         )
     links = chain(facts, guides, act)
+    decided = round_close._decisions_by_identity(facts.analysis)
+
+    def declined(part: Segment) -> bool:
+        """The operator rejected every card of a guide nobody attempted."""
+        return not part.rounds and all(
+            _all_rejected(facts, decided, sources)
+            for sources in part.guide.record.cards.values()
+        )
+
+    # A declined replan leaves the cycle where its predecessor ended.
+    while len(links.segments) > 1 and declined(links.segments[-1]):
+        del guides[links.segments[-1].guide.ref]
+        links = chain(facts, guides, act)
     wrong = [f"{guide.path}: cannot be read: {guide.fault}" for guide in faulty]
     wrong += links.faults
     wrong += [
@@ -3950,7 +3994,7 @@ def fold(
             finding
             for _, finding, _ in report_preflight._guard().open_findings(facts.analysis)
         ),
-        decided=round_close._decisions_by_identity(facts.analysis),
+        decided=decided,
         outcomes=outcomes,
         refused=frozenset(refused),
         acts=acts,
@@ -4091,7 +4135,7 @@ def fold(
         for item in links.rounds
         if head is not None and item.check is None and not item.stopped
     ]
-    if head is None:
+    if head is None and not declined(links.segments[-1]):
         owed.insert(
             0, f"{links.segments[-1].guide.path}: no verification of it is committed"
         )

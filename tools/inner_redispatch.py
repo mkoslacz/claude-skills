@@ -1728,20 +1728,21 @@ def admit(
         agent for agent in tier_honouring.read_plan(plan_text) if agent.wave == wave
     ]
     owners = {agent.name for agent in planned}
-    # Only a repair fed by a verification joins agents, so only its rows need cards:
-    # the selected ones, or every card of the named writers when none are selected.
-    selected = set(map(tier_honouring.normalise_card, cards or ()))
+    # A row names the cards of a repair fed by a verification, which joins agents, and
+    # of a first pass that leaves some out; without cards it takes all of its writers'.
+    held = [
+        tier_honouring.normalise_card(card)
+        for agent in planned
+        if agent.name in agents
+        for card in agent.cards
+    ]
+    selected = set(map(tier_honouring.normalise_card, cards or held))
+    joined = feedback != "initial" and round_evidence.is_repair_feedback(
+        guide_text, str(feedback)
+    )
     batch_cards = (
-        [
-            card
-            for agent in planned
-            if agent.name in agents
-            for card in map(tier_honouring.normalise_card, agent.cards)
-            if not selected or card in selected
-        ]
-        if kind in {"planned", "repair"}
-        and feedback != "initial"
-        and round_evidence.is_repair_feedback(guide_text, str(feedback))
+        [card for card in held if card in selected]
+        if kind in {"planned", "repair"} and (joined or not set(held) <= selected)
         else []
     )
     if kind in {"planned", "repair"} and not set(agents) <= owners:

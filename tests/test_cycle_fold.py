@@ -5821,6 +5821,129 @@ def cycle_phase(ledger: Path) -> str:
     return ledger.read_text().splitlines()[-1].split("|")[3].strip()
 
 
+class CardWithoutARoundTests(unittest.TestCase):
+    """The operator's "no" to a card nobody started."""
+
+    LEDGER_ROW = "| {guide} | {fed} | 1 | 0 | {kind} | 1 | {agents} | run-1 | event |"
+
+    def planned(self, sources: dict[str, tuple[str, ...]] | None = None) -> Package:
+        """One writer holds both cards and the file of the first one."""
+        from tests.test_round_evidence import guide
+
+        def with_plan(path: str, text: str) -> str:
+            if path != GUIDE:
+                return text
+            plan = guide(("Agent 1", "IMPL-1, IMPL-2", "src/1.py"))
+            return text + "\n" + plan[plan.index("## Execution plan") :]
+
+        return Package(self, sources, with_plan)
+
+    def dispatched(self, cycle: Package, agents: str, fed: str, kind: str) -> None:
+        row = self.LEDGER_ROW.format(guide=GUIDE, fed=fed, kind=kind, agents=agents)
+        cycle.ledger.write_text(f"{cycle.ledger.read_text()}\n{row}\n")
+        cycle.commit("docs: reserve a dispatch")
+
+    def no(
+        self, cycle: Package, words: str = 'operator, 2026-12-31: "nie robimy"'
+    ) -> list[str]:
+        """Commit the answer on `OP-02`; return what the guard refuses in it."""
+        cycle.decide(OP_2, "rejected")
+        cycle.rework(DECISION, "operator, fixture session", words)
+        return list(subject.report_preflight._guard().analyze(cycle.root).errors)
+
+    def test_a_no_closes_a_card_nobody_started_without_a_writer(self) -> None:
+        cycle = self.planned()
+        self.assertEqual([], self.no(cycle))
+        state = cycle.state()
+        self.assertEqual({identity(A)}, set(state.attempt_selection))
+        self.assertEqual("repair", state.next_step()[0])
+        self.assertNotIn(identity(B), named(state.owed))
+        cycle.verify("verified", "not checked")
+        cycle.row()
+        cycle.measure(OP_1)
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_the_ledger_and_the_commits_say_whether_a_card_was_started(self) -> None:
+        for name, row, started in (
+            ("no dispatch", None, False),
+            ("others of its writer", ("Agent 1 [IMPL-1]", "initial", "planned"), False),
+            ("its writer", ("Agent 1", "initial", "planned"), True),
+            ("the card", ("Agent 1 [IMPL-2]", "initial", "planned"), True),
+            ("an old joined repair", ("Agent 9", "report.md", "repair"), True),
+        ):
+            with self.subTest(name):
+                cycle = self.planned()
+                if row:
+                    self.dispatched(cycle, *row)
+                errors = self.no(cycle)
+                self.assertEqual(started, bool(errors), errors)
+                self.assertEqual(started, identity(OP_2) in cycle.state().cycle.opened)
+        cycle = self.planned()
+        cycle.put("src/2.py", "changed\n", "fix: by hand [IMPL-2]")
+        self.assertEqual(1, len(self.no(cycle)))
+
+    def test_a_no_needs_the_words_their_date_and_the_whole_card(self) -> None:
+        for words in ('operator: "nie"', "operator, 2026-12-31", "operator"):
+            with self.subTest(words):
+                self.assertEqual(1, len(self.no(self.planned(), words)))
+        shared = self.planned({A: (OP_1,), B: (OP_2, OP_3)})
+        self.assertEqual(1, len(self.no(shared)))
+
+    def test_a_register_opened_early_hides_no_later_start(self) -> None:
+        cycle = self.planned()
+        cycle.put(DECISION, "# Operator decisions\n")
+        cycle.put("src/2.py", "changed\n", "fix: by hand [IMPL-2]")
+        self.assertEqual(1, len(self.no(cycle)))
+
+    def test_a_started_card_stays_owed_beside_its_landed_finding(self) -> None:
+        cycle = self.planned()
+        cycle.edit = partial(self.red, cycle.edit)
+        cycle.verify("verified", "partial")
+        cycle.decide(OP_2, "landed")
+        cycle.commit("the work went in by hand")
+        self.assertIn(identity(B), named(cycle.state().owed))
+
+    @staticmethod
+    def red(edit: Callable[[str, str], str], path: str, text: str) -> str:
+        row = "| full regression | PASS |"
+        return edit(path, text).replace(row, "| full regression | FAIL |")
+
+    def test_a_plan_the_operator_declined_whole_owes_nothing(self) -> None:
+        cycle = self.planned({B: (OP_2,)})
+        self.assertEqual([], self.no(cycle))
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        # A replan has no dispatch row yet; its cycle's ledger still speaks for it.
+        cycle = self.planned()
+        cycle.verify(
+            "verified",
+            "verified",
+            ivs=f"| IV-01 | Gap | medium | `{A}` | `src/1.py` | broken | repair |\n",
+        )
+        gap = f"{closures.VERIFY_1}#IV-01"
+        cycle.row(gap)
+        cycle.replan(closures.VERIFY_1, gap, guide="docs/impl-guides/next-guide.md")
+        cycle.decide(gap, "rejected")
+        cycle.rework(
+            DECISION, "operator, fixture session", 'operator, 2026-12-31: "nie"'
+        )
+        state = cycle.state()
+        self.assertEqual(
+            (identity(GUIDE), identity(closures.VERIFY_1), []),
+            (state.guide.ref, state.head and state.head.ref, [*state.contradictions]),
+        )
+        cycle.row()
+        cycle.measure(OP_1, OP_2)
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+
+    def test_a_later_start_changes_no_committed_no(self) -> None:
+        cycle = self.planned()
+        self.no(cycle)
+        cycle.put("src/9.py", "new\n", "feat: another cycle's card [IMPL-2]")
+        self.assertEqual(
+            [], subject.report_preflight._guard().analyze(cycle.root).errors
+        )
+
+
 class KnownLimitationTests(unittest.TestCase):
     REF = f"{SOURCE}#CR-01"
     TABLE = "| Finding | Basket | Reason | Evidence |\n|---|---|---|---|\n"

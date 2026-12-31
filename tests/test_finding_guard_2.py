@@ -2674,7 +2674,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     + identity("docs/audits/outcome.md#EFF-02")
                     + " conflicts with "
                     + identity("docs/impl-guides/eff-guide.md#IMPL-01")
-                    + "; a rejection closes only work no active guide plans"
+                    + "; a rejection closes only work no active guide plans, or cards "
+                    "nobody started: Confirmed by must quote the operator's words "
+                    "and their date"
                 ),
                 planned.errors,
             )
@@ -2989,7 +2991,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     + identity("docs/audits/review.md#CR-02")
                     + " conflicts with "
                     + identity("docs/impl-guides/guide.md#IMPL-02")
-                    + "; a rejection closes only work no active guide plans"
+                    + "; a rejection closes only work no active guide plans, or cards "
+                    "nobody started: Confirmed by must quote the operator's words "
+                    "and their date"
                 ),
                 planned.errors,
             )
@@ -3584,7 +3588,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                         + identity("docs/impl-guides/discharge-guide.md#IMPL-01")
                         + ", "
                         + identity("docs/impl-guides/discharge-guide.md#IMPL-02")
-                        + "; a rejection closes only work no active guide plans"
+                        + "; a rejection closes only work no active guide plans, or cards "
+                        "nobody started: Confirmed by must quote the operator's words "
+                        "and their date"
                     ),
                     analysis.errors,
                 )

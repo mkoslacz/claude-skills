@@ -32,7 +32,7 @@ this guide's own exact verification head admitted by repair-preflight. It is nev
 previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. A repair cycle numbers the attempts of one `(guide, feedback)`
 pair. Grants raise the limit and the next attempt takes the next integer. A repair's row names its
-cards too: the same card again, under any writer or wave, takes the next integer. Post-verification
+cards too, as does a first pass that leaves some of its writers' cards out: the same card again, under any writer or wave, takes the next integer. Post-verification
 `prepare` derives its request from the ledger unless supplied. One `close-round --final` closes the repair.
 The record is the live ledger that `round_close.py open-cycle` created and committed
 with the package (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop

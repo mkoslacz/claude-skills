@@ -258,6 +258,8 @@ class Artifact:
     decisions: list[str] = field(default_factory=list)
     discharges: dict[str, tuple[str, ...]] = field(default_factory=dict)
     landed: dict[str, str] = field(default_factory=dict)
+    # Each rejected ref -> whether `Confirmed by` quotes the operator with a date.
+    rejected: dict[str, bool] = field(default_factory=dict)
     effects: list[str] = field(default_factory=list)
     # Every expected-effects row the reader splits into more than four cells,
     # as ref -> count. Carried rather than raised: `guard_changes` is the only
@@ -1989,6 +1991,10 @@ def _parse_projection(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"duplicate projection refs: {', '.join(duplicates)}")
 
 
+_QUOTE = re.compile(r"[\"“„”«][^\"“„”«»]*\w[^\"“„”«»]*[\"“”»]")
+_DATE = re.compile(r"\b(?:\d{4}-\d\d-\d\d|\d{1,2}\.\d\d\.\d{4})\b")
+
+
 def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     """Collect operator-confirmed rejections: the only closure outside `verified`.
     Rows require a path#ID, supported decision, confirmer, reason and revisit trigger; discharged rows also name exact card refs."""
@@ -2087,6 +2093,10 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
                 )
                 continue
             artifact.landed[ref] = commits.pop()
+        if decision == "rejected":
+            artifact.rejected[ref] = all(
+                pattern.search(cells[2]) for pattern in (_QUOTE, _DATE)
+            )
         artifact.decisions.append(ref)
     duplicates = sorted(
         ref for ref in set(artifact.decisions) if artifact.decisions.count(ref) > 1
@@ -2794,6 +2804,113 @@ def _abandoned_findings(
     return abandoned
 
 
+def _started_cards(
+    root: Path, report: str, ref: str, guide: Artifact
+) -> set[str] | None:
+    """The cards of ``guide`` a dispatch row or a commit names, or ``None`` unread.
+
+    Read where history first held the row that rejects ``ref``, so a later cycle's
+    card of the same number changes no committed decision. A dispatch row that names
+    no card stands for every card of its writers, and one of a joined repair for all.
+    """
+    toolkit = str(Path(__file__).resolve().parents[1])
+    if toolkit not in sys.path:
+        sys.path.insert(0, toolkit)
+    from tools import tier_honouring
+
+    def lines(*argv: str) -> list[str]:
+        shown = _git(root, *argv)
+        failed = isinstance(shown, str) or shown.returncode
+        text = "" if failed else shown.stdout  # type: ignore[union-attr]
+        return [line for line in text.split("\n") if line]
+
+    def first(path: str, *changed: str) -> str | None:
+        bare = _canonical_artifact_path(path)
+        there = (bare, bare.replace("docs/", TOOLKIT_ROOT, 1))
+        found = lines(
+            "log", "--no-renames", *changed, "--format=%H", "HEAD", "--", *there
+        )
+        return next(reversed(found), None)
+
+    # The path may stand under either root, and Git reads the dot as any character.
+    row = rf"{PurePosixPath(ref).name}[`]*[ ]*[|][ `]*rejected"
+    at, planned = first(report, "-i", f"-G{row}") or "HEAD", first(guide.path)
+    if planned is None:
+        return None
+    text = (root / guide.path).read_text(encoding="utf-8")
+    cycle = re.findall(
+        r"^\*\*(?:First guide|Parent cycle):\*\*.*?([\w.-]+\.md)", text, re.MULTILINE
+    )
+    names = {PurePosixPath(guide.path).name, *cycle}
+    named = [part for name in sorted(names) for part in ("-e", name)]
+    ledger = lines("grep", "-h", "-F", *named, at, "--", "*ledger*.md")
+    if not ledger:
+        return None
+    started: set[str] = set()
+    for line in ledger:
+        cells = _cells(line)
+        if len(cells) != 9 or cells[4] not in {"planned", "repair"}:
+            continue
+        if _canonical_artifact_path(cells[0].strip("`")) != guide.ref_path:
+            continue
+        writers, _, own = cells[6].partition(" [")
+        if own:
+            started.update(re.findall(CARD_TOKEN, own))
+        elif cells[1] != "initial":
+            return {card.key for card in guide.cards}
+        else:
+            started.update(
+                card
+                for agent in tier_honouring.read_plan(text)
+                if agent.name in writers.split(",")
+                for card in agent.cards
+            )
+    states = ("docs/cycle-state", f"{TOOLKIT_ROOT}cycle-state")
+    kept = (f":(exclude){path}" for path in (*ARTIFACT_PATHSPECS, *states))
+    messages = ("log", "--full-history", "--format=%B", f"{planned}..{at}")
+    for line in lines(*messages, "--", ".", *kept):
+        started.update(re.findall(rf"\b{CARD_TOKEN}\b", line))
+    begun = {tier_honouring.normalise_card(card) for card in started}
+    return {
+        card.key
+        for card in guide.cards
+        if tier_honouring.normalise_card(card.key.rpartition("#")[2]) in begun
+    }
+
+
+def _unstarted_rejection_refusal(
+    root: Path,
+    artifact: Artifact,
+    ref: str,
+    active: Sequence[Artifact],
+    cards: Mapping[str, Card],
+    planning: Iterable[str],
+    outcomes: Mapping[str, set[str]],
+) -> str | None:
+    """Why the operator's "no" does not close ``ref`` before its cards ran, or ``None``.
+
+    Nobody may have started a card that still plans it, and the operator must have
+    rejected everything such a card cites, so no launch takes it up later.
+    """
+    if not artifact.rejected[ref]:
+        return "Confirmed by must quote the operator's words and their date"
+    rejected = {name for item in active for name in item.rejected}
+    guides = {item.ref_path: item for item in active if item.cards}
+    ran = {card for item in active for card in item.results}
+    for card in planning:
+        if outcomes.get(card, set()) & TERMINAL_OUTCOMES:
+            continue
+        guide = guides[card.rpartition("#")[0]]
+        started = _started_cards(root, artifact.path, ref, guide)
+        if started is None:
+            return f"no committed ledger shows whether {card} was started"
+        if card in started | ran:
+            return f"{card} was started: a dispatch row, a commit or a report names it"
+        if kept := sorted(set(cards[card].sources) - rejected):
+            return f"{card} also plans {', '.join(kept)}"
+    return None
+
+
 def _closed_by_verification(
     card_refs: Iterable[str], outcomes: Mapping[str, set[str]]
 ) -> bool:
@@ -3202,10 +3319,29 @@ def analyze(root: Path) -> Analysis:
                 and _closed_by_verification(planned[identity(finding_ref)], outcomes)
             )
         ]
+        started = {
+            finding_ref: _unstarted_rejection_refusal(
+                root,
+                artifact,
+                finding_ref,
+                active,
+                cards,
+                planned[identity(finding_ref)],
+                outcomes,
+            )
+            for finding_ref in conflicted
+            if finding_ref in artifact.rejected
+        }
+        conflicted = [ref for ref in conflicted if started.get(ref, "") is not None]
         errors.extend(
             f"{artifact.path}: decision on {finding_ref} conflicts with "
             f"{', '.join(sorted(planned[identity(finding_ref)]))}; a rejection closes only "
             "work no active guide plans"
+            + (
+                f", or cards nobody started: {why}"
+                if (why := started.get(finding_ref))
+                else ""
+            )
             for finding_ref in conflicted
         )
         _strip_decisions(artifact, conflicted)
