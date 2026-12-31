@@ -339,8 +339,8 @@ difference and exits 0 whether or not it found any.
   version did and the new one no longer does. `publish` names the numbers a report left out as
   `comparison_warning`, and stops nothing.
 - **Nothing is refused.** Without a declaration no step runs and the cycle is as it was. A comparison that
-  cannot run is a skipped step with its reason, and one of other versions than this round's, old or new,
-  counts as not run; the verifier says so.
+  cannot run is a skipped step with its reason, and one of other versions than this round's, or of a
+  round whose start no launch record names, counts as not run; the verifier says so.
 
 The planner of the first guide, who reads the gate anyway, may propose such a command in one sentence
 beside the Goal draft when HEAD declares none and the repository holds data to compare. Codex's own close

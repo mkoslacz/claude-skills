@@ -54,7 +54,7 @@ class UnaccountedDifferenceTests(unittest.TestCase):
     def test_a_record_that_cannot_be_read_is_said_to_the_verifier(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            lost = subject.load(root / "gone.json", root, "a" * 40, "a" * 40)
+            lost = subject.load(root / "gone.json", root, "a" * 40, None)
         self.assertIn("gone.json", lost["not_run"])
         self.assertIn("not compared", subject.question(lost)["answer"][0])
 

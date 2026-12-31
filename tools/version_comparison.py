@@ -128,14 +128,12 @@ def private_directory(root: Path, run_id: str) -> Path:
     return directory
 
 
-def load(
-    path: Path, root: Path, head: str, begun: str, base: str | None = None
-) -> dict[str, Any]:
+def load(path: Path, root: Path, head: str, base: str | None) -> dict[str, Any]:
     """The record a close wrote. One that cannot be read, or that compared other versions
     than this round's, says so to the verifier instead of a result.
 
-    ``head`` is what the verifier judges. The round began at ``base`` when its launch
-    records say so, and in any case no later than ``begun``.
+    ``head`` is what the verifier judges. The round began at ``base``, as its launch
+    records say; without them nothing shows which old version was the right one.
     """
 
     def git(*arguments: str) -> bool:
@@ -148,9 +146,10 @@ def load(
         record = json.loads(path.read_text(encoding="utf-8"))
         old, new = str(record["old"]), str(record["new"])
         reason = record.get("not_run")
-        if not (
-            (base is None or old == base)
-            and git("merge-base", "--is-ancestor", old, begun)
+        if base is None:
+            reason = "no launch record says at which commit this round began"
+        elif not (
+            old == base
             and git("merge-base", "--is-ancestor", old, new)
             and git("merge-base", "--is-ancestor", new, head)
             and git("diff", "--quiet", new, head, "--", ".", *_PRODUCT)

@@ -5875,11 +5875,36 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ),
         )
 
+    def round_began(self, base_commit: str) -> None:
+        """The launch record `prepare` leaves beside the wave's collection."""
+        launch = {"base": base_commit, "guide": GUIDE_PATH, "wave": 1}
+        (self.earlier.parent / "launch-input.json").write_text(json.dumps(launch))
+
+    def test_a_comparison_without_a_launch_record_did_not_run(self) -> None:
+        # A -> B changes the product and D restores A: only A against D shows nothing.
+        first, product = self.head, self.root / "src/a.py"
+        before = product.read_text(encoding="utf-8")
+        for text in ("changed\n", before):
+            product.write_text(text, encoding="utf-8")
+            git(self.root, "commit", "--quiet", "--all", "--message", "a round")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        record = self.directory / version_comparison.RESULT_NAME
+        record.write_text(
+            json.dumps({"old": first, "new": self.head, "differences": 0, "list": "l"})
+        )
+        code, result, err = self.launch_verify("--comparison", str(record))
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            "no launch record says at which commit this round began",
+            self.envelope()["version_comparison"].get("not_run"),
+        )
+
     def test_a_comparison_of_another_round_is_said_to_be_missing(self) -> None:
         earlier = git(self.root, "rev-parse", "HEAD~1")
         (self.root / "src/a.py").write_text("changed after the comparison\n")
         git(self.root, "commit", "--quiet", "--all", "--message", "a product change")
         stale, self.head = self.head, git(self.root, "rev-parse", "HEAD")
+        self.round_began(earlier)
         record = self.directory / version_comparison.RESULT_NAME
         for name, old, new in (
             ("another project", "a" * 40, "b" * 40),
@@ -5902,8 +5927,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         self,
     ) -> None:
         begun = git(self.root, "rev-parse", "HEAD~1")
-        launch = self.earlier.parent / "launch-input.json"
-        launch.write_text(json.dumps({"base": begun, "guide": GUIDE_PATH, "wave": 1}))
+        self.round_began(begun)
         record = self.directory / version_comparison.RESULT_NAME
         for old, missing in ((begun, False), (f"{begun}~1", True)):
             with self.subTest(missing=missing):
@@ -5934,6 +5958,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         without = self.envelope()
         record = self.directory / version_comparison.RESULT_NAME
         old = git(self.root, "rev-parse", "HEAD~1")
+        self.round_began(old)
         record.write_text(
             json.dumps({"old": old, "new": self.head, "differences": 2, "list": "l"})
         )

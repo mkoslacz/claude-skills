@@ -12153,7 +12153,6 @@ def launch_verify(
                         inputs.comparison,
                         root,
                         inputs.head,
-                        integration_base,
                         _known_round_base(root, inputs.collections),
                     )
                 )
