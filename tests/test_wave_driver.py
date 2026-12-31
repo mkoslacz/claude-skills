@@ -7355,13 +7355,7 @@ class PrepareStageRowTests(StageRowFixture):
         ) as reading:
             retried = self.prepare(run_id="run-refused")
         # Without `--cards` the reservation is compared with every card that launches.
-        launched = json.loads(
-            (Path(retried["run_dir"]) / "launch-input.json").read_text()
-        )
-        self.assertEqual(
-            [card for agent in launched["agents"] for card in agent["cards"]],
-            reading.call_args.kwargs["cards"],
-        )
+        self.assertEqual(["IMPL-1", "IMPL-2"], reading.call_args.kwargs["cards"])
         self.assertEqual(
             (reserved, table),
             (
