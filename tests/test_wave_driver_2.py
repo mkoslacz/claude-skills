@@ -25,7 +25,8 @@ import time
 import unittest
 
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext, redirect_stderr
+from io import StringIO
 from itertools import pairwise
 from pathlib import Path
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
@@ -3445,6 +3446,18 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, _ = self.close_round("--final")
         self.assertEqual((1, "full-gate"), (code, result["failed_step"]))
         self.assertTrue((clone / ".git").is_dir())
+
+    def test_a_clone_that_stays_is_named(self) -> None:
+        clone = self.run_dir / "close-round" / "final-clone"
+        for removed in (False, True):
+            clone.mkdir(parents=True, exist_ok=True)
+            keep = patch.object(subject.shutil, "rmtree")
+            with (
+                keep if not removed else nullcontext(),
+                redirect_stderr(StringIO()) as e,
+            ):
+                subject._discard_clone(clone)
+            self.assertEqual(not removed, str(clone) in e.getvalue())
 
     def test_the_named_final_close_carries_the_run_and_the_trailers(self) -> None:
         """2026-12-31: the printed final close refused for want of `--workflow-dir`."""

@@ -7486,12 +7486,19 @@ def _discard_clone(clone: Path) -> None:
 
     Nothing reads it again, and a consumer's own gate, run later in the repository
     itself for an inline repair, would count its files. A gate may leave a
-    read-only directory behind: it is opened first.
+    read-only directory behind: it is opened first. What stays is named, because the
+    next close cannot clone over it.
     """
     for folder, _names, _files in os.walk(clone):
         with suppress(OSError):
             os.chmod(folder, 0o700)
     shutil.rmtree(clone, ignore_errors=True)
+    if os.path.lexists(clone):
+        print(
+            f"WARNING: the clone could not be removed: {clone}; remove it by hand, or "
+            "the next close stops at its clone step",
+            file=sys.stderr,
+        )
 
 
 def close_round_plan(
