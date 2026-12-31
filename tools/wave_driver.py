@@ -9407,6 +9407,7 @@ def close_round(
         from tools import lifecycle_gate_dispatch as dispatch
 
         before = log.directory / "old-clone"
+        kept = version_comparison.private_directory(root, run_id)
 
         def old_tree() -> Path:
             if before.exists():
@@ -9423,7 +9424,7 @@ def close_round(
                 new=final_head,
                 old_tree=old_tree,
                 new_tree=clone,
-                directory=log.directory,
+                directory=kept,
                 environment=dispatch._test_environment(),
                 consent=dispatch.project_execution_consent() is not None,
             )
@@ -9657,7 +9658,12 @@ def close_round(
             handed_parts.extend(("--gate-environment", str(environment)))
         if compared:
             handed_parts.extend(
-                ("--comparison", str(log.directory / version_comparison.RESULT_NAME))
+                (
+                    "--comparison",
+                    str(
+                        Path(compared["list"]).with_name(version_comparison.RESULT_NAME)
+                    ),
+                )
             )
         head = integrated or "<integrated head>"
         verify_flags = [
@@ -12102,7 +12108,7 @@ def launch_verify(
                 envelope["inline_card_repairs"] = list(inline_cards)
             elif inputs.comparison is not None:
                 envelope["version_comparison"] = version_comparison.question(
-                    version_comparison.load(inputs.comparison)
+                    version_comparison.load(inputs.comparison, root, inputs.head)
                 )
             if host_facts is not None:
                 envelope["host_facts"] = host_facts

@@ -1537,23 +1537,23 @@ class CloseRoundTests(base.StubToolkitFixture):
             ["target-gate", "version-comparison", "readings"], self.names(result)[-3:]
         )
         directory = self.run_dir / "close-round"
-        record = json.loads((directory / version_comparison.RESULT_NAME).read_text())
+        words = self.handed(result)
+        handed = Path(words[words.index("--comparison") + 1])
+        record = json.loads(handed.read_text())
         self.assertEqual(
             (self.base, git(self.root, "rev-parse", "HEAD"), 1),
             (record["old"], record["new"], record["differences"]),
             record,
         )
         self.assertEqual("D1\tPRIVATE a.py\n", Path(record["list"]).read_text())
-        words = self.handed(result)
-        self.assertEqual(
-            str(directory / version_comparison.RESULT_NAME),
-            words[words.index("--comparison") + 1],
-        )
         # The compared data stays in the ignored run directory.
         for text in (json.dumps(result), Path(result["handover"]).read_text()):
             self.assertEqual(0, text.count("PRIVATE"))
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertFalse((directory / "old-clone").exists())
+        # Records kept inside the repository may be visible to Git; the list never is.
+        self.assertEqual([], list(directory.rglob(f"{version_comparison.STEP}.[te]*")))
+        self.assertTrue(Path(record["list"]).is_relative_to(self.root / ".git"))
 
     def test_a_declared_gate_and_a_comparison_that_fails_stop_nothing(self) -> None:
         with self.real_target_gate():
@@ -1563,9 +1563,8 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             ("version-comparison", "skipped"), (step["step"], step["status"])
         )
-        record = json.loads(
-            (self.run_dir / "close-round" / version_comparison.RESULT_NAME).read_text()
-        )
+        words = self.handed(result)
+        record = json.loads(Path(words[words.index("--comparison") + 1]).read_text())
         self.assertEqual(0, record["differences"])
         self.assertTrue(record["not_run"])
         self.assertEqual(1, self.handed(result).count("--comparison"))
@@ -5875,14 +5874,35 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ),
         )
 
+    def test_a_comparison_of_another_round_is_said_to_be_missing(self) -> None:
+        earlier = git(self.root, "rev-parse", "HEAD~1")
+        (self.root / "src/a.py").write_text("changed after the comparison\n")
+        git(self.root, "commit", "--quiet", "--all", "--message", "a product change")
+        stale, self.head = self.head, git(self.root, "rev-parse", "HEAD")
+        record = self.directory / version_comparison.RESULT_NAME
+        for name, old, new in (
+            ("another project", "a" * 40, "b" * 40),
+            ("the product changed since", earlier, stale),
+            ("the old version is no ancestor", "a" * 40, self.head),
+        ):
+            with self.subTest(name):
+                record.write_text(
+                    json.dumps({"old": old, "new": new, "differences": 0, "list": "l"})
+                )
+                code, result, err = self.launch_verify("--comparison", str(record))
+                self.assertEqual(0, code, (result, err))
+                asked = self.envelope()["version_comparison"]
+                self.assertEqual(
+                    (self.head, True), (asked["new"], bool(asked.get("not_run")))
+                )
+
     def test_the_verifier_is_asked_about_every_difference_of_the_versions(self) -> None:
         self.assertEqual(0, self.launch_verify()[0])
         without = self.envelope()
         record = self.directory / version_comparison.RESULT_NAME
+        old = git(self.root, "rev-parse", "HEAD~1")
         record.write_text(
-            json.dumps(
-                {"old": "a" * 40, "new": self.head, "differences": 2, "list": "l"}
-            )
+            json.dumps({"old": old, "new": self.head, "differences": 2, "list": "l"})
         )
         code, result, err = self.launch_verify("--comparison", str(record))
         self.assertEqual(0, code, (result, err))

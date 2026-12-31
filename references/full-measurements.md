@@ -331,15 +331,16 @@ head, with the paths of the old and the new checkout as its last two arguments. 
 base, whose own declaration is used: commit it before the first wave. The command prints one line per
 difference and exits 0 whether or not it found any.
 
-- **The list** goes to `version-comparison.txt` beside the close's other records, outside Git, numbered
-  `D1`, `D2`, …: it may hold private data, so no cycle document copies its content. Read it before the
+- **The list** goes to `version-comparison.txt` in a folder inside the repository's `.git`, which no
+  `git add` reaches, numbered `D1`, `D2`, …: it may hold private data, so no cycle document copies its content. Read it before the
   report; a wrong difference is repaired like any other red finding of the close, and the close run again.
 - **The verifier** receives it through `launch-verify --comparison`, which the handover's command carries,
   accounts for every number (intended, with its card, or a defect, with its `IV-nn`), and says what the old
   version did and the new one no longer does. `publish` names the numbers a report left out as
   `comparison_warning`, and stops nothing.
 - **Nothing is refused.** Without a declaration no step runs and the cycle is as it was. A comparison that
-  cannot run is a skipped step with its reason, and the verifier says so.
+  cannot run is a skipped step with its reason, and one of other versions than this round's counts as
+  not run; the verifier says so.
 
 The planner of the first guide, who reads the gate anyway, may propose such a command in one sentence
 beside the Goal draft when HEAD declares none and the repository holds data to compare. Codex's own close

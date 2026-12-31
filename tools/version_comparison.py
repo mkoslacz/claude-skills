@@ -5,9 +5,9 @@ people really use. `wave_driver.py close-round --final` runs it once over the ro
 base and the integrated head; the verifier then accounts for every difference. Tests
 answer what somebody thought to ask; this answers what changed.
 
-The list may hold private data, so it stays beside the run's other records, outside Git,
-and the cycle's documents name a difference only by its number and in the verifier's own
-words. A comparison that cannot run stops nothing: it is said to the verifier instead.
+The list may hold private data, so it stays inside the repository's own `.git`, where no
+`git add` finds it, and the cycle's documents name a difference only by its number and in
+the verifier's own words. A comparison that cannot run stops nothing: it is said to the verifier instead.
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from tools.worker_terminal_record import INTEGRATION_BOUNDARY
+
 DECLARATION = ".plumbrule/version-comparison.json"
 SCHEMA = "plumbrule-version-comparison-v1"
 RESULT_SCHEMA = "version-comparison-v1"
@@ -29,6 +31,8 @@ RESULT_NAME = "version-comparison.json"
 LIST_NAME = "version-comparison.txt"
 STEP = "version-comparison"
 LABEL = "Version comparison"
+#: Reports and records of the cycle are committed after the comparison; they change no code.
+_PRODUCT = tuple(f":(exclude){path}" for path in INTEGRATION_BOUNDARY)
 
 
 def declared(root: Path, commit: str) -> bool:
@@ -106,13 +110,46 @@ def run(
     return record
 
 
-def load(path: Path) -> dict[str, Any]:
-    """The record a close wrote; one that cannot be read says so to the verifier."""
+def private_directory(root: Path, run_id: str) -> Path:
+    """Where the list of one run is kept: a folder Git never lists, stages or commits."""
+    shown = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--absolute-git-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    directory = Path(shown.stdout.strip()) / f"plumbrule-{STEP}" / run_id
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def load(path: Path, root: Path, head: str) -> dict[str, Any]:
+    """The record a close wrote. One that cannot be read, or that compared other versions
+    than the ones judged at ``head``, says so to the verifier instead of a result."""
+
+    def git(*arguments: str) -> bool:
+        done = subprocess.run(
+            ["git", "-C", str(root), *arguments], capture_output=True, check=False
+        )
+        return done.returncode == 0
+
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        return {**record, "differences": int(record["differences"])}
+        old, new = str(record["old"]), str(record["new"])
+        reason = record.get("not_run")
+        if not (
+            git("merge-base", "--is-ancestor", old, new)
+            and git("merge-base", "--is-ancestor", new, head)
+            and git("diff", "--quiet", new, head, "--", ".", *_PRODUCT)
+        ):
+            reason = (
+                f"{path} compared {old[:12]} with {new[:12]}, not this round's code"
+            )
+        if not reason:
+            return {**record, "differences": int(record["differences"])}
     except (OSError, ValueError, KeyError, TypeError) as error:
-        return {"new": "unread", "differences": 0, "not_run": f"{path}: {error}"}
+        reason = f"{path}: {error}"
+    return {"new": head, "differences": 0, "not_run": str(reason)}
 
 
 def summary(record: Mapping[str, Any]) -> str:
