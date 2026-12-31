@@ -507,7 +507,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.15.2`.
+- Version: `16.16.0`.
 - The release notes and delivery history this section carried until 16.12.26 are in
   `docs/current-state-history.md`; `CHANGELOG.md` records every release.
 - A repair verification closes a prior **card-bound** `IV-nn` directly when every card it names is
@@ -515,6 +515,11 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`| Finding | Cards | Evidence |`) instead of `## Carried target IVs`, never in both. `finding_guard.py` (`open`/`closed`) and
   `round_close.py resume` read the one table; a silent drop, a holistic IV and an unverified bound
   card still refuse, so no record-only replan round is spent (16.12.78).
+- An operator's quoted and dated "no" closes a card nobody started
+  (`references/review-lifecycle.md`); `finding_guard._started_cards` reads the start from the ledger
+  and the commits. The rest of a `partial` card goes in place, once, behind the declared whole gate on
+  a clean clone, then to `launch-verify` on the same report (`references/inline-repair.md`);
+  `cycle_fold.State.inline_cards` names the cards the verifier also reads (16.16.0).
 - A staged-gate reader test belongs to `staged-artifact` (or `corpus-sweep`) only if its outcome
   depends on the bound staged subject; synthetic fixtures and sweeps over this repository's own
   files are `whole-tree` (16.12.78: 835 → 184; 16.12.79: 184 → 67 staged-selected tests). Measure

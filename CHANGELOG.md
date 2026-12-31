@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.16.0] - 2026-12-31
+
+Two cheaper ways through a cycle: a card the operator declined closes at once, and the small rest of a partial card is repaired in place and then verified.
+
+### Added
+- **The operator's "no" closes a card nobody started.** One `rejected` row that quotes the operator's words with their date closes the finding, without a writer, a report or a verification. The tool itself checks that nobody started the card: no dispatch row, no commit and no report names it. A started card goes the way it went before. What cannot be read counts as started.
+- **The rest of a `partial` card can be repaired in place**, with `--inline-repair <guide>#IMPL-n`. The limit stays at 20 added and 20 removed lines, once per card. The repository's whole declared gate must pass on a clean copy of the staged tree. Then `launch-verify` starts a fresh verifier on the same report. It reads the whole change, checks the other cards whose commits touched the same files, and answers two separate questions: what the old code did that the new code no longer does, and who uses each changed value or function. A report without these answers is refused. More lines, a second repair of the card or any red check takes the ordinary round.
+- `--gate-overlay <path>` lends ignored dependencies, such as `node_modules`, to the gate of a repair in place. It then runs on a clean copy and no longer counts files that earlier waves left in the repository.
+
+In a trial on another repository this took 488,583 tokens and 32 minutes instead of 1,085,466 tokens and 51 minutes for a full round. The verifier found one more, older defect in that card, so it still went to an ordinary round. In a second trial a hidden break of a neighbouring card passed the whole gate, and the verifier stopped it.
+
+### Fixed
+- **A contradictory writer status counted as done.** `OK (BLOCKED)` and `OK, FAILED` now mean that the card is not done, with a warning. A sentence that explains an `OK` still passes.
+- A clone that a green final close cannot remove is named in a warning. Before, the next close failed without saying why.
+- A measurement correction that one verification checked stays checked when the same report is verified again.
+
+### Changed
+- A first pass that leaves some of its writers' cards out now names the cards it took in its ledger row.
+- Writers and verifiers are told to end a process only by its own number, never by a name or a pattern.
+
+### Unchanged
+- Older cycles and reports read as before: 96 cycles of this repository and 34 states of a cycle in another one give the same result as in 16.15.2.
+
+### Known and still open
+- A manual change without a dispatch, in a commit without a readable card number (`IMPL-2_timeout`, `[OP-02]`), is not seen as a start.
+- The tool checks that the verifier answered, not that the answer is true. When no test covers a use of the changed code and the verifier misses it too, the regression passes, as in any review.
+- In a cycle that began before this version, a card that its writer's wave left out counts as started, because older ledger rows do not name the cards.
+
 ## [16.15.2] - 2026-12-31
 
 Repairs only. The repair limit now follows the card, and the prepared report no longer leaves out parts its own check asks for.
