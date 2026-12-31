@@ -6102,6 +6102,8 @@ class CardWithoutARoundTests(unittest.TestCase):
             (identity(B), git(cycle.root, "rev-parse", "HEAD"), [identity(A)]),
             (item["card"], item["commit"], item["also_check"]),
         )
+        # The verifier's work ends at this commit, whatever the list holds.
+        self.assertEqual(2, item["scope"].count(f"{item['commit'][:12]}^.."))
         cycle.row(OP_2)
         step, said = cycle.state().next_step()
         self.assertIsNone(step)
@@ -6188,39 +6190,6 @@ class CardWithoutARoundTests(unittest.TestCase):
         (item,) = cycle.state().inline_cards
         self.assertIn(identity(A), item["also_check"])
         self.assertEqual(["src/2.py"], item["files"])
-
-    def test_the_cards_whose_own_text_names_the_file_are_read_again(self) -> None:
-        # One commit carries `A` and `B`; only what a card's own text says tells them apart.
-        for named, message, near in (
-            ("src/2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("src/", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("./src/2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("src//2.py:12", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("src/{1,2}.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("s*/**/*.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("*.py", "wave 1 writer [IMPL-1, IMPL-2]", []),
-            ("src/1.py", "wave 1 writer [IMPL-1, IMPL-2]", []),
-            # Nothing says where this card worked, so it stays on the list.
-            ("no/such/file.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
-            ("src/2.py", "integration of the wave", [A]),
-        ):
-            with self.subTest(named=named, message=message):
-                cycle = self.partial(
-                    "verified", "partial", "verified", beside="join [IMPL-2]"
-                )
-                title = r"(?m)^### IMPL-1\b.*$"
-                text, found = re.subn(title, rf"\g<0>\n\n`{named}`", cycle.text(GUIDE))
-                if named.startswith("no/"):  # nor does the plan
-                    text = text.replace("`src/1.py`", f"`{named}`")
-                self.assertEqual(1, found)
-                cycle.put(GUIDE, text)
-                cycle.put("src/2.py", "written together\n", message)
-                done = self.repair(cycle, files=("src/2.py",))
-                self.assertEqual(0, done.returncode, done.stderr)
-                (item,) = cycle.state().inline_cards
-                self.assertEqual([*map(identity, near)], item["also_check"])
-                self.assertIn(f"{item['commit'][:12]}^..", item["scope"])
 
     def test_the_verifier_s_own_words_admit_a_file_and_a_refusal_lists_them(
         self,

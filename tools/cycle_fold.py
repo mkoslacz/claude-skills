@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import posixpath
 import re
 import shutil
 import subprocess
@@ -40,11 +39,7 @@ from tools.pre_admission_report import (
 )
 from tools.reader_dependencies import checked_dependencies
 from tools.refusal_route import next_step, untail
-from tools.worker_terminal_record import (
-    INTEGRATION_BOUNDARY,
-    CommittedReport,
-    absent_writer_heads,
-)
+from tools.worker_terminal_record import CommittedReport, absent_writer_heads
 
 GUIDE, IMPLEMENTATION, VERIFICATION, OUTCOME, ADJUDICATION = (
     "guide",
@@ -3179,7 +3174,10 @@ class State:
     @cached_property
     def inline_cards(self) -> tuple[dict[str, Any], ...]:
         """The inline repairs of partial cards no verification has read yet, each with
-        the verified cards beside it: those whose own text names a changed file."""
+        the verified cards whose writers changed one of its files."""
+        from tools import tier_honouring
+        from tools.round_evidence import outside_ownership, plan_ownership
+
         if self.head is None:
             return ()
         facts, guide = self.cycle.facts, self.guide
@@ -3195,13 +3193,15 @@ class State:
         ]
         if not found:
             return ()
-        cards = {int(card.rpartition("-")[2]): card for card in guide.record.cards}
-        clean = self.cards.verified - self.cards.failing
-        delivery = self.chain.segments[-1]
-        reports = [report for item in delivery.rounds for report in item.reports]
-        texts = _card_texts(
-            guide.text, *(report.text for report in (*reports, *delivery.checks))
-        )
+        name = tier_honouring.normalise_card
+        cards = {name(card.rpartition("#")[2]): card for card in guide.record.cards}
+        writers = [
+            (
+                plan_ownership(guide.text, agent.wave).get(agent.name, ()),
+                set(map(name, agent.cards)),
+            )
+            for agent in tier_honouring.read_plan(guide.text)
+        ]
         planned = facts.history[guide.ref][0].commit
         repairs = []
         for commit, card in found:
@@ -3209,49 +3209,40 @@ class State:
                 facts.root, "diff-tree", "--no-commit-id", "--no-renames", "-r", commit
             )
             # A plan and the commits before a move know the file by its older name.
-            known_as = {
+            older = {
                 known
                 for path in files
                 for known in _names(
                     facts.root, "log", "--format=", "--follow", commit, "--", path
                 )
             }
-            own = int(card.rpartition("-")[2])
-            # A text that names no file at all leaves its card unknown, so it is listed.
-            tracked = _names(facts.root, "ls-tree", "-r", commit)
-            tails = {
-                "/".join(parts[at:])
-                for path in tracked
-                if not path.startswith(INTEGRATION_BOUNDARY)
-                for parts in [path.lower().split("/")]
-                for at in range(len(parts))
-            }
+            known_as = sorted({*files, *older})
             near = {
-                number
-                for number in cards.keys() - {own}
-                if (words := _file_words(texts.get(number, ""))).isdisjoint(tails)
-                or any(_means_file(words, path) for path in known_as)
+                other
+                for paths, others in writers
+                if len(outside_ownership(paths, known_as)) < len(known_as)
+                for other in others
             }
-            # A commit of one card says that this card worked in the file, whatever its
-            # text says; one that names no card may have worked for any of them.
+            # A commit may leave its card's plan. One that names no card of this guide
+            # may have worked for any, so every verified card is read again.
             messages = _git(
                 facts.root,
                 *("log", "-z", "--full-history", "--format=%B", commit),
-                *("--not", f"{planned}^@", "--", *sorted(known_as)),
+                *("--not", f"{planned}^@", "--", *known_as),
             ).decode("utf-8", "replace")
-            listed = [
-                {int(number) for number in _CARD_NUMBER.findall(message)} & cards.keys()
-                for message in filter(None, messages.split("\0"))
-            ]
-            near |= {n for only in listed if len(only) == 1 for n in only} - {own}
-            if not near and not all(listed):
-                near = set(cards)
+            for message in filter(None, messages.split("\0")):
+                listed = {
+                    name(word) for word in re.findall(r"IMPL-\d+", message.upper())
+                }
+                near |= listed & cards.keys() or cards.keys()
+            checked = {cards[other] for other in near & cards.keys()}
+            checked &= self.cards.verified - self.cards.failing
             repairs.append(
                 {
                     "card": card,
                     "commit": commit,
                     "files": files,
-                    "also_check": sorted({cards[n] for n in near} & clean - {card}),
+                    "also_check": sorted(checked - {card}),
                     "scope": _INLINE_SCOPE.format(commit=commit[:12]),
                     "answer": [
                         f"- **Lost behaviour {commit[:12]}:** what the old code did and "
@@ -3873,57 +3864,6 @@ def _names(root: Path, *arguments: str) -> list[str]:
     return [_name(path) for path in shown.split(b"\0") if path]
 
 
-_CARD_NUMBER = re.compile(r"IMPL-0*(\d+)", re.I)
-
-
-def _card_texts(*documents: str) -> dict[int, str]:
-    """What a guide and its reports say about each card alone, by card number."""
-    said: dict[int, list[str]] = {}
-    for text in documents:
-        for block in re.split(r"(?m)^(?=#{2,3} )", text):
-            title = re.match(r"### IMPL-0*(\d+)\b", block)
-            for part in [block] if title else block.splitlines():
-                numbers = {title[1]} if title else {*_CARD_NUMBER.findall(part)}
-                if len(numbers) == 1:
-                    said.setdefault(int(numbers.pop()), []).append(part)
-    return {number: "\n".join(parts) for number, parts in said.items()}
-
-
-def _file_words(text: str) -> set[str]:
-    """The words of ``text`` that may spell a file, a folder/ or a pattern, in one form:
-    no `./`, line number or emphasis. A plain word counts only inside a code span."""
-    words: set[str] = set()
-    spans = " ".join(re.findall(r"`([^`\n]+)`", text))
-    for source, code in ((text, False), (spans, True)):
-        source = re.sub(r"\{[^{}\s]*\}", "*", source.lower().replace("\\", "/"))
-        for word in set(re.split(r"[\s`'\"„”()\[\],;|<>]+", source)):
-            word = re.sub(r"^(\*\*|__|\*|_)(.+)\1$", r"\2", word)
-            word = re.sub(r"[:#].*", "", word).rstrip(".!?")
-            if re.search(r"\w", word) and (code or re.search(r"[./]", word)):
-                folder = "/" if word.endswith("/") else ""
-                words.add(posixpath.normpath(word).lstrip("/") + folder)
-    return words
-
-
-def _means_file(words: Iterable[str], path: str) -> bool:
-    """Whether one of ``words`` may mean ``path``. A pattern without a folder (`*.py`)
-    says where to search, not which file a card changed."""
-    path = f"/{path.lower()}"
-
-    def pattern(word: str) -> str:
-        parts = re.split(r"(\*\*/?|\*|\?)", word)
-        wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-        return "".join(wild.get(part) or re.escape(part) for part in parts)
-
-    return any(
-        path.endswith(f"/{word}")
-        or f"/{word}".endswith(path)
-        or (word.endswith("/") and f"/{word}" in path)
-        or ("*" in word and "/" in word and re.search(f"/{pattern(word)}$", path))
-        for word in words
-    )
-
-
 #: What the verifier of one repair does. Measured on the same repair: a shorter list of
 #: cards alone saved nothing, because the round's whole diff was read and probed again.
 _INLINE_SCOPE = (
@@ -3932,11 +3872,12 @@ _INLINE_SCOPE = (
     "every function and value it changed, or calls another way, and search all files for "
     "who uses each, also through stored data. Of the previous report read only the "
     "section of `card` and the open findings. `card`: Step 2 in full, with one probe that "
-    "undoes the repair. `also_check`, and each card you name as a user: compare the old "
-    "and the new behaviour of that card where it uses the change, and run its own tests; "
-    "a card nothing of the change reaches needs only that said. One evidence cell each, "
-    "and no probe, falsifiability row, class control, effect reading or section, unless "
-    "the draft check asks for one. Step 3 and the review evidence cover "
+    "undoes the repair. Each card of `also_check` that the change reaches, and each other "
+    "card you name as a user: compare its old and new behaviour where it uses the change, "
+    "and run its own tests. Every other card of `also_check`: `verified` with one sentence "
+    "of evidence that the change does not reach it; `not checked` is refused. One evidence "
+    "cell each, and no probe, falsifiability row, class control, effect reading or section, "
+    "unless the draft check asks for one. Step 3 and the review evidence cover "
     "{commit}^..{commit} only; no coverage run."
 )
 

@@ -519,10 +519,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`references/review-lifecycle.md`); `finding_guard._started_cards` reads the start from the ledger
   and the commits. The rest of a `partial` card goes in place, once, behind the declared whole gate on
   a clean clone, then to `launch-verify` on the same report (`references/inline-repair.md`);
-  `cycle_fold.State.inline_cards` names the cards the verifier also reads (16.16.0), and
-  they are the ones whose own text in the guide or reports names a changed file, or no file at all, never every card of a
-  many-card commit. Its `scope` text, not the shorter list, is what saves tokens. The verifier's own
-  section about the card may name the file.
+  `cycle_fold.State.inline_cards` names the cards the verifier also reads (16.16.0). Its `scope`
+  text, not a shorter list, is what saves tokens: two shorter lists each lost a card. The verifier's
+  own section about the card may name the file.
 - A repository may declare a comparison of its old and new version on real data
   (`.plumbrule/version-comparison.json`, `references/full-measurements.md`); `close-round --final`
   runs it before the readings (`tools/version_comparison.py`) and the verifier accounts for every

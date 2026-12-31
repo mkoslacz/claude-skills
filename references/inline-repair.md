@@ -45,10 +45,10 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   the commit, the verified cards beside it, and two
   separate questions: what the old code did that the new code no longer does, and who reads or calls
   each changed value or function, in any file, and for which verified card. Beside it stand the
-  cards whose own text in the guide or its reports names a changed file, a card whose own commit
-  changed one, and a card whose text names no file of the repository at all. The `scope` in the envelope keeps the verifier on this commit: the card
-  in full, the cards beside it only where they use the change, and neither the round's diff nor the
-  probes of untouched tests again. The report's draft check wants both answers and a verdict on each of
+  verified cards whose commits touched one of its files under any name. The `scope` in the envelope
+  keeps the verifier on this commit: the card in full, a listed card the change reaches at the place
+  that uses it, and for any other listed card one sentence of evidence that the change does not
+  reach it; neither the round's diff nor the probes of untouched tests again. The report's draft check wants both answers and a verdict on each of
   those cards and on each card the second answer names. When no test covers a use, the list misses
   it and the verifier misses it too, the regression passes, as in any review. A red gate, a red
   verdict or a second repair of the card
