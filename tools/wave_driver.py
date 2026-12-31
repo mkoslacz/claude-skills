@@ -1571,6 +1571,13 @@ def validate_writer_call(
             )
 
 
+#: One agent's `pkill -f` once closed nearly every session of its host.
+PROCESS_RULE = (
+    "End a process only by the number (PID) of one you started, never by a name or a "
+    "pattern as `pkill` and `killall` do."
+)
+
+
 def render_brief(
     *,
     guide_path: Path,
@@ -1684,6 +1691,7 @@ def render_brief(
         + "Leave every change uncommitted in your working tree; the orchestrator re-measures your bytes and commits them verbatim as the writer's producing commit.\n",
         "## Session memory boundary\n"
         "Read no operator vault and write no session note; the orchestrator owns operator memory.\n",
+        f"## Processes\n{PROCESS_RULE}\n",
         setup
         + (
             f"\n## Temporary files\nUse `{scratch}` for your temporary files.\n"
@@ -11958,6 +11966,7 @@ def launch_verify(
                 "resolved_effort": effort,
                 "resolved_model": resolved["model"],
                 "run_nonce": inputs.run_nonce,
+                "process_rule": PROCESS_RULE,
                 "task_class": "independent verification",
                 "start_profile": "promoted",
                 **judgment_fields,
@@ -13205,6 +13214,7 @@ def launch_outcome(
                 "execution_owner": f"outcome:{inputs.run_nonce}",
                 "verdict_owner": f"verdict:{inputs.run_nonce}",
                 "start_profile": "promoted",
+                "process_rule": PROCESS_RULE,
                 "task_class": "outcome measurement",
                 "invocation_mode": "closing",
                 "phase": "Outcome",

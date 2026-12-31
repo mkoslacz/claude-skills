@@ -8070,6 +8070,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     "arguments"
                 ]
                 pair = (arguments["model"], arguments["effort"])
+                self.assertEqual(subject.PROCESS_RULE, envelope["process_rule"])
                 self.assertEqual(
                     (envelope["resolved_model"], envelope["resolved_effort"]), pair
                 )

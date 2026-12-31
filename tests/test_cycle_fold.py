@@ -5930,6 +5930,13 @@ class CardWithoutARoundTests(unittest.TestCase):
                 cycle.put("src/2.py", "changed\n", message)
                 self.assertEqual(1, len(self.no(cycle)))
 
+    def test_a_commit_of_cycle_documents_alone_starts_no_card(self) -> None:
+        cycle = self.planned()
+        cycle.write("docs/audits/note.md", "# A note on IMPL-2\n")
+        cycle.ledger.write_text(f"{cycle.ledger.read_text()}\nIMPL-2 waits.\n")
+        cycle.commit("docs: plan IMPL-2")
+        self.assertEqual([], self.no(cycle))
+
     def test_a_no_needs_the_words_their_date_and_the_whole_card(self) -> None:
         for words in ('operator: "nie"', "operator, 2026-12-31", "operator"):
             with self.subTest(words):
@@ -6222,6 +6229,16 @@ class CardWithoutARoundTests(unittest.TestCase):
                 1,
             ),
             ("a listed card", f"{lost}{used}{one}\n", "verified", 0),
+            *(
+                (f"a card on a later line: {more!r}", f"{lost}{used}{more}\n", third, n)
+                for more in (
+                    "`b` read by check.py\n`value` read by src/3.py IMPL-3",
+                    "`b` read by check.py\n  - `value` read by src/3.py IMPL-3",
+                    "\n- `b`: check.py\n\n- `value`: src/3.py, IMPL-3",
+                    "\n\n| Value | Card |\n|---|---|\n| `value` | IMPL-3 |\n",
+                )
+                for third, n in (("not checked", 1), ("verified", 0))
+            ),
             (
                 "nobody",
                 f"{lost}{used}none, `git grep -n value` finds only `src/2.py`\n",

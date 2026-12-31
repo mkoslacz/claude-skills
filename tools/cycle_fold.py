@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, fields, replace
 from functools import cached_property, partial
 from hashlib import sha256
+from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
@@ -3246,7 +3247,7 @@ class State:
                         f"- **Lost behaviour {commit[:12]}:** what the old code did and "
                         "the new code no longer does, each with its evidence and "
                         "verdict, or `none` with what you compared",
-                        f"- **Users of the change {commit[:12]}:** on one line, for "
+                        f"- **Users of the change {commit[:12]}:** for "
                         "every changed value or function in backticks: who reads or "
                         "calls it, in any file, and the verified card that owns this "
                         "use, which then needs a verdict too; or `none` with the "
@@ -4701,6 +4702,22 @@ def _head_refusals(chain_: Chain, event: Document) -> Iterator[str]:
         )
 
 
+def _whole_answer(text: str, label: str) -> str:
+    """One bold field with every line under it, up to the next field or heading."""
+    lines = iter(report_preflight._visible(text))
+    for line in lines:
+        if line.lstrip("- ").startswith(f"**{label}:**"):
+            rest = takewhile(lambda more: not _NEXT_FIELD.match(more), lines)
+            return " ".join([line.partition(":**")[2], *rest]).strip()
+    return ""
+
+
+#: The two sets are fields too; any other list item belongs to the answer.
+_NEXT_FIELD = re.compile(
+    r"#{1,6}\s|(?:[-*]\s+)?\*\*[^*]+:\*\*|- (?:Attempted|Re-measured) set:"
+)
+
+
 def _verification_refusals(state: State, event: Document) -> Iterator[str]:
     """R5, R6, R10: the cards, open IVs, downgrades and head of a verification."""
     cycle, record = state.cycle, event.record
@@ -4746,18 +4763,18 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
         for item in state.inline_cards:
             for asked, evidence in zip(item["answer"], ("", "`"), strict=True):
                 label, _, template = asked.removeprefix("- **").partition(":** ")
-                said = round_close._visible_fields(event.text, label)[:1]
-                blank = {*EMPTY_EVIDENCE, "none", template.lower()}
-                if not said or said[0].strip("` .").lower() in blank:
+                said = _whole_answer(event.text, label)
+                blank = {*EMPTY_EVIDENCE, "", "none", template.lower()}
+                if said.strip("` .").lower() in blank:
                     yield f"{item['card']}: the report lacks its answer: {asked}"
-                elif evidence not in said[0]:
+                elif evidence not in said:
                     yield f"{item['card']}: name in backticks what changed: {asked}"
                 elif (
                     evidence
                 ):  # no list of files shows a card that only uses the change
                     numbers = {
                         int(number)
-                        for number in re.findall(r"IMPL-(\d+)", said[0].upper())
+                        for number in re.findall(r"IMPL-(\d+)", said.upper())
                     }
                     needed |= {
                         card

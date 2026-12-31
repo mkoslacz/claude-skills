@@ -2903,7 +2903,8 @@ def _cards_started_by(
                 if agent.name in writers.split(",")
                 for card in agent.cards
             )
-    states = ("docs/cycle-state", f"{TOOLKIT_ROOT}cycle-state")
+    # A commit of plans, reports and ledgers alone builds no card, whatever it names.
+    states = ("docs/cycle-state", f"{TOOLKIT_ROOT}cycle-state", "*ledger*.md")
     kept = (f":(exclude){path}" for path in (*ARTIFACT_PATHSPECS, *states))
     messages = ("log", "--full-history", "--format=%B", at, *aside)
     for line in lines(*messages, "--not", f"{planned}^@", "--", ".", *kept):

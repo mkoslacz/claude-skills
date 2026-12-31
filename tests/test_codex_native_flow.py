@@ -1675,6 +1675,7 @@ class NativeFlowTests(unittest.TestCase):
                 )
             )
             briefs.append(path)
+            self.assertIn(wave_driver.PROCESS_RULE, path.read_text())
         cli_catalogue = {
             "data": [
                 {
