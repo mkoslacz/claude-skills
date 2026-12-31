@@ -3001,8 +3001,20 @@ _DEPENDENCY_MANIFEST = re.compile(
 )
 
 
+#: The one refusal a list of files answers; `inline_repair_refusal` adds that list.
+_UNNAMED = "it changes primary files which the finding's own rows do not name"
+
+
+def names_path(path: str, text: str, *, tails: bool = False) -> bool:
+    """Whether ``text`` names ``path``, or with ``tails`` also by its last parts."""
+    parts = path.split("/")
+    spelled = ["/".join(parts[at:]) for at in range(len(parts) if tails else 1)]
+    either = "|".join(map(re.escape, spelled))
+    return bool(re.search(rf"(?<![\w./-])(?:{either})(?![\w/-]|\.\w)", text))
+
+
 def inline_repair_bound(
-    numstat: Sequence[tuple[str, str, str]], named: str
+    numstat: Sequence[tuple[str, str, str]], named: str, section: str = ""
 ) -> str | None:
     """Why one inline repair's change set exceeds its bound, or ``None``.
 
@@ -3013,16 +3025,18 @@ def inline_repair_bound(
     ``numstat`` is
     ``(added, removed, path)`` per changed path as Git prints it, so a binary
     path's ``-`` is no number; ``named`` is the text of the finding's own
-    `## Findings` and `## Expected effects` rows.
+    `## Findings` and `## Expected effects` rows, or of a card's block; ``section`` is
+    what the verifier wrote about that card, where a file name alone is enough.
     """
+
+    def names(path: str) -> bool:
+        return names_path(path, named) or names_path(path, section, tails=True)
+
     if not numstat:
         return "it changes nothing"
     for _added, _removed, path in numstat:
         if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
-
-    def names(path: str) -> bool:
-        return bool(re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named))
 
     tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
     primary = [row for row in numstat if row not in tests]
@@ -3064,7 +3078,7 @@ def inline_repair_bound(
     ):
         return f"its primary files exceed {INLINE_REPAIR_LINES} added or removed lines"
     if primary and not any(names(path) for _, _, path in primary):
-        return "it changes primary files which the finding's own rows do not name"
+        return _UNNAMED
     return None
 
 
@@ -3075,8 +3089,10 @@ def finding_rows(
 
     Read from the active report that emits it, through the parser's own visible
     lines; a row that report does not carry is an empty list. A card's row is its
-    own block in the guide.
+    own block in the guide, and its effect its section in each verification report
+    that left it `partial`.
     """
+    artifacts = list(artifacts)
     target = _canonical_artifact_path(finding_ref)
     path, _, finding_id = target.rpartition("#")
     source = next(
@@ -3089,12 +3105,26 @@ def finding_rows(
     except (OSError, UnicodeDecodeError):
         return [], []
     if CARD_ID.fullmatch(finding_id):
-        block = iter(lines)
-        for line in block:
-            if re.match(rf"###\s+{finding_id}\b", line):
-                body = takewhile(lambda text: not re.match(r"#{1,3}\s", text), block)
-                return [line, *body], []
-        return [], []
+
+        def block(lines: Iterable[str]) -> list[str]:
+            rest = iter(lines)
+            for line in rest:
+                if re.match(rf"###\s+{finding_id}\b", line):
+                    return [
+                        line,
+                        *takewhile(lambda text: not re.match(r"#{1,3}\s", text), rest),
+                    ]
+            return []
+
+        said: list[str] = []
+        for item in artifacts:
+            if item.active and item.verifications.get(target) == "partial":
+                try:
+                    text = (root / item.path).read_bytes().decode("utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                said += block(_visible_lines(text))
+        return block(lines), said
     finding: list[str] = []
     for line in _finding_sections(lines):
         cells = _cells(line)
@@ -3170,7 +3200,27 @@ def inline_repair_refusal(
         removed, _, path = counted.partition("\t")
         numstat.append((added, removed, path))
     finding, effect = finding_rows(root, artifacts, finding_ref)
-    return inline_repair_bound(numstat, " ".join([*finding, *effect]))
+    named, section = " ".join([*finding, *effect]), ""
+    if CARD_ID.fullmatch(finding_ref.rpartition("#")[2]):
+        named, section = " ".join(finding), " ".join(effect)
+    refusal = inline_repair_bound(numstat, named, section)
+    if refusal == _UNNAMED:
+        listed = _git(root, "ls-files", "-z")
+        tracked = [] if isinstance(listed, str) else listed.stdout.split("\0")
+        allowed = [
+            path
+            for path in tracked
+            if path
+            and not _INLINE_STATE_PATH.match(path)
+            and not _INLINE_TEST_PATH.search(path)
+            and (names_path(path, named) or names_path(path, section, tails=True))
+        ]
+        changed = [row[2] for row in numstat if not _INLINE_TEST_PATH.search(row[2])]
+        refusal += (
+            f": {', '.join(changed)}; at least one must be among: "
+            f"{', '.join(allowed) or 'none, no tracked file is named'}"
+        )
+    return refusal
 
 
 def _inline_repair_errors(

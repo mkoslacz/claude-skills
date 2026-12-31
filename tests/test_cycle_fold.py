@@ -6189,6 +6189,25 @@ class CardWithoutARoundTests(unittest.TestCase):
         self.assertIn(identity(A), item["also_check"])
         self.assertEqual(["src/2.py"], item["files"])
 
+    def test_the_verifier_s_own_words_admit_a_file_and_a_refusal_lists_them(
+        self,
+    ) -> None:
+        for said, code in (("`table.py` holds the cause", 0), ("nothing", 1)):
+            with self.subTest(said):
+                cycle = self.partial("verified", "partial")
+                cycle.put("src/table.py", "VALUE = 1\n", "feat: a table [IMPL-2]")
+                section = f"\n### IMPL-2 — a card\n\n{said}\n"
+                text = cycle.text(closures.VERIFY_1)
+                cycle.put(closures.VERIFY_1, f"{text}{section}", "docs: its section")
+                done = self.repair(cycle, files=("src/table.py",))
+                self.assertEqual(code, done.returncode, done.stderr)
+                if code:
+                    refusal = done.stderr.partition("INLINE_REPAIR_OUT_OF_BOUND: ")[2]
+                    changed, _, allowed = refusal.partition("must be among: ")
+                    self.assertIn("src/table.py", changed)
+                    self.assertIn("src/2.py", allowed)
+                    self.assertNotIn("src/table.py", allowed)
+
     def test_who_uses_the_change_is_listed_and_its_cards_are_judged(self) -> None:
         # `C` reads what the repair of `B` changed, and no list of files shows it.
         cycle = self.partial("verified", "partial", "verified", beside="join [IMPL-2]")

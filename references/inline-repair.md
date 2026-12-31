@@ -36,7 +36,9 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   `Inline-repair: <exact path#ID>`. The full gate still runs at the next close, verification and
   release.
 - **A partial card.** The operator admitted it on 2026-12-31. The ref is the card itself,
-  `<guide>#IMPL-n`, its newest verdict is `partial`, and its own block names a changed file. The same
+  `<guide>#IMPL-n`, its newest verdict is `partial`, and a changed file is named by its own block in
+  the guide or by its section of the verification report that left it `partial`, where the file's
+  name alone is enough; a refusal lists the changed and the allowed files. The same
   bound, once per card, and the declared whole gate, on a clean clone of the staged tree
   (`--gate-overlay node_modules` lends it ignored dependencies); with none declared it refuses. No decision row
   follows: run `launch-verify` again at HEAD with the same `--report`. It hands the fresh verifier
