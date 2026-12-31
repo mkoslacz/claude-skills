@@ -11457,10 +11457,20 @@ def launch_verify(
     report_text = _committed_artifact_text(root, inputs.head, physical_report)
     from tools import round_close
 
-    if reason := round_close.verification_launch_refusal(
+    reason, inline_cards = round_close.verification_launch_scope(
         root, physical_guide, guide_text, physical_report, inputs.head
-    ):
+    )
+    if reason:
         raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {reason}; {next_step()}")
+    # Its last verification already judged the attempt; an inline repair admits no other.
+    attempt_context = None if inline_cards else inputs.attempt_context
+    integration = {
+        path: f"{path}=inline repair of {item['card'].rpartition('#')[2]} in "
+        f"orchestrator commit {item['commit'][:12]}"
+        for item in inline_cards
+        for path in item["files"]
+        if path not in inputs.integration_paths
+    }
 
     report_artifact, _ = guard._artifact_from_text(physical_report, report_text)
     attempted_refs = report_preflight._guard().effective_attempted_cards(
@@ -11708,15 +11718,13 @@ def launch_verify(
     # The final context check binds the report, including cards whose receipts
     # are supplied by the existing collections or leading-gap handling.
     collect_argv += collect_flags(
-        attempted_cards
-        if integration_only and inputs.attempt_context
-        else selected_cards,
+        attempted_cards if integration_only and attempt_context else selected_cards,
         inputs.closed_by,
-        inputs.integration_paths,
-        inputs.integration_repairs,
+        (*inputs.integration_paths, *integration),
+        (*inputs.integration_repairs, *integration.values()),
         verification=physical_verification,
         measurement_repairs=inputs.measurement_repairs,
-        attempt_context=inputs.attempt_context,
+        attempt_context=attempt_context,
     )
     collected = [str(path) for path in (*inputs.collections, paths["collect-final"])]
     collected_flags = [part for path in collected for part in ("--collected", path)]
@@ -11961,6 +11969,8 @@ def launch_verify(
                 "verifier_scratch": str(scratch),
                 "workspace_mode": "dedicated clean checkout, read-only for the verifier; drafts and logs under verifier_scratch",
             }
+            if inline_cards:
+                envelope["inline_card_repairs"] = list(inline_cards)
             if host_facts is not None:
                 envelope["host_facts"] = host_facts
             if inputs.invocation_mode is not None:

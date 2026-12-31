@@ -5785,6 +5785,18 @@ class ReaderCorrectionTests(unittest.TestCase):
                 state = NamedAloudTests.asked(self, cycle)
                 self.assertIn(identity(path), named(state.contradictions))
 
+    def test_a_checked_correction_stays_checked_when_its_report_is_read_again(
+        self,
+    ) -> None:
+        cycle = self.corrected()
+        text = cycle.text(closures.VERIFY_2)
+        start = text.index("\n## Repair measurement verification")
+        text = text[:start] + text[text.index("\n## Protected", start) :]
+        text = text.replace(closures.VERIFY_1, closures.VERIFY_2)
+        text = text.replace("verifier-2", "verifier-3")
+        cycle.put(closures.VERIFY_2.replace("-1230.md", "-1250.md"), text)
+        self.assertEqual((), cycle.state().contradictions)
+
     def test_a_table_added_to_a_committed_verification_checks_nothing(self) -> None:
         cycle = self.corrected(checked=False)
         rows = "| Adjudication | Outcome | Evidence |\n|---|---|---|\n"
@@ -5822,7 +5834,7 @@ def cycle_phase(ledger: Path) -> str:
 
 
 class CardWithoutARoundTests(unittest.TestCase):
-    """The operator's "no" to a card nobody started."""
+    """The operator's "no" to an unstarted card, and the rest of a partial card."""
 
     LEDGER_ROW = "| {guide} | {fed} | 1 | 0 | {kind} | 1 | {agents} | run-1 | event |"
 
@@ -5942,6 +5954,197 @@ class CardWithoutARoundTests(unittest.TestCase):
         self.assertEqual(
             [], subject.report_preflight._guard().analyze(cycle.root).errors
         )
+
+    # --- the rest of a partial card ---------------------------------------------
+
+    def partial(self, *outcomes: str, gate: str = "assert True") -> Package:
+        """`B` is partial; the repository declares its whole gate."""
+        cycle = self.planned()
+        cycle.put("check.py", f"text = open('src/1.py').read()\n{gate}\n")
+        cycle.put(
+            round_evidence.INTEGRATION_GATE,
+            json.dumps(
+                {
+                    "schema": round_evidence.INTEGRATION_GATE_SCHEMA,
+                    "argv": [sys.executable, "check.py"],
+                    "reason": "the whole gate",
+                }
+            ),
+        )
+        cycle.verify(*(outcomes or ("verified", "partial")))
+        return cycle
+
+    def repair(
+        self, cycle: Package, *flags: str, card: str = B, lines: int = 1
+    ) -> subprocess.CompletedProcess[str]:
+        """Stage ``lines`` in two files, then ask for the inline commit."""
+        head = git(cycle.root, "rev-parse", "HEAD")[:7]
+        for name in ("src/1.py", "src/2.py"):
+            text = cycle.text(name)
+            added = "".join(f"{head} {number}\n" for number in range(lines))
+            Path(cycle.root / name).write_text(text + added)
+        git(cycle.root, "add", "--all")
+        message = cycle.root / ".git/message"
+        message.write_text("fix: the rest of a card\n")
+        tool = Path(subject.__file__).with_name("lifecycle_gate_dispatch.py")
+        return subprocess.run(
+            [
+                *(sys.executable, str(tool), "--root", str(cycle.root)),
+                *("--commit-index", "--inline-repair", card),
+                *("--message-file", str(message), "--allow-project-gate", *flags),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_one_small_repair_of_a_partial_card_goes_to_its_verifier(self) -> None:
+        cycle = self.partial()
+        done = self.repair(cycle)
+        self.assertEqual(0, done.returncode, done.stderr)
+        state = cycle.state()
+        (item,) = state.inline_cards
+        self.assertEqual(
+            (identity(B), git(cycle.root, "rev-parse", "HEAD"), [identity(A)]),
+            (item["card"], item["commit"], item["also_check"]),
+        )
+        cycle.row(OP_2)
+        step, said = cycle.state().next_step()
+        self.assertIsNone(step)
+        self.assertIn(identity(A), said)
+        self.assertIsNone(
+            subject.verification_launch_scope(
+                cycle.root, GUIDE, cycle.text(GUIDE), closures.IMPL_1, item["commit"]
+            )[0]
+        )
+        again = self.repair(cycle)
+        self.assertEqual(1, again.returncode)
+        self.assertIn("INLINE_REPAIR_CARD", again.stderr)
+
+    def test_the_whole_gate_reads_the_staged_tree_and_what_it_is_lent(self) -> None:
+        # A wave leaves ignored files behind; a consumer's gate would count them.
+        there = "import os\nassert os.path.exists('left.txt') is "
+        for gate, flags, status in (
+            ("False", (), 0),
+            ("True", (), 1),
+            ("True", ("--gate-overlay", "left.txt"), 0),
+        ):
+            with self.subTest(gate=gate, flags=flags):
+                cycle = self.partial(gate=there + gate)
+                with (cycle.root / ".git/info/exclude").open("a") as exclude:
+                    exclude.write("/left.txt\n")
+                (cycle.root / "left.txt").write_text("of an earlier wave\n")
+                done = self.repair(cycle, *flags)
+                self.assertEqual(status, done.returncode, done.stderr)
+
+    def test_a_trailer_on_a_commit_outside_the_bound_is_no_repair(self) -> None:
+        cycle = self.partial()
+        long = "line\n" * 21
+        cycle.put("src/2.py", long, f"fix: by hand\n\nInline-repair: {B}\n")
+        self.assertEqual((), cycle.state().inline_cards)
+
+    def test_a_red_fix_may_run_again_and_another_may_not_follow(self) -> None:
+        there = "import os\nassert os.path.exists('left.txt')"
+        cycle = self.partial(gate=there)
+        with (cycle.root / ".git/info/exclude").open("a") as exclude:
+            exclude.write("/left.txt\n")
+        (cycle.root / "left.txt").write_text("lent\n")
+        self.assertIn("TARGETED_GATE_FAILED", self.repair(cycle).stderr)
+        lent = ("--gate-overlay", "left.txt")
+        self.assertIn("INLINE_REPAIR_CARD", self.repair(cycle, *lent, lines=2).stderr)
+        git(cycle.root, "reset", "--quiet", "--hard")
+        self.assertEqual(0, self.repair(cycle, *lent).returncode)
+
+    def test_a_repair_is_due_for_its_verifier_with_the_last_round_spent(self) -> None:
+        cycle = self.partial()
+        self.assertEqual(0, self.repair(cycle).returncode)
+        cycle.row(OP_2)
+        budget = subject._resume_budget
+        with patch.object(subject, "_resume_budget") as b:
+            b.side_effect = lambda *a, **k: (*budget(*a, **k)[:2], 1, 3)
+            state = cycle.state()
+        self.assertEqual((1, 1), (state.spent, state.bound))
+        self.assertIn("repaired inline", state.next_step()[1])
+
+    def test_what_takes_the_ordinary_round_instead(self) -> None:
+        for name, outcomes, options, gate, code in (
+            (
+                "too long",
+                (),
+                {"lines": 11},
+                "assert True",
+                "INLINE_REPAIR_OUT_OF_BOUND",
+            ),
+            ("red gate", (), {}, "assert 0", "TARGETED_GATE_FAILED"),
+            ("verified", (), {"card": A}, "assert True", "INLINE_REPAIR_CARD"),
+            (
+                *("failed", ("verified", "failed"), {}),
+                *("assert True", "INLINE_REPAIR_CARD"),
+            ),
+        ):
+            with self.subTest(name):
+                cycle = self.partial(*outcomes, gate=gate)
+                head = git(cycle.root, "rev-parse", "HEAD")
+                refused = self.repair(cycle, **options)
+                self.assertEqual(1, refused.returncode, refused.stderr)
+                self.assertIn(code, refused.stderr)
+                self.assertEqual(head, git(cycle.root, "rev-parse", "HEAD"))
+        undeclared = self.partial()
+        git(undeclared.root, "rm", "--quiet", round_evidence.INTEGRATION_GATE)
+        undeclared.commit("drop the declaration")
+        self.assertIn("INLINE_REPAIR_NO_WHOLE_GATE", self.repair(undeclared).stderr)
+
+    def test_a_repair_that_breaks_the_card_beside_it_is_stopped(self) -> None:
+        # The whole gate is green, so only the verifier can see what `A` lost.
+        cycle = self.partial()
+        self.assertEqual(0, self.repair(cycle).returncode)
+        commit = git(cycle.root, "rev-parse", "HEAD")
+        cycle.row(OP_2)
+        head = cycle.text(closures.VERIFY_1).replace("verifier-1", "verifier-2")
+        path = closures.VERIFY_1.replace("-1130.md", "-1230.md")
+
+        def draft(beside: str, answer: str, iv: str = "") -> str:
+            text = head.replace(f"`{closures.IMPL_1}`, `none`", "@")
+            text = text.replace("head:** `none`", f"head:** `{closures.VERIFY_1}`")
+            text = text.replace("@", f"`{closures.IMPL_1}`, `{closures.VERIFY_1}`")
+            text = text.replace(
+                "## Verification moment\n",
+                f"## Verification moment\n{answer}- Re-measured set: `{A}`, `{B}`\n",
+            )
+            text = text.replace(f"| `{A}` | verified |", f"| `{A}` | {beside} |")
+            text = text.replace(f"| `{B}` | partial |", f"| `{B}` | verified |")
+            if iv:
+                text = text.replace(
+                    "\n## Card verification\n",
+                    f"\n## Findings\n\n{IV_HEADER}{iv}\n## Card verification\n",
+                ).replace("- Scope: ", "- Scope: IV-01, ")
+            return text
+
+        def refused(text: str) -> list[str]:
+            return cycle_fold.draft_refusals(cycle.root, path, text)
+
+        lost = f"- **Lost behaviour {commit[:12]}:** the first card's value\n"
+        iv = f"| IV-01 | Gap | medium | `{A}` | `src/1.py` | broken | repair |\n"
+        for text, count in (
+            (draft("verified", ""), 1),
+            (draft("verified", lost.replace("the first card's value", "TBD")), 1),
+            (draft("not checked", lost), 1),
+            (draft("failed", lost), 1),
+            (draft("verified", lost), 0),
+            (draft("failed", lost, iv), 0),
+        ):
+            with self.subTest(text=text[:1200]):
+                self.assertEqual(count, len(refused(text)), refused(text))
+        cycle.put(path, draft("verified", lost))
+        cycle.row()
+        cycle.measure(OP_1, OP_2, closing=path)
+        self.assertEqual(COMPLETE, verdict(cycle.state()))
+        git(cycle.root, "reset", "--quiet", "--hard", "HEAD~3")
+        cycle.put(path, draft("failed", lost, iv))
+        state = cycle.state()
+        self.assertEqual((False, []), (state.complete, list(state.contradictions)))
+        self.assertIn(identity(f"{path}#IV-01"), state.target_ivs)
+        self.assertEqual((), state.inline_cards)
 
 
 class KnownLimitationTests(unittest.TestCase):

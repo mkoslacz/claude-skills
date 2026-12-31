@@ -9,8 +9,8 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
 
 - **Subjects.** An open `IV-nn` or `EFF-nn` of the running cycle's chain, or a finding admitted into
   the running version under G-64
-  (`docs/audits/operator-decisions-20261023-1242-v9-native-close-repair-run.md#G-64`). Never a
-  finding an active card plans.
+  (`docs/audits/operator-decisions-20261023-1242-v9-native-close-repair-run.md#G-64`), or the rest
+  of a `partial` card, under **A partial card** below. Never another finding an active card plans.
 - **The bound.** The operator raised it on 2026-12-30, as relayed by the supervising session.
   One commit may change up to two primary files, with at most 20 added and 20 removed lines
   across both. The finding's own `## Findings` or `## Expected effects` row names at least one.
@@ -35,7 +35,17 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   The staged paths' reader sweeps follow, and it commits with the trailer
   `Inline-repair: <exact path#ID>`. The full gate still runs at the next close, verification and
   release.
-- **The closure.** An ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading
+- **A partial card.** The operator admitted it on 2026-12-31. The ref is the card itself,
+  `<guide>#IMPL-n`, its newest verdict is `partial`, and its own block names a changed file. The same
+  bound, once per card, and the declared whole gate, on a clean clone of the staged tree
+  (`--gate-overlay node_modules` lends it ignored dependencies); with none declared it refuses. No decision row
+  follows: run `launch-verify` again at HEAD with the same `--report`. It hands the fresh verifier
+  the commit, the verified cards whose writers changed one of its files, and one separate question:
+  what the old code did that the new code no longer does. The report's draft check wants a verdict on
+  each of those cards and that answer. A red gate, a red verdict or a second repair of the card
+  takes the ordinary round; drop the staged fix first. Only the same staged tree may run its gate
+  again, for a gate that wavers or lacked an overlay; the tool refuses another fix after a red one.
+- **The closure.** For a finding, an ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading
   (for a missing test, the new test's revert probe); it names the attempt whose commit moved the
   reading. Its `Value at decision` records the readings
   at `<commit>^` and at `<commit>`, which differ; its `Confirmed by` names the operator's standing
@@ -53,7 +63,7 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
 - **Placement.** Both sides of the G-64 cut-off, and after it only what G-64 already admits. Never
   between a protected verifier's or outcome owner's start and its report commit, between a wave's
   prepare and its close, or during `close-round`. No severity is excluded.
-- **Another attempt.** After a failed gate or a reading that does not move, try again in place, each
+- **Another attempt.** For a finding, after a failed gate or a reading that does not move, try again in place, each
   attempt as its own commit inside the bound.
 - **Escalation.** Anything outside the bound, or any judgment call (a DoD reading, a scope choice),
   takes the full route.

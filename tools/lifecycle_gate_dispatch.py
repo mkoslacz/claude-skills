@@ -1635,15 +1635,61 @@ def _targeted_declared_gate(
         raise DispatchRefused("cannot read staged index: " + "; ".join(errors))
     if not _gated_subject(plan, entries)[1]:
         return 0
+    _require_consent(root, gate)
+    return _locked_declared_gate(
+        root, gate, "targeted gate", cwd=root, env=_test_environment(), stdout=2
+    )
+
+
+def _require_consent(root: Path, gate: round_evidence.IntegrationGate) -> None:
     if project_execution_consent() is None:
         raise DispatchRefused(
             f"TARGETED_GATE_NOT_OPTED_IN: {root} declares "
             f"{json.dumps(list(gate.argv))} in {round_evidence.INTEGRATION_GATE}; "
             f"{CONSENT_HINT}"
         )
-    return _locked_declared_gate(
-        root, gate, "targeted gate", cwd=root, env=_test_environment(), stdout=2
-    )
+
+
+def _staged_clone_gate(root: Path, plan: GatePlan, overlays: Sequence[str]) -> int:
+    """Run the declared gate over the staged tree alone, then the staged paths' readers.
+
+    In the repository itself a consumer's gate also counts the ignored files the
+    cycle's own waves left there; the final close uses a clone for the same reason.
+    """
+
+    from tools import wave_driver
+
+    gate = _head_gate(root)
+    if gate is None:
+        raise DispatchRefused(
+            "STAGED_GATE_CLONE: --gate-overlay lends paths to a declared gate, and HEAD "
+            f"commits no {round_evidence.INTEGRATION_GATE}"
+        )
+    _require_consent(root, gate)
+    with tempfile.TemporaryDirectory(
+        prefix="plumbrule-staged-gate-", ignore_cleanup_errors=True
+    ) as scratch:
+        clone = Path(scratch).resolve() / "clone"
+        try:
+            tree = wave_driver._git(root, "write-tree")
+            wave_driver._git(root, "clone", "--shared", "--quiet", ".", str(clone))
+            wave_driver._git(clone, "read-tree", "-u", "--reset", tree)
+            wave_driver.apply_gate_overlays(
+                root, clone, wave_driver.validate_gate_overlays(root, overlays)
+            )
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            raise DispatchRefused(f"STAGED_GATE_CLONE: {error}") from error
+        status = _locked_declared_gate(
+            root, gate, "whole gate", cwd=clone, env=_test_environment(), stdout=2
+        )
+    if status and not overlays:
+        print(
+            "whole gate: it ran on the staged tree alone; `--gate-overlay <path>` "
+            "lends it ignored dependencies such as node_modules",
+            file=sys.stderr,
+        )
+    staged = tuple(item.path for item in plan.evidence)
+    return status or _targeted_gate_status(root, staged, (), _reader_gates(plan))
 
 
 def _test_environment() -> dict[str, str]:
@@ -1753,15 +1799,59 @@ def _targeted_gate_status(
     return int(results[-1].returncode) if results else 1
 
 
-def _refuse_outside_inline_repair(root: Path, ref: str) -> None:
-    """Refuse unless ``ref`` is an inline repair's subject and the index meets its bound."""
+def _refuse_outside_card_repair(root: Path, ref: str) -> None:
+    """Refuse unless ``ref`` is a partial card whose rest one inline repair may take.
 
-    analysis = _GUARD_MODULE.analyze(root)
-    if analysis.errors:
+    A fix the whole gate reddened may run again unchanged; another one may not follow.
+    """
+
+    from tools import cycle_fold, round_close
+
+    if _head_gate(root) is None:
         raise DispatchRefused(
-            "INLINE_REPAIR_NOT_OPEN: the guard's derivation has errors: "
-            + "; ".join(analysis.errors[:3])
+            "INLINE_REPAIR_NO_WHOLE_GATE: a card's rest needs the repository's whole gate; "
+            f"commit {round_evidence.INTEGRATION_GATE}, or take the ordinary round"
         )
+    try:
+        state = round_close.cycle_state(root, ref.partition("#")[0])
+        refusal = cycle_fold.inline_card_refusal(
+            state, _GUARD_MODULE._canonical_artifact_path(ref)
+        )
+    except round_close.RoundCloseError as error:
+        refusal = str(error)
+    note, fix = _red_card_note(root, ref)
+    if refusal is None and note.is_file() and note.read_text().split() != fix:
+        head = fix[0] == note.read_text().split()[0]
+        refusal = "another fix of it failed the whole gate" if head else None
+    if refusal is not None:
+        raise DispatchRefused(
+            f"INLINE_REPAIR_CARD: {ref}: {refusal}; take the ordinary round"
+        )
+
+
+def _red_card_note(root: Path, ref: str) -> tuple[Path, list[str]]:
+    """Where this checkout remembers a red fix of a card, and what names this one:
+    the newest verification and the staged tree."""
+
+    from tools import wave_driver
+
+    path, _, card = ref.rpartition("#")
+    newest = wave_driver._git(
+        root, "log", "-1", "--format=%H", "--", "*-verify-report-*.md"
+    )
+    note = wave_driver._git(
+        root, "rev-parse", "--git-path", f"plumbrule-red-{Path(path).stem}-{card}"
+    )
+    return root / note, [newest, wave_driver._git(root, "write-tree")]
+
+
+def _is_card(ref: str | None) -> bool:
+    return bool(_GUARD_MODULE.CARD_ID.fullmatch((ref or "").rpartition("#")[2]))
+
+
+def _refuse_planned_or_unread(root: Path, analysis: Any, ref: str) -> None:
+    """Refuse a finding a card plans, or one whose effect no command reads."""
+
     target = analysis.canonical_finding(ref)
     if not any(
         state in {"unplanned", _GUARD_MODULE.KNOWN_LIMITATION} and finding == target
@@ -1778,6 +1868,21 @@ def _refuse_outside_inline_repair(root: Path, ref: str) -> None:
             f"INLINE_REPAIR_NO_COMMAND: {ref} has no `## Expected effects` row whose "
             "Read how holds a backticked command"
         )
+
+
+def _refuse_outside_inline_repair(root: Path, ref: str) -> None:
+    """Refuse unless ``ref`` is an inline repair's subject and the index meets its bound."""
+
+    analysis = _GUARD_MODULE.analyze(root)
+    if analysis.errors:
+        raise DispatchRefused(
+            "INLINE_REPAIR_NOT_OPEN: the guard's derivation has errors: "
+            + "; ".join(analysis.errors[:3])
+        )
+    if _is_card(ref):
+        _refuse_outside_card_repair(root, ref)
+    else:
+        _refuse_planned_or_unread(root, analysis, ref)
     refusal = _GUARD_MODULE.inline_repair_refusal(root, analysis.artifacts, ref)
     if refusal is not None:
         raise DispatchRefused(f"INLINE_REPAIR_OUT_OF_BOUND: {refusal}")
@@ -1788,6 +1893,7 @@ def gated_commit(
     message_file: Path,
     declared_paths: Sequence[str],
     inline_repair: str | None,
+    overlays: Sequence[str] = (),
 ) -> str:
     """Commit the declared staged set behind the targeted gate, or refuse.
 
@@ -1804,10 +1910,20 @@ def gated_commit(
         raise DispatchRefused(f"staged gate plan refused: {'; '.join(plan.reasons)}")
     if inline_repair is not None:
         _refuse_outside_inline_repair(root, inline_repair)
-    status = targeted_gate(root, plan, inline=inline_repair is not None)
+    card = _is_card(inline_repair)
+    status = (
+        _staged_clone_gate(root, plan, overlays)
+        if card or overlays
+        else targeted_gate(root, plan, inline=inline_repair is not None)
+    )
+    unjudged = {0, host_gate_lock.BUSY_EXIT, host_gate_lock.UNAVAILABLE_EXIT, 130}
+    if card and status not in unjudged:
+        note, fix = _red_card_note(root, str(inline_repair))
+        note.write_text(" ".join(fix), encoding="utf-8")
     if status:
         raise DispatchRefused(
             f"TARGETED_GATE_FAILED: exit {status}; nothing was committed"
+            + ("; the card takes the ordinary round" if card else "")
         )
     after = derive_staged_gate_plan(root)
     if not after.executable or [(item.path, item.blob) for item in after.evidence] != [
@@ -1920,6 +2036,16 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--gate-overlay",
+        action="append",
+        default=[],
+        help=(
+            "with a gated form: run the declared gate on a clean clone of the staged "
+            "tree and lend it this ignored path (repeatable); a card's rest always "
+            "runs on such a clone"
+        ),
+    )
+    parser.add_argument(
         "--check-version-copies",
         action="store_true",
         help=(
@@ -2023,7 +2149,11 @@ def main() -> int:
             declared = list(args.paths) if args.paths else staged_index_paths(root)
             if gated_form:
                 head = gated_commit(
-                    root, args.message_file, declared, args.inline_repair
+                    root,
+                    args.message_file,
+                    declared,
+                    args.inline_repair,
+                    args.gate_overlay,
                 )
             else:
                 head = admitted_commit(root, args.message_file, declared_paths=declared)

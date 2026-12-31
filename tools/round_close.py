@@ -4408,19 +4408,20 @@ def cycle_state(
     return cycle_fold.fold(facts, goal, amendments=amendments or None, act=act)
 
 
-def verification_launch_refusal(
+def verification_launch_scope(
     root: Path, guide: str, guide_text: str, report: str, head: str
-) -> str | None:
+) -> tuple[str | None, tuple[dict[str, Any], ...]]:
+    """Why no verifier may start on ``report``, and the inline card repairs it reads."""
     from tools import cycle_fold
 
     goal = _unquoted(_package_field(guide_text, "Goal doc"))
     if goal:
         facts = cycle_fold.read(root, revision=head)
         if facts.text(goal):
-            return cycle_fold.verification_admission(
-                cycle_fold.fold(facts, goal), guide, report
-            ).reason
-    return None
+            state = cycle_fold.fold(facts, goal)
+            reason = cycle_fold.verification_admission(state, guide, report).reason
+            return reason, state.inline_cards
+    return None, ()
 
 
 @read_scope()

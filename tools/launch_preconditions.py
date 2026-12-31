@@ -2148,9 +2148,9 @@ def assert_verifier_readiness(
     errors = report_preflight.verifier_readiness_errors(
         text, root=root, artifact_path=physical, readiness=ready
     )
-    if refusal := round_close.verification_launch_refusal(
+    if refusal := round_close.verification_launch_scope(
         root, guide, round_close._committed_text(root, guide)[1], physical, base
-    ):
+    )[0]:
         errors.append(refusal)
     if errors:
         raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))

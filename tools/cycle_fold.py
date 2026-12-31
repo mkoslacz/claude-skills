@@ -2521,18 +2521,22 @@ def miscorrected(cycle: Cycle, part: Segment) -> Iterator[str]:
             for row in own
             if decided_before(cycle, row.adjudication, report)
         )
+    # A correction one verification of the attempt checked stays checked for the next.
+    before: dict[int, tuple[frozenset[str], frozenset[Any]]] = {}
     for check in part.checks:
         turn = max(
             (part.turns.get(ref, -1) for ref in check.record.reports), default=-1
         )
         rows = corrected.get(turn, ())
         try:
+            seen, bound = before.get(turn, (frozenset(), frozenset()))
+            seen |= round_close._measurement_corrections_checked(check.text)
+            bound |= checked_dependencies(check.text, rows)
             said = contract.measurement_check_violation(
-                rows,
-                check.record.outcomes,
-                round_close._measurement_corrections_checked(check.text),
-                checked_dependencies(check.text, rows),
+                rows, check.record.outcomes, seen, bound
             )
+            if not said:
+                before[turn] = seen, bound
         except ValueError as error:
             said = untail(error)[0].removeprefix("resume: ")
         if said:
@@ -3164,6 +3168,70 @@ class State:
             return str(phase.EFFECT_PLAN)
         return str(phase.OUTCOME if measured else phase.VERIFY_CLEAN)
 
+    @cached_property
+    def inline_cards(self) -> tuple[dict[str, Any], ...]:
+        """The inline repairs of partial cards no verification has read yet, each with
+        the verified cards whose writers changed one of its files."""
+        from tools import tier_honouring
+        from tools.round_evidence import _all_plan_ownership, outside_ownership
+
+        if self.head is None:
+            return ()
+        facts, guide = self.cycle.facts, self.guide
+        since = facts.history[self.head.ref][0].commit
+        guard = report_preflight._guard()
+        artifacts = facts.analysis.artifacts
+        # The trailer alone proves nothing: a commit outside the bound is no repair,
+        # and the launch then refuses its files as undeclared changes.
+        found = [
+            (commit, card)
+            for commit, card in _inline_card_commits(facts, f"{since}..{facts.head}")
+            if guard.inline_repair_refusal(facts.clean, artifacts, card, commit) is None
+        ]
+        if not found:
+            return ()
+        name = tier_honouring.normalise_card
+        cards = {name(card.rpartition("#")[2]): card for card in guide.record.cards}
+        owned = _all_plan_ownership(guide.text)
+        writers = [
+            (owned.get(f"{agent.wave}:{agent.name}", ()), set(map(name, agent.cards)))
+            for agent in tier_honouring.read_plan(guide.text)
+        ]
+        planned = facts.history[guide.ref][0].commit
+        repairs = []
+        for commit, card in found:
+            files = _names(
+                facts.root, "diff-tree", "--no-commit-id", "--no-renames", "-r", commit
+            )
+            near = {
+                other
+                for paths, others in writers
+                if len(outside_ownership(paths, files)) < len(files)
+                for other in others
+            }
+            # A joining commit names its cards in brackets; it may leave a plan's files.
+            subjects = _git(
+                facts.root,
+                *("log", "--full-history", "--format=%s", f"{planned}..{commit}"),
+                *("--", *files),
+            ).decode("utf-8", "replace")
+            for listed in re.findall(r"\[(IMPL-[^\]]*)\]", subjects):
+                near |= {name(word) for word in listed.split(",")}
+            checked = {cards[other] for other in near & cards.keys()}
+            checked &= self.cards.verified - self.cards.failing
+            repairs.append(
+                {
+                    "card": card,
+                    "commit": commit,
+                    "files": files,
+                    "also_check": sorted(checked - {card}),
+                    "answer": f"- **Lost behaviour {commit[:12]}:** what the old code "
+                    "did and the new code no longer does, each with its evidence and "
+                    "verdict, or `none` with what you compared",
+                }
+            )
+        return tuple(repairs)
+
     @property
     def described(self) -> bool:
         """The newest ledger row already states this state's round and targets."""
@@ -3262,6 +3330,16 @@ class State:
             return None, (
                 f"{self.head.path} measured no card, and no outcome can be read at it; "
                 f"verify the newest attempt of {self.guide.path} again with /impl-verify"
+            )
+        repaired = {str(item["card"]) for item in self.inline_cards}
+        if repaired and repaired >= {*self.repair_selection}:  # it spends no round
+            report = self.chain.segments[-1].rounds[-1].reports[-1]
+            also = sorted({c for item in self.inline_cards for c in item["also_check"]})
+            return None, (
+                f"{', '.join(sorted(repaired))}: repaired inline; its independent "
+                f"verification is due: launch-verify --report {report.path} again at "
+                "HEAD with the earlier launch's flags, which also checks "
+                f"{', '.join(also) or 'no other card'}"
             )
         clean = self.head is not None and not self.dirty_work
         if self.spent >= self.bound and not (
@@ -3752,6 +3830,57 @@ def _all_rejected(
     return bool(refs) and all(
         any(word == "rejected" for _, word in decided.get(ref, ())) for ref in refs
     )
+
+
+def _names(root: Path, *arguments: str) -> list[str]:
+    """The paths one Git command prints with `--name-only -z`."""
+    shown = _git(root, *arguments[:1], "--name-only", "-z", *arguments[1:])
+    return [_name(path) for path in shown.split(b"\0") if path]
+
+
+def _inline_card_commits(facts: Facts, span: str) -> list[tuple[str, str]]:
+    """Each commit of ``span`` whose `Inline-repair:` trailer names a card."""
+    guard = report_preflight._guard()
+    shown = _git(
+        facts.root,
+        *("log", "-z", "--reverse", f"--grep=^{guard.INLINE_REPAIR_TRAILER}:"),
+        *(guard.INLINE_REPAIR_FORMAT, span),
+    )
+    carried = guard._inline_repair_trailers(shown.decode("utf-8", "replace"))
+    return [
+        (commit, ref)
+        for commit, refs in carried.items()
+        for ref in sorted(refs)
+        if guard.CARD_ID.fullmatch(ref.rpartition("#")[2])
+    ]
+
+
+def inline_card_refusal(state: State, card: str) -> str | None:
+    """Why the rest of ``card`` may not be repaired in place, or ``None``."""
+    word = next(
+        (
+            said
+            for check in reversed(state.chain.checks)
+            if (said := check.record.outcomes.get(card, "not checked")) != "not checked"
+        ),
+        "not checked",
+    )
+    if card not in state.repair_selection or word != "partial":
+        return f"its newest verdict is {word}, and only a `partial` card of the repair selection has a rest to repair"
+    if blocked := (state.contradictions or state.stop or state.gated or state.running):
+        return f"the cycle does not wait for this repair: {blocked}"
+    planned = state.cycle.facts.history[state.guide.ref][0].commit
+    done = _inline_card_commits(
+        state.cycle.facts, f"{planned}..{state.cycle.facts.head}"
+    )
+    if earlier := [commit for commit, ref in done if ref == card]:
+        return f"{earlier[0][:12]} already repaired it in place once"
+    report = state.chain.segments[-1].rounds[-1].reports[-1]
+    if card not in report.record.results:
+        return (
+            f"{report.path} does not attempt it, so no verification can read it again"
+        )
+    return verification_admission(state, state.guide.path, report.path).reason
 
 
 def fold(
@@ -4579,10 +4708,26 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
             f"{ref}: an open IV of this chain; carry it, list it as resolved, or "
             "commit an operator decision first"
         )
+    # An inline repair is read again on the same report: its card, the cards beside it
+    # and the question what it lost. The other attempted cards keep their verdicts.
+    needed: Set[str] | None = attempted
+    if state.inline_cards:
+        near = {
+            card
+            for item in state.inline_cards
+            for card in (item["card"], *item["also_check"])
+        }
+        needed = near if attempted is None or not state.running else attempted | near
+        for item in state.inline_cards:
+            label = f"Lost behaviour {item['commit'][:12]}"
+            said = round_close._visible_fields(event.text, label)
+            blank = {*EMPTY_EVIDENCE, item["answer"].partition(":** ")[2].lower()}
+            if not said or said[0].strip("` .").lower() in blank:
+                yield f"{item['card']}: the report lacks its answer: {item['answer']}"
     was = state.cards.verified - state.cards.failing
     was_here = was & state.guide.record.cards.keys()
     for card, word in outcomes.items():
-        if attempted is not None and card in attempted and word == "not checked":
+        if needed is not None and card in needed and word == "not checked":
             yield f"{card}: attempted by this report; give it a verdict"
         if word != "not checked" and (
             reason := _unbacked_verdict(card, attempted, was_here)

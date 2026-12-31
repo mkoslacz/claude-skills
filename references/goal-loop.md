@@ -197,7 +197,7 @@ replacement guides and reports copy the adopted tuple like any other package.
 3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
    report, named as `/impl-verify`'s second argument.
 4. Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs,
-   in one wave. Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
+   in one wave; a small rest of a `partial` card may go in place (`references/inline-repair.md`). Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
    cumulatively dirty, check all open target IV/EFF findings against
    `references/inline-repair.md` before invoking `/impl-guide`. If every item qualifies, use
    `--inline-repair` in place once per exact finding ref, following that procedure through its

@@ -162,8 +162,8 @@ even for selective re-measurement. fail closed unless:
   pass or the named chain-head commit later; names, times, and prose prove no order.
 
 Bind the verification report to both arguments, the exact previous verification-chain head, and the
-attempted-card set in metadata and `Source:`; it becomes the new head. Reusing the same implementation report,
-omitting the head, or substituting discovery is an operator gate and produces `blocked`.
+attempted-card set in metadata and `Source:`; it becomes the new head. Reusing the same implementation report
+(unless `inline_card_repairs`), omitting the head, or substituting discovery is an operator gate and produces `blocked`.
 
 ## INPUT
 
@@ -193,9 +193,9 @@ partial; global regression uses `partial`, `failed`, or `blocked` and emits the 
 Outside the attempted set, re-measure a previously `verified` card only when a file in its declared
 scope changed since the commit the latest committed verification report names; every other card
 abstains, and its row records `not checked` — the abstention a non-re-measured card records, never a
-`partial`, and outside the downgrade rule. When an `Inline-repair:` commit
-(`references/inline-repair.md`) touched a card's declared scope, re-measure that card like any scope
-change; that commit is no implementation evidence.
+`partial`, and outside the downgrade rule. An `Inline-repair:` commit
+(`references/inline-repair.md`) is a scope change, no evidence. For `inline_card_repairs` in the
+envelope read all the diff, judge `card` and `also_check`, give `answer`; others abstain.
 
 Under the gated two-argument contract, the selective per-card walk is the union of the newer
 implementation report's attempted-card set and a previously `verified` card only when at least one

@@ -3035,7 +3035,8 @@ def finding_rows(
     """The cells of ``finding_ref``'s own `## Findings` and `## Expected effects` rows.
 
     Read from the active report that emits it, through the parser's own visible
-    lines; a row that report does not carry is an empty list.
+    lines; a row that report does not carry is an empty list. A card's row is its
+    own block in the guide.
     """
     target = _canonical_artifact_path(finding_ref)
     path, _, finding_id = target.rpartition("#")
@@ -3047,6 +3048,13 @@ def finding_rows(
     try:
         lines = _visible_lines((root / source.path).read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError):
+        return [], []
+    if CARD_ID.fullmatch(finding_id):
+        block = iter(lines)
+        for line in block:
+            if re.match(rf"###\s+{finding_id}\b", line):
+                body = takewhile(lambda text: not re.match(r"#{1,3}\s", text), block)
+                return [line, *body], []
         return [], []
     finding: list[str] = []
     for line in _finding_sections(lines):
