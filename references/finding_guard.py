@@ -2907,7 +2907,7 @@ def _cards_started_by(
     kept = (f":(exclude){path}" for path in (*ARTIFACT_PATHSPECS, *states))
     messages = ("log", "--full-history", "--format=%B", at, *aside)
     for line in lines(*messages, "--not", f"{planned}^@", "--", ".", *kept):
-        started.update(re.findall(rf"\b{CARD_TOKEN}\b", line))
+        started.update(re.findall(rf"\b{CARD_TOKEN}\b", line.upper()))
     begun = {tier_honouring.normalise_card(card) for card in started}
     return {
         card.key

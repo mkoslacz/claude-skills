@@ -3207,10 +3207,19 @@ class State:
             files = _names(
                 facts.root, "diff-tree", "--no-commit-id", "--no-renames", "-r", commit
             )
+            # A plan and the commits before a move know the file by its older name.
+            older = {
+                known
+                for path in files
+                for known in _names(
+                    facts.root, "log", "--format=", "--follow", commit, "--", path
+                )
+            }
+            known_as = sorted({*files, *older})
             near = {
                 other
                 for paths, others in writers
-                if len(outside_ownership(paths, files)) < len(files)
+                if len(outside_ownership(paths, known_as)) < len(known_as)
                 for other in others
             }
             # A commit may leave its card's plan. One that names no card of this guide
@@ -3218,10 +3227,12 @@ class State:
             messages = _git(
                 facts.root,
                 *("log", "-z", "--full-history", "--format=%B", commit),
-                *("--not", f"{planned}^@", "--", *files),
+                *("--not", f"{planned}^@", "--", *known_as),
             ).decode("utf-8", "replace")
             for message in filter(None, messages.split("\0")):
-                listed = {name(word) for word in re.findall(r"IMPL-\d+", message)}
+                listed = {
+                    name(word) for word in re.findall(r"IMPL-\d+", message.upper())
+                }
                 near |= listed & cards.keys() or cards.keys()
             checked = {cards[other] for other in near & cards.keys()}
             checked &= self.cards.verified - self.cards.failing
@@ -3231,9 +3242,16 @@ class State:
                     "commit": commit,
                     "files": files,
                     "also_check": sorted(checked - {card}),
-                    "answer": f"- **Lost behaviour {commit[:12]}:** what the old code "
-                    "did and the new code no longer does, each with its evidence and "
-                    "verdict, or `none` with what you compared",
+                    "answer": [
+                        f"- **Lost behaviour {commit[:12]}:** what the old code did and "
+                        "the new code no longer does, each with its evidence and "
+                        "verdict, or `none` with what you compared",
+                        f"- **Users of the change {commit[:12]}:** on one line, for "
+                        "every changed value or function in backticks: who reads or "
+                        "calls it, in any file, and the verified card that owns this "
+                        "use, which then needs a verdict too; or `none` with the "
+                        "search that found nobody",
+                    ],
                 }
             )
         return tuple(repairs)
@@ -4724,12 +4742,28 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
             for card in (item["card"], *item["also_check"])
         }
         needed = near if attempted is None or not state.running else attempted | near
+        clean = state.cards.verified - state.cards.failing
         for item in state.inline_cards:
-            label = f"Lost behaviour {item['commit'][:12]}"
-            said = round_close._visible_fields(event.text, label)
-            blank = {*EMPTY_EVIDENCE, item["answer"].partition(":** ")[2].lower()}
-            if not said or said[0].strip("` .").lower() in blank:
-                yield f"{item['card']}: the report lacks its answer: {item['answer']}"
+            for asked, evidence in zip(item["answer"], ("", "`"), strict=True):
+                label, _, template = asked.removeprefix("- **").partition(":** ")
+                said = round_close._visible_fields(event.text, label)[:1]
+                blank = {*EMPTY_EVIDENCE, "none", template.lower()}
+                if not said or said[0].strip("` .").lower() in blank:
+                    yield f"{item['card']}: the report lacks its answer: {asked}"
+                elif evidence not in said[0]:
+                    yield f"{item['card']}: name in backticks what changed: {asked}"
+                elif (
+                    evidence
+                ):  # no list of files shows a card that only uses the change
+                    numbers = {
+                        int(number)
+                        for number in re.findall(r"IMPL-(\d+)", said[0].upper())
+                    }
+                    needed |= {
+                        card
+                        for card in clean & state.guide.record.cards.keys()
+                        if int(card.rpartition("-")[2]) in numbers
+                    }
     was = state.cards.verified - state.cards.failing
     was_here = was & state.guide.record.cards.keys()
     for card, word in outcomes.items():

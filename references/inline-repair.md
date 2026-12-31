@@ -40,9 +40,12 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   bound, once per card, and the declared whole gate, on a clean clone of the staged tree
   (`--gate-overlay node_modules` lends it ignored dependencies); with none declared it refuses. No decision row
   follows: run `launch-verify` again at HEAD with the same `--report`. It hands the fresh verifier
-  the commit, the verified cards whose writers changed one of its files, and one separate question:
-  what the old code did that the new code no longer does. The report's draft check wants a verdict on
-  each of those cards and that answer. A red gate, a red verdict or a second repair of the card
+  the commit, the verified cards whose commits touched one of its files under any name, and two
+  separate questions: what the old code did that the new code no longer does, and who reads or calls
+  each changed value or function, in any file, and for which verified card. The report's draft check
+  wants both answers and a verdict on each of those cards. No list of files shows a card that only
+  uses the change: when no test covers it and the verifier misses it too, the regression passes, as
+  in any review. A red gate, a red verdict or a second repair of the card
   takes the ordinary round; drop the staged fix first. Only the same staged tree may run its gate
   again, for a gate that wavers or lacked an overlay; the tool refuses another fix after a red one.
 - **The closure.** For a finding, an ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading

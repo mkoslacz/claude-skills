@@ -5924,9 +5924,11 @@ class CardWithoutARoundTests(unittest.TestCase):
                 errors = self.no(cycle)
                 self.assertEqual(started, bool(errors), errors)
                 self.assertEqual(started, identity(OP_2) in cycle.state().cycle.opened)
-        cycle = self.planned()
-        cycle.put("src/2.py", "changed\n", "fix: by hand [IMPL-2]")
-        self.assertEqual(1, len(self.no(cycle)))
+        for message in ("fix: by hand [IMPL-2]", "fix(impl-2): correct value"):
+            with self.subTest(message):
+                cycle = self.planned()
+                cycle.put("src/2.py", "changed\n", message)
+                self.assertEqual(1, len(self.no(cycle)))
 
     def test_a_no_needs_the_words_their_date_and_the_whole_card(self) -> None:
         for words in ('operator: "nie"', "operator, 2026-12-31", "operator"):
@@ -6040,7 +6042,7 @@ class CardWithoutARoundTests(unittest.TestCase):
         if beside:
             git(cycle.root, "commit", "--quiet", "--amend", "-m", "package [IMPL-2]")
             cycle.put("src/2.py", "joined\n", beside)
-        cycle.put("check.py", f"text = open('src/1.py').read()\n{gate}\n")
+        cycle.put("check.py", f"{gate}\n")
         cycle.put(
             round_evidence.INTEGRATION_GATE,
             json.dumps(
@@ -6156,6 +6158,7 @@ class CardWithoutARoundTests(unittest.TestCase):
             ("integration: IMPL-1", [A]),
             ("integration\n\nJoins what IMPL-01 left open.", [A]),
             ("integration: IMPL-3", [C]),
+            ("fix(impl-3): correct value", [C]),
             ("integration of the wave", [A, C]),
         ):
             with self.subTest(message):
@@ -6164,6 +6167,71 @@ class CardWithoutARoundTests(unittest.TestCase):
                 self.assertEqual(0, done.returncode, done.stderr)
                 (item,) = cycle.state().inline_cards
                 self.assertEqual([*map(identity, near)], item["also_check"])
+
+    def test_a_file_that_moved_after_the_plan_keeps_its_cards(self) -> None:
+        # The plan gives `src/1.py` to `A`; the card repaired in place now holds it.
+        cycle = self.partial("verified", "partial", "verified", beside="join [IMPL-2]")
+        cycle.put("src/1.py", "one\ntwo\nthree\n", "feat: the first card [IMPL-1]")
+        git(cycle.root, "rm", "--quiet", "src/2.py")
+        cycle.commit("refactor: drop the old settings [IMPL-2]")
+        git(cycle.root, "mv", "src/1.py", "src/2.py")
+        cycle.commit("refactor: move settings [IMPL-2]")
+        done = self.repair(cycle, files=("src/2.py",))
+        self.assertEqual(0, done.returncode, done.stderr)
+        (item,) = cycle.state().inline_cards
+        self.assertIn(identity(A), item["also_check"])
+        self.assertEqual(["src/2.py"], item["files"])
+
+    def test_who_uses_the_change_is_listed_and_its_cards_are_judged(self) -> None:
+        # `C` reads what the repair of `B` changed, and no list of files shows it.
+        cycle = self.partial("verified", "partial", "verified", beside="join [IMPL-2]")
+        self.assertEqual(0, self.repair(cycle, files=("src/2.py",)).returncode)
+        (item,) = cycle.state().inline_cards
+        self.assertEqual([], item["also_check"])
+        commit = item["commit"][:12]
+        path = closures.VERIFY_1.replace("-1130.md", "-1230.md")
+        lost = f"- **Lost behaviour {commit}:** none, compared both values\n"
+        used = f"- **Users of the change {commit}:** "
+        one = "`value` in `src/2.py:1`: `src/3.py:4` reads it, IMPL-3"
+        template = item["answer"][1].partition(":** ")[2]
+
+        def draft(answer: str, third: str) -> list[str]:
+            text = cycle.text(closures.VERIFY_1).replace("verifier-1", "verifier-2")
+            text = text.replace(
+                f"`{closures.IMPL_1}`, `none`",
+                f"`{closures.IMPL_1}`, `{closures.VERIFY_1}`",
+            )
+            text = text.replace("head:** `none`", f"head:** `{closures.VERIFY_1}`")
+            text = text.replace(
+                "## Verification moment\n",
+                f"## Verification moment\n{answer}- Re-measured set: `{A}`, `{B}`, `{C}`\n",
+            )
+            text = text.replace(f"| `{A}` | verified |", f"| `{A}` | not checked |")
+            text = text.replace(f"| `{B}` | partial |", f"| `{B}` | verified |")
+            text = text.replace(f"| `{C}` | verified |", f"| `{C}` | {third} |")
+            return cycle_fold.draft_refusals(cycle.root, path, text)
+
+        for name, answer, third, count in (
+            ("no list", lost, "verified", 1),
+            ("an empty list", f"{lost}{used}none\n", "verified", 1),
+            ("the template", f"{lost}{used}{template}\n", "verified", 1),
+            (
+                "a listed card without a verdict",
+                f"{lost}{used}{one}\n",
+                "not checked",
+                1,
+            ),
+            ("a listed card", f"{lost}{used}{one}\n", "verified", 0),
+            (
+                "nobody",
+                f"{lost}{used}none, `git grep -n value` finds only `src/2.py`\n",
+                "not checked",
+                0,
+            ),
+        ):
+            with self.subTest(name):
+                said = draft(answer, third)
+                self.assertEqual(count, len(said), said)
 
     def test_what_takes_the_ordinary_round_instead(self) -> None:
         for name, outcomes, options, gate, code in (
@@ -6223,9 +6291,12 @@ class CardWithoutARoundTests(unittest.TestCase):
             return cycle_fold.draft_refusals(cycle.root, path, text)
 
         lost = f"- **Lost behaviour {commit[:12]}:** the first card's value\n"
+        lost += (
+            f"- **Users of the change {commit[:12]}:** `value`: `src/1.py:1`, IMPL-1\n"
+        )
         iv = f"| IV-01 | Gap | medium | `{A}` | `src/1.py` | broken | repair |\n"
         for text, count in (
-            (draft("verified", ""), 1),
+            (draft("verified", ""), 2),
             (draft("verified", lost.replace("the first card's value", "TBD")), 1),
             (draft("not checked", lost), 1),
             (draft("failed", lost), 1),
