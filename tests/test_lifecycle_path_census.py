@@ -36,8 +36,6 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/reader_adjudications.py:historical_adjudication_subject": "Reads the declared reader source file for a historical attestation.",
     "tools/reader_adjudications.py:validate_historical_attestation": "Checks the declared reader source file for an attestation digest.",
     "tools/reader_dependencies.py:_reader_repairs_at": "Checks whether the declared reader source file was tracked at its proof commit.",
-    "tools/repair_scope.py:_lines": "Reads a product file an inline repair changed, whose bound refuses every lifecycle artifact.",
-    "tools/repair_scope.py:read": "Names product files Git printed for an inline repair or found by a search that excludes every lifecycle folder.",
     "tools/report_kit.py:generate": "Writes the kit's own evidence file, outside the lifecycle artifact roots.",
     "tools/version_comparison.py:declared": "Asks whether a commit holds the comparison declaration, a repository setting outside every lifecycle role.",
     "tools/wave_driver.py:standing_judge": "Reads the toolkit's runtime contract by its pinned source path.",

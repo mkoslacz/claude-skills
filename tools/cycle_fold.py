@@ -3174,9 +3174,7 @@ class State:
     @cached_property
     def inline_cards(self) -> tuple[dict[str, Any], ...]:
         """The inline repairs of partial cards no verification has read yet, each with
-        what it changed and the verified cards beside it (`tools/repair_scope.py`)."""
-        from tools import repair_scope
-
+        the verified cards beside it: those whose own text names a changed file."""
         if self.head is None:
             return ()
         facts, guide = self.cycle.facts, self.guide
@@ -3196,8 +3194,8 @@ class State:
         clean = self.cards.verified - self.cards.failing
         delivery = self.chain.segments[-1]
         reports = [report for item in delivery.rounds for report in item.reports]
-        texts = repair_scope.card_texts(
-            guide.text, [report.text for report in (*reports, *delivery.checks)]
+        texts = _card_texts(
+            guide.text, *(report.text for report in (*reports, *delivery.checks))
         )
         planned = facts.history[guide.ref][0].commit
         repairs = []
@@ -3205,30 +3203,36 @@ class State:
             files = _names(
                 facts.root, "diff-tree", "--no-commit-id", "--no-renames", "-r", commit
             )
-            # The commits before a move know the file by its older name.
+            # A plan and the commits before a move know the file by its older name.
             known_as = {
-                path: _names(
+                known
+                for path in files
+                for known in _names(
                     facts.root, "log", "--format=", "--follow", commit, "--", path
                 )
-                for path in files
             }
-            scope = repair_scope.read(
+            own = int(card.rpartition("-")[2])
+            near = {n for n in cards if _names_file(texts.get(n, ""), known_as)} - {own}
+            # A commit of one card says that this card worked in the file, whatever its
+            # text says; one that names no card may have worked for any of them.
+            messages = _git(
                 facts.root,
-                commit,
-                planned,
-                known_as,
-                cards,
-                texts,
-                int(card.rpartition("-")[2]),
-            )
+                *("log", "-z", "--full-history", "--format=%B", commit),
+                *("--not", f"{planned}^@", "--", *sorted(known_as)),
+            ).decode("utf-8", "replace")
+            listed = [
+                {int(number) for number in _CARD_NUMBER.findall(message)} & cards.keys()
+                for message in filter(None, messages.split("\0"))
+            ]
+            near |= {n for only in listed if len(only) == 1 for n in only}
+            if not near - {own} and not all(listed):
+                near = set(cards)
             repairs.append(
                 {
                     "card": card,
                     "commit": commit,
                     "files": files,
-                    "changed": list(scope.changed),
-                    "used_in": list(scope.used_in),
-                    "also_check": sorted(scope.cards & clean - {card}),
+                    "also_check": sorted({cards[n] for n in near} & clean - {card}),
                     "scope": _INLINE_SCOPE.format(commit=commit[:12]),
                     "answer": [
                         f"- **Lost behaviour {commit[:12]}:** what the old code did and "
@@ -3850,18 +3854,50 @@ def _names(root: Path, *arguments: str) -> list[str]:
     return [_name(path) for path in shown.split(b"\0") if path]
 
 
+_CARD_NUMBER = re.compile(r"IMPL-0*(\d+)", re.I)
+
+
+def _card_texts(*documents: str) -> dict[int, str]:
+    """What a guide and its reports say about each card alone, by card number."""
+    said: dict[int, list[str]] = {}
+    for text in documents:
+        for block in re.split(r"(?m)^(?=#{2,3} )", text):
+            title = re.match(r"### IMPL-0*(\d+)\b", block)
+            for part in [block] if title else block.splitlines():
+                numbers = {title[1]} if title else {*_CARD_NUMBER.findall(part)}
+                if len(numbers) == 1:
+                    said.setdefault(int(numbers.pop()), []).append(part)
+    return {number: "\n".join(parts) for number, parts in said.items()}
+
+
+def _names_file(text: str, paths: Iterable[str]) -> bool:
+    """Whether ``text`` names one of ``paths``: whole, by its last parts, or by folder."""
+    names_path = report_preflight._guard().names_path
+    for path in paths:
+        folders = [re.escape(str(folder)) for folder in PurePosixPath(path).parents][
+            :-1
+        ]
+        if names_path(path, text, tails=True) or (
+            folders and re.search(rf"`(?:{'|'.join(folders)})/(?:\*[^`]*)?`", text)
+        ):
+            return True
+    return False
+
+
 #: What the verifier of one repair does. Measured on the same repair: a shorter list of
 #: cards alone saved nothing, because the round's whole diff was read and probed again.
 _INLINE_SCOPE = (
     "This judges one small commit, not the round again; the previous report stands. The "
-    "whole gate and both answers stay in full. Read the diff of {commit}^..{commit}, and "
-    "of the previous report only the section of `card` and the open findings. `card`: "
-    "Step 2 in full, with one probe that undoes the repair. `also_check`, and each card "
-    "you name as a user: start from `changed` and `used_in`, compare the old and the new "
-    "behaviour of that card at the place that uses the change, and run its own tests; "
-    "one evidence cell each, and no probe, falsifiability row, class control, effect "
-    "reading or section, unless the draft check asks for one. Step 3 and the review "
-    "evidence cover {commit}^..{commit} only; no coverage run."
+    "whole gate and both answers stay in full. Read the diff of {commit}^..{commit}: list "
+    "every function and value it changed, or calls another way, and search all files for "
+    "who uses each, also through stored data. Of the previous report read only the "
+    "section of `card` and the open findings. `card`: Step 2 in full, with one probe that "
+    "undoes the repair. `also_check`, and each card you name as a user: compare the old "
+    "and the new behaviour of that card where it uses the change, and run its own tests; "
+    "a card nothing of the change reaches needs only that said. One evidence cell each, "
+    "and no probe, falsifiability row, class control, effect reading or section, unless "
+    "the draft check asks for one. Step 3 and the review evidence cover "
+    "{commit}^..{commit} only; no coverage run."
 )
 
 

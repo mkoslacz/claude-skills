@@ -427,7 +427,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py`, `tools/report_facts.py` |
 | publish a returned report, observe, commit, launch what is due | `<resolved-toolkit>/tools/wave_driver.py publish` |
 | state, observations | `<resolved-toolkit>/tools/round_close.py` resume/observe; `tools/cycle_fold.py` |
-| compare versions; scope an inline repair | `tools/version_comparison.py`, `tools/repair_scope.py` |
+| compare the old and new version on real data | `tools/version_comparison.py` |
 | second model beside the closing review | `<resolved-toolkit>/tools/second_model.py`, `tools/reader_fence.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | stop and resumption | `<resolved-toolkit>/tools/round_close.py resume`; `tools/global_gate_resumption.py` reads the act in `references/review-cycle-scheduling.md` |

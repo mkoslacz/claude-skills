@@ -520,9 +520,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   and the commits. The rest of a `partial` card goes in place, once, behind the declared whole gate on
   a clean clone, then to `launch-verify` on the same report (`references/inline-repair.md`);
   `cycle_fold.State.inline_cards` names the cards the verifier also reads (16.16.0), and
-  `tools/repair_scope.py` derives them from what the repair changed: the functions it touched, the
-  functions its changed lines call and the lines that use a changed name, never from the file list of
-  a many-card commit. The verifier's own section about the card may name the file.
+  they are the ones whose own text in the guide or reports names a changed file, never every card of a
+  many-card commit. Its `scope` text, not the shorter list, is what saves tokens. The verifier's own
+  section about the card may name the file.
 - A repository may declare a comparison of its old and new version on real data
   (`.plumbrule/version-comparison.json`, `references/full-measurements.md`); `close-round --final`
   runs it before the readings (`tools/version_comparison.py`) and the verifier accounts for every

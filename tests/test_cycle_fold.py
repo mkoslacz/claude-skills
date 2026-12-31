@@ -19,7 +19,7 @@ from dataclasses import fields, replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from unittest.mock import patch
 
 from tests import test_global_gate_resumption as gates
@@ -6189,80 +6189,29 @@ class CardWithoutARoundTests(unittest.TestCase):
         self.assertIn(identity(A), item["also_check"])
         self.assertEqual(["src/2.py"], item["files"])
 
-    #: The cards of one writer in one file, and a third card in a file of its own.
-    ONE, TWO = ("def first():\n    return 1\n", "\n\ndef second(x):\n    return x\n")
-    TOGETHER = "wave 1 writer Agent 1 [IMPL-1, IMPL-2]"
-
-    def shared(self, third: str, named: str = "src/2.py", card: str = A) -> Package:
-        """One commit writes functions of `A` and `B` in `src/2.py`, a later one more of
-        them; ``third`` is the file of `C`. The text of ``card`` names ``named``."""
-        cycle = self.partial("verified", "partial", "verified", beside="join [IMPL-2]")
-        guide = cycle.text(GUIDE)
-        title = rf"(?m)^### {card.rpartition('#')[2]}\b.*$"
-        text, found = re.subn(title, rf"\g<0>\n\n`{named}`", guide)
-        self.assertEqual(1, found)
-        cycle.put(GUIDE, text)
-        cycle.put("src/2.py", self.TWO, self.TOGETHER)
-        cycle.put("src/2.py", self.TWO + "\n\n" + self.ONE, self.TOGETHER)
-        cycle.put("src/3.py", third, "feat: the third card [IMPL-3]")
-        return cycle
-
-    def beside(self, cycle: Package, old: str, new: str) -> dict[str, Any]:
-        """Repair `B` in place by one replacement; return what its verifier is told."""
-        path = cycle.root / "src/2.py"
-        path.write_text(cycle.text("src/2.py").replace(old, new))
-        done = self.repair(cycle, files=())
-        self.assertEqual(0, done.returncode, done.stderr)
-        (item,) = cycle.state().inline_cards
-        return cast("dict[str, Any]", item)
-
-    def test_a_card_of_the_same_commit_that_never_named_the_file_is_not_read_again(
-        self,
-    ) -> None:
-        item = self.beside(
-            self.shared("THIRD = 3\n", "src/1.py"),
-            "    return x\n",
-            "    return x + 0\n",
-        )
-        self.assertEqual((["second"], []), (item["changed"], item["also_check"]))
-        named = self.shared("THIRD = 3\n", "src/2.py")
-        item = self.beside(named, "    return x\n", "    return x + 0\n")
-        self.assertEqual([identity(A)], item["also_check"])
-
-    def test_a_neighbour_in_another_file_is_found_by_what_it_shares(self) -> None:
-        for name, third, old, new, near in (
-            (
-                "it calls the changed function",
-                "from two import second\n\n\ndef third():\n    return second(3)\n",
-                "    return x\n",
-                "    return -x\n",
-                [C],
-            ),
-            (
-                "the change calls it another way",
-                "def third(x, keep):\n    return x if keep else None\n",
-                "    return x\n",
-                "    return third(x, False)\n",
-                [C],
-            ),
-            (
-                "neither",
-                "def third():\n    return 3\n",
-                "    return x\n",
-                "    return -x\n",
-                [],
-            ),
+    def test_the_cards_whose_own_text_names_the_file_are_read_again(self) -> None:
+        # One commit carries `A` and `B`; only what a card's own text says tells them apart.
+        for named, message, near in (
+            ("src/2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("2.py", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("src/", "wave 1 writer [IMPL-1, IMPL-2]", [A]),
+            ("src/1.py", "wave 1 writer [IMPL-1, IMPL-2]", []),
+            ("src/2.py", "integration of the wave", [A]),
         ):
-            with self.subTest(name):
-                item = self.beside(self.shared(third, "src/1.py"), old, new)
+            with self.subTest(named=named, message=message):
+                cycle = self.partial(
+                    "verified", "partial", "verified", beside="join [IMPL-2]"
+                )
+                title = r"(?m)^### IMPL-1\b.*$"
+                text, found = re.subn(title, rf"\g<0>\n\n`{named}`", cycle.text(GUIDE))
+                self.assertEqual(1, found)
+                cycle.put(GUIDE, text)
+                cycle.put("src/2.py", "written together\n", message)
+                done = self.repair(cycle, files=("src/2.py",))
+                self.assertEqual(0, done.returncode, done.stderr)
+                (item,) = cycle.state().inline_cards
                 self.assertEqual([*map(identity, near)], item["also_check"])
-
-    def test_a_value_a_repair_takes_away_is_looked_for_everywhere(self) -> None:
-        cycle = self.shared('GAP = "no answer"\n', "src/1.py")
-        cycle.put("src/2.py", 'def second(x):\n    return "no answer"\n', self.TOGETHER)
-        item = self.beside(cycle, '"no answer"', '"no reply yet"')
-        self.assertEqual(["src/3.py:1"], item["used_in"])
-        self.assertEqual([identity(C)], item["also_check"])
+                self.assertIn(f"{item['commit'][:12]}^..", item["scope"])
 
     def test_the_verifier_s_own_words_admit_a_file_and_a_refusal_lists_them(
         self,
