@@ -135,47 +135,55 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                 )
 
     def test_two_uncommitted_rows_and_a_row_after_a_stop_are_written(self) -> None:
-        argv = list(self.arguments(self.op, self.iv, phase="verify dirty"))
-        argv[argv.index("--terminator") + 1] = "operator gate"
-        fixture.succeeds(self, *argv)
-        self.assertEqual("operator gate", self.row()[11])
-        second = list(self.arguments(self.op, self.iv, phase="verify dirty"))
-        second[second.index("--iter") + 1] = "3"
-        second[second.index("--previous") + 1] = str(
-            self.root
-            / subject.EVIDENCE_ROOT
-            / "round-4"
-            / f"{self.helper.ledger.stem}-open-refs-2.json"
-        )
+        from tests.test_cycle_fold import GUIDE, OP_1, OP_2, Package
+        from tools.cycle_fold import read_ledger
+
+        cycle = Package(self)
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+
+        def arguments(iteration: int, round_: int, terminator: str = "none"):
+            return cycle.observe_args(
+                cycle.ledger,
+                iteration,
+                *("--delivery-round", str(round_), "--phase", "verify dirty"),
+                *("--terminator", terminator),
+            )
+
+        def latest():
+            return read_ledger(cycle.text("ledger.md")).rows[-1]
+
+        fixture.succeeds(self, *arguments(2, 1, "operator gate"))
+        self.assertEqual("operator gate", latest()["Terminator"])
+        second = arguments(3, 1)
         result = fixture.succeeds(self, *second)
-        # The row answers the typed stop, so its phase is not `blocked`; it is the
-        # second quiet row, so it says `stall`.
+        row = latest()
         self.assertEqual(
-            (3, "3", "verify dirty", "stall"),
-            (result["iteration"], self.row()[0], self.row()[2], self.row()[11]),
+            (3, "3", "verify dirty", "none"),
+            (result["iteration"], row["Iter"], row["Phase"], row["Terminator"]),
         )
-        self.helper.commit()
+        cycle.commit("gate and release")
         self.assertEqual("done", fixture.succeeds(self, *second)["ledger"]["state"])
-        third = list(second)
-        third[third.index("--iter") + 1] = "4"
-        third[third.index("--previous") + 1] = result["snapshot"]
-        # O(2) and O(3) left nothing: that stop is a stall, and no row follows it.
-        code, out, err = fixture.drive(*third)
-        self.assertEqual((1, "", "3"), (code, out, self.row()[0]))
+        cycle.verify("partial", "partial")
+        fixture.succeeds(self, *arguments(4, 2))
+        self.assertEqual("stall", latest()["Terminator"])
+        cycle.commit("O(4)")
+        code, out, err = fixture.drive(*arguments(5, 2))
+        self.assertEqual((1, "", "4"), (code, out, latest()["Iter"]))
         self.assertEqual(
-            "round close blocked: observe: the cycle stalled at O(3) and no row may "
+            "round close blocked: observe: the cycle stalled at O(4) and no row may "
             "follow; the operator decides how the work goes on; "
             + next_step(
                 subject._own_command(
                     "resume",
                     "--root",
-                    self.root.resolve(),
+                    cycle.root,
                     "--guide",
-                    self.helper.guide,
+                    GUIDE,
                     "--verification",
-                    self.helper.verification,
+                    cycle.head,
                     "--ledger",
-                    self.helper.ledger.resolve(),
+                    cycle.ledger,
                 )
             )
             + "\n",

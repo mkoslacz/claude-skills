@@ -235,8 +235,9 @@ replacement guides and reports copy the adopted tuple like any other package.
   implementation → fresh-verification attempts. The `N`th may reach its cumulative-clean outcome;
   admission for attempt `N + 1` is `BLOCKED` before agents or an implementation
   report.
-- Stall: `resume` reads consecutive observations with empty `left(n)` against the effective
-  stall window, which defaults to two.
+- Stall: `resume` counts consecutive completed delivery rounds with empty `left(n)` against the
+  effective stall window, which defaults to two. Gates, their release rows, and repeat observations
+  of a round do not count.
 - Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
 - No-progress: `/start-impl` implemented 0 cards → stop.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.

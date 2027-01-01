@@ -238,6 +238,16 @@ class Package(closures.Cycle):
         status, out, err = base.drive(*self.argv("resume", *extra))
         return status, json.loads(out), err
 
+    def observe_args(self, ledger: Path, number: int, *flags: str) -> tuple[str, ...]:
+        name = f"ledger-open-refs-{number - 1}.json"
+        (previous,) = (self.root / subject.EVIDENCE_ROOT).glob(f"*/{name}")
+        return (
+            *("observe", "--root", str(self.root), "--ledger", str(ledger)),
+            *("--iter", str(number), "--delivery-round", "1", "--guide", GUIDE),
+            *("--phase", "verify-complete", "--round-cost", "1", "--gate", "none"),
+            *("--progress", "measured", "--previous", str(previous), *flags),
+        )
+
 
 def named(entries: Any) -> list[str]:
     """The document, ref or check each printed entry starts with."""
@@ -466,7 +476,10 @@ class CompletionRuleTests(unittest.TestCase):
     def test_only_quiet_rows_with_targets_amount_to_a_stall(self) -> None:
         stalled, finished = Package(self), Package(self, {A: (OP_1,)}).finish()
         stalled.verify("verified", "partial")
-        for _ in range(3):
+        stalled.row(OP_2)
+        finished.row()
+        for _ in range(2):
+            stalled.verify("not checked", "partial")
             stalled.row(OP_2)
             finished.row()
         state = stalled.state()
@@ -1583,11 +1596,15 @@ class LostContentTests(unittest.TestCase):
             "ledger.md: the row first written as | 2 |",
             "ledger.md: the row first written as | 3 |",
         )
-        # O(1) and O(2) differ in nothing but their number.
+        # O(2) and O(3) differ in nothing but their number.
         cycle = Package(self)
         cycle.verify("verified", "partial")
-        for _ in range(3):
-            cycle.row(OP_2)
+        cycle.row(OP_2)
+        cycle.verify("not checked", "partial")
+        cycle.row(OP_2)
+        cycle.row(OP_2)
+        cycle.delivery(3, {A: "not checked", B: "partial"}, touch=("src/2.py",))
+        cycle.row(OP_2)
         self.assertEqual("stall", cycle.state().stop)
         cycle.rework("ledger.md", cycle.rows[2] + "\n", "")
         self.contradicted(cycle, "ledger.md: the row first written as | 2 |")
@@ -2480,13 +2497,15 @@ class LedgerReaderTests(unittest.TestCase):
             reworded("", "**Round bound:** 3", "**Round bound:** 6"),
         )
         cycle.verify("verified", "partial", "partial")
-        for _ in range(3):
+        cycle.row(OP_2, OP_3)
+        for _ in range(2):
+            cycle.verify("not checked", "partial", "partial")
             cycle.row(OP_2, OP_3)
         cycle.verify("not checked", "verified", "partial")
         cycle.row(OP_3)
         ascending = cycle.resume_()[1]
         self.assertEqual(
-            (4, 2), (ascending["ledger_iteration"], ascending["spent_rounds"])
+            (4, 4), (ascending["ledger_iteration"], ascending["spent_rounds"])
         )
         for order in ((0, 1, 4, 2, 3), (4, 3, 2, 1, 0)):
             with self.subTest(order=order):
@@ -2630,8 +2649,9 @@ class ResumeOutputTests(unittest.TestCase):
                 cycle.verify("verified", "partial")
                 cycle.row(OP_2)
                 if reason == "stall":
-                    cycle.row(OP_2)
-                    cycle.row(OP_2)
+                    for _ in range(2):
+                        cycle.verify("not checked", "partial")
+                        cycle.row(OP_2)
                 elif reason == "contradiction":
                     text = cycle.text(GUIDE)
                     cycle.put(GUIDE, text.replace("### IMPL-2:", "### IMPL-3:"))
@@ -3560,13 +3580,14 @@ class ResumeOutputTests(unittest.TestCase):
         cycle.row(OP_2)
         cycle.delivery(2, {A: "not checked", B: "partial"}, touch=("src/2.py",))
         cycle.row(OP_2)
+        cycle.delivery(3, {A: "not checked", B: "partial"}, touch=("src/2.py",))
         cycle.row(OP_2)
         self.assertEqual("stall", cycle.state().stop)
         head = str(cycle.head)
         text = cycle.text(head)
         cycle.put(
-            head.replace("-1230.md", "-1245.md").replace("-1300.md", "-1315.md"),
-            text.replace("verifier-2", "verifier-9"),
+            head.replace("-1330.md", "-1345.md"),
+            text.replace("verifier-3", "verifier-9"),
         )
         self.assertEqual("stall", cycle.state().stop)
 
@@ -4509,14 +4530,80 @@ class ComputedRowTests(unittest.TestCase):
     """`observe` writes what the state gives: the waiting card, and success."""
 
     def observe(self, cycle: Package, ledger: Path, number: int, *flags: str):
-        name = f"ledger-open-refs-{number - 1}.json"
-        (previous,) = (cycle.root / subject.EVIDENCE_ROOT).glob(f"*/{name}")
-        return base.drive(
-            *("observe", "--root", str(cycle.root), "--ledger", str(ledger)),
-            *("--iter", str(number), "--delivery-round", "1", "--guide", GUIDE),
-            *("--phase", "verify-complete", "--round-cost", "1", "--gate", "none"),
-            *("--progress", "measured", "--previous", str(previous), *flags),
+        return base.drive(*cycle.observe_args(ledger, number, *flags))
+
+    def test_removing_a_gate_before_the_first_wave_can_resume(self) -> None:
+        cycle = Package(self)
+        for number, terminator in ((1, "operator gate"), (2, "none")):
+            argv = cycle.observe_args(
+                cycle.ledger,
+                number,
+                *("--delivery-round", "0", "--phase", "implement", "--round-cost", "0"),
+                *("--terminator", terminator),
+            )
+            result = subprocess.run(
+                [sys.executable, subject.__file__, *argv],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            cycle.commit(f"O({number})")
+        row = cycle_fold.read_ledger(cycle.text("ledger.md")).rows[-1]
+        status, state, err = cycle.resume_()
+        self.assertEqual(
+            ("0", "implement", "none", 0, None, 1),
+            (
+                row["Delivery round"],
+                row["Phase"],
+                row["Terminator"],
+                status,
+                state["stop_reason"],
+                state["next_attempt"],
+            ),
+            err,
         )
+
+    def test_a_gate_and_its_release_leave_the_quiet_round_count_alone(self) -> None:
+        for result, targets, final_stop in (
+            ("partial", (OP_1, OP_2), "stall"),
+            ("verified", (OP_2,), None),
+        ):
+            with self.subTest(result=result):
+                cycle = Package(self)
+                cycle.verify(result, "partial")
+                cycle.row(*targets)
+                cycle.row(*targets, terminator="operator gate")
+                self.assertEqual("operator gate", cycle.state().stop)
+                cycle.row(*targets)
+                released = cycle.state().stop
+                cycle.delivery(2, {A: "not checked", B: "partial"}, touch=("src/2.py",))
+                cycle.row(*targets)
+                self.assertEqual((None, final_stop), (released, cycle.state().stop))
+
+    def test_two_quiet_rounds_stall_and_crossing_them_names_the_second_round(
+        self,
+    ) -> None:
+        cycle = Package(self)
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+        cycle.row(OP_1, OP_2)
+        cycle.delivery(2, {A: "partial", B: "partial"}, touch=("src/1.py",))
+        cycle.row(OP_1, OP_2)
+        self.assertEqual("stall", cycle.state().stop)
+        cycle.delivery(3, {A: "verified", B: "partial"}, touch=("src/1.py",))
+        state = cycle.state()
+        self.assertEqual(
+            (None, ["ledger.md: work went on after the stall at O(3)"]),
+            (state.stop, [gap for gap in state.gaps if "after the stall" in gap]),
+        )
+
+    def test_two_observations_of_one_quiet_round_do_not_stall(self) -> None:
+        cycle = Package(self)
+        cycle.verify("partial", "partial")
+        cycle.row(OP_1, OP_2)
+        cycle.row(OP_1, OP_2)
+        self.assertIsNone(cycle.state().stop)
 
     def test_the_waiting_cards_row_is_written_and_the_other_card_can_start(
         self,
@@ -4611,26 +4698,27 @@ class ComputedRowTests(unittest.TestCase):
             ),
         )
 
-    def shuffled(self, rounds: int, *order: int) -> Package:
-        """Three cards, a repair that is quiet for two rows and, with ``rounds`` of
-        three, lifted by O(4); the ledger holds its rows in ``order``."""
+    def shuffled(self, lifted: bool, *order: int) -> Package:
+        """Three cards, two quiet rounds and an optional O(4) that lifts the stall."""
         cycle = Package(
             self,
             {A: (OP_1,), B: (OP_2,), C: (OP_3,)},
             reworded("", "**Round bound:** 3", "**Round bound:** 6"),
         )
         cycle.verify("verified", "partial", "partial")
-        for _ in range(3):
+        cycle.row(OP_2, OP_3)
+        for _ in range(2):
+            cycle.verify("not checked", "partial", "partial")
             cycle.row(OP_2, OP_3)
-        if rounds == 3:
+        if lifted:
             cycle.delivery(
-                2,
+                4,
                 {A: "not checked", B: "verified", C: "partial"},
                 touch=("src/2.py",),
             )
             cycle.row(OP_3)
             cycle.delivery(
-                3,
+                5,
                 {A: "not checked", B: "not checked", C: "partial"},
                 touch=("src/3.py",),
             )
@@ -4638,7 +4726,7 @@ class ComputedRowTests(unittest.TestCase):
         return cycle
 
     def test_a_stall_in_force_stops_observe_in_any_order_of_the_rows(self) -> None:
-        cycle = self.shuffled(1, 0, 2, 3, 1)
+        cycle = self.shuffled(False, 0, 2, 3, 1)
         ledger = cycle.ledger.read_bytes()
         status, out, _ = self.observe(cycle, cycle.ledger, 4, "--terminator", "none")
         self.assertEqual(
@@ -4649,9 +4737,13 @@ class ComputedRowTests(unittest.TestCase):
     def test_observe_records_work_that_crossed_the_stall_of_the_newest_row(
         self,
     ) -> None:
-        cycle = Package(self)
+        cycle = Package(
+            self, edit=reworded("", "**Round bound:** 3", "**Round bound:** 6")
+        )
         cycle.verify("verified", "partial")
-        for _ in range(3):
+        cycle.row(OP_2)
+        for _ in range(2):
+            cycle.verify("not checked", "partial")
             cycle.row(OP_2)
         status, _, err = self.observe(cycle, cycle.ledger, 4, "--terminator", "none")
         self.assertEqual((1, True), (status, "the cycle stalled at O(3)" in err), err)
@@ -4663,7 +4755,7 @@ class ComputedRowTests(unittest.TestCase):
         self.assertEqual("outcome", cycle.state().next_step()[0])
 
     def test_a_lifted_stall_holds_observe_back_in_no_order_of_the_rows(self) -> None:
-        cycle = self.shuffled(3, 0, 1, 4, 2, 3)
+        cycle = self.shuffled(True, 0, 1, 4, 2, 3)
         status, out, err = self.observe(cycle, cycle.ledger, 5, "--terminator", "none")
         self.assertEqual(
             (0, 5), (status, json.loads(out or "{}").get("iteration")), err
@@ -4693,15 +4785,17 @@ class ComputedRowTests(unittest.TestCase):
             lambda _, text: text.replace("**Round bound:** 3", roomy),
         )
         lifted.verify("verified", "partial", "partial")
-        for _ in range(3):
+        lifted.row(OP_2, OP_3)
+        for _ in range(2):
+            lifted.verify("not checked", "partial", "partial")
             lifted.row(OP_2, OP_3)
         left = {A: "not checked", B: "verified", C: "partial"}
-        lifted.delivery(2, left, touch=("src/2.py",))
+        lifted.delivery(4, left, touch=("src/2.py",))
         lifted.row(OP_3)
         iv = f"| IV-01 | Gap | medium | `{A}` | src/1.py | broken | fix |\n"
         finished_.verify("failed", ivs=iv)
-        lifted.delivery(3, {**left, B: "not checked"}, touch=("src/3.py",))
-        for cycle, number, delivery in ((finished_, 4, 2), (lifted, 5, 3)):
+        lifted.delivery(5, {**left, B: "not checked"}, touch=("src/3.py",))
+        for cycle, number, delivery in ((finished_, 4, 2), (lifted, 5, 5)):
             with self.subTest(number=number):
                 status, _, err = self.observe(
                     cycle,
@@ -4716,7 +4810,7 @@ class ComputedRowTests(unittest.TestCase):
                 self.assertNotIn("stall", state["next_action"])
         # The launch check reads the same stall, so it admits the repair.
         self.assertEqual(
-            (4, [identity(C)]), (state["next_attempt"], state["repair_selection"])
+            (6, [identity(C)]), (state["next_attempt"], state["repair_selection"])
         )
         self.assertIn("IMPL-3", state["repair_invocation"])
 

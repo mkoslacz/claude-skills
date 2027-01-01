@@ -79,7 +79,7 @@ Read `references/judgment-routing.md` for handoffs.
 | severity floor | `critical`, `medium`, or `low` | `medium` | success terminator; set from `finding_guard.py closed` |
 | runtime profile | `default` or `promoted` | entry value, else `default` | explicit, standard-only, kept on re-plan |
 | round bound | a positive integer | 5 | cycle-wide `/start-impl` → fresh-verify attempts; operator-amendable only |
-| stall window `K` | an integer | 2 | consecutive open-set observations with nothing leaving it |
+| stall window `K` | an integer | 2 | consecutive completed delivery rounds with nothing leaving the open set |
 
 Reject unlimited at intake; never substitute 5 or a huge number.
 
@@ -235,9 +235,9 @@ each open ref before carding it — one backlog decayed 66% over two weeks, anot
 
 ### 2. Stall condition
 
-`K` consecutive open-set ledger observations with `left(n)` empty ends the loop and reports rather
-than iterating on a stalled set. Default `K = 2`; `references/goal-loop.md` records the measurement
-behind it, not restated here.
+`K` consecutive completed delivery rounds with empty `left(n)` end the loop and report.
+Gates, their release rows, and repeat observations of a round do not count.
+Default `K = 2`; see `references/goal-loop.md` for the rationale.
 
 ### 3. Round bound
 
@@ -293,7 +293,7 @@ Each round's summary and each terminator report print one `Critical path` line i
 | Terminator | Condition | The closing report says |
 |---|---|---|
 | floor met | no open ref of the cycle's own at or above the severity floor except a known limitation of this cycle | converged at a clean verification chain plus achieved closing outcomes (`round_close.py resume` reports `cycle_complete`); `publish` then closes the evidence run |
-| stall | `K` consecutive ledger observations with `left(n)` empty | `BLOCKED`, naming the exact refs that would not move |
+| stall | `K` consecutive completed delivery rounds with empty `left(n)` | `BLOCKED`, naming the exact refs that would not move |
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired, or a failed global check needs a committed operator act | `BLOCKED`, with the failed check or the exact question and complete handover |
 

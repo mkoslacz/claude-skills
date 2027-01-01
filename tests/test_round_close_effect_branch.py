@@ -1867,7 +1867,7 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
         iv = f"{fixture.effect_verification}#IV-01"
         findings = (
             "## Findings\n\n"
-            + f"{bar} ID {bar} Severity {bar} Card {bar} Problem {bar} Recommendation {bar}\n"
+            + f"{bar} ID {bar} Severity {bar} Source {bar} Problem {bar} Recommendation {bar}\n"
             + f"{bar}---{bar}---{bar}---{bar}---{bar}---{bar}\n"
             + f"{bar} IV-01 {bar} medium {bar} IMPL-8 {bar} follow-up check {bar} confirm marker {bar}\n\n"
             + "## Handoff"
@@ -1940,17 +1940,34 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
                 )
 
     def test_target_iv_draft_respects_the_stall(self) -> None:
+        root = self.fixture.root / "stall"
+        root.mkdir()
+        self.fixture = fixture = EffectBranchFixture(root, round_bound=4)
         guide = self.replan()
-        fixture = self.fixture
-        fixture.record_observation(
-            5,
-            2,
-            {f"{fixture.effect_verification}#IV-01"},
-            set(),
-            {f"{fixture.effect_verification}#IV-01"},
-            guide=fixture.effect_guide,
+        feedback = fixture.effect_verification
+        iv = f"{feedback}#IV-01"
+        card = f"{fixture.effect_guide}#IMPL-8"
+        impl = "docs/impl-guides/effect-impl-report-20260101-1800.md"
+        verification = "docs/impl-guides/effect-verify-report-20260101-1900.md"
+        fixture.add_effect_attempt(feedback=feedback, delivery=3, report_path=impl)
+        fixture.write(
+            verification,
+            fixture.verification_text(fixture.effect_guide, impl, 3, (8,))
+            .replace(f"`{impl}`, `none`", f"`{impl}`, `{feedback}`")
+            .replace(
+                "**Previous verification-chain head:** `none`",
+                f"- **Previous verification-chain head:** `{feedback}`",
+            )
+            .replace(f"- Scope: `{card}`", f"- Scope: `{card}`, `{iv}`")
+            + "\n## Carried target IVs\n\n| Finding | Card |\n|---|---|\n"
+            + f"| `{iv}` | `{card}` |\n",
         )
-        fixture.commit("observe another quiet iteration")
+        fixture.write(
+            guide,
+            (root / guide).read_text().replace(f"`{feedback}`", f"`{verification}`"),
+        )
+        fixture.record_observation(5, 3, {iv}, set(), {iv}, guide=fixture.effect_guide)
+        fixture.commit("observe another quiet delivery round")
         self.assertEqual(["STALL: no further attempt is admitted"], self.errors(guide))
 
     def test_target_iv_draft_waits_for_the_original_roots(self) -> None:

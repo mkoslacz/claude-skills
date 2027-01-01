@@ -2785,20 +2785,36 @@ def named_stop(row: Mapping[str, str]) -> str | None:
 
 
 def stop_in_force(ledger: Ledger | None, window: int) -> str | None:
-    """R14: the stop the newest live row names, or the stall its quiet rows amount to."""
+    """R14: the stop the newest live row names, or a stall across quiet rounds."""
     rows = ledger.rows if ledger is not None else ()
     if not rows:
         return None
     if named := named_stop(rows[-1]):
         return named
-    quiet = 0
-    for row in reversed(rows[1:]):
+    legacy_quiet = 0
+    counted: set[int] = set()
+    for index in range(len(rows) - 1, 0, -1):
+        row = rows[index]
         if "#" in row.get("exact left(n)", "") or "#" not in row.get(
             "exact target subset", ""
         ):
             break
-        quiet += 1
-    return "stall" if quiet >= window else None
+        cell = row.get("Delivery round", "").removesuffix(" (bootstrap)")
+        if not cell.isdecimal():
+            legacy_quiet += 1
+            continue
+        number = int(cell)
+        if not number or number in counted or row.get("Phase") == "implement":
+            continue
+        if named_stop(row) not in (None, "stall"):
+            continue
+        previous = rows[index - 1]
+        if named_stop(previous) not in (None, "stall"):
+            prior = previous.get("Delivery round", "").removesuffix(" (bootstrap)")
+            if prior.isdecimal() and int(prior) == number:
+                continue
+        counted.add(number)
+    return "stall" if len(counted) + legacy_quiet >= window else None
 
 
 def crossed_stalls(

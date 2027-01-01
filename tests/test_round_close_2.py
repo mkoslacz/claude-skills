@@ -3995,31 +3995,54 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
         self.iv = f"{identity(self.paths['v4'])}#IV-01"
 
     def stall(self) -> str:
-        """O(6) and O(7) of round 6 leave nothing; each keeps its committed snapshot."""
+        """Rounds 7 and 8 leave nothing; each keeps its committed snapshot."""
         ledger = self.helper.ledger
-        rows = "".join(
-            "\n"
-            + _ledger_row(
+        guide = identity(self.paths["g1"])
+        previous = self.paths["v6"]
+        for number in (6, 7):
+            delivery = number + 1
+            impl = self.paths["i6"].replace("1500.md", f"{delivery + 10}00.md")
+            verify = self.paths["v6"].replace("1600.md", f"{delivery + 10}30.md")
+            (self.root / impl).write_text(
+                (self.root / self.paths["i6"])
+                .read_text()
+                .replace("6 of 8", f"{delivery} of 8")
+                .replace("`none`", f"`{identity(previous)}`", 1)
+                .replace(
+                    f"| `{guide}#IMPL-3` | implemented | observable restored |\n", ""
+                )
+                .replace(f"`{guide}#IMPL-3`, ", "")
+            )
+            (self.root / verify).write_text(
+                (self.root / self.paths["v6"])
+                .read_text()
+                .replace("6 of 8", f"{delivery} of 8")
+                .replace(identity(self.paths["i6"]), identity(impl))
+                .replace("`none`", f"`{identity(previous)}`", 1)
+                .replace("chain head:** none", f"chain head:** `{identity(previous)}`")
+                .replace(
+                    "verified | independent restored observable",
+                    "not checked | outside the repair",
+                )
+            )
+            row = _ledger_row(
                 number,
-                6,
+                delivery,
                 "verify-complete",
                 {self.iv},
                 set(),
                 set(),
-                identity(self.paths["g1"]),
+                guide,
             )
-            for number in (6, 7)
-        )
-        ledger.write_text(
-            ledger.read_text().replace(
-                "\n\n## A prose section", rows + "\n\n## A prose section"
+            ledger.write_text(
+                ledger.read_text().replace(
+                    "\n\n## A prose section", f"\n{row}\n\n## A prose section"
+                )
             )
-        )
-        for number in (6, 7):
             retained = (
                 self.root
                 / subject.EVIDENCE_ROOT
-                / "round-6"
+                / f"round-{delivery}"
                 / f"{ledger.stem}-open-refs-{number}.json"
             )
             retained.parent.mkdir(parents=True, exist_ok=True)
@@ -4028,14 +4051,16 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
                     {
                         "schema": "round-close-open-refs-v1",
                         "iteration": number,
-                        "delivery_round": 6,
+                        "delivery_round": delivery,
                         "digest": subject.open_set_digest([self.iv]),
                         "cardinality": 1,
                         "refs": [self.iv],
                     }
                 )
             )
-        self.helper.commit()
+            self.helper.commit()
+            previous = verify
+        self.paths["v8"] = previous
         return git(self.root, "rev-parse", "HEAD")
 
     def decide(self) -> None:
@@ -4070,7 +4095,7 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
                 "--guide",
                 self.paths["g1"],
                 "--verification",
-                self.paths["v6"],
+                self.paths["v8"],
                 "--ledger",
                 str(self.helper.ledger),
             )

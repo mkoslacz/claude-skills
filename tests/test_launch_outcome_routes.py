@@ -478,7 +478,16 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                     self.assertEqual(2, asked()["iteration"])
 
     def test_the_goals_window_decides_the_stall_of_an_outcome_launch(self):
-        from tests.test_cycle_fold import GOAL, OP_1, OP_2, SOURCE, Package
+        from tests.test_cycle_fold import (
+            EFFECT_GUIDE,
+            GOAL,
+            OP_1,
+            OP_2,
+            OUTCOME,
+            SOURCE,
+            Package,
+            git,
+        )
         from tests.test_round_close import drive
 
         for window in (2, 3):
@@ -494,8 +503,11 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 cycle.verify("verified", "verified")
                 cycle.row()
                 effect = f"{cycle.measure(OP_2, effect=OP_1)}#EFF-01"
+                cycle.replan(OUTCOME, effect)
+                cycle.sources = {f"{EFFECT_GUIDE}#IMPL-1": (effect,)}
                 for _ in range(2):
-                    cycle.row(effect)
+                    cycle.verify("partial", guide=EFFECT_GUIDE)
+                    cycle.row(effect, guide=EFFECT_GUIDE)
                 status, output, error = drive(*cycle.argv())
                 self.assertEqual(0, status, error)
                 state = json.loads(output)
@@ -509,7 +521,14 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 with self.assertRaisesRegex(
                     wave_driver.WaveDriverError, re.escape(reason)
                 ):
-                    self.observed(cycle, source=SOURCE)
+                    wave_driver._validate_outcome_observation(
+                        cycle.root,
+                        git(cycle.root, "rev-parse", "HEAD"),
+                        cycle.ledger,
+                        guide=EFFECT_GUIDE,
+                        verification=str(cycle.head),
+                        source=SOURCE,
+                    )
 
     def observed(self, cycle, **options):
         """What the outcome launch reads of one cycle's newest row, or its refusal."""
