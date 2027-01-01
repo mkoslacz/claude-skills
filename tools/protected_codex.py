@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any
 
-from tools import context_packet, round_evidence
+from tools import context_packet, protected_gate_evidence, round_evidence
 from tools.codex_runtime import FreshAppServer, require_catalogue_runtime
 from tools.codex_thread import AppServer, bind_verifier_native, probe_argv, run_thread
 from tools.launch_preconditions import (
@@ -312,11 +312,35 @@ def protected_pair(
     return str(supplied[0]), str(supplied[1])
 
 
+def _protected_execution(
+    envelope: Mapping[str, Any], root: Path, context: Path, evidence_directory: Path
+) -> dict[str, Any]:
+    from tools.protected_workspace import PROMPT_BRIDGE
+
+    execution: dict[str, Any] = {
+        "route": "fresh-app-server-stdio",
+        "evidence_directory": str(evidence_directory),
+        "instructions": "First call plumbrule_admission with no arguments. Use its native record and state in the report. "
+        + PROMPT_BRIDGE,
+    }
+    key = protected_gate_evidence.ENVELOPE_KEY
+    if key in envelope:
+        with suppress(ValueError, OSError, KeyError, TypeError):
+            execution["gate_evidence_read"] = protected_gate_evidence.read_commands(
+                root, envelope[key], context, evidence_directory
+            )
+            execution["instructions"] += (
+                "\nAfter admission, run the gate_evidence_read commands with the published "
+                "gate command you read independently and check the recorded interpreter, "
+                "executable and environment names against the published gate."
+            )
+    return execution
+
+
 def launch(args: argparse.Namespace, argv: list[str]) -> int:
     """One process supplies fresh catalogue, preflight, generated payload and dispatch."""
     from tools.protected_workspace import (
         DYNAMIC_TOOLS,
-        PROMPT_BRIDGE,
         ProtectedWorkspace,
     )
     from tools.codex_runtime import require_turn_input
@@ -404,12 +428,9 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
         live_catalogue = workspace.evidence_dir / "catalogue.json"
         _write(live_catalogue, catalogue)
         metadata["catalogue"] = str(live_catalogue)
-        envelope["protected_execution"] = {
-            "route": "fresh-app-server-stdio",
-            "evidence_directory": str(workspace.evidence_dir),
-            "instructions": "First call plumbrule_admission with no arguments. Use its native record and state in the report. "
-            + PROMPT_BRIDGE,
-        }
+        envelope["protected_execution"] = _protected_execution(
+            envelope, root, context, workspace.evidence_dir
+        )
         payload, binding = context_packet.protected_payload(request)
         require_turn_input(payload.decode("utf-8"))
         _write(workspace.evidence_dir / "binding.json", binding)

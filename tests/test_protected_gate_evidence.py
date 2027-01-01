@@ -17,7 +17,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from tools import context_packet, protected_gate_evidence as subject, round_evidence
+from tools import context_packet, protected_codex, protected_gate_evidence as subject
+from tools import protected_workspace, round_evidence
 
 
 class SameHeadGateEvidenceTests(unittest.TestCase):
@@ -525,6 +526,90 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(1, subject.main(arguments))
         self.assertIn("actual broker-owned admission", errors.getvalue())
+
+    def test_launch_context_read_commands_keep_the_published_command_independent(self):
+        context = self.directory / "launch context.json"
+        admission = self.directory / "admission.json"
+        log = self.directory / "additional-identities.log"
+        with mock.patch.dict(os.environ, {"EXTRA_GATE_SELECTOR": "fixture"}):
+            self.record = round_evidence.full_gate_run(
+                self.root,
+                ["full regression", "quality gates"],
+                self.command,
+                pythons=[sys.executable, "python3"],
+                executables=["/bin/echo"],
+                environment=["EXTRA_GATE_SELECTOR"],
+                log=log,
+            )
+        self.write_record()
+        envelope = self.context["protected_dispatch"]["envelope"]
+        envelope[subject.ENVELOPE_KEY] = subject.bind(
+            self.root, self.before, self.record_path, log
+        )
+        execution = protected_codex._protected_execution(
+            envelope, self.root, context, self.directory
+        )
+        envelope["protected_execution"] = execution
+        started = datetime.now(UTC).isoformat()
+        self.admission["admission_started_at"] = started
+        self.admission["direct_launch_receipt"]["issued_at"] = started
+        self.rebind()
+        context.write_text(json.dumps(self.context))
+        admission.write_text(json.dumps(self.admission))
+        commands = execution["gate_evidence_read"]
+        self.assertEqual(len(self.record["gates"]), len(commands))
+        for gate, command in zip(self.record["gates"], commands, strict=True):
+            arguments = shlex.split(command)
+            self.assertEqual(
+                [sys.executable, "-B", str(Path(subject.__file__).resolve()), "read"],
+                arguments[:4],
+            )
+            self.assertEqual(str(context), arguments[arguments.index("--context") + 1])
+            self.assertEqual(
+                str(admission), arguments[arguments.index("--admission") + 1]
+            )
+            self.assertEqual(
+                ["EXTRA_GATE_SELECTOR"],
+                [
+                    value
+                    for option, value in zip(arguments, arguments[1:], strict=False)
+                    if option == "--env"
+                ],
+            )
+            command_index = arguments.index("--command") + 1
+            self.assertEqual(
+                "<published gate command you read yourself>", arguments[command_index]
+            )
+            self.assertEqual(gate, arguments[arguments.index("--gate") + 1])
+            arguments[command_index] = shlex.join(self.command)
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(0, subject.main(arguments[3:]))
+            self.assertEqual(self.head, json.loads(output.getvalue())["measured"])
+            arguments[command_index] = "/bin/false"
+            with redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(1, subject.main(arguments[3:]))
+            self.assertIn("independently supplied published command", errors.getvalue())
+
+    def test_absent_or_unreadable_descriptor_keeps_the_original_launch_instructions(self):
+        context = self.directory / "context.json"
+        unmodified = {
+            "route": "fresh-app-server-stdio",
+            "evidence_directory": str(self.directory),
+            "instructions": "First call plumbrule_admission with no arguments. Use its native record and state in the report. "
+            + protected_workspace.PROMPT_BRIDGE,
+        }
+        corrupt = {
+            **self.descriptor,
+            "record": {**self.descriptor["record"], "sha256": "0" * 64},
+        }
+        for envelope in ({}, {subject.ENVELOPE_KEY: {}}, {subject.ENVELOPE_KEY: corrupt}):
+            with self.subTest(envelope=envelope):
+                self.assertEqual(
+                    unmodified,
+                    protected_codex._protected_execution(
+                        envelope, self.root, context, self.directory
+                    ),
+                )
 
     @unittest.skipUnless(sys.platform == "darwin", "needs a native macOS sandbox")
     def test_native_read_only_shell_reads_full_evidence_without_temp_writes(

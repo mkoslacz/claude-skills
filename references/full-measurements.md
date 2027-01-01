@@ -232,15 +232,17 @@ The producer runs once under its existing host gate lock. Do not synthesize a pr
 from a finished run or change/commit the tree afterward. Retain red results as failures; `bind`
 refuses them. Put the exact descriptor object in the launch request's
 `protected_dispatch.envelope.same_head_gate_evidence`, before its payload is generated.
-The protected owner first establishes native admission, then uses its ordinary read-only shell:
+The protected owner first establishes native admission, then uses the launch context's
+`protected_execution.gate_evidence_read` commands in its read-only shell. Replace each
+`--command` placeholder with the published gate command you read independently.
 
 ```text
-python3 -B <toolkit>/tools/protected_gate_evidence.py read --context <launch-context.json> --admission <protected-evidence-directory>/admission.json --gate "full regression" --command '<independently-read-published-command>' --python <python> --executable <tool>
+python3 -B <toolkit>/tools/protected_gate_evidence.py read --context <absolute-launch-context.json> --admission <protected-evidence-directory>/admission.json --gate "full regression" --command '<published gate command you read yourself>' --python <python> --executable <tool> [--env <NAME>]
 ```
 
-Repeat the read for `quality gates` if the same native record labels both gates; it does not
-rerun the block. `--python`, `--executable` and `--env` are repeatable and must independently
-match the producer's full declarations. The output includes the complete log and its hash,
+There is one read per recorded gate, with no rerun of the block. Check the producer's
+suggested `--python`, `--executable` and `--env` names against the published gate before reading.
+The output includes the complete log and its hash,
 native exit, exact measured HEAD and separate execution/verdict owners. Exit zero admits only
 mechanical evidence, never semantic correctness or an independent verdict. Every own reading,
 negative control, falsifiability sample and report-staged gate remains required. Any mismatch

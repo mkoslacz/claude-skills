@@ -601,6 +601,58 @@ def read(
     }
 
 
+def read_commands(
+    root: Path, descriptor: object, context: Path, evidence_directory: Path
+) -> list[str]:
+    """Provide recorded identity names for the verifier to check and supply."""
+    _require(
+        isinstance(descriptor, dict)
+        and descriptor.get("schema") in {SCHEMA, LEGACY_SCHEMA},
+        "same-HEAD gate descriptor is not in the dispatch envelope",
+    )
+    assert isinstance(descriptor, dict)
+    record_file = descriptor["record"]
+    record_bytes = _external(root, Path(record_file["path"]))
+    _require(
+        _digest(record_bytes) == record_file["sha256"],
+        "bound evidence bytes changed",
+    )
+    record = round_evidence._full_gate_record(_json(record_bytes))
+    prefix = [
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        "read",
+        "--context",
+        str(context.resolve()),
+        "--admission",
+        str(evidence_directory / "admission.json"),
+    ]
+    identity = [
+        *(part for name in record["pythons"] for part in ("--python", name)),
+        *(part for name in record["executables"] for part in ("--executable", name)),
+        *(
+            part
+            for name in record["environment"]
+            if name not in round_evidence.FULL_GATE_ENVIRONMENT
+            for part in ("--env", name)
+        ),
+    ]
+    return [
+        shlex.join(
+            [
+                *prefix,
+                "--gate",
+                gate,
+                "--command",
+                "<published gate command you read yourself>",
+                *identity,
+            ]
+        )
+        for gate in record["gates"]
+    ]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="operation", required=True)
