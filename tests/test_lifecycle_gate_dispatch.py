@@ -106,6 +106,21 @@ INLINE_SOURCE = """# Inline repair source
 - Evidence: `uncommitted`
 - Next: `none`
 """
+INLINE_DECISION = """# Operator decisions
+
+## Finding decisions
+
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+| `docs/audits/inline.md#OP-01` | rejected | operator, 2027-01-01 | not worth it | never |
+
+## Handoff
+- Source: `docs/audits/inline.md`
+- Scope: `docs/audits/inline.md#OP-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
 INLINE_GUIDE = """# Guide
 
 ### IMPL-01: Third
@@ -704,6 +719,67 @@ class CycleStateHookTests(unittest.TestCase):
         return self.checked_route(
             root, "--commit-index", *form, "--message-file", str(message)
         )
+
+    def stage(self, root: Path, name: str, text: str) -> None:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+        self.git(root, "add", "--", name)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_checked_route_refuses_a_document_the_check_rejects(self) -> None:
+        root = self.inline_repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        name = "docs/audits/operator-decisions-20270101-0221.md"
+        broken = INLINE_DECISION.replace("OP-01", "OP-99")
+        self.stage(root, name, broken)
+        refused = self.checked_route(root)
+        self.assertEqual(1, refused.returncode, refused.stdout)
+        self.assertIn("COMMIT_DOCUMENT_REJECTED", refused.stderr)
+        self.assertIn(f"ERROR: {name}", refused.stderr)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual([name], dispatch.staged_index_paths(root))
+        # The index is judged: a corrected file that was not staged changes nothing.
+        (root / name).write_text(INLINE_DECISION, encoding="utf-8")
+        self.assertEqual(1, self.checked_route(root).returncode)
+        self.git(root, "add", "--", name)
+        admitted = self.checked_route(root)
+        self.assertEqual(0, admitted.returncode, admitted.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_error_that_is_not_the_document_s_stops_no_correct_one(self) -> None:
+        name = "docs/audits/operator-decisions-20270101-0221.md"
+        broken = INLINE_DECISION.replace("OP-01", "OP-99")
+        for case in ("already committed", "beside the index"):
+            with self.subTest(case):
+                root = self.inline_repository()
+                self.stage(root, "docs/audits/earlier.md", broken)
+                if case == "already committed":
+                    self.git(
+                        *(root, "-c", "core.hooksPath=/dev/null"),
+                        *("commit", "-q", "-m", "an older broken document"),
+                    )
+                else:
+                    self.git(root, "reset", "-q")
+                self.stage(root, name, INLINE_DECISION)
+                admitted = self.checked_route(root)
+                self.assertEqual(0, admitted.returncode, admitted.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_merge_brings_the_other_side_s_documents_unjudged(self) -> None:
+        root = self.inline_repository()
+        main = self.git(root, "symbolic-ref", "--short", "HEAD")
+        quiet = ("-c", "core.hooksPath=/dev/null")
+        self.git(root, "switch", "-q", "-c", "other")
+        self.stage(
+            *(root, "docs/audits/earlier.md"),
+            INLINE_DECISION.replace("OP-01", "OP-99"),
+        )
+        self.git(root, *quiet, "commit", "-q", "-m", "an older broken document")
+        self.git(root, "switch", "-q", main)
+        self.git(root, *quiet, "merge", "-q", "--no-ff", "--no-commit", "other")
+        merged = self.checked_route(root)
+        self.assertEqual(0, merged.returncode, merged.stderr)
+        self.assertEqual(3, len(self.git(root, "log", "-1", "--format=%H %P").split()))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_inline_form_commits_an_in_bound_fix_with_exactly_one_trailer(
@@ -2951,7 +3027,7 @@ class GateCommitTests(unittest.TestCase):
         )
 
         other = "docs/audits/other.md"
-        (self.root / other).write_text(SOURCE_WITH_MARKER)
+        (self.root / other).write_text(SOURCE_WITH_MARKER.replace(self.path, other))
         self.git(self.root, "add", "--", other)
         unchecked = dispatch.admitted_commit(
             self.root, self.message, declared_paths=[other]

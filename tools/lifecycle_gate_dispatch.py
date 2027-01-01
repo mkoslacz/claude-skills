@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import functools
 import importlib.util
 import json
@@ -24,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
@@ -1473,6 +1474,91 @@ def _declared_index(
     return staged
 
 
+@contextlib.contextmanager
+def _staged_clone(root: Path) -> Iterator[Path]:
+    """A throwaway clone whose index and files are exactly the staged tree."""
+
+    from tools import wave_driver
+
+    with tempfile.TemporaryDirectory(
+        prefix="plumbrule-staged-gate-", ignore_cleanup_errors=True
+    ) as scratch:
+        clone = Path(scratch).resolve() / "clone"
+        tree = wave_driver._git(root, "write-tree")
+        wave_driver._git(root, "clone", "--shared", "--quiet", ".", str(clone))
+        wave_driver._git(clone, "read-tree", "-u", "--reset", tree)
+        yield clone
+
+
+def _check_errors(tree: Path) -> set[str]:
+    """What `finding_guard.py check` refuses in ``tree``; empty when it passes."""
+
+    guard = ROOT / "references" / "finding_guard.py"
+    result = subprocess.run(
+        [_PYTHON, str(guard), "check", "--root", str(tree)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return set()
+    said = {line for line in result.stderr.splitlines() if line.startswith("ERROR: ")}
+    return said or {f"ERROR: exit {result.returncode}: {result.stderr.strip()[-400:]}"}
+
+
+def refuse_rejected_documents(root: Path, staged: Sequence[str]) -> None:
+    """Refuse a staged lifecycle document the lossless check rejects.
+
+    Once committed such a document is immutable, so one bad row would stop its cycle
+    for good (measured on 2027-01-01: a `landed` row naming another finding's repair).
+    Only an error these documents bring refuses: what the tree already holds, and what
+    lies uncommitted beside the index, never stops a correct one.
+    """
+
+    from tools import wave_driver
+
+    # A merge brings documents the other parent already committed.
+    merged = wave_driver._git_show_optional(root, "MERGE_HEAD") is not None
+    documents = [
+        path
+        for path in staged
+        if _GUARD_MODULE._lifecycle_path(path)
+        and not (
+            merged
+            and wave_driver._git_show_optional(root, f"MERGE_HEAD:{path}")
+            == wave_driver._git_show_optional(root, f":{path}")
+        )
+    ]
+    if not documents:
+        return
+    beside = wave_driver._git(root, "diff", "--name-only", "--", *documents)
+    here = _check_errors(root)
+    if not beside and not here:
+        return
+    try:
+        with _staged_clone(root) as clone:
+            errors = _check_errors(clone)
+            for path in documents if errors else ():
+                if wave_driver._git_show_optional(clone, f"HEAD:{path}") is None:
+                    wave_driver._git(clone, "rm", "--quiet", "--force", "--", path)
+                else:
+                    wave_driver._git(clone, "checkout", "--quiet", "HEAD", "--", path)
+            brought = sorted(errors - _check_errors(clone)) if errors else []
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(
+            f"WARNING: the staged tree was not checked alone: {error}", file=sys.stderr
+        )
+        brought = sorted(
+            said for said in here if any(path in said for path in documents)
+        )
+    if brought:
+        raise DispatchRefused(
+            "COMMIT_DOCUMENT_REJECTED: nothing was committed, because "
+            "`finding_guard.py check` refuses what is staged and a committed document "
+            "cannot be corrected; fix or unstage it: " + "; ".join(brought)
+        )
+
+
 def admitted_commit(
     root: Path,
     message_file: Path,
@@ -1492,13 +1578,15 @@ def admitted_commit(
     override is structural. `git commit --no-verify` declares nothing and records
     nothing; the returned HEAD is what the round record binds. The route runs no
     gate and never reaches `hooks/pre-commit`, so it also refuses a staged set
-    whose version copies disagree. ``trailer`` is the one the inline form of
+    whose version copies disagree or whose document the lossless check rejects.
+    ``trailer`` is the one the inline form of
     `gated_commit` appends; every other caller passes none.
     """
 
     root = root.resolve()
     staged = _declared_index(root, message_file, declared_paths)
     refuse_disagreeing_version_copies(root, staged)
+    refuse_rejected_documents(root, staged)
     trailers = () if trailer is None else ("--trailer", trailer)
     result = _GUARD_MODULE._git(
         root, "commit", "-F", str(message_file.resolve()), *trailers
@@ -1666,14 +1754,9 @@ def _staged_clone_gate(root: Path, plan: GatePlan, overlays: Sequence[str]) -> i
             f"commits no {round_evidence.INTEGRATION_GATE}"
         )
     _require_consent(root, gate)
-    with tempfile.TemporaryDirectory(
-        prefix="plumbrule-staged-gate-", ignore_cleanup_errors=True
-    ) as scratch:
-        clone = Path(scratch).resolve() / "clone"
+    with contextlib.ExitStack() as held:
         try:
-            tree = wave_driver._git(root, "write-tree")
-            wave_driver._git(root, "clone", "--shared", "--quiet", ".", str(clone))
-            wave_driver._git(clone, "read-tree", "-u", "--reset", tree)
+            clone = held.enter_context(_staged_clone(root))
             wave_driver.apply_gate_overlays(
                 root, clone, wave_driver.validate_gate_overlays(root, overlays)
             )
