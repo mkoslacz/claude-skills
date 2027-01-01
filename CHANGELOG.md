@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.18.1] - 2027-01-01
+
+One repair. It blocked a running cycle.
+
+### Fixed
+- **Lifting a gate was counted as a stall.** A cycle that an operator gate stopped before its first wave could not go on: the row of the gate and the row that lifted it counted as two attempts without progress, so `observe` wrote `stall` and `resume` admitted no work. The stall now counts completed delivery rounds after which nothing left the open set, each round once. A gate, the row that lifts it, a round still running and a second observation of the same round do not count. Two rounds of work without progress stop a cycle as before. `observe`, `resume` and the launch checks read this one rule.
+
+### Known and still open
+- A false `stall` that an older version already wrote into a ledger stays in force. The operator lifts it as any other stall.
+
 ## [16.18.0] - 2027-01-01
 
 One change after two trials that stopped near the end: the operator can agree to a smaller repair before the work starts.
