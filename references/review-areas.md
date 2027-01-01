@@ -90,16 +90,18 @@ C5, never an omission.
   ratio and the longest contiguous comment block against the target repository's own
   median and own distribution — never an absolute ratio:
   `python3 <resolved-toolkit>/tools/review_evidence.py measure --root . --base <base> --head <head>`
-  emits every changed source file's `comment_to_code`, `longest_comment_block` and
+  emits every changed source file's `comment_to_code`, `longest_comment_block`,
+  `changed_comment_block` (the longest block among the added or edited comment lines) and
   `parser` (`python-tokenize` reads comments apart from strings; any other syntax is
   labelled `line-prefix-approximation`) beside `repository_distribution` medians and
   p90 over every tracked source at `head`. A file with no code lines has no ratio and
   is excluded from the median — never a division by zero. For each changed file's
-  longest block past that repository's own tail (twice its median block length),
+  `changed_comment_block` past that repository's own tail (twice its median block length),
   report whether it explains why or restates what; a restated-what block is reported
   with the named function it should become, and a genuine why block past the threshold
   is reported as legitimate, not as a defect. Each such verdict is one
-  `comment_decisions` row of the report's `## Diff review evidence` record.
+  `comment_decisions` row of the report's `## Diff review evidence` record, with that
+  block's own `start` and `lines`; the longest block of the file, when older, takes none.
 - Style consistency, magic numbers extracted to constants
 - SOLID principles (apply proportionally to complexity — don't force patterns on simple code)
 - Functions: single responsibility, few arguments (max 3), keep short (see area 16 for size flags)

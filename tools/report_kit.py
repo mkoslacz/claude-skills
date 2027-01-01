@@ -1580,7 +1580,7 @@ def signed(kit: Path) -> tuple[dict[str, Any], str]:
             root,
         )
         answers["Diff review evidence"] = (
-            f"```json\n{review_evidence.canonical_json(record)}\n```"
+            f"```json\n{review_evidence.report_json(record)}\n```"
         )
     try:
         facts = report_facts.judged(read("facts-draft.json"), answers)

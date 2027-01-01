@@ -19,7 +19,9 @@ from typing import Any
 from collections.abc import Iterable, Mapping, Sequence
 
 LEGACY_MEASUREMENT_SCHEMA = "review-diff-measurement-v1"
-MEASUREMENT_SCHEMA = "review-diff-measurement-v2"
+FULL_LIST_SCHEMA = "review-diff-measurement-v2"
+MEASUREMENT_SCHEMA = "review-diff-measurement-v3"
+SCHEMAS = (LEGACY_MEASUREMENT_SCHEMA, FULL_LIST_SCHEMA, MEASUREMENT_SCHEMA)
 RECORD_SCHEMA = "review-evidence-v1"
 RULES = (
     "Think Before Coding",
@@ -80,6 +82,23 @@ def canonical_json(value: object) -> str:
         json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         + "\n"
     )
+
+
+def report_json(record: Mapping[str, Any]) -> str:
+    """The record for a report: canonical values, one changed file or answer per line."""
+
+    def lay_out(value: object) -> str:
+        if isinstance(value, Mapping):
+            members = (
+                canonical_json(key).strip() + ":" + lay_out(value[key])
+                for key in sorted(value)
+            )
+            return "{" + ",".join(members) + "}"
+        if isinstance(value, list) and value and isinstance(value[0], Mapping):
+            return "[\n" + ",\n".join(canonical_json(i).strip() for i in value) + "\n]"
+        return canonical_json(value).strip()
+
+    return lay_out(record) + "\n"
 
 
 def _git_bytes(root: Path, *arguments: str) -> bytes:
@@ -404,9 +423,14 @@ def source_metrics(
     return metrics
 
 
+#: The block a decision is about: the longest one among the added or edited comment
+#: lines, or in a legacy signed report the longest one of the file.
+COMMENT_BLOCKS = ("changed_comment_block", "longest_comment_block")
+
+
 def comment_block(metrics: Mapping[str, Any]) -> dict[str, Any]:
     """The review target, including the original target in a legacy signed report."""
-    return dict(metrics.get("changed_comment_block", metrics["longest_comment_block"]))
+    return dict(metrics[next(name for name in COMMENT_BLOCKS if name in metrics)])
 
 
 def _fraction(value: str) -> Fraction:
@@ -459,6 +483,15 @@ def _tracked_source_metrics(
             continue
         rows.append(source_metrics(payloads[entry["oid"]], path))
     return rows
+
+
+def _speaks_of_code(path: str) -> bool:
+    """Whether the record lists this changed path; the rest is a count and a digest.
+
+    Reports and saved measurements under `docs/` once made 2,052 of 2,276 rows.
+    """
+    pure = PurePosixPath(path)
+    return pure.parts[0] != "docs" or pure.suffix.lower() in SOURCE_SUFFIXES
 
 
 def measure(
@@ -528,16 +561,31 @@ def measure(
                         if row["base"] is not None
                         else b""
                     )
-                    if schema == MEASUREMENT_SCHEMA
+                    if schema != LEGACY_MEASUREMENT_SCHEMA
                     else None,
                 ),
             }
         )
+    unlisted: dict[str, Any] = {}
+    if schema == MEASUREMENT_SCHEMA:
+        kept_out = [row for row in changed if not _speaks_of_code(str(row["path"]))]
+        changed = [row for row in changed if _speaks_of_code(str(row["path"]))]
+        digest = hashlib.sha256(
+            canonical_json(kept_out).encode("utf-8", "surrogateescape")
+        )
+        unlisted = {
+            "unlisted_paths": {
+                "count": len(kept_out),
+                "rule": "under docs/, no source suffix",
+                "sha256": digest.hexdigest(),
+            }
+        }
     return {
         "schema": schema,
         "base": base_sha,
         "head": head_sha,
         "changed_paths": changed,
+        **unlisted,
         "changed_source": sources,
         "repository_distribution": _distribution(
             _tracked_source_metrics(head_tree, blob_payloads)
@@ -554,14 +602,14 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str], label: str) -> Non
         )
 
 
-def _changed_path_names(measurement: Mapping[str, Any]) -> set[str]:
-    names: set[str] = set()
-    for item in measurement["changed_paths"]:
-        row = dict(item)
-        names.add(str(row["path"]))
-        if row.get("old_path") is not None:
-            names.add(str(row["old_path"]))
-    return names
+def _changed_path_names(root: Path, base: str, head: str) -> set[str]:
+    """Every changed path, listed or not: a judgment may cite a document too."""
+    return {
+        str(name)
+        for row in _changed_paths(root, base, head)
+        for name in (row["path"], row["old_path"])
+        if name is not None
+    }
 
 
 def _validate_shape(record: Mapping[str, Any]) -> tuple[str, str]:
@@ -581,14 +629,16 @@ def _validate_shape(record: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _validate_against(
-    record: Mapping[str, Any], measurement: Mapping[str, Any]
+    record: Mapping[str, Any], measurement: Mapping[str, Any], root: Path
 ) -> dict[str, Any]:
     supplied_measurement = record["measurement"]
     if canonical_json(supplied_measurement) != canonical_json(measurement):
         raise ReviewEvidenceError(
             "review measurement differs from the Git-backed base/head recomputation"
         )
-    changed_names = _changed_path_names(measurement)
+    changed_names = _changed_path_names(
+        root, str(measurement["base"]), str(measurement["head"])
+    )
     judgments = record["judgments"]
     if not isinstance(judgments, list) or len(judgments) != len(RULES):
         raise ReviewEvidenceError("review record needs exactly four ordered judgments")
@@ -646,8 +696,15 @@ def _validate_against(
         start = item["start"]
         lines = item["lines"]
         if start != block["start"] or lines != block["lines"]:
+            field = next(name for name in COMMENT_BLOCKS if name in metrics)
             raise ReviewEvidenceError(
-                f"comment decision for {path} is not bound to its longest measured block"
+                f"comment decision for {path} names start {start}, lines {lines}; "
+                f"its `{field}` is "
+                + (
+                    f"start {block['start']}, lines {block['lines']}"
+                    if block["lines"]
+                    else "empty, so it takes no decision"
+                )
             )
         key = (path, int(lines))
         if key in seen:
@@ -665,11 +722,11 @@ def validate_record(record: Mapping[str, Any], root: Path) -> dict[str, Any]:
 
     base, head = _validate_shape(record)
     schema = record["measurement"].get("schema")
-    if schema not in (LEGACY_MEASUREMENT_SCHEMA, MEASUREMENT_SCHEMA):
+    if schema not in SCHEMAS:
         raise ReviewEvidenceError(
             "review measurement differs from the Git-backed base/head recomputation"
         )
-    return _validate_against(record, measure(root, base, head, schema=schema))
+    return _validate_against(record, measure(root, base, head, schema=schema), root)
 
 
 def extract_record(report_text: str) -> dict[str, Any]:
@@ -735,7 +792,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             measurement = measure(args.root, args.base, args.head)
             value = {"schema": RECORD_SCHEMA, "measurement": measurement, **decisions}
             _validate_shape(value)
-            _validate_against(value, measurement)
+            _validate_against(value, measurement, args.root)
+            print(report_json(value), end="")
+            return 0
         elif args.command == "validate":
             value = validate_record(
                 _load_object(args.record, label="record"), args.root

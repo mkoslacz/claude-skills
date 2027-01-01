@@ -326,6 +326,46 @@ class MeasurementTests(FixtureCase):
                 if identity is not None:
                     self.assertEqual({"blob_oid", "bytes", "sha256"}, set(identity))
 
+    def test_saved_evidence_is_a_count_and_a_digest_the_recomputation_guards(
+        self,
+    ) -> None:
+        (self.root / "docs/runs").mkdir(parents=True)
+        for number in range(40):
+            (self.root / f"docs/runs/{number}.json").write_text(f"{number}\n")
+        (self.root / "docs/conf.py").write_text("VALUE = 1\n")
+        (self.root / "settings.json").write_text("{}\n")
+        head = _commit(self.root, "evidence")
+        full = rev.measure(self.root, self.head, head, schema=rev.FULL_LIST_SCHEMA)
+        self.assertEqual(42, len(full["changed_paths"]))
+        short = rev.measure(self.root, self.head, head)
+        self.assertEqual(
+            ["docs/conf.py", "settings.json"],
+            [row["path"] for row in short["changed_paths"]],
+        )
+        self.assertEqual(40, short["unlisted_paths"]["count"])
+        self.assertEqual(full["changed_source"], short["changed_source"])
+        # Another content of an unlisted file is another digest.
+        (self.root / "docs/runs/7.json").write_text("other\n")
+        other = rev.measure(self.root, self.head, _commit(self.root, "edited"))
+        self.assertEqual(40, other["unlisted_paths"]["count"])
+        self.assertNotEqual(
+            short["unlisted_paths"]["sha256"], other["unlisted_paths"]["sha256"]
+        )
+        # A judgment may still cite a document, and a report with the full list holds.
+        record = valid_record(self.root, self.base, self.head)
+        for judgment in record["judgments"]:
+            judgment["subject"] = "the saved run docs/runs/7.json"
+        record["comment_decisions"] = []
+        for measurement in (short, full):
+            record["measurement"] = measurement
+            self.assertEqual(record, rev.validate_record(record, self.root))
+        record["measurement"] = {
+            **short,
+            "unlisted_paths": {**short["unlisted_paths"], "count": 39},
+        }
+        with self.assertRaises(rev.ReviewEvidenceError):
+            rev.validate_record(record, self.root)
+
     def test_changed_source_excludes_deleted_and_non_source_paths(self) -> None:
         sources = {
             str(row["path"]): row
@@ -788,7 +828,7 @@ class RecordValidationTests(FixtureCase):
         with self.assertRaisesRegex(
             rev.ReviewEvidenceError, "differs from the Git-backed"
         ):
-            rev._validate_against(self.record, measurement)
+            rev._validate_against(self.record, measurement, self.root)
 
     def test_a_record_for_another_diff_refuses(self) -> None:
         record = copy.deepcopy(self.record)
@@ -834,7 +874,7 @@ class RecordValidationTests(FixtureCase):
     def test_comment_decisions_bind_to_the_measured_longest_block(self) -> None:
         moved = copy.deepcopy(self.record)
         moved["comment_decisions"][0]["start"] += 1
-        self.refusal(moved, "not bound to its longest measured block")
+        self.refusal(moved, "its `changed_comment_block` is start 10, lines 6")
         foreign = copy.deepcopy(self.record)
         foreign["comment_decisions"][0]["path"] = "notes.md"
         self.refusal(foreign, "not changed source")
@@ -966,7 +1006,12 @@ class CommandLineTests(FixtureCase):
             ]
         )
         self.assertEqual((0, ""), (status, err))
-        self.assertEqual(rev.canonical_json(record), out)
+        self.assertEqual(record, json.loads(out))
+        # No reader meets the record as one line: each changed file has its own.
+        rows = json.loads(out)["measurement"]["changed_paths"]
+        lines = [line.rstrip(",") for line in out.splitlines()]
+        for row in rows:
+            self.assertIn(rev.canonical_json(row).strip(), lines)
 
         edited = json.loads(out)
         edited["judgments"][0]["decision"] = "unknown"
