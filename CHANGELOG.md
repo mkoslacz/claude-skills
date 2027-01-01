@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.17.1] - 2027-01-01
+
+Six repairs after a trial on a Swift repository. No new step and no new required document.
+
+### Fixed
+- **A small repair with a test was refused in Swift, Java and C# repositories.** Only lower-case test names were known, so `ScannerTests.swift` counted as a third product file. Such files and folders now count as tests, and a refusal lists which files it counted as product and which as tests. Repairs the old count accepted still pass.
+- **The fresh check after a repaired finding did not start.** The instructions promised it, but `launch-verify` refused the repair's commits as undeclared changes. It now takes them without extra flags, and the verifier judges those commits instead of the whole round, as it already did for a repaired card. A repair made before a new attempt's first check no longer narrows that check.
+- **`--commit-index` committed a document that the check had just rejected.** A committed document cannot be corrected, so one bad row could stop a whole cycle. The command now runs the same check first and refuses. Only an error that the staged documents bring stops the commit: older errors, files beside the index and documents that a merge brings from its other side do not.
+- **The operator's limits never reached the agents.** What was forbidden for a run, such as scanning a disk or opening windows, stayed in the order. Write it into `.plumbrule/limits.md` of the repository: writers, the report's author, the verifier, the closing review, the second model and the triage agent now get it word for word. `triage-run.sh` also takes `--limits <file>`. Without the file nothing changes.
+- **The fence around the triage agent and the second model left the system volumes open.** An agent could list the names of hundreds of thousands of real files there. `/System/Volumes` is now closed.
+- **One report held 790 KB of evidence on a single line.** Saved runs and documents under `docs/` are now a count and a checksum instead of a list, and each listed file has its own line. The same record takes 195 KB. Older reports are read and checked as before.
+- **Two messages gave poor advice.** A refused comment decision now names the field, the line and the length it expects. A stray file in the checkout is first to be removed or moved away, not committed.
+
+### Unchanged
+- Older cycles and reports read as before: 96 cycles of this repository, 34 states of a second one and 36 commits of a third give the same result as in 16.17.0.
+
+### Known and still open
+- Finish a running verification before you update: a verifier started on 16.17.0 after a repaired finding does not know the two questions its report now has to answer.
+- The limits are an instruction. Only the triage agent and the second model also work behind a fence, and it still shows the names in `/Applications`, `/Library` and the rest of `/System`.
+- A product class named like `SpeedTest.java` counts as a test.
+
 ## [16.17.0] - 2026-12-31
 
 Four changes after a trial on another repository: old and new versions compared on real data, less work after a small repair, a clearer limit for that repair, and one standing choice of model.
