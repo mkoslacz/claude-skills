@@ -175,7 +175,9 @@ class RepairWavePlanTests(unittest.TestCase):
                     ["duplicate owned path for 'agent-0': 'tests/a.py'"]
                     if expected == (reader, reader)
                     else [],
-                    ownership_errors({"agent-0": [path.rstrip("/") for path in owner.files]}),
+                    ownership_errors(
+                        {"agent-0": [path.rstrip("/") for path in owner.files]}
+                    ),
                 )
 
     def test_shared_files_and_dependencies_keep_agents_together_in_plan_order(
@@ -1930,6 +1932,42 @@ class RoundEvidenceTests(unittest.TestCase):
                 [row["actual_changed_paths"] for row in collection["receipts"]],
             ),
         )
+
+    def test_gap_cli_accepts_an_output_without_an_extension(self) -> None:
+        (self.root / "alpha.txt").write_text("alpha integrated\n")
+        head = self.commit("integrated alpha")
+        output = Path(self.directory.name) / "report-gap"
+        argv = (
+            "gap",
+            "--root",
+            str(self.root),
+            "--guide",
+            "",
+            "--wave",
+            "0",
+            "--base",
+            self.base,
+            "--head",
+            head,
+            "--owner",
+            "orchestrator:gap",
+            "--output",
+            str(output),
+        )
+        status, _, error = self.cli(*argv)
+        self.assertEqual(0, status, error)
+        collection = json.loads(output.read_text())
+        self.assertEqual(head, collection["receipts"][0]["final_head"])
+        self.assertFalse(output.with_name("report-gap-checkout").exists())
+
+        output.unlink()
+        output.with_name("capture-report-gap.json").unlink()
+        checkout = output.with_name("report-gap-checkout")
+        checkout.write_text("existing checkout path\n")
+        status, _, error = self.cli(*argv)
+        self.assertEqual(1, status)
+        self.assertIn("refusing to replace existing gap collection artifact", error)
+        self.assertEqual("existing checkout path\n", checkout.read_text())
 
     def cli(self, *arguments: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()

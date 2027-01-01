@@ -7504,6 +7504,8 @@ def gap_collection(
     artifact_stem = stem.removeprefix("collection-")
     capture_path = output.with_name(f"capture-{artifact_stem}.json")
     checkout = output.with_name(artifact_stem)
+    if checkout == output:
+        checkout = output.with_name(f"{artifact_stem}-checkout")
     if output.exists() or capture_path.exists() or checkout.exists():
         raise RoundEvidenceError(
             f"refusing to replace existing gap collection artifact at {output}; {next_step(ROUTE_GAP)}"
