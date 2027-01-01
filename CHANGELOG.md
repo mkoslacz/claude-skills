@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.18.0] - 2027-01-01
+
+One change after two trials that stopped near the end: the operator can agree to a smaller repair before the work starts.
+
+### Added
+- **A smaller repair agreed before the first wave.** Two trials ended waiting for a word that could have been given at the start: a finished card stayed `partial`, or the closing review raised the part that was left out on purpose. A `narrowed` row in a decision report now names the finding, quotes the operator's own words with their date, and says what will be done and what stays. It closes nothing. The card still needs its verification, and the verifier and the closing review judge it by what was agreed. What stays is listed as a known limitation, and one row brings it back as open work, which only a newer plan can then close. A row without the quote or the date is refused, and neither an agent nor a supervising session may write it for the operator (`references/review-lifecycle.md`).
+
+### Changed
+- **The planner asks for the operator's decisions together, before the first wave.** Each question says what would be done, what would stay and what the planner recommends. The other cards start without waiting.
+
+### Removed
+- For a finding the operator narrowed, the report check no longer holds a verified card to the finding's original count. It still requires that the count rises when another case is planted.
+
+### Unchanged
+- Older cycles read as before: 96 cycles of this repository, 34 states of a second one, 43 commits of a third and 25 of a fourth give the same result as in 16.17.1.
+
+### Known and still open
+- The tool checks that a quote and a date are there, not who said the words or whether they mean yes.
+- A row may also be added after the work started. Nothing refuses it, and a card that was already judged keeps its verdict until it is verified again.
+
 ## [16.17.1] - 2027-01-01
 
 Six repairs after a trial on a Swift repository. No new step and no new required document.
