@@ -2016,6 +2016,7 @@ class Narrowing:
     agreed: str
     rest: str
     restored: str | None = None
+    standing: bool = True
 
 
 def narrowings(artifacts: Iterable[Artifact]) -> dict[str, Narrowing]:
@@ -2036,7 +2037,7 @@ def narrowings(artifacts: Iterable[Artifact]) -> dict[str, Narrowing]:
         for row in (row for table in artifact.triage for row in table):
             ref = _canonical_artifact_path(row[0].strip(" `"))
             if _basket(row) == "repair" and ref in found:
-                found[ref] = replace(found[ref], restored=artifact.path)
+                found[ref] = replace(found[ref], restored=artifact.path, standing=False)
     return found
 
 
@@ -5601,7 +5602,7 @@ def open_findings(
         ):
             # Its card is done; only a listing for a reader names what was left.
             rest = narrowed.get(finding)
-            if root is not None and rest is not None and rest.restored is None:
+            if root is not None and rest is not None and rest.standing:
                 rows.append((KNOWN_LIMITATION, finding, rest.path))
             continue
         cards = [card for group in groups.values() for card in group]

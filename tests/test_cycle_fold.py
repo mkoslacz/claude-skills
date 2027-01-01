@@ -5994,10 +5994,7 @@ class CardWithoutARoundTests(unittest.TestCase):
         self.assertEqual("known limitation", row.split("|")[1].strip(" `"))
         self.assertEqual(1, len(self.guard_rows(cycle, "closed")))
 
-    def test_the_operator_restores_what_the_smaller_repair_left(self) -> None:
-        cycle = self.planned()
-        self.narrowed(cycle)
-        cycle.finish()
+    def restore(self, cycle: Package) -> None:
         restore = DECISION.replace("1500", "1501")
         cycle.put(
             restore,
@@ -6005,12 +6002,32 @@ class CardWithoutARoundTests(unittest.TestCase):
             "\n## Handoff\n- Source: operator\n- Scope: none\n- State: approved\n"
             "- Evidence: operator\n- Next: none\n",
         )
+
+    def test_the_operator_restores_what_the_smaller_repair_left(self) -> None:
+        cycle = self.planned()
+        self.narrowed(cycle)
+        cycle.finish()
+        self.restore(cycle)
         state = cycle.state()
         self.assertIn(identity(OP_2), named(state.owed))
         self.assertEqual((), state.limitations)
         (row,) = self.guard_rows(cycle, "open")
         self.assertEqual("unplanned", row.split("|")[1].strip(" `"))
         self.assertEqual([], self.guard_rows(cycle, "closed"))
+
+    def test_the_operator_restores_scope_and_a_new_plan_verifies_it(self) -> None:
+        cycle = self.planned()
+        self.narrowed(cycle)
+        cycle.finish()
+        self.restore(cycle)
+        guide = "docs/impl-guides/full-guide-20260101-1502.md"
+        cycle.replan(SOURCE, OP_2, guide=guide)
+        cycle.delivery(
+            2, {f"{guide}#IMPL-1": "verified"}, touch=("src/1.py",), guide=guide
+        )
+        state = cycle.state()
+        self.assertNotIn(identity(OP_2), state.cycle.opened)
+        self.assertEqual((), state.limitations)
 
     def test_a_smaller_repair_needs_the_operators_words_and_their_date(self) -> None:
         for words in ('operator: "tak"', "operator, 2026-12-31", "supervising session"):

@@ -1603,7 +1603,7 @@ def _narrowed_field(
     found = {
         ref: narrowing
         for ref, narrowing in guard.read_narrowings(root).items()
-        if narrowing.restored is None
+        if narrowing.standing
     }
     if found and guide is not None:
         text = round_close.artifact_file(root, guide).read_text(encoding="utf-8")

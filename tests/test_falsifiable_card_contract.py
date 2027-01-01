@@ -8583,6 +8583,7 @@ class StagedFindingClassTests(unittest.TestCase):
             )
             defects.extend(f"{relative}: {error}" for error in binding_errors)
             if guide is not None:
+                narrowings = report_preflight._guard().read_narrowings(target)
                 defects.extend(
                     f"{relative}: {defect}"
                     for defect in report_preflight.class_sweep_errors(
@@ -8590,7 +8591,9 @@ class StagedFindingClassTests(unittest.TestCase):
                         role="verification",
                         guide_text=guide,
                         sources=sources,
-                        narrowed=report_preflight._guard().read_narrowings(target),
+                        narrowed={
+                            ref for ref, rest in narrowings.items() if rest.standing
+                        },
                     )
                 )
         self.assertEqual(defects, [])
@@ -9075,6 +9078,26 @@ class StagedFindingClassTests(unittest.TestCase):
                     return_value=target,
                 ),
             ):
+                with self.assertRaisesRegex(AssertionError, "Value now"):
+                    self.test_staged_verification_reports_have_class_and_control_readings()
+                handoff = (
+                    "\n## Handoff\n- Source: operator\n- Scope: none\n- State: approved\n"
+                    "- Evidence: operator\n- Next: none\n"
+                )
+                decision = target / "docs/audits/operator-decisions-20260101-1500.md"
+                decision.write_text(
+                    "## Finding decisions\n\n| Finding | Decision | Confirmed by | Agreed | Rest |\n"
+                    "|---|---|---|---|---|\n"
+                    f'| `{source_path}#CR-01` | narrowed | operator, 2026-01-01: "just the first one" | '
+                    "fix first | two stay |\n" + handoff,
+                    encoding="utf-8",
+                )
+                self.test_staged_verification_reports_have_class_and_control_readings()
+                decision.with_name("operator-decisions-20260101-1501.md").write_text(
+                    "## Triage notes\n\n| Finding | Basket |\n|---|---|\n"
+                    f"| `{source_path}#CR-01` | repair |\n" + handoff,
+                    encoding="utf-8",
+                )
                 with self.assertRaisesRegex(AssertionError, "Value now"):
                     self.test_staged_verification_reports_have_class_and_control_readings()
                 report.write_text(

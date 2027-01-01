@@ -4284,7 +4284,7 @@ def fold(
     ) + tuple(
         f"{ref}: known limitation in {rest.path}: {rest.rest}; the operator can restore it"
         for ref, rest in sorted(facts.analysis.narrowings.items())
-        if ref in cycle.carded - cycle.opened - cycle.decided.keys()
+        if rest.standing and ref in cycle.carded - cycle.opened - cycle.decided.keys()
     )
     uncarded = [ref for ref in uncarded if ref not in limits]
     low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]
