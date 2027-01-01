@@ -266,7 +266,7 @@ How the releasing session, which `toolkit-repair` step 9 names, releases.
     - a new **patch** release by G-162's sequence.
   - *It still needs a fresh operator answer for:*
     - a minor or major version;
-    - a proposed decision row (`rejected`, `discharged`, or a `landed` row outside the inline-repair standing authorization);
+    - a proposed decision row (`rejected`, `discharged`, `narrowed`, or a `landed` row outside the inline-repair standing authorization);
     - a scope change beyond the reported problem;
     - anything in a consumer repository;
     - any change to the operator's settings, permissions, global instructions, memory or vault;

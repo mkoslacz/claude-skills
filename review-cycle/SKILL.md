@@ -311,7 +311,7 @@ costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path.
 
 Six gates, enumerated; each ends the run `blocked` with complete state and an operator question:
 
-1. **A proposed decision row (`rejected`, `discharged`, or `landed`).** Only an operator-confirmed
+1. **A proposed decision row (`rejected`, `discharged`, `landed`, or `narrowed`).** Only an operator-confirmed
    row closes a finding; when `references/inline-repair.md` admits a fix, its row is no proposal.
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
 3. **A scope change.** Do not adopt beyond target lineage.

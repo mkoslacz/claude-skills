@@ -575,7 +575,7 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
         self.assertIsNotNone(vocabulary_row)
         assert vocabulary_row is not None
         decision_vocabulary = set(re.findall(r"`([a-z]+)`", vocabulary_row.group(1)))
-        self.assertEqual(len(decision_vocabulary), 3)
+        self.assertEqual(len(decision_vocabulary), 4)
         for surface_name, surface in (
             ("normative list", gates),
             ("emitted table", "\n".join(plan_rows)),

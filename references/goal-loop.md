@@ -293,7 +293,7 @@ verify i outcome. Zastój odczytaj z resume, które stosuje bieżący stall_wind
 SUKCES tylko po dokładnym `"cycle_complete":true` z round_close.py resume.
 BLOCKED kończy Goal, gdy resume podaje `"next_attempt":null` i powód w next_action: limit,
 zastój, bramka lub sprzeczność. Podaj powód, otwarte cele i krok dla operatora z resume.
-proposed decision (rejected/discharged/landed)/version bump/scope change/decision-needed
+proposed decision (rejected/discharged/landed/narrowed)/version bump/scope change/decision-needed
 card/non-converging subject/paperwork gate: BLOCKED i pytanie do operatora. Próba, która nie zrealizowała żadnej karty, kończy bieg z powodem.
 Sam brak kolejnej próby nie kończy Goal, gdy bieżący verify lub outcome jest do wykonania.
 ```
