@@ -6029,6 +6029,22 @@ class CardWithoutARoundTests(unittest.TestCase):
         self.assertNotIn(identity(OP_2), state.cycle.opened)
         self.assertEqual((), state.limitations)
 
+    def test_a_second_smaller_repair_needs_work_after_the_operator_restores_scope(
+        self,
+    ) -> None:
+        cycle = self.planned()
+        self.narrowed(cycle)
+        decision = cycle.text(DECISION)
+        cycle.finish()
+        self.restore(cycle)
+        cycle.put(DECISION.replace("1500", "1502"), decision)
+        state = cycle.state()
+        self.assertIn(identity(OP_2), named(state.owed))
+        self.assertEqual((), state.limitations)
+        (row,) = self.guard_rows(cycle, "open")
+        self.assertEqual("unplanned", row.split("|")[1].strip(" `"))
+        self.assertEqual([], self.guard_rows(cycle, "closed"))
+
     def test_a_smaller_repair_needs_the_operators_words_and_their_date(self) -> None:
         for words in ('operator: "tak"', "operator, 2026-12-31", "supervising session"):
             with self.subTest(words):

@@ -2009,7 +2009,7 @@ _DATE = re.compile(r"\b(?:\d{4}-\d\d-\d\d|\d{1,2}\.\d\d\.\d{4})\b")
 
 @dataclass(frozen=True)
 class Narrowing:
-    """A smaller repair the operator agreed to, and the decision that took it back."""
+    """The latest agreement to a smaller repair and the last restoration of scope."""
 
     path: str
     words: str
@@ -2020,7 +2020,7 @@ class Narrowing:
 
 
 def narrowings(artifacts: Iterable[Artifact]) -> dict[str, Narrowing]:
-    """The newest `narrowed` row of each finding, with a later row that restores it.
+    """The newest `narrowed` row of each finding, with its last restoration.
 
     The operator restores the rest the way a known limitation is restored: a triage row
     with the basket `repair` in a later `operator-decisions-*.md` report.
@@ -2029,8 +2029,14 @@ def narrowings(artifacts: Iterable[Artifact]) -> dict[str, Narrowing]:
     active = [item for item in artifacts if item.active]
     for artifact in sorted(active, key=lambda item: _plan_stamp(item.path) or ""):
         for ref, (words, agreed, rest) in artifact.narrowed.items():
-            found[_canonical_artifact_path(ref)] = Narrowing(
-                artifact.path, words, agreed, rest
+            ref = _canonical_artifact_path(ref)
+            previous = found.get(ref)
+            found[ref] = Narrowing(
+                artifact.path,
+                words,
+                agreed,
+                rest,
+                restored=previous.restored if previous else None,
             )
         if not Path(artifact.path).name.startswith("operator-decisions-"):
             continue
