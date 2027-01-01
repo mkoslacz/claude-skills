@@ -1083,6 +1083,7 @@ the file-ownership discipline that makes an isolated guide execution wave mergea
    `AGENTS.md`, and anything else no single card owns.
 4. **Agents do not commit, stash, checkout, branch, or reset.** They edit their own files, run only
    the checks scoped to their work, and report.
+   If set, `PLUMBRULE_WRITER_CHECKS_DIR` must name an absolute directory writable in the writer's sandbox.
 5. **The orchestrator integrates serially** in a stated order, running the gates between
    integrations, and makes every commit.
 

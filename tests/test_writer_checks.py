@@ -2280,18 +2280,64 @@ class LedgerSafetyTests(WriterChecksCase):
         first = Path("/records/run-1/briefs/agent2-workstream-B.brief.txt")
         relaunch = Path("/records/run-2/briefs/agent2-workstream-B.brief.txt")
         other_guide = Path("/records/other/briefs/agent2-workstream-B.brief.txt")
-        paths = {
-            subject.ledger_path(brief, "Agent 2")
-            for brief in (first, relaunch, other_guide)
-        }
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.scratch)}, clear=True):
+            paths = {
+                subject.ledger_path(brief, "Agent 2")
+                for brief in (first, relaunch, other_guide)
+            }
+            self.assertEqual(
+                subject.ledger_path(first, "Agent 2"),
+                subject.ledger_path(first, "Agent 2"),
+            )
         self.assertEqual(len(paths), 3)
-        self.assertEqual(
-            subject.ledger_path(first, "Agent 2"),
-            subject.ledger_path(first, "Agent 2"),
-        )
         self.assertEqual(
             {path.parent for path in paths}, {Path("/tmp/plumbrule-writer-checks")}
         )
+
+    def test_absolute_override_moves_the_ledger(self) -> None:
+        brief = self.scratch / "writer.brief.txt"
+        destination = self.scratch / "writer-ledgers"
+        with mock.patch.dict(os.environ, {}, clear=True):
+            default = subject.ledger_path(brief, "Agent 2")
+        with mock.patch.dict(
+            os.environ, {"PLUMBRULE_WRITER_CHECKS_DIR": str(destination)}
+        ):
+            self.assertEqual(
+                subject.ledger_path(brief, "Agent 2"), destination / default.name
+            )
+
+    def test_existing_ledgers_take_precedence_including_native_admission(self) -> None:
+        legacy = self.scratch / "legacy"
+        legacy.mkdir()
+        destination = self.scratch / "writer-ledgers"
+        for suffix in (".jsonl", ".start-native.jsonl"):
+            with (
+                self.subTest(suffix=suffix),
+                mock.patch.object(subject, "LEDGER_ROOT", legacy),
+            ):
+                brief = self.scratch / f"writer{suffix}.brief.txt"
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    existing = subject.ledger_path(brief, "Agent 2").with_suffix(suffix)
+                with mock.patch.dict(
+                    os.environ, {"PLUMBRULE_WRITER_CHECKS_DIR": str(destination)}
+                ):
+                    self.assertEqual(
+                        subject.ledger_path(brief, "Agent 2").with_suffix(suffix),
+                        destination / existing.name,
+                    )
+                    existing.write_text('{"legacy": true}\n', encoding="utf-8")
+                    selected = subject.ledger_path(brief, "Agent 2").with_suffix(suffix)
+                    self.assertEqual(selected, existing)
+                    self.assertEqual(
+                        selected.read_text(encoding="utf-8"), '{"legacy": true}\n'
+                    )
+
+    def test_relative_override_names_the_environment_variable(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"PLUMBRULE_WRITER_CHECKS_DIR": "relative"}),
+            self.assertRaisesRegex(ValueError, "PLUMBRULE_WRITER_CHECKS_DIR"),
+        ):
+            subject.ledger_path(self.scratch / "writer.brief.txt", "Agent 2")
 
 
 class CorpusLedgerTests(WriterChecksCase):

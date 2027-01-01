@@ -14,8 +14,8 @@ check actually met; a sandbox setting such as ``network_access`` is never read
 as one. A check that did not run is pending for ``final-integration``: this
 module never reports it as passed and never as a product failure, and it never
 executes a pending check outside the sandbox — the integrator reads the list and
-runs what it admits. The ledger is one launch's scratch record under ``/tmp``,
-never lifecycle state and never evidence of a verdict.
+runs what it admits. The ledger is one launch's scratch record, under ``/tmp`` by
+default, never lifecycle state and never evidence of a verdict.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-#: Where `tools/wave_driver.py` places each writer launch's ledger: writable in
+#: The default location for each writer launch's ledger: writable in
 #: the delegated `workspace-write` sandbox and readable by the orchestrator.
 LEDGER_ROOT = Path("/tmp/plumbrule-writer-checks")
 PENDING_OWNER = "final-integration"
@@ -198,7 +198,16 @@ def ledger_path(brief: Path, agent: str) -> Path:
 
     digest = hashlib.sha256(str(brief).encode("utf-8")).hexdigest()[:16]
     slug = "".join(char if char.isalnum() else "-" for char in agent.lower())
-    return LEDGER_ROOT / f"{digest}-{slug.strip('-') or 'agent'}.jsonl"
+    legacy = LEDGER_ROOT / f"{digest}-{slug.strip('-') or 'agent'}.jsonl"
+    override = os.environ.get("PLUMBRULE_WRITER_CHECKS_DIR")
+    if override is None:
+        return legacy
+    directory = Path(override)
+    if not directory.is_absolute():
+        raise ValueError("PLUMBRULE_WRITER_CHECKS_DIR must be an absolute path")
+    if legacy.exists() or legacy.with_suffix(".start-native.jsonl").exists():
+        return legacy
+    return directory / legacy.name
 
 
 def _now() -> str:
