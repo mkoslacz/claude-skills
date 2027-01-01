@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 import unittest
 from unittest import mock
 
@@ -2880,6 +2881,159 @@ print("nested-config-stable", config_path.read_bytes() == before)
         self.assertEqual(seen, [3.5])
         self.assertEqual(payload["child_timeout_seconds"], 3.5)
 
+    def _run_probe_batch_with_xcrun(
+        self,
+        commands: tuple[str, ...],
+        xcrun: Callable[..., subprocess.CompletedProcess[str]],
+    ) -> tuple[list[object], int, dict[str, Any]]:
+        specs = {
+            f"spec-{index}.json": json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": f"probe-{index}",
+                            "target_path": "owned.txt",
+                            "payload_old": "committed owner bytes\n",
+                            "payload_new": "changed owner bytes\n",
+                            "command": command,
+                            "predicted_reddened_tests": [],
+                            "green_control": "check batch setup",
+                        }
+                    ]
+                }
+            ).encode()
+            for index, command in enumerate(commands)
+        }
+        events: list[object] = []
+        run = subprocess.run
+
+        def capture(
+            argv: Sequence[str], **kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            if argv[0] == "/usr/bin/xcrun":
+                events.append((tuple(argv[1:]), kwargs["env"].get("SDKROOT")))
+                self.assertGreater(kwargs["timeout"], 0)
+                self.assertTrue(
+                    {"DEVELOPER_DIR", "TOOLCHAINS", "xcrun_nocache"}.isdisjoint(
+                        kwargs["env"]
+                    )
+                )
+                return xcrun(argv, **kwargs)
+            return run(argv, **kwargs)
+
+        def child(
+            argv: Sequence[str], **_kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            events.append(argv[argv.index("--spec") + 1])
+            return subprocess.CompletedProcess(argv, 0, "probe result", "")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                dict.fromkeys(
+                    ("DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "xcrun_nocache"),
+                    "inherited",
+                ),
+            ),
+            mock.patch.object(subprocess, "run", side_effect=capture),
+            mock.patch.object(_ScratchWorkspace, "run", side_effect=child),
+            mock.patch.object(
+                scratch_workspace,
+                "_validated_probe_evidence",
+                return_value={
+                    "counters": {"command_actions": 2, "restorations_verified": 1}
+                },
+            ),
+        ):
+            status, payload = scratch_workspace._run_probes(
+                repository=self.repository,
+                ref=self.base_sha,
+                owner="worker:xcrun",
+                specs=tuple(specs),
+                overlays=(),
+                limits=_TEST_CAPACITY,
+                temporary_root=self.platform_temp,
+                generated_specs=specs,
+            )
+        return events, status, payload
+
+    def test_swift_batches_warm_both_sdk_spellings_once_before_any_child(self) -> None:
+        sdk = self.temp_root / "MacOSX27.3.sdk"
+        alias = sdk.with_name("MacOSX.sdk")
+        alias.mkdir()
+        (alias / "SDKSettings.json").write_text('{"Version": "27.3"}', encoding="utf-8")
+        sdk.symlink_to(alias, target_is_directory=True)
+        queries = (
+            ("--show-sdk-platform-path",),
+            *(
+                ("--find", tool)
+                for tool in ("swift", "vtool", "xctest", "metal", "git", "clang")
+            ),
+        )
+        for commands, paths in (
+            (("swift test", "xcrun swift test"), (sdk, alias)),
+            (
+                ("python3 -m unittest && ./swift test", "python3 -m unittest"),
+                (alias, sdk),
+            ),
+            (("python3 -m unittest swift", "python3 -m unittest"), ()),
+        ):
+            with self.subTest(commands=commands):
+                response = subprocess.CompletedProcess(
+                    ["/usr/bin/xcrun"], 0, f"{(paths or (sdk,))[0]}\n", ""
+                )
+                expected_queries = (
+                    [
+                        (("--sdk", "macosx", "--show-sdk-path"), None),
+                        *((query, str(path)) for path in paths for query in queries),
+                    ]
+                    if paths
+                    else []
+                )
+                events, status, payload = self._run_probe_batch_with_xcrun(
+                    commands, mock.Mock(return_value=response)
+                )
+                self.assertEqual(status, 0, payload["error"])
+                self.assertEqual(
+                    events, [*expected_queries, "spec-0.json", "spec-1.json"]
+                )
+
+    def test_failed_or_timed_out_xcrun_leaves_probe_results_unchanged(self) -> None:
+        sdk = self.temp_root / "MacOSX27.3.sdk"
+        failed = subprocess.CompletedProcess(["/usr/bin/xcrun"], 1, "", "xcrun error")
+        found = subprocess.CompletedProcess(["/usr/bin/xcrun"], 0, f"{sdk}\n", "")
+        for responses, query_count in (
+            ([failed], 1),
+            ([FileNotFoundError()], 1),
+            ([OSError()], 1),
+            ([subprocess.TimeoutExpired("xcrun", 5)], 1),
+            (
+                [found, failed, subprocess.TimeoutExpired("xcrun", 5), *([found] * 12)],
+                15,
+            ),
+        ):
+            with self.subTest(responses=responses):
+                events, status, payload = self._run_probe_batch_with_xcrun(
+                    ("swift test",), mock.Mock(side_effect=responses)
+                )
+                self.assertEqual(status, 0, payload["error"])
+                self.assertEqual(
+                    events[0], (("--sdk", "macosx", "--show-sdk-path"), None)
+                )
+                self.assertEqual(len(events), query_count + 1)
+                self.assertEqual(events[-1], "spec-0.json")
+                self.assertIsNone(payload["error"])
+                (result,) = payload["results"]
+                self.assertEqual(
+                    (
+                        result["returncode"],
+                        result["stdout"],
+                        result["stderr"],
+                        result["evidence_error"],
+                    ),
+                    (0, "probe result", "", None),
+                )
+
     def test_a_spec_also_derived_from_the_diff_is_declared_exactly_once(self) -> None:
         """The spec exclusion, not the exactly-once rule, decides a doubly-named path."""
         (self.repository / "dual-spec.json").write_text(
@@ -3038,6 +3192,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             node_test_path,
             _baseline_rule,
             python_test_path,
+            _uses_swift,
         ) = scratch_workspace._probe_spec_tools(runner)
 
         self.assertTrue(node_test_path(Path("suite/real.test.cjs")))
@@ -3099,6 +3254,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             node_test_path,
             _baseline_rule,
             python_test_path,
+            _uses_swift,
         ) = scratch_workspace._probe_spec_tools(runner)
 
         self.assertTrue(python_test_path(Path("trial/part/test_mod.py")))

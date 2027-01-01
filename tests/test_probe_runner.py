@@ -5412,6 +5412,7 @@ class SwiftTestInventoryTests(unittest.TestCase):
                 """import json, os, sys
 from pathlib import Path
 print(json.dumps(sys.argv[1:]))
+print(json.dumps([os.environ.get('xcrun_nocache'), os.environ.get('xcrun_verbose')]))
 if '-timeout-fixture' in sys.argv:
     import time
     time.sleep(10)
@@ -5473,6 +5474,11 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
                                 all(not Path(path).exists() for path in paths)
                             )
                             args = json.loads(step.output.splitlines()[0])
+                            if Path(step.argv[0]).name == "xcrun":
+                                self.assertEqual(args[0], "--no-cache")
+                            self.assertEqual(
+                                json.loads(step.output.splitlines()[1]), [None, "1"]
+                            )
                             flag = "-derivedDataPath" if xcode else "--scratch-path"
                             self.assertEqual(
                                 sum(

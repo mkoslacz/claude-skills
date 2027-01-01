@@ -5040,6 +5040,7 @@ def _probe_spec_tools(
     NodeTestPathPredicate,
     ProbeBaselineInheritance,
     PythonTestPathPredicate,
+    Callable[[bytes, str], bool],
 ]:
     """Load the installed runner's pure validators and plan rule, never its CLI route."""
     module_name = "_codex_managed_probe_runner_schema"
@@ -5068,6 +5069,7 @@ def _probe_spec_tools(
     swift_test_path = getattr(module, "is_swift_test_path", None)
     node_test_path_candidate = getattr(module, "is_node_test_path", None)
     python_test_path_candidate = getattr(module, "is_python_test_path", None)
+    swift_usage_candidate = getattr(module, "spec_uses_swift", None)
     baseline_inheritance_candidate = getattr(
         module, "baseline_inheritance_allowed", None
     )
@@ -5078,6 +5080,7 @@ def _probe_spec_tools(
         or not callable(node_test_path_candidate)
         or not callable(python_test_path_candidate)
         or not callable(baseline_inheritance_candidate)
+        or not callable(swift_usage_candidate)
     ):
         raise ScratchWorkspaceSafetyError(
             "installed toolkit probe runner lacks the pure preflight selection validators"
@@ -5221,6 +5224,7 @@ def _probe_spec_tools(
         node_test_path,
         baseline_inheritance,
         python_test_path,
+        swift_usage_candidate,
     )
 
 
@@ -6258,6 +6262,46 @@ def _derive_diff_overlay_paths(
     return tuple(derived)
 
 
+def _warm_swift_xcrun_cache() -> None:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "xcrun_nocache"}
+    }
+
+    def query(*args: str) -> str:
+        try:
+            result = subprocess.run(
+                ["/usr/bin/xcrun", *args],
+                env=env,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    sdk_path = query("--sdk", "macosx", "--show-sdk-path")
+    if not sdk_path:
+        return
+    sdk = Path(sdk_path)
+    sdk_paths = [sdk]
+    if sdk.name != "MacOSX.sdk":
+        sdk_paths.append(sdk.with_name("MacOSX.sdk"))
+    else:
+        # Some Xcode installs put the SDK at the unversioned path and link to it.
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+            settings = json.loads((sdk / "SDKSettings.json").read_bytes())
+            sdk_paths.append(sdk.with_name(f"MacOSX{settings['Version']}.sdk"))
+    for path in sdk_paths:
+        env["SDKROOT"] = os.fspath(path)
+        query("--show-sdk-platform-path")
+        for tool in ("swift", "vtool", "xctest", "metal", "git", "clang"):
+            query("--find", tool)
+
+
 def _run_probes(
     *,
     repository: str | os.PathLike[str],
@@ -6430,6 +6474,7 @@ def _run_probes(
             node_test_path,
             baseline_inheritance_rule,
             python_test_path,
+            spec_uses_swift,
         ) = _probe_spec_tools(runner)
         spec_paths = tuple(_safe_relative_path(path) for path in specs)
         overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
@@ -6471,6 +6516,7 @@ def _run_probes(
                 "spec and overlay paths must be declared exactly once"
             )
         selections = {}
+        uses_swift = False
         for spec in spec_paths:
             source_spec = (
                 generated_documents[spec]
@@ -6486,6 +6532,7 @@ def _run_probes(
                 raise ScratchWorkspaceSafetyError(
                     "invalid probe spec before allocation: " + "; ".join(errors)
                 )
+            uses_swift = uses_swift or spec_uses_swift(source_spec, spec.as_posix())
         refused = [
             spec.as_posix()
             for spec, selection in selections.items()
@@ -6543,6 +6590,8 @@ def _run_probes(
     assert workspace is not None
     try:
         with workspace:
+            if uses_swift:
+                _warm_swift_xcrun_cache()
             for index, spec in enumerate(spec_paths):
                 grouping_requested = grouped_specs.get(spec, False)
                 expected_mode = "grouped" if grouping_requested else "singleton"

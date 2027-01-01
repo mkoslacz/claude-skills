@@ -1088,6 +1088,15 @@ def spec_requirements(
     return tuple(spec.errors), tuple(probe.target_path for probe in spec.probes)
 
 
+def spec_uses_swift(data: bytes, source: str) -> bool:
+    """Read Swift runner names using the managed command parser."""
+    return any(
+        _runner_name(argv[0]) in SWIFT_COMMAND_NAMES
+        for probe in parse_spec_bytes(data, source).probes
+        for argv in command_argv(probe.command, managed=True)[1]
+    )
+
+
 def load_spec(path: Path) -> Spec:
     """Read the spec, reporting one error per unusable probe rather than raising."""
     try:
@@ -3250,7 +3259,6 @@ def _run(
                         # atomic build writes when dirhelper cannot supply its own path.
                         "DIRHELPER_USER_DIR_SUFFIX": os.fspath(segment_temp),
                         "xcrun_verbose": "1",
-                        "xcrun_nocache": "1",
                     }
                 except (RuntimeError, ValueError) as error:
                     return finished(
