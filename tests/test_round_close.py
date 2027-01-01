@@ -23,7 +23,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -1149,6 +1149,15 @@ class RoundCloseObserveTests(GitFixture):
             *extra,
         )
 
+    def test_returned_snapshot_is_a_previous_path_from_outside_the_repository(self):
+        first = self.observe(0)
+        self.write_report("second-report.md")
+        self.commit("one finding enters")
+        with chdir(self.directory):
+            second = self.observe(1, "--previous", first["snapshot"])
+        self.assertEqual([SECOND_REPORT_REF], second["entered"])
+        self.assertFalse(Path(first["snapshot"]).is_absolute())
+
     def test_a_predecessor_this_ledger_never_recorded_is_refused(self) -> None:
         # Another cycle's snapshot, or any set this ledger did not observe at
         # O(n-1), would turn the next left/entered into a reading of that set.
@@ -1208,7 +1217,7 @@ class RoundCloseObserveTests(GitFixture):
         self.commit("the open set moves after O(0) was retained")
         self.assertEqual(
             "round close blocked: observe/snapshot: "
-            f"`{first['snapshot']}` already retains another open set "
+            f"`{(self.root / first['snapshot']).resolve()}` already retains another open set "
             f"(`{first['digest']}`); an observation never rewrites one"
             f"{tail(subject.NEXT_OBSERVE)}\n",
             refuses(self, *self.observe_argv(0)),
@@ -1393,7 +1402,7 @@ class RoundCloseObserveTests(GitFixture):
 
     def test_each_observation_retains_the_snapshot_the_next_one_consumes(self) -> None:
         first = self.observe(0)
-        retained = Path(first["snapshot"])
+        retained = self.root / first["snapshot"]
         self.assertEqual(
             (
                 self.root

@@ -837,7 +837,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             self.assertEqual(before, ledger.read_bytes())
             self.assertFalse((self.root / subject.EVIDENCE_ROOT).exists())
             result = succeeds(self, *observe, *flags)
-        self.assertTrue(Path(result["snapshot"]).is_file())
+        self.assertTrue((self.root / result["snapshot"]).is_file())
         self.helper.commit()
         code, out, err = self.public(paths["g1"], paths["v6"], *flags)
         self.assertEqual(code, 0, err)

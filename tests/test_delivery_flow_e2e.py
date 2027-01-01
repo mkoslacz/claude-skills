@@ -2196,13 +2196,12 @@ class DeliveryFlowFixture(unittest.TestCase):
         return self.step(path, "observe", "round_close.py", *args)
 
     def commit_observation(self, result: dict[str, Any]) -> None:
-        snapshot = Path(result["snapshot"])
         git(
             self.root,
             "add",
             "--",
             self.ledger,
-            snapshot.resolve().relative_to(self.root.resolve()).as_posix(),
+            result["snapshot"],
         )
         git(self.root, "commit", "--quiet", "--message", "fixture observation")
 

@@ -10,8 +10,10 @@ import hashlib
 import json
 import subprocess
 import re
+import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -2336,28 +2338,50 @@ class DecidedInCycleClosingTests(unittest.TestCase):
             )
             fixture.commit("retain stages")
             previous = subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-1.json"
-            status, out, err = drive(
-                *("observe", "--root", str(fixture.root)),
-                *("--ledger", str(fixture.ledger), "--guide", fixture.guide),
-                *("--iter", "2", "--delivery-round", "1", "--phase", "outcome"),
-                *("--round-cost", "1", "--progress", "measured", "--gate", "PASS"),
-                *("--terminator", "success"),
-                *("--previous", str(fixture.root / previous)),
-                *("--outcome", fixture.outcome, "--outcome", fixture.second_outcome),
-            )
+            with chdir(fixture.root.parent):
+                status, out, err = drive(
+                    *("observe", "--root", str(fixture.root)),
+                    *("--ledger", str(fixture.ledger), "--guide", fixture.guide),
+                    *("--iter", "2", "--delivery-round", "1", "--phase", "outcome"),
+                    *("--round-cost", "1", "--progress", "measured", "--gate", "PASS"),
+                    *("--terminator", "success"),
+                    *("--previous", str(fixture.root / previous)),
+                    *("--outcome", fixture.outcome, "--outcome", fixture.second_outcome),
+                )
             row = fixture.ledger.read_text().partition("| 2 |")[2].split("\n")[0]
             self.assertEqual(0, status, err)
             result = json.loads(out)
             self.assertEqual("appended", result["stage_row"]["stages"]["state"])
-            paths = (fixture.ledger, stages, Path(result["snapshot"]))
+            paths = (
+                result["ledger"]["register"],
+                result["stage_row"]["stages"]["register"],
+                result["snapshot"],
+            )
+            dispatched = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(subject.__file__).with_name("lifecycle_gate_dispatch.py")),
+                    "--root",
+                    str(fixture.root),
+                    *(part for path in paths for part in ("--path", path)),
+                ],
+                cwd=fixture.root.parent,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotIn(
+                "path is absolute or not normalized",
+                dispatched.stdout + dispatched.stderr,
+            )
             subprocess.run(
-                result["commit_command"], shell=True, check=True, capture_output=True
+                result["commit_command"],
+                cwd=fixture.root.parent,
+                shell=True,
+                check=True,
+                capture_output=True,
             )
             self.assertEqual(
-                {
-                    path.resolve().relative_to(fixture.root.resolve()).as_posix()
-                    for path in paths
-                },
+                set(paths),
                 set(
                     git(
                         fixture.root,

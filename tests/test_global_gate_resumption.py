@@ -636,7 +636,7 @@ class ObservedGlobalGateTests(TestCase):
         self.assertEqual(0, code, err)
         observed = json.loads(out)
         self.assertEqual((1, 1), (observed["iteration"], observed["delivery_round"]))
-        snapshot = Path(observed["snapshot"])
+        snapshot = chain.root / observed["snapshot"]
         self.assertTrue(
             snapshot.as_posix().endswith("/round-1/ledger-open-refs-1.json")
         )

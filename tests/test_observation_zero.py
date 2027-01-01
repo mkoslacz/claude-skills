@@ -275,14 +275,15 @@ class PublicObservationClosureTests(unittest.TestCase):
                     observed["refs"],
                 ),
             )
-            retained = json.loads(Path(observed["snapshot"]).read_text())
+            snapshot = self.root / observed["snapshot"]
+            retained = json.loads(snapshot.read_text())
             self.assertEqual((0, []), (retained["cardinality"], retained["refs"]))
             before_retry = self.ledger.read_bytes()
-            retained_bytes = Path(observed["snapshot"]).read_bytes()
+            retained_bytes = snapshot.read_bytes()
             retried = self.observe(1, initial["snapshot"])
             self.assertEqual(observed["snapshot"], retried["snapshot"])
             self.assertEqual(before_retry, self.ledger.read_bytes())
-            self.assertEqual(retained_bytes, Path(retried["snapshot"]).read_bytes())
+            self.assertEqual(retained_bytes, snapshot.read_bytes())
             self.commit("retain confirmed zero observation")
             self.assertEqual(0, self.observe(1, initial["snapshot"])["cardinality"])
             resumed = fixtures.succeeds(

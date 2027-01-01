@@ -1291,6 +1291,17 @@ def observe(
     from tools import cycle_fold
 
     root = root.resolve()
+    if previous is not None and not previous.is_absolute() and not previous.exists():
+        previous = root / previous
+
+    def output_path(path: Path) -> str:
+        resolved = path.resolve()
+        return (
+            resolved.relative_to(root).as_posix()
+            if resolved.is_relative_to(root)
+            else str(path)
+        )
+
     ledger_text = ledger.read_text("utf-8")
     read = cycle_fold.read_ledger(ledger_text, str(ledger))
     rows, name = read.rows, "O(n) digest + cardinality"
@@ -1559,6 +1570,7 @@ def observe(
         written = append_row(
             ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
         )
+        written["register"] = output_path(ledger)
         # A re-run of the same observation reports the file it already wrote.
         if not retained.exists():
             _write_exclusive(
@@ -1576,6 +1588,7 @@ def observe(
                 stages, STAGE_HEADER, row, identity=None, step="observe/stages"
             ),
         }
+        stage_result["stages"]["register"] = output_path(stages)
     for notice in notices:
         print(f"round close: {notice}", file=sys.stderr)
     return {
@@ -1584,7 +1597,7 @@ def observe(
         "left": left,
         "entered": entered,
         "previous_cardinality": None if prior is None else len(prior),
-        "snapshot": str(retained),
+        "snapshot": output_path(retained),
         "ledger": written,
         **({} if stage_result is None else {"stage_row": stage_result}),
     }
@@ -6104,9 +6117,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 global_gate_resumption=args.global_gate_resumption,
                 budget_amendments=args.budget_amendment,
             )
-            paths = [args.ledger, Path(result["snapshot"])]
+            paths = [args.ledger, args.root / result["snapshot"]]
             if closing_stage := result.get("stage_row"):
-                paths.append(Path(closing_stage["stages"]["register"]))
+                paths.append(args.root / closing_stage["stages"]["register"])
             files = [str(path.resolve()) for path in paths]
             git_at_root = ["git", "-C", str(args.root.resolve())]
             result["commit_command"] = (
