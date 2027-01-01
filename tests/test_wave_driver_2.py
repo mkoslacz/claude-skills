@@ -8257,11 +8257,13 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     for row in field.get("narrowed_scope", {"rows": []})["rows"]
                 ]
 
-            first = (f"{source}#CR-01", "name it", "the setting")
+            identity = base.artifact_layout.identity
+            first = (identity(f"{source}#CR-01"), "name it", "the setting")
             self.assertEqual([first], named(guide="docs/impl-guides/plan.md"))
             self.assertEqual([first], named(source=source))
             self.assertEqual(
-                [(f"{other}#CR-09", "a note", "the code")], named(source=other)
+                [(identity(f"{other}#CR-09"), "a note", "the code")],
+                named(source=other),
             )
             self.assertEqual(
                 {}, subject._narrowed_field(root, source="docs/audits/x.md")
