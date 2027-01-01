@@ -3130,8 +3130,6 @@ def _managed_swift_command(
         raise ValueError(
             "SwiftPM scratch and sandbox options do not apply to xcodebuild"
         )
-    if _runner_name(argv[0]) == "xcrun" and argv[1] != _XCRUN_NO_CACHE:
-        argv = (argv[0], _XCRUN_NO_CACHE, *argv[1:])
     managed_environment = {"TMPDIR": os.fspath(segment_temp)}
     for selector, directory in zip(
         _SWIFT_TEMP_SELECTORS[1:], ("clang", "swiftpm", "xdg"), strict=True

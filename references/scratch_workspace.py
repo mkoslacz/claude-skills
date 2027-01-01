@@ -198,6 +198,7 @@ worked fixtures.
 """
 
 _CHILD_SHIM_DIRECTORY_NAME = ".scratch-child-bin"
+_CHILD_HOME_DIRECTORY_NAME = ".scratch-child-home"
 
 GIT_PLUMBING_TIMEOUT_SECONDS = 60.0
 """Seconds one host-Git registry/plumbing query may run before it is killed.
@@ -3863,6 +3864,10 @@ class ScratchWorkspace:
         return self._path
 
     @property
+    def _planned_checkout_path(self) -> Path:
+        return self.managed_root / _owner_path_name(self.owner)
+
+    @property
     def admission_evidence(self) -> AdmissionEvidence | None:
         """The immutable allocation decision, once allocation was attempted."""
         return self._admission_evidence
@@ -4215,7 +4220,7 @@ class ScratchWorkspace:
                     self.external_temp_placement = _validate_external_temp_placement(
                         self.identity, self.managed_root, self.temporary_root
                     )
-                path = self.managed_root / _owner_path_name(self.owner)
+                path = self._planned_checkout_path
                 temp_path = self.external_temp_path
                 if temp_path is not None:
                     try:
@@ -4521,7 +4526,7 @@ class ScratchWorkspace:
         env.pop("DIRHELPER_USER_DIR_SUFFIX", None)
         env.pop("xcrun_verbose", None)
         env.pop("xcrun_nocache", None)
-        child_home = worktree / ".scratch-child-home"
+        child_home = worktree / _CHILD_HOME_DIRECTORY_NAME
         child_temp = self.external_temp_path or worktree / ".scratch-child-tmp"
         child_cache = worktree / ".scratch-child-cache"
         child_shims = worktree / _CHILD_SHIM_DIRECTORY_NAME
@@ -6262,22 +6267,23 @@ def _derive_diff_overlay_paths(
     return tuple(derived)
 
 
-def _warm_swift_xcrun_cache() -> None:
-    """Ask `xcrun` once, outside the fence, for what `swift test` asks of it.
+def _warm_swift_xcrun_cache(home: Path) -> None:
+    """Ask `xcrun` once, outside the fence, for the child tool lookups.
 
-    The fenced probes only read its cache. A missing entry costs them time, never a result,
-    so every failure here is ignored, and a query that hangs ends the attempt.
+    Fenced probes need cache entries keyed to their HOME. A failed query leaves
+    the probe to report the actual outcome, and a query that hangs ends warming.
     """
     with contextlib.suppress(subprocess.TimeoutExpired):
-        _ask_xcrun_for_swift()
+        _ask_xcrun_for_swift(home)
 
 
-def _ask_xcrun_for_swift() -> None:
+def _ask_xcrun_for_swift(home: Path) -> None:
     env = {
         key: value
         for key, value in os.environ.items()
         if key not in {"DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "xcrun_nocache"}
     }
+    env["HOME"] = os.fspath(home)
 
     def query(*args: str) -> str:
         try:
@@ -6309,7 +6315,7 @@ def _ask_xcrun_for_swift() -> None:
     for path in sdk_paths:
         env["SDKROOT"] = os.fspath(path)
         query("--show-sdk-platform-path")
-        for tool in ("swift", "vtool", "xctest", "metal", "git", "clang"):
+        for tool in ("swift", "vtool", "xctest", "metal", "git", "clang", "xcodebuild"):
             query("--find", tool)
 
 
@@ -6602,7 +6608,9 @@ def _run_probes(
     try:
         with workspace:
             if uses_swift:
-                _warm_swift_xcrun_cache()
+                _warm_swift_xcrun_cache(
+                    workspace._planned_checkout_path / _CHILD_HOME_DIRECTORY_NAME
+                )
             for index, spec in enumerate(spec_paths):
                 grouping_requested = grouped_specs.get(spec, False)
                 expected_mode = "grouped" if grouping_requested else "singleton"

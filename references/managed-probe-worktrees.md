@@ -151,8 +151,9 @@ The default scratch directory lasts for the whole command chain, so a build can
 feed a later test. Baseline and mutation get separate default directories. An
 explicit build-system selection is preserved. Xcode receives lease-local derived
 data. Before a batch with Swift commands, the host primes the Darwin xcrun cache
-for both macOS SDK path spellings. Probes can read the cache, but the native
-boundary still denies writes; direct xcrun commands retain their cache bypass.
+for both macOS SDK path spellings using the probe's `HOME`, including the
+`xcodebuild` lookup. The native boundary denies cache writes. An explicit
+`xcrun --no-cache` still requests a refresh.
 An observed denial blocks the phase even if the command exits successfully or
 prints terminal XCTest cases. A missing SDK, unsupported UI harness or denied
 tool write carries the actual diagnostic and next step in the affected phase.

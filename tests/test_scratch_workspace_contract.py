@@ -2905,6 +2905,8 @@ print("nested-config-stable", config_path.read_bytes() == before)
             for index, command in enumerate(commands)
         }
         events: list[object] = []
+        query_homes: set[str] = set()
+        child_homes: set[str] = set()
         run = subprocess.run
 
         def capture(
@@ -2912,7 +2914,8 @@ print("nested-config-stable", config_path.read_bytes() == before)
         ) -> subprocess.CompletedProcess[str]:
             if argv[0] == "/usr/bin/xcrun":
                 events.append((tuple(argv[1:]), kwargs["env"].get("SDKROOT")))
-                self.assertGreater(kwargs["timeout"], 0)
+                query_homes.add(kwargs["env"]["HOME"])
+                self.assertEqual(30, kwargs["timeout"])
                 self.assertTrue(
                     {"DEVELOPER_DIR", "TOOLCHAINS", "xcrun_nocache"}.isdisjoint(
                         kwargs["env"]
@@ -2922,8 +2925,12 @@ print("nested-config-stable", config_path.read_bytes() == before)
             return run(argv, **kwargs)
 
         def child(
-            argv: Sequence[str], **_kwargs: Any
+            workspace: _ScratchWorkspace, argv: Sequence[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[str]:
+            path = workspace.prepare(kwargs["overlay"])
+            child_homes.add(
+                workspace._child_environment(path, None, sys.executable)["HOME"]
+            )
             events.append(argv[argv.index("--spec") + 1])
             return subprocess.CompletedProcess(argv, 0, "probe result", "")
 
@@ -2936,7 +2943,9 @@ print("nested-config-stable", config_path.read_bytes() == before)
                 ),
             ),
             mock.patch.object(subprocess, "run", side_effect=capture),
-            mock.patch.object(_ScratchWorkspace, "run", side_effect=child),
+            mock.patch.object(
+                _ScratchWorkspace, "run", autospec=True, side_effect=child
+            ),
             mock.patch.object(
                 scratch_workspace,
                 "_validated_probe_evidence",
@@ -2955,6 +2964,8 @@ print("nested-config-stable", config_path.read_bytes() == before)
                 temporary_root=self.platform_temp,
                 generated_specs=specs,
             )
+        if query_homes:
+            self.assertEqual(child_homes, query_homes)
         return events, status, payload
 
     def test_swift_batches_warm_both_sdk_spellings_once_before_any_child(self) -> None:
@@ -2967,11 +2978,13 @@ print("nested-config-stable", config_path.read_bytes() == before)
             ("--show-sdk-platform-path",),
             *(
                 ("--find", tool)
-                for tool in ("swift", "vtool", "xctest", "metal", "git", "clang")
+                for tool in (
+                    "swift", "vtool", "xctest", "metal", "git", "clang", "xcodebuild"
+                )
             ),
         )
         for commands, paths in (
-            (("swift test", "xcrun swift test"), (sdk, alias)),
+            (("xcrun swift test", "xcrun xcodebuild test"), (sdk, alias)),
             (
                 ("python3 -m unittest && ./swift test", "python3 -m unittest"),
                 (alias, sdk),

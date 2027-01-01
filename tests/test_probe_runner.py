@@ -5440,6 +5440,7 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
                 ("./swift test --scratch-path kept", "kept", False),
                 ("./swift test --scratch-path=kept", "kept", False),
                 ("./xcrun swift test --disable-sandbox", None, False),
+                ("./xcrun --no-cache swift test", None, False),
                 ("./swift test --build-system=swiftbuild", None, False),
                 ("./xcrun swift build && ./swift test --skip-build", None, False),
                 ("./swift build && ./xcrun swift test --skip-build", None, False),
@@ -5474,8 +5475,9 @@ print("Test Case '-[Example.FooTests testReal]' passed (0.001 seconds).")
                                 all(not Path(path).exists() for path in paths)
                             )
                             args = json.loads(step.output.splitlines()[0])
-                            if Path(step.argv[0]).name == "xcrun":
-                                self.assertEqual(args[0], "--no-cache")
+                            self.assertEqual(
+                                int("--no-cache" in command), args.count("--no-cache")
+                            )
                             self.assertEqual(
                                 json.loads(step.output.splitlines()[1]), [None, "1"]
                             )
