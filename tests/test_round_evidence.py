@@ -34,7 +34,7 @@ from tools import report_preflight
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import tier_honouring as tier
 from tools.launch_preconditions import resolve_codex_pair
-from tools.refusal_route import next_step
+from tools.refusal_route import STRAY_FILE, next_step
 from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _cli as protected_cli,
@@ -9412,6 +9412,7 @@ class FullGateRunTests(GateRunFixture, unittest.TestCase):
             "not measure a commit: stray.txt",
             error,
         )
+        self.assertIn(f"stray.txt; Next: {STRAY_FILE}, ", error)
         self.assertEqual(0, self.gate_runs())
 
     def test_a_gate_that_dirties_the_checkout_is_refused_after_the_run(self) -> None:

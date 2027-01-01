@@ -67,7 +67,7 @@ from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _instant,
 )
-from tools.refusal_route import next_step, untail
+from tools.refusal_route import STRAY_FILE, next_step, untail
 from tools.worker_terminal_record import (
     FULL_SHA,
     INTEGRATION_BOUNDARY,
@@ -1082,7 +1082,7 @@ def _clean_head(root: Path, gitlinks: Sequence[str] = ()) -> str:
             "the checkout is not clean, so a gate run would not measure a commit: "
             + ", ".join(paths)
             + "; "
-            + next_step(ROUTE_GATE_RUN)
+            + next_step(f"{STRAY_FILE}, commit the rest, then {ROUTE_GATE_RUN}")
         )
     return (
         git(root, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")

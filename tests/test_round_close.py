@@ -34,7 +34,7 @@ from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
 from tools.lifecycle_paths import physical_path
 from tools import cycle_fold, report_preflight
-from tools.refusal_route import next_step, untail
+from tools.refusal_route import STRAY_FILE, next_step, untail
 from tools import inner_redispatch as redispatch_routes, wave_driver
 
 
@@ -732,6 +732,7 @@ class RoundCloseIntegrateTests(GitFixture):
         self.with_registers()
         (self.root / "src/c.py").write_text("# integrator\n", encoding="utf-8")
         error = refuses(self, *self.arguments())
+        self.assertIn(f"; Next: {STRAY_FILE}; ", error)
         self.assertEqual(
             (
                 "--integration-path P --integration-repair 'P=… <sha7>'",

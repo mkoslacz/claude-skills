@@ -61,6 +61,7 @@ from tools.launch_preconditions import (
     resolved_codex_path,
 )
 from tools.protected_runtime_record import ADAPTERS
+from tools.refusal_route import STRAY_FILE
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -256,7 +257,8 @@ def _validate_source(root: Path, base: str) -> None:
     status = _git(root, "status", "--porcelain")
     if status:
         raise CodexWaveError(
-            f"CODEX_WAVE_DIRTY: primary checkout is not clean: {status.splitlines()[0]}"
+            f"CODEX_WAVE_DIRTY: primary checkout is not clean: {status.splitlines()[0]}; "
+            f"{STRAY_FILE}, commit the rest"
         )
 
 
@@ -1380,11 +1382,15 @@ def _integration_checkout_needs_clone(root: Path, gate_overlays: Sequence[str]) 
     ]
     if not gitlinks:
         if _git(root, "status", "--porcelain"):
-            raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+            raise CodexWaveError(
+                f"CODEX_WAVE_DIRTY: primary checkout is not clean; {STRAY_FILE}, commit the rest"
+            )
         return False
     nested_changes, other_changes = wave_driver.gate_gitlink_dirt(root, gitlinks)
     if other_changes:
-        raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+        raise CodexWaveError(
+            f"CODEX_WAVE_DIRTY: primary checkout is not clean; {STRAY_FILE}, commit the rest"
+        )
     return nested_changes
 
 

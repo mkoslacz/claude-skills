@@ -64,7 +64,7 @@ from tools.protected_runtime_record import (
     validate_record_bytes as validate_record_bytes,
 )
 from tools.reader_dependencies import checked_dependencies
-from tools.refusal_route import next_step, untail
+from tools.refusal_route import STRAY_FILE, next_step, untail
 from tools.round_evidence import ARTIFACT_COMMIT_ARGUMENTS
 from tools.worker_terminal_record import read_scope, scoped_read
 
@@ -167,7 +167,7 @@ NEXT_COMMIT_THEN_INTEGRATE = f"{NEXT_COMMIT}, then {NEXT_INTEGRATE}"
 #: The working route for an integrator's pending bytes (`OP-07`, E-14): a gap
 #: commit before the picks, adopted path by path at `launch-verify`.
 NEXT_GAP_COMMIT = (
-    f"commit them as one gap commit <sha7> with {_DISPATCH} --root <target> "
+    f"{STRAY_FILE}; commit the rest as one gap commit <sha7> with {_DISPATCH} --root <target> "
     "--commit-index --message-file <message>, re-run integrate, and adopt each path P "
     "at python3 <resolved-toolkit>/tools/wave_driver.py launch-verify with "
     "--integration-path P --integration-repair 'P=… <sha7>'"

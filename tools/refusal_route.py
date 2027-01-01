@@ -52,6 +52,10 @@ def advisory_warning(
     return record
 
 
+#: Said before any "commit it" about an unclean checkout: a stray file is no work.
+STRAY_FILE = "remove or move away each listed file that is no work (a tool's leftover)"
+
+
 def next_step(command: str | None = None, *, root: Path = TOOLKIT_ROOT) -> str:
     """The tail a refusal's message ends with: its command, or none at this version."""
 
