@@ -230,6 +230,7 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   16.17.1: six repairs: capitalised test files, the fresh check of a repaired finding, a rejected document no longer committed, the operator's limits for every agent, a shorter evidence record, and clearer messages.
   16.18.0: the operator can agree to a smaller repair before the first wave, and the planner asks such questions together.
   16.18.1: a stall counts completed delivery rounds, so lifting an operator gate no longer stops a cycle.
+  16.19.0: Swift probes read the `xcrun` cache that `run-probes` fills once outside the fence, and the writers' check records may live outside `/tmp`.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

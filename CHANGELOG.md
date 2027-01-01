@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.19.0] - 2027-01-01
+
+Mutation probes of Swift packages take a quarter less time. The code is still built from nothing for every probe, and the fence has not changed.
+
+### Changed
+- **Swift probes read the computer's `xcrun` cache.** Every `swift test` asks Apple's `xcrun` for a few tool paths, and a probe had to compute each answer again, 1.5 to 4.8 seconds at a time. Now `run-probes` asks the same 15 questions once, outside the fence, before the first probe, and the probes only read the answers. This takes about 6 seconds on an empty cache and 0.1 seconds on a full one. The first verification of a trial repository, 131 probes in 42 calls, took 85 minutes instead of 113 with the same result for every probe. When the cache cannot be filled, the probes run at the old speed and nothing is refused. Repositories without Swift never start `xcrun`.
+
+### Added
+- **`PLUMBRULE_WRITER_CHECKS_DIR`** moves the records of the writers' checks out of `/tmp`, for repositories that forbid it. It must name an absolute folder that the writer's sandbox can write. Records that already exist in the old folder are still read. Without the variable nothing changes.
+
+### Known and still open
+- One test of the trial repository is unstable on a busy computer, with the old version as with this one. Of eight runs with a mutation it should notice, it missed 2 and 6 in two measurements of the old version and 3 in one of this version. On a quiet computer it noticed every one. A probe whose test behaves like this needs a second look, not a conclusion that the test is missing.
+- A probe whose command starts with `xcrun swift test` is refused with `swift-tool-write-refused`, as before. `swift test` works.
+
 ## [16.18.1] - 2027-01-01
 
 One repair. It blocked a running cycle.
