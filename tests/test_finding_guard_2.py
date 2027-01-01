@@ -4441,6 +4441,35 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                     self.assertIn(reason, refusal or "")
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_capitalised_test_file_is_a_test_and_a_product_name_is_not(self) -> None:
+        named = "Sources/Core/A.swift"
+        fix = [("1", "1", named), ("1", "1", "Sources/Core/B.swift")]
+        for path, test in (
+            ("Tests/CoreTests/ATests.swift", True),
+            ("Apps/App/AppUITests/Flow.swift", True),
+            ("app/src/androidTest/java/Flow.kt", True),
+            ("core/src/ScannerTest.java", True),
+            ("Core.Tests/Scanner.cs", True),
+            ("Core/ScannerTests.cs", True),
+            ("Sources/Core/Latest.java", False),
+            ("Sources/ABTests/Variant.swift", False),
+            ("Sources/Core/ABTest.kt", False),
+            ("Sources/Core/SpeedTest.swift", False),
+        ):
+            with self.subTest(path=path):
+                refusal = GUARD.inline_repair_bound([*fix, ("40", "0", path)], named)
+                self.assertEqual(test, refusal is None, refusal)
+                if refusal:  # it says which files it counted as the product
+                    self.assertIn(f"primary: {named}, Sources/Core/B.swift", refusal)
+                    self.assertIn(path, refusal.partition("; test: ")[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_repair_the_lower_case_reading_admitted_stays_admitted(self) -> None:
+        # Until 16.17.0 this test file was the second primary file, with its budget.
+        rows = [("2", "2", "Sources/A.swift"), ("6", "9", "Tests/ATests.swift")]
+        self.assertIsNone(GUARD.inline_repair_bound(rows, "Sources/A.swift"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_named_primary_test_and_supplementary_test_close_the_finding(
         self,
     ) -> None:

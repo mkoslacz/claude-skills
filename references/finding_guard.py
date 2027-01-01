@@ -2986,9 +2986,17 @@ def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     artifact.decisions = [ref for ref in artifact.decisions if ref not in dropped]
 
 
-_INLINE_TEST_PATH = re.compile(
+_LOWER_CASE_TEST_PATH = re.compile(
     r"(?:\A|/)(?:tests?|__tests__)/|(?:\A|/)test_[^/]*\Z|_test\.[^/]+\Z"
     r"|\.(?:test|spec)\.[^/]+\Z"
+)
+#: Swift, Java, Kotlin, Scala, C# and Objective-C capitalise the word: `Tests/CoreTests/`,
+#: `src/androidTest/`, `ScannerTests.swift`, `ScannerTest.java`. An `ABTests/` is a product.
+_INLINE_TEST_PATH = re.compile(
+    _LOWER_CASE_TEST_PATH.pattern
+    + r"|(?:\A|/)(?:Tests?|[a-z]\w*Test|[\w.-]+(?<!AB)Tests)/"
+    r"|\w(?<!AB)Tests\.(?:swift|java|kts?|scala|cs|mm?)\Z"
+    r"|\w(?<!AB)Test\.(?:java|kt|scala)\Z"
 )
 _INLINE_STATE_PATH = re.compile(
     r"docs/(?:plumbrule/)?(?:audits|impl-guides|cycle-state)/"
@@ -3037,7 +3045,24 @@ def inline_repair_bound(
     path's ``-`` is no number; ``named`` is the text of the finding's own
     `## Findings` and `## Expected effects` rows, or of a card's block; ``section`` is
     what the verifier wrote about that card, where a file name alone is enough.
+    A set that stays inside the bound with its capitalised test files counted as
+    primary ones passes too: that was the only count until 16.17.0.
     """
+    refusal = _bound_refusal(numstat, named, section, _INLINE_TEST_PATH)
+    if refusal is None or not _bound_refusal(
+        numstat, named, section, _LOWER_CASE_TEST_PATH
+    ):
+        return None
+    return refusal
+
+
+def _bound_refusal(
+    numstat: Sequence[tuple[str, str, str]],
+    named: str,
+    section: str,
+    test_path: re.Pattern[str],
+) -> str | None:
+    """`inline_repair_bound` with one reading of which changed files are tests."""
 
     def names(path: str) -> bool:
         return names_path(path, named) or names_path(path, section, tails=True)
@@ -3048,7 +3073,7 @@ def inline_repair_bound(
         if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
             return f"it changes {path}, a lifecycle artifact or dependency manifest"
 
-    tests = [row for row in numstat if _INLINE_TEST_PATH.search(row[2])]
+    tests = [row for row in numstat if test_path.search(row[2])]
     primary = [row for row in numstat if row not in tests]
     if not primary:
         # The test that loses most needs the primary budget, whatever Git's order.
@@ -3069,7 +3094,11 @@ def inline_repair_bound(
             tests.remove(named_test)
             primary.append(named_test)
     if len(tests) > 1 or len(primary) > 2:
-        return "it needs more than two primary files or more than one test file"
+        return (
+            "it needs more than two primary files or more than one test file; primary: "
+            f"{', '.join(row[2] for row in primary) or 'none'}; test: "
+            f"{', '.join(row[2] for row in tests) or 'none'}"
+        )
     for added, removed, path in tests:
         if (
             not (added.isdigit() and removed.isdigit())

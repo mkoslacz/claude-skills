@@ -15,6 +15,7 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   One commit may change up to two primary files, with at most 20 added and 20 removed lines
   across both. The finding's own `## Findings` or `## Expected effects` row names at least one.
   One supplementary test file may have unlimited additions and at most 3 removed lines.
+  A test directory or name counts in capitals too (`Tests/`, `ScannerTests.swift`, `ScannerTest.java`).
   In a test-only repair a named test may take the primary budget instead.
   The same bound applies at staged
   admission and committed validation. Lifecycle artifacts and dependency manifests are excluded.
