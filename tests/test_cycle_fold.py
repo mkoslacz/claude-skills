@@ -5889,6 +5889,8 @@ class CardWithoutARoundTests(unittest.TestCase):
         cycle.ledger.write_text(f"{cycle.ledger.read_text()}\n{row}\n")
         cycle.commit("docs: reserve a dispatch")
 
+    YES = 'operator, 2026-12-31: "tak, samo README"'
+
     def no(
         self, cycle: Package, words: str = 'operator, 2026-12-31: "nie robimy"'
     ) -> list[str]:
@@ -5943,6 +5945,80 @@ class CardWithoutARoundTests(unittest.TestCase):
                 self.assertEqual(1, len(self.no(self.planned(), words)))
         shared = self.planned({A: (OP_1,), B: (OP_2, OP_3)})
         self.assertEqual(1, len(self.no(shared)))
+
+    def narrowed(self, cycle: Package, words: str = YES) -> list[str]:
+        """Commit the agreed smaller repair of `OP-02`; return the guard's refusals."""
+        cycle.decide(OP_2, "narrowed")
+        cycle.rework(DECISION, "operator, fixture session", words)
+        cycle.rework(
+            DECISION,
+            "every planning card ran and stopped short | the reading turns",
+            "name the certificate in the README | the setting stays",
+        )
+        return list(subject.report_preflight._guard().analyze(cycle.root).errors)
+
+    def guard_rows(self, cycle: Package, command: str) -> list[str]:
+        script = Path(__file__).resolve().parents[1] / "references/finding_guard.py"
+        run = subprocess.run(
+            [sys.executable, str(script), command, "--root", str(cycle.root)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [line for line in run.stdout.splitlines() if f"`{OP_2}`" in line]
+
+    def test_an_agreed_smaller_repair_ends_the_cycle_and_keeps_the_rest_listed(
+        self,
+    ) -> None:
+        cycle = self.planned()
+        self.assertEqual([], self.narrowed(cycle))
+        # It closes nothing: the card still runs and still needs its verification.
+        state = cycle.state()
+        self.assertEqual({identity(A), identity(B)}, set(state.attempt_selection))
+        self.assertEqual((), state.limitations)
+        cycle.verify("verified", "partial")
+        self.assertIn(identity(OP_2), named(cycle.state().owed))
+        cycle = self.planned()
+        self.narrowed(cycle)
+        cycle.finish()
+        state = cycle.state()
+        self.assertEqual(COMPLETE, verdict(state))
+        self.assertEqual(
+            (
+                f"{identity(OP_2)}: known limitation in {DECISION}: the setting stays; "
+                "the operator can restore it",
+            ),
+            tuple(map(folded, state.limitations)),
+        )
+        (row,) = self.guard_rows(cycle, "open")
+        self.assertEqual("known limitation", row.split("|")[1].strip(" `"))
+        self.assertEqual(1, len(self.guard_rows(cycle, "closed")))
+
+    def test_the_operator_restores_what_the_smaller_repair_left(self) -> None:
+        cycle = self.planned()
+        self.narrowed(cycle)
+        cycle.finish()
+        restore = DECISION.replace("1500", "1501")
+        cycle.put(
+            restore,
+            f"## Triage notes\n\n| Finding | Basket |\n|---|---|\n| `{OP_2}` | repair |\n"
+            "\n## Handoff\n- Source: operator\n- Scope: none\n- State: approved\n"
+            "- Evidence: operator\n- Next: none\n",
+        )
+        state = cycle.state()
+        self.assertIn(identity(OP_2), named(state.owed))
+        self.assertEqual((), state.limitations)
+        (row,) = self.guard_rows(cycle, "open")
+        self.assertEqual("unplanned", row.split("|")[1].strip(" `"))
+        self.assertEqual([], self.guard_rows(cycle, "closed"))
+
+    def test_a_smaller_repair_needs_the_operators_words_and_their_date(self) -> None:
+        for words in ('operator: "tak"', "operator, 2026-12-31", "supervising session"):
+            with self.subTest(words):
+                cycle = self.planned()
+                self.assertTrue(self.narrowed(cycle, words))
+                cycle.finish()
+                self.assertEqual((), cycle.state().limitations)
 
     def test_a_register_opened_early_hides_no_later_start(self) -> None:
         cycle = self.planned()

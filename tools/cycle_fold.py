@@ -262,6 +262,8 @@ def _record(path: str, text: str) -> Record:
             if ref in artifact.landed
             else "discharged"
             if ref in artifact.discharges
+            else "narrowed"
+            if ref in artifact.narrowed
             else "rejected"
             for ref in artifact.decisions
         },
@@ -4279,6 +4281,10 @@ def fold(
         f"{ref}: known limitation in {limits[ref]}; the operator can restore it"
         for ref in uncarded
         if ref in limits
+    ) + tuple(
+        f"{ref}: known limitation in {rest.path}: {rest.rest}; the operator can restore it"
+        for ref, rest in sorted(facts.analysis.narrowings.items())
+        if ref in cycle.carded - cycle.opened - cycle.decided.keys()
     )
     uncarded = [ref for ref in uncarded if ref not in limits]
     low = [ref for ref in uncarded if cycle.rank(ref) > cycle.floor]

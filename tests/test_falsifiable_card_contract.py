@@ -41,6 +41,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+from functools import partial
 import re
 import shlex
 import subprocess
@@ -8000,6 +8001,25 @@ class FindingClassReaderTests(unittest.TestCase):
                         sources=exception_sources,
                     )
                 )
+        # The CR-20 case: the operator kept both instances and had the documents name
+        # them. The target no longer binds; the sweep must still see a new sibling.
+        for with_sibling, accepted in (("3 instances", True), ("2 instances", False)):
+            with self.subTest(with_sibling=with_sibling):
+                report = class_verification_report(
+                    "verified",
+                    ("`src/d.py:1`", "2 instances", with_sibling),
+                    finding_ref="docs/audits/x.md#CR-01",
+                )
+                read = partial(
+                    report_preflight.class_sweep_errors,
+                    report,
+                    role="verification",
+                    guide_text=exception_guide,
+                    sources=exception_sources,
+                )
+                self.assertTrue(read())
+                errors = read(narrowed=["docs/audits/x.md#CR-01"])
+                self.assertEqual(accepted, not errors, errors)
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
@@ -8570,6 +8590,7 @@ class StagedFindingClassTests(unittest.TestCase):
                         role="verification",
                         guide_text=guide,
                         sources=sources,
+                        narrowed=report_preflight._guard().read_narrowings(target),
                     )
                 )
         self.assertEqual(defects, [])

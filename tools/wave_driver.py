@@ -1584,6 +1584,50 @@ def _limits_field(root: Path) -> dict[str, str]:
     return {"operator_limits": limits} if limits else {}
 
 
+NARROWED_RULE = (
+    "The operator agreed to a smaller repair of these findings before the work. Judge a "
+    "card, and measure its finding's effect, by what is agreed: when that is done and "
+    "holds, the card is `verified` and the effect is `achieved`, whatever the finding's own "
+    "target says. What stays is a known limitation: it is no defect, no gap of the card and "
+    "no new finding or effect."
+)
+
+
+def _narrowed_field(
+    root: Path, *, guide: str | None = None, source: str | None = None
+) -> dict[str, Any]:
+    """The agreed smaller repairs among one plan's findings, or one source report's."""
+    from tools import report_preflight, round_close
+
+    guard = report_preflight._guard()
+    found = {
+        ref: narrowing
+        for ref, narrowing in guard.read_narrowings(root).items()
+        if narrowing.restored is None
+    }
+    if found and guide is not None:
+        text = round_close.artifact_file(root, guide).read_text(encoding="utf-8")
+        cards = guard._artifact_from_text(guide, text)[0].cards
+        planned = {canonical_ref(ref) for card in cards for ref in card.sources}
+        found = {ref: said for ref, said in found.items() if ref in planned}
+    if source is not None:
+        report = canonical_ref(source)
+        found = {
+            ref: said for ref, said in found.items() if ref.rpartition("#")[0] == report
+        }
+    rows = [
+        {
+            "finding": ref,
+            "agreed": said.agreed,
+            "stays": said.rest,
+            "operator": said.words,
+            "decision": said.path,
+        }
+        for ref, said in sorted(found.items())
+    ]
+    return {"narrowed_scope": {"rule": NARROWED_RULE, "rows": rows}} if rows else {}
+
+
 def render_brief(
     *,
     guide_path: Path,
@@ -12145,6 +12189,7 @@ def launch_verify(
                 "run_nonce": inputs.run_nonce,
                 "process_rule": PROCESS_RULE,
                 **_limits_field(root),
+                **_narrowed_field(root, guide=inputs.guide),
                 "task_class": "independent verification",
                 "start_profile": "promoted",
                 **judgment_fields,
@@ -13407,6 +13452,7 @@ def launch_outcome(
                 "start_profile": "promoted",
                 "process_rule": PROCESS_RULE,
                 **_limits_field(root),
+                **_narrowed_field(root, source=inputs.source),
                 "task_class": "outcome measurement",
                 "invocation_mode": "closing",
                 "phase": "Outcome",

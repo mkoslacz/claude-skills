@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import lru_cache
 from itertools import takewhile
@@ -90,7 +90,9 @@ DECISION_ROOT = DECISION_ROOTS[0]
 KNOWN_LIMITATION = "known limitation"
 DISCHARGE_WORD = "discharged"
 LANDED_WORD = "landed"
-DECISION_WORDS = {"rejected", DISCHARGE_WORD, LANDED_WORD}
+# The one word that closes nothing: it sets what a planned card is judged by.
+NARROWED_WORD = "narrowed"
+DECISION_WORDS = {"rejected", DISCHARGE_WORD, LANDED_WORD, NARROWED_WORD}
 DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
 LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
 # `references/inline-repair.md` owns the inline route; `inline_repair_bound` is the
@@ -260,6 +262,8 @@ class Artifact:
     landed: dict[str, str] = field(default_factory=dict)
     # Each rejected ref -> whether `Confirmed by` quotes the operator with a date.
     rejected: dict[str, bool] = field(default_factory=dict)
+    # Each narrowed ref -> the operator's words, what is done and what stays.
+    narrowed: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     effects: list[str] = field(default_factory=list)
     # Every expected-effects row the reader splits into more than four cells,
     # as ref -> count. Carried rather than raised: `guard_changes` is the only
@@ -381,6 +385,14 @@ class Analysis:
             for artifact in self.artifacts
             if artifact.active
             for ref in artifact.decisions
+            if ref not in artifact.narrowed
+        }
+
+    @property
+    def narrowings(self) -> dict[str, Narrowing]:
+        return {
+            self.canonical_finding(ref): narrowing
+            for ref, narrowing in narrowings(self.artifacts).items()
         }
 
 
@@ -1995,6 +2007,51 @@ _QUOTE = re.compile(r"[\"“„”«][^\"“„”«»]*\w[^\"“„”«»]*[\"
 _DATE = re.compile(r"\b(?:\d{4}-\d\d-\d\d|\d{1,2}\.\d\d\.\d{4})\b")
 
 
+@dataclass(frozen=True)
+class Narrowing:
+    """A smaller repair the operator agreed to, and the decision that took it back."""
+
+    path: str
+    words: str
+    agreed: str
+    rest: str
+    restored: str | None = None
+
+
+def narrowings(artifacts: Iterable[Artifact]) -> dict[str, Narrowing]:
+    """The newest `narrowed` row of each finding, with a later row that restores it.
+
+    The operator restores the rest the way a known limitation is restored: a triage row
+    with the basket `repair` in a later `operator-decisions-*.md` report.
+    """
+    found: dict[str, Narrowing] = {}
+    active = [item for item in artifacts if item.active]
+    for artifact in sorted(active, key=lambda item: _plan_stamp(item.path) or ""):
+        for ref, (words, agreed, rest) in artifact.narrowed.items():
+            found[_canonical_artifact_path(ref)] = Narrowing(
+                artifact.path, words, agreed, rest
+            )
+        if not Path(artifact.path).name.startswith("operator-decisions-"):
+            continue
+        for row in (row for table in artifact.triage for row in table):
+            ref = _canonical_artifact_path(row[0].strip(" `"))
+            if _basket(row) == "repair" and ref in found:
+                found[ref] = replace(found[ref], restored=artifact.path)
+    return found
+
+
+def read_narrowings(root: Path) -> dict[str, Narrowing]:
+    """`narrowings` of a repository's decision reports, without reading its graph."""
+    artifacts = []
+    for under in DECISION_ROOTS:
+        for path in sorted((root / under).glob("*.md")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if NARROWED_WORD in text or path.name.startswith("operator-decisions-"):
+                name = path.relative_to(root).as_posix()
+                artifacts.append(_artifact_from_text(name, text)[0])
+    return narrowings(artifacts)
+
+
 def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     """Collect operator-confirmed rejections: the only closure outside `verified`.
     Rows require a path#ID, supported decision, confirmer, reason and revisit trigger; discharged rows also name exact card refs."""
@@ -2097,6 +2154,15 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
             artifact.rejected[ref] = all(
                 pattern.search(cells[2]) for pattern in (_QUOTE, _DATE)
             )
+        if decision == NARROWED_WORD:
+            if not all(pattern.search(cells[2]) for pattern in (_QUOTE, _DATE)):
+                artifact.errors.append(
+                    f"## Finding decisions: {ref} row is {NARROWED_WORD}, and Confirmed by "
+                    "must quote the operator's own words and their date; without them "
+                    "the whole finding stays to be done"
+                )
+                continue
+            artifact.narrowed[ref] = (cells[2], cells[3], cells[4])
         artifact.decisions.append(ref)
     duplicates = sorted(
         ref for ref in set(artifact.decisions) if artifact.decisions.count(ref) > 1
@@ -3449,6 +3515,7 @@ def analyze(root: Path) -> Analysis:
             for finding_ref in artifact.decisions
             if identity(finding_ref) in planned
             and finding_ref not in artifact.discharges
+            and finding_ref not in artifact.narrowed
             and identity(finding_ref) not in abandoned
             and not (
                 finding_ref in artifact.landed
@@ -5467,6 +5534,24 @@ def known_limitations(
     return limited
 
 
+def _standing_groups(
+    groups: dict[str, list[str]], narrowing: Narrowing | None
+) -> dict[str, list[str]]:
+    """The planning that still answers for a finding.
+
+    A plan older than the decision that restored the rest was judged by the smaller
+    repair, so its verdict says nothing about that rest.
+    """
+    if narrowing is None or narrowing.restored is None:
+        return groups
+    restored = _plan_stamp(narrowing.restored) or ""
+    return {
+        guide: cards
+        for guide, cards in groups.items()
+        if (_plan_stamp(guide) or "") > restored
+    }
+
+
 def open_findings(
     analysis: Analysis, *, root: Path | None = None
 ) -> list[tuple[str, str, str]]:
@@ -5493,10 +5578,16 @@ def open_findings(
     verification_evidence = derived.verification_evidence
     rows: list[tuple[str, str, str]] = []
     decided = analysis.decided
+    narrowed = analysis.narrowings
     for finding in sorted(analysis.findings):
         if finding in decided or finding in analysis.resolved_findings:
             continue
-        groups = by_finding.get(finding, {})
+        groups = _standing_groups(by_finding.get(finding, {}), narrowed.get(finding))
+        if not groups and finding in by_finding:
+            rows.append(
+                ("unplanned", finding, f"restored by {narrowed[finding].restored}")
+            )
+            continue
         if not groups:
             guide = limitations.get(finding)
             rows.append(
@@ -5508,6 +5599,10 @@ def open_findings(
         if _closed_by_verification(
             (card for cards in groups.values() for card in cards), verifications
         ):
+            # Its card is done; only a listing for a reader names what was left.
+            rest = narrowed.get(finding)
+            if root is not None and rest is not None and rest.restored is None:
+                rows.append((KNOWN_LIMITATION, finding, rest.path))
             continue
         cards = [card for group in groups.values() for card in group]
         outcomes = {
@@ -5556,15 +5651,20 @@ def closed_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
         if not artifact.active:
             continue
         for ref in artifact.decisions:
+            if ref in artifact.narrowed:
+                continue
             deciding[analysis.canonical_finding(ref)].append(artifact.path)
     rows: list[tuple[str, str, str]] = []
+    narrowed = analysis.narrowings
     for finding in sorted(analysis.findings):
         if finding in decided:
             closers = sorted(set(deciding.get(finding, [])))
         elif finding in analysis.resolved_findings:
             closers = [analysis.resolved_findings[finding]]
         else:
-            groups = by_finding.get(finding, {})
+            groups = _standing_groups(
+                by_finding.get(finding, {}), narrowed.get(finding)
+            )
             landed = [
                 cards
                 for cards in groups.values()

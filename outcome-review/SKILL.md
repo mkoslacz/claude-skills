@@ -118,6 +118,10 @@ measurement obligations stay the same; v1 continues to require complete original
 
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. This review consumes the collection only after that final capture; a stale collection refuses at the checkout's current `HEAD` and must be re-captured before this delegation.
 
+A finding listed under `narrowed_scope` in the launch is measured by what the operator agreed to:
+when that part holds, its row is `achieved` and cites the decision. What stays gets no row and no
+`EFF-nn`.
+
 For closing, use the root or effect and verification head that `round_close.py resume`
 names. `launch-outcome` checks the cumulative clean head; account for every original root.
 

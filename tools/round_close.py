@@ -3218,6 +3218,8 @@ def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
         if not artifact.active:
             continue
         for ref in artifact.decisions:
+            if ref in artifact.narrowed:
+                continue  # it closes nothing
             word = (
                 "landed"
                 if ref in artifact.landed

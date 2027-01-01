@@ -480,7 +480,10 @@ tests cover it, lint passes) is a standing obligation and owes no reading. A bul
 finding's recommendation must keep the recommendation's qualifier; dropping one shipped a
 regression. A green suite or probe-count bullet never replaces the expected-effect bullet. Planning
 fewer cases than the source is a narrowing: it needs a `**Decision needed:**` the operator answers,
-or leaves the uncovered cases open findings, never a silently smaller DoD.
+or leaves the uncovered cases open findings, never a silently smaller DoD. An instruction of the
+supervising session is no answer of the operator. A yes is recorded as a `narrowed` row
+(`references/review-lifecycle.md` → `## Finding decisions`). End the guide's return with every such
+question in one list, each with what would be done, what would stay and your recommendation.
 A `Definition of Done` bullet may also not be a host-timing threshold — a whole-tree or per-module wall clock, elapsed seconds, or any comparison against a seconds figure recorded in
 another session — because the same suite on the same host has measured 189.7 s, 307.2 s and 317.2 s
 at comparable work, so such a bullet passes or fails on host state rather than on the card's own

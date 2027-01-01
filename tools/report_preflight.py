@@ -18,8 +18,8 @@ import subprocess
 import sys
 import tempfile
 import warnings
-from collections.abc import Container, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Container, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn, cast
 
@@ -1444,8 +1444,13 @@ def class_sweep_errors(
     role: str = "implementation",
     guide_text: str,
     sources: Mapping[str, str],
+    narrowed: Collection[str] = (),
 ) -> list[str]:
-    """Check writer re-sweeps or verified-card sibling controls against source targets."""
+    """Check writer re-sweeps or verified-card sibling controls against source targets.
+
+    A finding in ``narrowed`` keeps its control but not its source target: the operator
+    agreed to a smaller repair, and the verifier judges the card by that.
+    """
     if role not in {"implementation", "verification"}:
         return [f"unsupported class-sweep report role: {role}"]
     result_heading = (
@@ -1515,6 +1520,8 @@ def class_sweep_errors(
         ):
             continue
         ref_key = _finding_ref_key(ref)
+        if ref_key in map(_finding_ref_key, narrowed):
+            declaration = replace(declaration, target=None, exceptions=())
         matches = [
             row
             for row in report_rows

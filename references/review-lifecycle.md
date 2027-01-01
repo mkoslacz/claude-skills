@@ -232,7 +232,7 @@ dimensions are omitted, never guessed.
 ## Finding decisions
 
 A decision row closes a finding the operator decided against, or one whose work landed outside
-the cycle. Its three decision words do not grant ordinary outcome reports closure authority.
+the cycle; `narrowed` closes nothing and agrees a smaller repair. Its decision words do not grant ordinary outcome reports closure authority.
 Rows live under exactly this heading in a `docs/audits/`
 report; the checker refuses the section elsewhere. Handoff Scope lists every ref they decide:
 
@@ -243,7 +243,7 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 | `docs/audits/review.md#CR-27` | rejected | operator | no third party runs the workflow | a third-party action enters the workflow |
 ```
 
-- `rejected`, `discharged` and `landed` are the whole vocabulary. `duplicate`, `obsolete`,
+- `rejected`, `discharged`, `landed` and `narrowed` are the whole vocabulary. `duplicate`, `obsolete`,
   `deferred`, and severity-based auto-closes each need their own measured failure first.
 - All five cells are mandatory, one decision per row, and the first cell is an exact `path#ID` ref —
   a bare ID collides across reports.
@@ -290,6 +290,14 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   finding; it keeps its outcome and refunds no round. A finding no guide plans takes `rejected`.
   *Why* a card cannot converge is the reason cell; no checker reads it.
 - `landed` closes a finding no card planned and no contrary decision: the work went in as a direct commit and the defect is measured gone. Tail cells: `Delivery commit`, exactly one commit the checker resolves in this repository; `Read how`, command or named observation for the observable; `Value at decision`, result. `rejected` closes not-done work; `landed` closes done work, so it carries a reading a third party re-runs and `outcome-review` re-reads. The checker resolves the commit and never runs the command: a report is data. When a delivery commit carries `Inline-repair:`, it must also meet the bound of `references/inline-repair.md`, or the row is refused and stripped. It is no exception to the planned-work rule above; `discharged` remains the only one. A reviewer who judges `landed` produces all three tail cells in the same pass, via `git log -S'<exact string>'` content search for a symbol the fix introduced or removed; it proves the commit differentially by `Read how` at `<commit>^` and `<commit>` with different values, reports `NOT-FOUND` if none, never a plausible wrong SHA. SHAs written into artifacts are read from Git, never typed: bare `git rev-parse --verify <40-hex>` exits 0 and echoes any well-formed 40-hex string, so a fabricated SHA is shape-valid; use peeled `^{commit}` resolution (`git cat-file -e <sha>^{commit}`).
+- `narrowed` is the operator's yes to a smaller repair, asked before the first wave. `Confirmed by`
+  quotes the operator's own words with their date, `Reason` says what will be done and
+  `Revisit when` what stays; a row without the quote or the date is refused and narrows nothing.
+  Neither an agent nor a supervising session may write it for the operator. The card still runs and
+  needs its `verified`: the verifier judges it by what was agreed, and the closing outcome measures
+  that part and emits nothing for the rest. Once the card is verified, `open` and `resume` list the
+  rest as a `known limitation`. The triage row below restores it: the finding is then open work with
+  no plan, and only a guide with a later stamp answers for it.
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
   like any other correction.
 

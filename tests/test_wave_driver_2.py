@@ -8223,6 +8223,50 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 self.assertEqual(canonical, envelope["model"])
             self.assertEqual(canonical, call["arguments"]["model"])
 
+    def test_a_launch_names_only_the_standing_smaller_repairs_of_its_work(self) -> None:
+        source, other = "docs/audits/review.md", "docs/audits/other.md"
+        row = '| `{}` | narrowed | operator, 2026-12-31: "tak" | {} | {} |\n'
+        handoff = (
+            "\n## Handoff\n- Source: operator\n- Scope: none\n- State: approved\n"
+            "- Evidence: operator\n- Next: none\n"
+        )
+        files = {
+            "docs/audits/operator-decisions-20261231-1000.md": "# Decisions\n\n"
+            "## Finding decisions\n\n| Finding | Decision | Confirmed by | Reason | "
+            "Revisit when |\n|---|---|---|---|---|\n"
+            + row.format(f"{source}#CR-01", "name it", "the setting")
+            + row.format(f"{source}#CR-02", "one file", "the others")
+            + row.format(f"{other}#CR-09", "a note", "the code"),
+            "docs/audits/operator-decisions-20261231-1100.md": "# Restored\n\n"
+            "## Triage notes\n\n| Finding | Basket |\n|---|---|\n"
+            f"| `{source}#CR-02` | repair |\n",
+            "docs/impl-guides/plan.md": "# Guide\n\n## Cards\n\n### IMPL-1: One\n\n"
+            f"**Source:** `{source}#CR-01`, `#CR-02`\n\n### IMPL-2: Two\n\n"
+            f"**Source:** `{other}#CR-08`\n",
+        }
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text + handoff, encoding="utf-8")
+
+            def named(**asked: str) -> list[tuple[str, str, str]]:
+                field = subject._narrowed_field(root, **asked)
+                return [
+                    (row["finding"], row["agreed"], row["stays"])
+                    for row in field.get("narrowed_scope", {"rows": []})["rows"]
+                ]
+
+            first = (f"{source}#CR-01", "name it", "the setting")
+            self.assertEqual([first], named(guide="docs/impl-guides/plan.md"))
+            self.assertEqual([first], named(source=source))
+            self.assertEqual(
+                [(f"{other}#CR-09", "a note", "the code")], named(source=other)
+            )
+            self.assertEqual(
+                {}, subject._narrowed_field(root, source="docs/audits/x.md")
+            )
+
     def test_both_claude_launches_dispatch_the_pair_their_envelope_admits(
         self,
     ) -> None:
@@ -8237,6 +8281,11 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
         )
         verify.setUp()
+        agreed = patch.object(
+            subject, "_narrowed_field", lambda _, **asked: {"narrowed_scope": asked}
+        )
+        agreed.start()
+        self.addCleanup(agreed.stop)
         try:
             write_cache(verify.claude_catalogue, extra=extra)
             for root in (verify.root, self.root):
@@ -8256,7 +8305,10 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             self.assertEqual(
                 (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
             )
-            for out in (verify.out, self.out):
+            for out, asked in (
+                (verify.out, {"guide": GUIDE_PATH}),
+                (self.out, {"source": self.SOURCE}),
+            ):
                 context = json.loads((out / "launch-context.json").read_text())
                 envelope = context["protected_dispatch"]["envelope"]
                 arguments = json.loads((out / "dispatch-calls.json").read_text())[0][
@@ -8264,6 +8316,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 ]
                 pair = (arguments["model"], arguments["effort"])
                 self.assertEqual(subject.PROCESS_RULE, envelope["process_rule"])
+                self.assertEqual(asked, envelope["narrowed_scope"])
                 self.assertEqual(
                     f"{standing_model.LIMITS_RULE}\n\nStart no app window.",
                     envelope["operator_limits"],

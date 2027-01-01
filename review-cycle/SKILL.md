@@ -316,6 +316,9 @@ Six gates, enumerated; each ends the run `blocked` with complete state and an op
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
 3. **A scope change.** Do not adopt beyond target lineage.
 4. **Any card the guide marks as needing a decision.** Copy its exact card ref into the gate table.
+   Ask all such questions in one message before the first wave, then launch the other cards without
+   waiting; only these cards wait, and the run stops for them when nothing else is left to do. A yes to
+   a smaller repair becomes a `narrowed` row; hand its text to the writer with `prepare --decisions`.
 5. **A subject that is not converging.** Only when a decision that was already repaired at its source
    needs repair again: name both repairs and the cost of the attempts so far, and ask whether to try
    once more. The triage's source block and `outcome-review` Step 7 show it.
@@ -580,7 +583,7 @@ authorization:
 ## Operator gates
 | Gate | What pauses the loop | What it asks |
 |---|---|---|
-| proposed decision row | a `rejected`, `discharged`, or `landed` row a skill proposes | confirm or decline, per ref |
+| proposed decision row | a `rejected`, `discharged`, `landed`, or `narrowed` row a skill proposes | confirm or decline, per ref |
 | version bump | `CHANGELOG.md` or `version.txt` would change | approve or decline the release act |
 | scope change | `entered(n)` contains a ref outside the exact target lineage | include it or leave it outside; never card it first |
 | decision-needed card | the guide marks a card as needing a decision | answer the card's exact question |

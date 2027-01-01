@@ -50,7 +50,8 @@ or global model switch is needed. This policy governs new launches, not historic
 Before the planner starts, launch one fresh owner of class `semantic review`, in one run, on the
 findings of the plan's own source reports that clear the severity filter and are open as `unplanned`,
 or as a `known limitation` of an earlier cycle; a replan's target `IV-nn` included, unless its `Reach:` is
-`pipeline`. Leave out outcomes the operator asked for and every `EFF-nn`. Commit the source reports
+`pipeline`. Leave out outcomes the operator asked for, the rest of a `narrowed` finding, which the
+operator already answered, and every `EFF-nn`. Commit the source reports
 first: the script reads one commit. Its `--model` is a Claude model.
 What `known limitation` does, and how the operator restores a finding:
 `references/review-lifecycle.md` → `## Finding decisions`.
