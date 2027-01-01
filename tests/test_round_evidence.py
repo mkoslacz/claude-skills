@@ -33,7 +33,7 @@ from tools import round_evidence as evidence
 from tools import report_preflight
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import tier_honouring as tier
-from tools.launch_preconditions import resolve_codex_pair
+from tools.launch_preconditions import ownership_errors, resolve_codex_pair
 from tools.refusal_route import STRAY_FILE, next_step
 from tools.protected_runtime_record import (
     ProtectedAdmissionError,
@@ -149,6 +149,35 @@ print(json.dumps({"tests": tests, "changed": changed}))
 
 
 class RepairWavePlanTests(unittest.TestCase):
+    def test_repair_readers_do_not_duplicate_owned_paths(self) -> None:
+        from tools.wave_driver import read_wave_agents
+
+        reader = "tests/a.py"
+        correction = {
+            "card": "IMPL-1",
+            "execution_owner": "Agent 1",
+            "reader_scope": f"`{reader}::read_how`",
+        }
+        for planned, corrections, expected in (
+            (reader, 1, (reader,)),
+            (reader + "/", 1, (reader + "/",)),
+            ("tests/b.py", 2, ("tests/b.py", reader)),
+            (reader + ".txt", 1, (reader + ".txt", reader)),
+            (f"{reader}`, `{reader}", 1, (reader, reader)),
+        ):
+            with self.subTest(planned=planned, corrections=corrections):
+                projected = evidence.effective_repair_guide(
+                    guide(("Agent 1", "IMPL-1", planned)), [correction] * corrections
+                )
+                (owner,) = read_wave_agents(projected, 1)
+                self.assertEqual(expected, owner.files)
+                self.assertEqual(
+                    ["duplicate owned path for 'agent-0': 'tests/a.py'"]
+                    if expected == (reader, reader)
+                    else [],
+                    ownership_errors({"agent-0": [path.rstrip("/") for path in owner.files]}),
+                )
+
     def test_shared_files_and_dependencies_keep_agents_together_in_plan_order(
         self,
     ) -> None:

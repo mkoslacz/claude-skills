@@ -3054,8 +3054,13 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
             )
 
         def append_reader(found: re.Match[str], reader_path: str = path) -> str:
-            if _is_none_field(found[1].partition(":")[2]):
+            files = found[1].partition(":")[2]
+            if _is_none_field(files):
                 return found[1].partition(":")[0] + f": `{reader_path}`" + found[2]
+            if reader_path.rstrip("/") in {
+                owned.rstrip("/") for owned in re.findall(r"`([^`]+)`", files)
+            }:
+                return found[0]
             return found[1] + f", `{reader_path}`" + found[2]
 
         amended, count = re.subn(
