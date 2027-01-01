@@ -128,6 +128,46 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
     def write_record(self) -> None:
         self.record_path.write_text(json.dumps(self.record) + "\n")
 
+    def test_snapshot_waits_for_a_writer_joined_in_the_current_second(self) -> None:
+        second = datetime(2026, 1, 1, tzinfo=UTC)
+        now = second + timedelta(milliseconds=200)
+        joined = second + timedelta(milliseconds=100)
+        self.writer["joined_at"] = joined.isoformat()
+        state_times = []
+        read_state = subject._state
+
+        def sleep(seconds):
+            nonlocal now
+            now += timedelta(seconds=seconds)
+
+        def state(root):
+            state_times.append(now)
+            return read_state(root)
+
+        with (
+            mock.patch.object(subject, "datetime") as clock,
+            mock.patch("time.sleep", side_effect=sleep) as sleeping,
+            mock.patch.object(subject, "_state", side_effect=state),
+        ):
+            clock.now.side_effect = lambda _: now
+            captured = self.capture()
+        sleeping.assert_called_once_with(0.8)
+        captured_at = subject._instant(captured["captured_at"])
+        self.assertGreater(captured_at, joined)
+        self.assertEqual(captured_at, state_times[-1])
+
+    def test_snapshot_refuses_a_future_writer_without_waiting(self) -> None:
+        now = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(milliseconds=100)
+        self.writer["joined_at"] = (now + timedelta(milliseconds=100)).isoformat()
+        with (
+            mock.patch.object(subject, "datetime") as clock,
+            mock.patch("time.sleep") as sleeping,
+            self.assertRaisesRegex(ValueError, "writer must join before gate snapshot"),
+        ):
+            clock.now.return_value = now
+            self.capture()
+        sleeping.assert_not_called()
+
     def rebind(self) -> None:
         _, binding = context_packet.protected_payload(
             self.context["protected_dispatch"]

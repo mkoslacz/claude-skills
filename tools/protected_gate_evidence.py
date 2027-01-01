@@ -18,6 +18,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -53,9 +54,9 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _now() -> str:
+def _now(instant: datetime | None = None) -> str:
     # gate-run's native bounds have second precision; use the same precision.
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (instant or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _instant(value: Any) -> datetime:
@@ -266,12 +267,25 @@ def snapshot(
 ) -> dict[str, Any]:
     """Capture before a host run; validate its complete collected writer union."""
     _require(bool(producer.strip()), "producer identity is required")
+
+    def joined_writers(head: str) -> list[dict[str, Any]]:
+        admitted = round_evidence.admitted_probe(
+            root, collections, head, required_cards=cards
+        )
+        return _writers(admitted["writers"])
+
     state = _state(root)
-    admitted = round_evidence.admitted_probe(
-        root, collections, state["head"], required_cards=cards
-    )
-    writers = _writers(admitted["writers"])
-    captured = _now()
+    writers = joined_writers(state["head"])
+    latest_join = max(_instant(row["joined_at"]) for row in writers)
+    now = datetime.now(UTC)
+    if now.replace(microsecond=0) <= latest_join <= now:
+        time.sleep((1_000_000 - now.microsecond) / 1_000_000)
+        refreshed = _state(root)
+        if refreshed["head"] != state["head"]:
+            writers = joined_writers(refreshed["head"])
+        state = refreshed
+        now = datetime.now(UTC)
+    captured = _now(now)
     _require(
         all(_instant(row["joined_at"]) < _instant(captured) for row in writers),
         "writer must join before gate snapshot",
