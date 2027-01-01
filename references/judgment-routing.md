@@ -56,9 +56,12 @@ What `known limitation` does, and how the operator restores a finding:
 `references/review-lifecycle.md` → `## Finding decisions`.
 
 ```text
-<resolved-toolkit>/tools/triage-run.sh --root <repository> --commit <HEAD> --model <model> --effort <effort> --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
+<resolved-toolkit>/tools/triage-run.sh --root <repository> --commit <HEAD> --model <model> --effort <effort> --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>] [--limits <file>]
 ```
 
+`--limits` is the operator's bans and limits for this run, which the agent gets word for word; without it
+the script takes the repository's `.plumbrule/limits.md`, when there is one
+(`references/runtime-execution.md` → **Operator limits.**).
 `--traces` names places, never conclusions: logs, stored data and settings that Git does not hold.
 When the script refuses or may not start, give `references/finding-triage.md` to an ordinary no-history
 agent and forbid trials: what needs one stays `repair`. Then there is no copy and no `second-reader`, so

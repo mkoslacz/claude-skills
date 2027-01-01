@@ -51,7 +51,7 @@ from tests.gate_scope import (
     staged_subject_paths,
 )
 
-from tools import report_preflight, round_close, tier_honouring
+from tools import report_preflight, round_close, standing_model, tier_honouring
 from tools import evidence_retention
 from tools.lifecycle_paths import physical_path, toolkit_root_spelling
 from tools import wave_driver as subject
@@ -1658,6 +1658,30 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
             briefs,
             ["agent1-workstream-A.brief.txt", "agent2-workstream-B.brief.txt"],
         )
+
+    def test_the_operator_s_limits_reach_each_writer_and_stay_as_launched(self) -> None:
+        said = "Scan only trees you create.\nStart no app window.\n"
+        limits = self.root / standing_model.LIMITS
+        limits.parent.mkdir(exist_ok=True)
+        limits.write_text(said, encoding="utf-8")
+        with (self.root / ".git/info/exclude").open("a") as exclude:
+            exclude.write(f"/{standing_model.LIMITS}\n")
+        code, out, err = drive(
+            *("prepare", GUIDE_PATH, "1", self.base, "--root", str(self.root)),
+            *("--records-root", str(self.records_root), "--run-id", "run-1"),
+        )
+        self.assertEqual(0, code, err)
+        # A later edit belongs to the next launch: this one's briefs still re-render.
+        limits.write_text("Anything goes.\n", encoding="utf-8")
+        run = self.records_root / "run-1"
+        calls = json.loads((run / "calls.json").read_text(encoding="utf-8"))
+        self.assertEqual(2, len(calls))
+        for call in calls:
+            brief = Path(call["writer_dispatch"]["brief"]).read_text(encoding="utf-8")
+            section = f"## Operator limits\n{standing_model.LIMITS_RULE}\n\n{said}"
+            self.assertEqual(1, brief.count(section))
+            guide = self.root / GUIDE_PATH
+            subject.validate_writer_call(guide, guide.read_text("utf-8"), 1, call)
 
     def test_each_brief_carries_the_prefix_the_base_and_its_own_cards(self) -> None:
         record = self.prepare()

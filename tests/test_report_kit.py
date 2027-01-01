@@ -25,6 +25,7 @@ from tools import (
     report_kit,
     round_close,
     round_evidence,
+    standing_model,
 )
 
 
@@ -652,6 +653,18 @@ class ReportKitTests(unittest.TestCase):
                 self.assertEqual(quoted, "; not done: IMPL-2: FAILED" in evidence)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_author_gets_the_operator_s_limits(self) -> None:
+        self.prepare_prefilled_kit()
+        limits = self.root / standing_model.LIMITS
+        for number, said in enumerate(("", "Start no app window.")):
+            limits.parent.mkdir(exist_ok=True)
+            limits.write_text(said, encoding="utf-8")
+            kit = self.generate_kit(self.root / f"limits-{number}")
+            brief = (kit / "signer-brief.md").read_text()
+            section = f"## Operator limits\n\n{standing_model.LIMITS_RULE}\n\n{said}\n"
+            self.assertEqual(number, brief.count(section))
+            self.assertEqual(number, brief.count("## Operator limits"))
+
     def test_prefilled_brief_asks_only_about_changed_comments(self) -> None:
         source, _, _ = self.prepare_prefilled_kit()
         header = "# Retain the import order.\n"

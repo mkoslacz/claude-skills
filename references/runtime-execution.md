@@ -88,6 +88,12 @@ and `launch-outcome` read it; the launch records it, so later checks need no dec
 setting. An explicit `--operator-pair`, `--alternative` or `--model` wins; Codex, agy and the drafter keep
 their routes. Without it this table decides. Never write the setting yourself.
 
+**Operator limits.** What the operator forbade or limited for this run (folders, screens, processes,
+builds) goes into `.plumbrule/limits.md` of the target repository, committed or listed in
+`.git/info/exclude`. Writers' briefs, the report's author, the verifier, the closing review, the second
+model and `triage-run.sh` get its text word for word from their launchers. Put the same text into every
+agent prompt you write yourself. Without the file nothing changes.
+
 ## Independent judgment routing
 
 Final owners use `resolve_judgment_route`: max(task-class/judged route, runtime floor).

@@ -25,7 +25,7 @@ TOOLKIT = Path(__file__).resolve().parents[1]
 if __package__ in {None, ""}:
     sys.path.insert(0, str(TOOLKIT))
 
-from tools import reader_fence  # noqa: E402
+from tools import reader_fence, standing_model  # noqa: E402
 
 REVIEW_SECONDS = 40 * 60
 WAIT_SECONDS = 9 * 60  # one shell call of an agent ends after ten minutes
@@ -679,6 +679,8 @@ def _review(
         access=access,
         goal=json.dumps(goal_text, ensure_ascii=False),
     )
+    if limits := standing_model.limits(root):
+        prompt += f"\n## Operator limits\n\n{limits}\n"
     if off := switched_off(root, base, head):  # it may have come while this got ready
         raise Unavailable(off, f"Remove {OFF} there to let it read the next change")
     findings, tokens = _answer(work, repo, runtime, binary, model, effort, prompt)

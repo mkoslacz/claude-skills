@@ -379,6 +379,23 @@ class TriageRunTests(unittest.TestCase):
         )
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_the_operator_s_limits_end_the_prompt_word_for_word(self) -> None:
+        own, named = "Scan only `/tmp/trees`.\n", "Open no $(window) of \\n the app.\n"
+        limits = self.directory / "limits.txt"
+        limits.write_text(named, encoding="utf-8")
+        (self.repository / ".plumbrule").mkdir()
+        (self.repository / ".plumbrule/limits.md").write_text(own, encoding="utf-8")
+        for number, (extra, said) in enumerate(
+            (((), own), (("--limits", str(limits)), named))
+        ):
+            with self.subTest(said=said):
+                out = ("--out", str(self.directory / f"limits-{number}"))
+                self.copy(self.start(*extra, *out))
+                prompt = (self.directory / "prompt").read_text("utf-8")
+                self.assertTrue(prompt.endswith(f"\n\n{said}"), prompt[-400:])
+        missing = self.start("--limits", str(self.directory / "none"))
+        self.assertEqual(2, missing.returncode, missing.stderr)
+
     def test_a_trial_writes_only_in_its_folder_and_reads_no_home(self) -> None:
         work = self.copy(self.start())
 
@@ -402,6 +419,8 @@ class TriageRunTests(unittest.TestCase):
             "the trial command itself": ("/usr/bin/touch", str(work / "probe")),
             "the source": ("/usr/bin/touch", str(self.repository / "x")),
             "a home directory": ("/bin/ls", "/Users"),
+            "the data volume's other name": ("/bin/ls", "/System/Volumes/Data"),
+            "a mounted update": ("/bin/ls", "/System/Volumes/Update"),
         }.items():
             with self.subTest(reach=name):
                 self.assertNotEqual(trial(*command), 0)

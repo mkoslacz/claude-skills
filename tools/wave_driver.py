@@ -1571,11 +1571,17 @@ def validate_writer_call(
             )
 
 
+LIMITS_NAME = "limits.md"
 #: One agent's `pkill -f` once closed nearly every session of its host.
 PROCESS_RULE = (
     "End a process only by the number (PID) of one you started, never by a name or a "
     "pattern as `pkill` and `killall` do."
 )
+
+
+def _limits_field(root: Path) -> dict[str, str]:
+    limits = standing_model.limits(root)
+    return {"operator_limits": limits} if limits else {}
 
 
 def render_brief(
@@ -1674,6 +1680,8 @@ def render_brief(
             "git rev-parse --show-toplevel`, report all three, and STOP unless "
             f"`--show-toplevel` prints `{workspace_path}`.\n"
         )
+    # `prepare` copied them beside the brief, so a re-render reads the launched text.
+    limits = standing_model.limits(brief.resolve().parent.parent, LIMITS_NAME)
     parts = [
         prefix,
         f"# {agent.label} — wave {wave} of the guide `{guide_path}`\n",
@@ -1692,6 +1700,7 @@ def render_brief(
         "## Session memory boundary\n"
         "Read no operator vault and write no session note; the orchestrator owns operator memory.\n",
         f"## Processes\n{PROCESS_RULE}\n",
+        *([f"## Operator limits\n{limits}\n"] if limits else []),
         setup
         + (
             f"\n## Temporary files\nUse `{scratch}` for your temporary files.\n"
@@ -2954,6 +2963,11 @@ def prepare(
         records = run_dir / RECORDS_DIRNAME
         records.mkdir(parents=True, exist_ok=True)
         (run_dir / REPORTS_DIRNAME).mkdir(exist_ok=True)
+        (run_dir / LIMITS_NAME).unlink(missing_ok=True)
+        if standing_model.limits(root):
+            (run_dir / LIMITS_NAME).write_bytes(
+                (root / standing_model.LIMITS).read_bytes()
+            )
         if decided is not None:
             copy = run_dir / DECISIONS_NAME
             copy.write_bytes(decided.data)
@@ -12130,6 +12144,7 @@ def launch_verify(
                 "resolved_model": resolved["model"],
                 "run_nonce": inputs.run_nonce,
                 "process_rule": PROCESS_RULE,
+                **_limits_field(root),
                 "task_class": "independent verification",
                 "start_profile": "promoted",
                 **judgment_fields,
@@ -13391,6 +13406,7 @@ def launch_outcome(
                 "verdict_owner": f"verdict:{inputs.run_nonce}",
                 "start_profile": "promoted",
                 "process_rule": PROCESS_RULE,
+                **_limits_field(root),
                 "task_class": "outcome measurement",
                 "invocation_mode": "closing",
                 "phase": "Outcome",

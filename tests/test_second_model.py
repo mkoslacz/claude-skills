@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 import tests
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import reader_fence, round_close, second_model, wave_driver
+from tools import reader_fence, round_close, second_model, standing_model, wave_driver
 
 PROJECT = Path(__file__).resolve().parents[1]
 MODEL = "claude-opus-5-6"
@@ -692,6 +692,18 @@ private scope
         self.assertIn("-prior change", facts["diff"])
         self.assertNotIn("cycle author material", facts["diff"])
 
+    def test_the_operator_s_limits_reach_the_second_model(self) -> None:
+        limits = self.repo / standing_model.LIMITS
+        limits.parent.mkdir(exist_ok=True)
+        limits.write_text("Start no app window.\n", encoding="utf-8")
+        self.launch()
+        self.result()
+        prompt = (self.output / "prompt").read_text()
+        self.assertEqual(
+            f"## Operator limits\n\n{standing_model.LIMITS_RULE}\n\nStart no app window.\n",
+            prompt[prompt.index("## Operator limits") :],
+        )
+
     def test_codex_uses_the_semantic_review_rung(self) -> None:
         self.launch(writer="claude", since=self.base)
         status = self.result()
@@ -727,6 +739,14 @@ private scope
     def assert_fence_holds(self, runtime: str, binary: str) -> None:
         work, repo = self.fenced()
         second_model._check_fence(work, self.repo, repo, binary, runtime)
+        for hidden in ("/System/Volumes/Data", "/System/Volumes/Update"):
+            listed = second_model._run(
+                [str(work / "second-reader"), binary, "--probe", "/bin/ls", hidden]
+                if runtime == "codex"
+                else [str(work / "fence"), f"{work / 'probe'} /bin/ls {hidden}"],
+                cwd=repo,
+            )
+            self.assertNotEqual(0, listed.returncode, hidden)
         outside = Path("/private/tmp") / f"{work.name}-outside"
         self.addCleanup(outside.unlink, missing_ok=True)
         touch = ["/usr/bin/touch", str(outside)]

@@ -41,6 +41,7 @@ from tools import (
     tier_honouring,
     version_comparison,
     wave_driver as subject,
+    standing_model,
 )
 from typing import Any
 from unittest.mock import patch
@@ -8238,6 +8239,10 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         verify.setUp()
         try:
             write_cache(verify.claude_catalogue, extra=extra)
+            for root in (verify.root, self.root):
+                limits = root / standing_model.LIMITS
+                limits.parent.mkdir(exist_ok=True)
+                limits.write_text("Start no app window.\n", encoding="utf-8")
             verify_code, verify_result, verify_err = verify.launch_verify()
             self.assertEqual(
                 (0, "ok"), (verify_code, verify_result["status"]), verify_err
@@ -8259,6 +8264,10 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 ]
                 pair = (arguments["model"], arguments["effort"])
                 self.assertEqual(subject.PROCESS_RULE, envelope["process_rule"])
+                self.assertEqual(
+                    f"{standing_model.LIMITS_RULE}\n\nStart no app window.",
+                    envelope["operator_limits"],
+                )
                 self.assertEqual(
                     (envelope["resolved_model"], envelope["resolved_effort"]), pair
                 )

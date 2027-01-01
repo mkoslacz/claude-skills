@@ -2,6 +2,9 @@
 # Start the triage agent of references/finding-triage.md on a copy of one commit.
 # Usage: triage-run.sh --root <repository> --commit <SHA> --model <id> --effort <level>
 #        --out <new directory> --ref <report path#ID> [--ref ...] [--traces <file or directory>]
+#        [--limits <file>]
+# The agent gets the operator's limits word for word: the file named here, else the
+# repository's own .plumbrule/limits.md when it has one.
 # Every shell command of the agent runs in a native sandbox: it writes only in one empty folder,
 # has no network and reads neither home directories nor other temporary work. Without that
 # sandbox this script refuses; `references/judgment-routing.md` names the route without trials.
@@ -13,7 +16,7 @@ refuse() {
 	exit 2
 }
 
-root='' commit='' model='' effort='' out='' traces='' refs=()
+root='' commit='' model='' effort='' out='' traces='' limits='' refs=()
 while [[ $# -gt 1 ]]; do
 	case $1 in
 	--root) root=$2 ;;
@@ -22,6 +25,7 @@ while [[ $# -gt 1 ]]; do
 	--effort) effort=$2 ;;
 	--out) out=$2 ;;
 	--traces) traces=$2 ;;
+	--limits) limits=$2 ;;
 	--ref) refs+=("$2") ;;
 	*) refuse "TRIAGE_USAGE: unknown argument $1" ;;
 	esac
@@ -31,12 +35,24 @@ if [[ $# -ne 0 || -z $root || -z $commit || -z $model || -z $effort || -z $out |
 	refuse "TRIAGE_USAGE: --root, --commit, --model, --effort, --out and at least one --ref are required"
 fi
 [[ -z $traces || -e $traces ]] || refuse "TRIAGE_USAGE: no traces at $traces"
+[[ -z $limits || -f $limits ]] || refuse "TRIAGE_USAGE: no limits file at $limits"
 command -v claude >/dev/null || refuse "TRIAGE_CLI_MISSING: no claude command on PATH"
 [[ $(uname -s) == Darwin && -x /usr/bin/sandbox-exec ]] || refuse "TRIAGE_SANDBOX_MISSING: this host has no native sandbox"
 
 tools=$(cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(git -C "$root" rev-parse --show-toplevel)
 commit=$(git -C "$root" rev-parse --verify "$commit^{commit}")
+limits=$(
+	PYTHONSAFEPATH=1 "${PLUMBRULE_PYTHON:-python3}" - "$tools/.." "$root" "$limits" <<'LIMITS'
+import pathlib, sys
+
+sys.path.insert(0, sys.argv[1])
+from tools import standing_model
+
+named = str(pathlib.Path(sys.argv[3]).resolve()) if sys.argv[3] else standing_model.LIMITS
+print(standing_model.limits(pathlib.Path(sys.argv[2]), named))
+LIMITS
+)
 work=$(mktemp -d "${TMPDIR:-/private/tmp}/triage.XXXXXX")
 work=$(cd -- "$work" && pwd -P)
 mkdir "$work/home" "$work/bin"
@@ -100,6 +116,7 @@ $prompt
 
 Every command runs in a sandbox: it may write only in the empty folder $work/home and has no network, so it reaches no live data. Reading commands such as \`git log\`, \`git show\`, \`git blame\`, \`git ls-tree\` and \`grep\` run as they are. Start everything else with \`$work/probe\`, for example \`$work/probe python3 -c '...'\` or \`$work/probe cp -R $work/repo/src $work/home\`.
 PROMPT
+[[ -z $limits ]] || printf '\n## Operator limits\n\n%s\n' "$limits" >>"$work/prompt.md"
 
 mkdir "$out"
 out=$(cd -- "$out" && pwd -P)

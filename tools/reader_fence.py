@@ -50,8 +50,10 @@ def install(
     trial = trial_path is not None
     home, repo = work / "home", work / "repo"
     writes = (home, repo) if trial else (home,)
+    # `/System/Volumes` holds the data volume and mounted updates under second names:
+    # a triage agent once listed 624,460 real files there.
     reads = (
-        '(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))\n'
+        '(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/System/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))\n'
         f"(allow file-read* {_paths((*dependencies, work), 'subpath')})"
         # A virtual environment's Python and Git resolve their paths from the root down.
         + "".join(
@@ -101,7 +103,12 @@ exec "$@"
     grants = {":minimal": "read", "/opt/homebrew": "read"}
     if toolchain:
         grants[toolchain] = "read"
-    for path in ("/tmp", "/private/tmp", "/private/var/folders"):
+    for path in (
+        "/tmp",
+        "/private/tmp",
+        "/private/var/folders",
+        "/System/Volumes",
+    ):
         grants[path] = "deny"
     grants[str(work)] = "read"
     if trial:
