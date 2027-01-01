@@ -6297,6 +6297,71 @@ class CardWithoutARoundTests(unittest.TestCase):
                 said = draft(answer, third)
                 self.assertEqual(count, len(said), said)
 
+    def of_finding(self, *, beside: str = "join [IMPL-2]") -> tuple[Package, str]:
+        """All cards verified, beside a finding of that report about the file of `B`."""
+        cycle = self.partial("verified", "partial", "verified", beside=beside)
+        gap = f"{closures.VERIFY_1}#IV-01"
+        row = f"| IV-01 | Gap | low | `{B}` | `src/2.py` | broken | repair |\n"
+        effect = (
+            "\n## Expected effects\n\n| Finding | Observable | Read how | Value at emission |\n"
+            f"|---|---|---|---|\n| `{gap}` | lines | `wc -l src/2.py` | 1; target: 2 |\n"
+        )
+        text = cycle.text(closures.VERIFY_1).replace(
+            "\n## Card verification\n",
+            f"\n## Findings\n\n{IV_HEADER}{row}{effect}\n## Card verification\n",
+        )
+        text = text.replace("- Scope: ", "- Scope: IV-01, ")
+        cycle.put(closures.VERIFY_1, text.replace("| partial |", "| verified |"))
+        git(cycle.root, "reset", "--quiet", "--soft", "HEAD~2")
+        cycle.commit("docs: the verification with its finding")
+        return cycle, gap
+
+    def test_a_repair_of_a_finding_goes_to_a_narrow_verification_too(self) -> None:
+        cycle, gap = self.of_finding()
+        launch = (cycle.root, GUIDE, cycle.text(GUIDE), closures.IMPL_1)
+        due = subject.verification_launch_scope(
+            *launch, git(cycle.root, "rev-parse", "HEAD")
+        )
+        self.assertEqual(("verification is not due for this attempt", ()), due)
+        done = self.repair(cycle, card=gap, files=("src/2.py",))
+        self.assertEqual(0, done.returncode, done.stderr)
+        head = git(cycle.root, "rev-parse", "HEAD")
+        reason, (item,) = subject.verification_launch_scope(*launch, head)
+        self.assertIsNone(reason)
+        # The card its row names, and not every card because the commit names none.
+        self.assertEqual(
+            (identity(gap), head, ["src/2.py"], [identity(B)], []),
+            tuple(
+                item[key]
+                for key in ("finding", "commit", "files", "also_check", "unfinished")
+            ),
+        )
+        self.assertEqual(2, item["scope"].count(f"{head[:12]}^.."))
+        self.assertEqual(2, len(item["answer"]))
+        self.assertEqual((), cycle.state().inline_cards)
+
+    def test_a_finding_repaired_twice_lists_no_more_cards(self) -> None:
+        cycle, gap = self.of_finding()
+        for _ in range(2):
+            done = self.repair(cycle, card=gap, files=("src/2.py",))
+            self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual(
+            [[identity(B)], [identity(B)]],
+            [item["also_check"] for item in cycle.state().inline_repairs],
+        )
+
+    def test_a_finding_repaired_before_a_new_attempt_s_check_keeps_it_full(
+        self,
+    ) -> None:
+        cycle, gap = self.of_finding()
+        self.assertEqual(
+            0, self.repair(cycle, card=gap, files=("src/2.py",)).returncode
+        )
+        with patch.object(cycle_fold.State, "running", True):
+            (item,) = cycle.state().inline_repairs
+        self.assertEqual(["src/2.py"], item["files"])
+        self.assertEqual(set(), {"scope", "answer"} & item.keys())
+
     def test_what_takes_the_ordinary_round_instead(self) -> None:
         for name, outcomes, options, gate, code in (
             (

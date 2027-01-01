@@ -3173,8 +3173,17 @@ class State:
 
     @cached_property
     def inline_cards(self) -> tuple[dict[str, Any], ...]:
-        """The inline repairs of partial cards no verification has read yet, each with
-        the verified cards whose writers changed one of its files."""
+        """The inline repairs of partial cards no verification has read yet."""
+        return tuple(item for item in self.inline_repairs if "card" in item)
+
+    @cached_property
+    def inline_repairs(self) -> tuple[dict[str, Any], ...]:
+        """The inline repairs no verification has read yet, of partial cards and of
+        findings, each with the verified cards whose writers changed one of its files.
+
+        In a round that still waits for its first verification the repair is a part of
+        the round: its verifier gets no narrow `scope`, and a finding asks no answer.
+        """
         from tools import tier_honouring
         from tools.round_evidence import outside_ownership, plan_ownership
 
@@ -3187,9 +3196,9 @@ class State:
         # The trailer alone proves nothing: a commit outside the bound is no repair,
         # and the launch then refuses its files as undeclared changes.
         found = [
-            (commit, card)
-            for commit, card in _inline_card_commits(facts, f"{since}..{facts.head}")
-            if guard.inline_repair_refusal(facts.clean, artifacts, card, commit) is None
+            (commit, ref)
+            for commit, ref in _inline_commits(facts, f"{since}..{facts.head}")
+            if guard.inline_repair_refusal(facts.clean, artifacts, ref, commit) is None
         ]
         if not found:
             return ()
@@ -3203,8 +3212,17 @@ class State:
             for agent in tier_honouring.read_plan(guide.text)
         ]
         planned = facts.history[guide.ref][0].commit
+        # What a repair of a finding worked for: the cards the finding's own row names.
+        worked_for: dict[str, set[str]] = {}
+        for commit, ref in found:
+            if not _is_card(ref):
+                row, _ = guard.finding_rows(facts.clean, artifacts, ref)
+                worked_for.setdefault(commit, set()).update(
+                    map(name, re.findall(r"IMPL-\d+", " ".join(row)))
+                )
         repairs = []
-        for commit, card in found:
+        for commit, ref in found:
+            kind = "card" if _is_card(ref) else "finding"
             files = _names(
                 facts.root, "diff-tree", "--no-commit-id", "--no-renames", "-r", commit
             )
@@ -3227,35 +3245,44 @@ class State:
             # may have worked for any, so every verified card is read again.
             messages = _git(
                 facts.root,
-                *("log", "-z", "--full-history", "--format=%B", commit),
+                *("log", "-z", "--full-history", "--format=%H%n%B", commit),
                 *("--not", f"{planned}^@", "--", *known_as),
             ).decode("utf-8", "replace")
-            for message in filter(None, messages.split("\0")):
+            for entry in filter(None, messages.split("\0")):
+                made, _, message = entry.partition("\n")
+                if made in worked_for:
+                    near |= worked_for[made]
+                    continue
                 listed = {
                     name(word) for word in re.findall(r"IMPL-\d+", message.upper())
                 }
                 near |= listed & cards.keys() or cards.keys()
-            checked = {cards[other] for other in near & cards.keys()}
-            checked &= self.cards.verified - self.cards.failing
-            repairs.append(
-                {
-                    "card": card,
-                    "commit": commit,
-                    "files": files,
-                    "also_check": sorted(checked - {card}),
-                    "scope": _INLINE_SCOPE.format(commit=commit[:12]),
-                    "answer": [
-                        f"- **Lost behaviour {commit[:12]}:** what the old code did and "
-                        "the new code no longer does, each with its evidence and "
-                        "verdict, or `none` with what you compared",
-                        f"- **Users of the change {commit[:12]}:** for "
-                        "every changed value or function in backticks: who reads or "
-                        "calls it, in any file, and the verified card that owns this "
-                        "use, which then needs a verdict too; or `none` with the "
-                        "search that found nobody",
-                    ],
-                }
-            )
+            touched = {cards[other] for other in near & cards.keys()}
+            clean = self.cards.verified - self.cards.failing
+            item = {
+                kind: ref,
+                "commit": commit,
+                "files": files,
+                "also_check": sorted(touched & clean - {ref}),
+            }
+            if kind == "finding":  # its fix may be what an unfinished card waited for
+                item["unfinished"] = sorted(touched & self.cards.dirty)
+            if not self.running:
+                item["scope"] = _INLINE_SCOPE.format(
+                    commit=commit[:12], subject=_INLINE_SUBJECT[kind]
+                )
+            if kind == "card" or not self.running:
+                item["answer"] = [
+                    f"- **Lost behaviour {commit[:12]}:** what the old code did and "
+                    "the new code no longer does, each with its evidence and "
+                    "verdict, or `none` with what you compared",
+                    f"- **Users of the change {commit[:12]}:** for "
+                    "every changed value or function in backticks: who reads or "
+                    "calls it, in any file, and the verified card that owns this "
+                    "use, which then needs a verdict too; or `none` with the "
+                    "search that found nobody",
+                ]
+            repairs.append(item)
         return tuple(repairs)
 
     @property
@@ -3832,7 +3859,11 @@ def verification_admission(state: State, guide: str, report: str) -> Admission:
         reason = (
             "an open target IV requires its replanned guide before another verification"
         )
-    elif not state.running and not (state.cards.dirty | state.cards.unmeasured) & cards:
+    elif (
+        not state.running
+        and not (state.cards.dirty | state.cards.unmeasured) & cards
+        and not state.inline_repairs
+    ):
         reason = "verification is not due for this attempt"
     elif latest.record.supplement:
         cycle = state.cycle
@@ -3870,9 +3901,8 @@ _INLINE_SCOPE = (
     "This judges one small commit, not the round again; the previous report stands. The "
     "whole gate and both answers stay in full. Read the diff of {commit}^..{commit}: list "
     "every function and value it changed, or calls another way, and search all files for "
-    "who uses each, also through stored data. `card`: Step 2 in full, with one probe that "
-    "undoes the repair. Each card of `also_check` that the change reaches, and each other "
-    "card you name as a user: read its DoD and what the implementation report and the "
+    "who uses each, also through stored data. {subject}. Each card of `also_check` "
+    "that the change reaches, and each other card you name as a user: read its DoD and what the implementation report and the "
     "previous report measured for it; compare its old and new behaviour where it uses the "
     "change, run its own tests, and repeat every measurement the change can move (a count "
     "of queries or calls, a time, a size), beside the recorded value. Every other card of "
@@ -3883,9 +3913,19 @@ _INLINE_SCOPE = (
     "Step 3 and the review evidence cover {commit}^..{commit} only; no coverage run."
 )
 
+_INLINE_SUBJECT = {
+    "card": "`card`: Step 2 in full, with one probe that undoes the repair",
+    "finding": "`finding`: repeat its reading before and after the commit, with one "
+    "probe that undoes the repair. Each card of `unfinished`: Step 2 in full",
+}
 
-def _inline_card_commits(facts: Facts, span: str) -> list[tuple[str, str]]:
-    """Each commit of ``span`` whose `Inline-repair:` trailer names a card."""
+
+def _is_card(ref: str) -> bool:
+    return bool(report_preflight._guard().CARD_ID.fullmatch(ref.rpartition("#")[2]))
+
+
+def _inline_commits(facts: Facts, span: str) -> list[tuple[str, str]]:
+    """Each commit of ``span`` with an `Inline-repair:` trailer, and what it names."""
     guard = report_preflight._guard()
     shown = _git(
         facts.root,
@@ -3893,12 +3933,7 @@ def _inline_card_commits(facts: Facts, span: str) -> list[tuple[str, str]]:
         *(guard.INLINE_REPAIR_FORMAT, span),
     )
     carried = guard._inline_repair_trailers(shown.decode("utf-8", "replace"))
-    return [
-        (commit, ref)
-        for commit, refs in carried.items()
-        for ref in sorted(refs)
-        if guard.CARD_ID.fullmatch(ref.rpartition("#")[2])
-    ]
+    return [(commit, ref) for commit, refs in carried.items() for ref in sorted(refs)]
 
 
 def inline_card_refusal(state: State, card: str) -> str | None:
@@ -3916,9 +3951,7 @@ def inline_card_refusal(state: State, card: str) -> str | None:
     if blocked := (state.contradictions or state.stop or state.gated or state.running):
         return f"the cycle does not wait for this repair: {blocked}"
     planned = state.cycle.facts.history[state.guide.ref][0].commit
-    done = _inline_card_commits(
-        state.cycle.facts, f"{planned}..{state.cycle.facts.head}"
-    )
+    done = _inline_commits(state.cycle.facts, f"{planned}..{state.cycle.facts.head}")
     if earlier := [commit for commit, ref in done if ref == card]:
         return f"{earlier[0][:12]} already repaired it in place once"
     report = state.chain.segments[-1].rounds[-1].reports[-1]
@@ -4773,23 +4806,23 @@ def _verification_refusals(state: State, event: Document) -> Iterator[str]:
     # An inline repair is read again on the same report: its card, the cards beside it
     # and the question what it lost. The other attempted cards keep their verdicts.
     needed: Set[str] | None = attempted
-    if state.inline_cards:
-        near = {
-            card
-            for item in state.inline_cards
-            for card in (item["card"], *item["also_check"])
-        }
+    asking = [item for item in state.inline_repairs if "answer" in item]
+    if asking:
+        near = {card for item in asking for card in item["also_check"]}
+        near |= {item["card"] for item in asking if "card" in item}
+        near |= {card for item in asking for card in item.get("unfinished", ())}
         needed = near if attempted is None or not state.running else attempted | near
         clean = state.cards.verified - state.cards.failing
-        for item in state.inline_cards:
+        for item in asking:
+            subject = item.get("card") or item["finding"]
             for asked, evidence in zip(item["answer"], ("", "`"), strict=True):
                 label, _, template = asked.removeprefix("- **").partition(":** ")
                 said = _whole_answer(event.text, label)
                 blank = {*EMPTY_EVIDENCE, "", "none", template.lower()}
                 if said.strip("` .").lower() in blank:
-                    yield f"{item['card']}: the report lacks its answer: {asked}"
+                    yield f"{subject}: the report lacks its answer: {asked}"
                 elif evidence not in said:
-                    yield f"{item['card']}: name in backticks what changed: {asked}"
+                    yield f"{subject}: name in backticks what changed: {asked}"
                 elif (
                     evidence
                 ):  # no list of files shows a card that only uses the change

@@ -55,6 +55,11 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   verdict or a second repair of the card
   takes the ordinary round; drop the staged fix first. Only the same staged tree may run its gate
   again, for a gate that wavers or lacked an overlay; the tool refuses another fix after a red one.
+- **A finding's fresh check.** Run `launch-verify` again at HEAD with the same `--report`, as for a
+  card; its files need no `--integration-path`. The envelope names the `finding`, its
+  commit, the verified cards beside it and the `unfinished` ones it touches, with the same narrow
+  `scope` and the same two questions. In a round whose first verification is still due the commit
+  is admitted too, and that verification stays a full one.
 - **The closure.** For a finding, an ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading
   (for a missing test, the new test's revert probe); it names the attempt whose commit moved the
   reading. Its `Value at decision` records the readings

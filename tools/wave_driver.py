@@ -11630,20 +11630,23 @@ def launch_verify(
     report_text = _committed_artifact_text(root, inputs.head, physical_report)
     from tools import round_close
 
-    reason, inline_cards = round_close.verification_launch_scope(
+    reason, inline_repairs = round_close.verification_launch_scope(
         root, physical_guide, guide_text, physical_report, inputs.head
     )
     if reason:
         raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {reason}; {next_step()}")
     # Its last verification already judged the attempt; an inline repair admits no other.
-    attempt_context = None if inline_cards else inputs.attempt_context
-    integration = {
-        path: f"{path}=inline repair of {item['card'].rpartition('#')[2]} in "
-        f"orchestrator commit {item['commit'][:12]}"
-        for item in inline_cards
-        for path in item["files"]
-        if path not in inputs.integration_paths
-    }
+    # One made while a new attempt waits belongs to that attempt and carries no scope.
+    narrow = any("scope" in item for item in inline_repairs)
+    attempt_context = None if narrow else inputs.attempt_context
+    integration: dict[str, str] = {}
+    for item in inline_repairs:
+        repaired = str(item.get("card") or item["finding"]).rpartition("#")[2]
+        for path in item["files"]:
+            if path not in inputs.integration_paths:
+                said = f"inline repair of {repaired} in orchestrator commit {item['commit'][:12]}"
+                known = integration.get(path)
+                integration[path] = f"{known}; {said}" if known else f"{path}={said}"
 
     report_artifact, _ = guard._artifact_from_text(physical_report, report_text)
     attempted_refs = report_preflight._guard().effective_attempted_cards(
@@ -12145,9 +12148,9 @@ def launch_verify(
                 "verifier_scratch": str(scratch),
                 "workspace_mode": "dedicated clean checkout, read-only for the verifier; drafts and logs under verifier_scratch",
             }
-            if inline_cards:
-                envelope["inline_card_repairs"] = list(inline_cards)
-            elif inputs.comparison is not None:
+            if inline_repairs:
+                envelope["inline_card_repairs"] = list(inline_repairs)
+            if inputs.comparison is not None and not narrow:
                 envelope["version_comparison"] = version_comparison.question(
                     version_comparison.load(
                         inputs.comparison,
