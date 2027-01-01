@@ -3009,7 +3009,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             ([subprocess.TimeoutExpired("xcrun", 5)], 1),
             (
                 [found, failed, subprocess.TimeoutExpired("xcrun", 5), *([found] * 12)],
-                15,
+                3,
             ),
         ):
             with self.subTest(responses=responses):

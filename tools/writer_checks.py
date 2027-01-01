@@ -200,7 +200,7 @@ def ledger_path(brief: Path, agent: str) -> Path:
     slug = "".join(char if char.isalnum() else "-" for char in agent.lower())
     legacy = LEDGER_ROOT / f"{digest}-{slug.strip('-') or 'agent'}.jsonl"
     override = os.environ.get("PLUMBRULE_WRITER_CHECKS_DIR")
-    if override is None:
+    if not override:
         return legacy
     directory = Path(override)
     if not directory.is_absolute():

@@ -6263,6 +6263,16 @@ def _derive_diff_overlay_paths(
 
 
 def _warm_swift_xcrun_cache() -> None:
+    """Ask `xcrun` once, outside the fence, for what `swift test` asks of it.
+
+    The fenced probes only read its cache. A missing entry costs them time, never a result,
+    so every failure here is ignored, and a query that hangs ends the attempt.
+    """
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        _ask_xcrun_for_swift()
+
+
+def _ask_xcrun_for_swift() -> None:
     env = {
         key: value
         for key, value in os.environ.items()
@@ -6277,9 +6287,10 @@ def _warm_swift_xcrun_cache() -> None:
                 capture_output=True,
                 text=True,
                 errors="replace",
-                timeout=5,
+                # An uncached answer takes up to 5 s on a busy Mac.
+                timeout=30,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError:
             return ""
         return result.stdout.strip() if result.returncode == 0 else ""
 
