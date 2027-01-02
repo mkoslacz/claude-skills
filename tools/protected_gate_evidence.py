@@ -562,8 +562,9 @@ def read(
         )
         environment_digest = environment_descriptor["sha256"]
         process_environment = recorded_environ(values)
-    # Names come from the independent caller, never the untrusted record. Only
-    # existing code-owned interpreter identity snippets may run, not gate argv.
+    # The caller names these; `read_commands` offers the digest-bound record's names
+    # for it to check. Only code-owned interpreter identity snippets may run, in a
+    # file named like Python, not gate argv.
     identity = _identity(
         root,
         list(dict.fromkeys([argv[0], *executables])),

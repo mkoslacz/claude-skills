@@ -1576,7 +1576,7 @@ def observe(
             _write_exclusive(
                 retained, canonical_json(snapshot), step="observe/snapshot"
             )
-    stage_result = None
+    stage_result: dict[str, Any] | None = None
     if closing is not None:
         stages, row, closed, newest_row = closing
         stage_result = {

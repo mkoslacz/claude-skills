@@ -1966,7 +1966,11 @@ class RoundEvidenceTests(unittest.TestCase):
         checkout.write_text("existing checkout path\n")
         status, _, error = self.cli(*argv)
         self.assertEqual(1, status)
-        self.assertIn("refusing to replace existing gap collection artifact", error)
+        self.assertEqual(
+            "round evidence blocked: refusing to replace existing gap collection "
+            f"artifact at {output.resolve()}; {next_step(evidence.ROUTE_GAP)}\n",
+            error,
+        )
         self.assertEqual("existing checkout path\n", checkout.read_text())
 
     def cli(self, *arguments: str) -> tuple[int, str, str]:

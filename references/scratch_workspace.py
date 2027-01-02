@@ -6303,6 +6303,8 @@ def _ask_xcrun_for_swift(home: Path) -> None:
     sdk_path = query("--sdk", "macosx", "--show-sdk-path")
     if not sdk_path:
         return
+    # `xcrun xcodebuild` looks itself up without an SDK.
+    query("--find", "xcodebuild")
     sdk = Path(sdk_path)
     sdk_paths = [sdk]
     if sdk.name != "MacOSX.sdk":
@@ -6315,7 +6317,7 @@ def _ask_xcrun_for_swift(home: Path) -> None:
     for path in sdk_paths:
         env["SDKROOT"] = os.fspath(path)
         query("--show-sdk-platform-path")
-        for tool in ("swift", "vtool", "xctest", "metal", "git", "clang", "xcodebuild"):
+        for tool in ("swift", "vtool", "xctest", "metal", "git", "clang"):
             query("--find", tool)
 
 

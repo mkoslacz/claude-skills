@@ -184,14 +184,16 @@ Neither command runs a gate, edits the source, stages a report or creates lifecy
 
 Put that descriptor in `protected_dispatch.envelope.same_head_gate_evidence` before dispatch.
 The existing plaintext payload binding binds its exact paths and hashes to the native admission.
-After admission, the verifier calls `read` with the actual broker-owned `admission.json`, its
-independently selected published command, gate, interpreters, tools and environment selectors.
+After admission, the verifier calls `read` with the actual broker-owned `admission.json` and its
+independently selected published command. The launch context's ready commands carry the gate,
+interpreter, tool and selector names of the digest-bound record; the verifier checks those names
+against the published gate.
 The reader recomputes the dispatch binding and current tracked bytes, requires precisely the
 admitted complete/clean writer union to have joined before the native run, and keeps the producer
 distinct from the protected execution/verdict owner. It rereads the record and full log, verifies
 their bound hashes, byte count, last line, native exit and chronological bounds, and re-probes
-the independently named runtime/tool/environment identity. It never executes recorded gate argv
-or an interpreter name taken from the record. Its complete log and mechanical evidence output
+the named runtime/tool/environment identity. It never executes recorded gate argv, and runs only
+the code-owned identity snippet, in an interpreter named like `python*`. Its complete log and mechanical evidence output
 still require the protected owner's direct reading and interpretation.
 
 A different physical checkout, any changed HEAD (including a docs-only commit), changed tracked
@@ -241,8 +243,8 @@ python3 -B <toolkit>/tools/protected_gate_evidence.py read --context <absolute-l
 ```
 
 There is one read per recorded gate, with no rerun of the block. Check the producer's
-suggested `--python`, `--executable` and `--env` names against the published gate before reading.
-The output includes the complete log and its hash,
+`--python`, `--executable` and `--env` names against the published gate before reading; they are
+repeatable and must match the producer's full declarations. The output includes the complete log and its hash,
 native exit, exact measured HEAD and separate execution/verdict owners. Exit zero admits only
 mechanical evidence, never semantic correctness or an independent verdict. Every own reading,
 negative control, falsifiability sample and report-staged gate remains required. Any mismatch

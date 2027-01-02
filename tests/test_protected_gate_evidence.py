@@ -590,7 +590,9 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
                 self.assertEqual(1, subject.main(arguments[3:]))
             self.assertIn("independently supplied published command", errors.getvalue())
 
-    def test_absent_or_unreadable_descriptor_keeps_the_original_launch_instructions(self):
+    def test_absent_or_unreadable_descriptor_keeps_the_original_launch_instructions(
+        self,
+    ):
         context = self.directory / "context.json"
         unmodified = {
             "route": "fresh-app-server-stdio",
@@ -602,7 +604,11 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
             **self.descriptor,
             "record": {**self.descriptor["record"], "sha256": "0" * 64},
         }
-        for envelope in ({}, {subject.ENVELOPE_KEY: {}}, {subject.ENVELOPE_KEY: corrupt}):
+        for envelope in (
+            {},
+            {subject.ENVELOPE_KEY: {}},
+            {subject.ENVELOPE_KEY: corrupt},
+        ):
             with self.subTest(envelope=envelope):
                 self.assertEqual(
                     unmodified,

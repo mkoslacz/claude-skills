@@ -2346,7 +2346,12 @@ class DecidedInCycleClosingTests(unittest.TestCase):
                     *("--round-cost", "1", "--progress", "measured", "--gate", "PASS"),
                     *("--terminator", "success"),
                     *("--previous", str(fixture.root / previous)),
-                    *("--outcome", fixture.outcome, "--outcome", fixture.second_outcome),
+                    *(
+                        "--outcome",
+                        fixture.outcome,
+                        "--outcome",
+                        fixture.second_outcome,
+                    ),
                 )
             row = fixture.ledger.read_text().partition("| 2 |")[2].split("\n")[0]
             self.assertEqual(0, status, err)
@@ -2357,6 +2362,7 @@ class DecidedInCycleClosingTests(unittest.TestCase):
                 result["stage_row"]["stages"]["register"],
                 result["snapshot"],
             )
+            git(fixture.root, "add", "--", *paths)
             dispatched = subprocess.run(
                 [
                     sys.executable,
@@ -2369,9 +2375,8 @@ class DecidedInCycleClosingTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertNotIn(
-                "path is absolute or not normalized",
-                dispatched.stdout + dispatched.stderr,
+            self.assertEqual(
+                0, dispatched.returncode, dispatched.stdout + dispatched.stderr
             )
             subprocess.run(
                 result["commit_command"],

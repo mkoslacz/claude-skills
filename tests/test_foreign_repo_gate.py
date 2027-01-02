@@ -200,7 +200,7 @@ from pathlib import Path
 args = sys.argv[1:]
 xcode = Path(sys.argv[0]).name == 'xcrun'
 if xcode:
-    assert args[:3] == ['--no-cache', 'xcodebuild', 'test']
+    assert args[:2] == ['xcodebuild', 'test']
     assert '--disable-sandbox' not in args and '--scratch-path' not in args
     scratch = Path(args[args.index('-derivedDataPath') + 1])
 else:

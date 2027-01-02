@@ -1402,7 +1402,7 @@ class RoundCloseObserveTests(GitFixture):
 
     def test_each_observation_retains_the_snapshot_the_next_one_consumes(self) -> None:
         first = self.observe(0)
-        retained = self.root / first["snapshot"]
+        retained = (self.root / first["snapshot"]).resolve()
         self.assertEqual(
             (
                 self.root

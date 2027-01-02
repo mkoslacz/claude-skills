@@ -2978,9 +2978,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             ("--show-sdk-platform-path",),
             *(
                 ("--find", tool)
-                for tool in (
-                    "swift", "vtool", "xctest", "metal", "git", "clang", "xcodebuild"
-                )
+                for tool in ("swift", "vtool", "xctest", "metal", "git", "clang")
             ),
         )
         for commands, paths in (
@@ -2998,6 +2996,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
                 expected_queries = (
                     [
                         (("--sdk", "macosx", "--show-sdk-path"), None),
+                        (("--find", "xcodebuild"), None),
                         *((query, str(path)) for path in paths for query in queries),
                     ]
                     if paths
