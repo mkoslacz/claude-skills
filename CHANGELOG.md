@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.19.1] - 2027-01-02
+
+Six repairs from a trial of a full cycle. Every check stays, and the fence has not changed.
+
+### Fixed
+- **`round_close.py observe` names its files the way the commit check takes them.** It printed absolute paths, and `lifecycle_gate_dispatch.py --path` takes only paths relative to the repository. `snapshot` and both registers are now relative to `--root`. `--previous` accepts that same value from any folder, and an absolute path still works. A script that opens the printed `snapshot` itself must now join it to the repository root.
+- **A gate snapshot no longer refuses a writer that finished in the same second.** `protected_gate_evidence.py snapshot` waits for the next second, at most one, and then reads the checkout again. Comparing whole seconds would only have moved the refusal behind the full gate. A writer with a time in the future is still refused.
+- **A repair wave no longer lists the same file twice.** When the corrected reader was already among the agent's files, `wave_driver.py prepare` added it again and then refused its own list with `duplicate owned path`. A path the plan itself repeats is still refused.
+- **`round_evidence.py gap --output` works with a name without an extension.** The temporary clone took the same name as the result, so the command ended with `Operation not permitted`.
+- **The verifier gets the command that reads the gate evidence.** In four verifications of four, the first attempt was refused, three times because some program names were missing. The launch context now holds one command for each gate with all recorded names, as `protected_execution.gate_evidence_read`. The verifier still enters the published gate command itself and checks the names, so a gate that ran something else is refused as before.
+- **Probes that start with `xcrun swift test` run.** They were refused with `swift-tool-write-refused` for two reasons. Plumbrule added `--no-cache`, which makes `xcrun` write its cache, and the cache was filled for the user's home folder while a probe has its own. Plumbrule no longer adds the option and fills the cache for the probe's home. A real write refusal still refuses the probe, and so does a cache that could not be filled.
+
+### Known and still open
+- `xcrun xcodebuild test` no longer stops at the `xcrun` cache, but on a Swift package `xcodebuild` itself still cannot write its package files inside the fence, so the probe collects no test. `swift test` and `xcrun swift test` work.
+
 ## [16.19.0] - 2027-01-01
 
 Mutation probes of Swift packages take a quarter less time. The code is still built from nothing for every probe, and the fence has not changed.
